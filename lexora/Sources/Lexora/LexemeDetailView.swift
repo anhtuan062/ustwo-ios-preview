@@ -631,9 +631,9 @@ struct SentenceDetailView: View {
             if let translation = sentence.detectedLanguage == "en" ? sentence.vietnamese : sentence.english {
                 Section("Bản dịch") {
                     Text(translation)
-                    if sentence.detectedLanguage == "vi", let english = sentence.english, !english.isEmpty {
-                        TokenFlow(tokens: english.split(whereSeparator: \.isWhitespace).map(String.init)) {
-                            lookupTerm = $0
+                    if sentence.detectedLanguage == "vi", !translatedEnglishTokens.isEmpty {
+                        TokenFlow(tokens: translatedEnglishTokens) { term in
+                            lookupTerm = term
                         }
                     }
                     Button { SpeechService.shared.speak(sentence.detectedLanguage == "en" ? sentence.original : translation) } label: {
@@ -688,6 +688,11 @@ struct SentenceDetailView: View {
         sentence.original.split(whereSeparator: \.isWhitespace).map { token in
             String(token).trimmingCharacters(in: .punctuationCharacters.union(.symbols))
         }.filter { !$0.isEmpty }
+    }
+
+    private var translatedEnglishTokens: [String] {
+        guard let english = sentence.english else { return [] }
+        return english.split(whereSeparator: \.isWhitespace).map { String($0) }
     }
 
     private var sentenceExampleLinks: [ExampleLinkRecord] {
