@@ -369,8 +369,8 @@ struct LexemeDetailView: View {
                                 selectedMeaning: value, confirmationStatus: "userProvided")
         modelContext.insert(sense)
         let revision = advanceRevision(for: lexeme.id)
-        modelContext.insert(JobRecord(targetID: lexeme.id, targetType: "lexeme", revision: revision, senseID: sense.id,
-                                      groups: ["definition", "examples", "forms", "collocations"]))
+        modelContext.insert(JobRecord(targetID: lexeme.id, targetType: "lexeme", revision: revision,
+                                      groups: ["definition", "examples", "forms", "collocations"], senseID: sense.id))
         selectedSenseID = sense.id
         lexeme.updatedAt = .now
         addingSense = false
@@ -384,7 +384,7 @@ struct LexemeDetailView: View {
         sense.confirmationStatus = "userSelected"
         let revision = markEdited(sense, field: "selectedMeaning")
         let job = JobRecord(targetID: lexeme.id, targetType: "lexeme", revision: revision,
-                            senseID: sense.id, groups: ["meaning", "definition", "examples", "forms", "collocations"])
+                            groups: ["meaning", "definition", "examples", "forms", "collocations"], senseID: sense.id)
         modelContext.insert(job)
         Task { await JobQueueProcessor.resume(context: modelContext) }
     }
@@ -674,9 +674,9 @@ struct SentenceDetailView: View {
                     TokenFlow(tokens: tokens) { term in lookupTerm = term }
                 }
             }
-            if !links.filter({ $0.sentenceID == sentence.id }).isEmpty {
+            if !sentenceExampleLinks.isEmpty {
                 Section("Được dùng làm ví dụ") {
-                    ForEach(links.filter { $0.sentenceID == sentence.id }) { link in
+                    ForEach(sentenceExampleLinks) { link in
                         Text(link.originalText).font(.subheadline)
                     }
                 }
@@ -704,6 +704,11 @@ struct SentenceDetailView: View {
         sentence.original.split(whereSeparator: \.isWhitespace).map { token in
             String(token).trimmingCharacters(in: .punctuationCharacters.union(.symbols))
         }.filter { !$0.isEmpty }
+    }
+
+    private var sentenceExampleLinks: [ExampleLinkRecord] {
+        let sentenceID = sentence.id
+        return links.filter { link in link.sentenceID == sentenceID }
     }
 
     private var highlightedOriginal: AttributedString {
@@ -745,8 +750,8 @@ struct SentenceDetailView: View {
             let targetID = lexeme.id
             let previousCaptures = (try? modelContext.fetch(FetchDescriptor<CaptureRecord>(predicate: #Predicate { $0.targetID == targetID }))) ?? []
             capture.revision = (previousCaptures.filter { $0.id != capture.id }.map(\.revision).max() ?? 0) + 1
-            modelContext.insert(JobRecord(targetID: lexeme.id, targetType: "lexeme", revision: capture.revision, senseID: item.id,
-                groups: ["definition", "examples", "forms", "collocations"]))
+            modelContext.insert(JobRecord(targetID: lexeme.id, targetType: "lexeme", revision: capture.revision,
+                groups: ["definition", "examples", "forms", "collocations"], senseID: item.id))
             return item
         }()
         let sentenceID = sentence.id

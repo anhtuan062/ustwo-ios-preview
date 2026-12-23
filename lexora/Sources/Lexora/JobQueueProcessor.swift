@@ -117,7 +117,6 @@ private struct JobCompletion: Sendable {
             let captures = try context.fetch(FetchDescriptor<CaptureRecord>(predicate: #Predicate { $0.targetID == targetID }))
             guard let capture = captures.filter({ $0.revision == job.revision })
                 .max(by: { $0.createdAt < $1.createdAt }) else { return nil }
-            let parsed = CaptureParser.parse(capture.rawInput)
             let groups = JSONValue.decode([String].self, from: job.groupsJSON) ?? []
             var term: String?
             var meaning: String?
@@ -125,7 +124,7 @@ private struct JobCompletion: Sendable {
                 let lexemes = try context.fetch(FetchDescriptor<LexemeRecord>(predicate: #Predicate { $0.id == targetID }))
                 guard let lexeme = lexemes.first else { return nil }
                 term = lexeme.headword
-                let requestedSenseID = job.senseID
+                guard let requestedSenseID = job.senseID else { return nil }
                 let senses = try context.fetch(FetchDescriptor<SenseRecord>(predicate: #Predicate { $0.id == requestedSenseID }))
                 meaning = senses.first?.selectedMeaning
             } else {
