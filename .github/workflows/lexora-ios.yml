@@ -27,10 +27,8 @@ jobs:
           xcrun simctl list devices available
 
       - name: Install XcodeGen and generate the shared project
-        env:
-          HOMEBREW_NO_AUTO_UPDATE: 1
         run: |
-          brew install xcodegen
+          bash scripts/install-xcodegen.sh
           xcodegen generate --spec lexora/project.yml
           xcodebuild -list -project lexora/Lexora.xcodeproj
 
@@ -103,10 +101,8 @@ jobs:
           xcrun --sdk iphoneos --show-sdk-version
 
       - name: Install XcodeGen and generate the shared project
-        env:
-          HOMEBREW_NO_AUTO_UPDATE: 1
         run: |
-          brew install xcodegen
+          bash scripts/install-xcodegen.sh
           xcodegen generate --spec lexora/project.yml
 
       - name: Build Release for a physical iPhone
