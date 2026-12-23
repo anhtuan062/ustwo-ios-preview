@@ -19,7 +19,7 @@ enum CaptureParser {
 
         let words = trimmed.split(whereSeparator: \.isWhitespace).count
         let looksLikeVietnamese = trimmed.range(of: #"[ăâđêôơưáàảãạắằẳẵặấầẩẫậéèẻẽẹếềểễệíìỉĩịóòỏõọốồổỗộớờởỡợúùủũụứừửữựýỳỷỹỵ]"#,
-                                                   options: .caseInsensitive) != nil
+                                                   options: [.regularExpression, .caseInsensitive]) != nil
         let hasSentencePunctuation = trimmed.rangeOfCharacter(from: CharacterSet(charactersIn: ".!?…")) != nil
         let isSentence = hasSentencePunctuation || words >= 7 || (looksLikeVietnamese && words >= 4)
         let kind: CaptureKind = isSentence ? (looksLikeVietnamese ? .vietnameseSentence : .sentence)

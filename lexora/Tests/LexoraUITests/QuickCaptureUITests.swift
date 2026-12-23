@@ -19,7 +19,6 @@ final class QuickCaptureUITests: XCTestCase {
         save.tap()
         XCTAssertTrue(app.alerts["Đã lưu vào thư viện"].waitForExistence(timeout: 5))
         app.alerts.buttons["Đóng"].tap()
-        app.navigationBars.buttons["Đóng"].tap()
 
         XCTAssertTrue(app.staticTexts["bank"].waitForExistence(timeout: 5))
     }
@@ -57,6 +56,5 @@ final class QuickCaptureUITests: XCTestCase {
         let saved = app.alerts["Đã lưu vào thư viện"]
         XCTAssertTrue(saved.waitForExistence(timeout: 5))
         saved.buttons["Đóng"].tap()
-        app.navigationBars.buttons["Đóng"].tap()
     }
 }
