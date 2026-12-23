@@ -93,7 +93,7 @@ struct SettingsView: View {
     }
 
     private func directorySize(_ url: URL) -> Int64 {
-        guard let files = try? FileManager.default.enumerator(at: url, includingPropertiesForKeys: [.fileSizeKey]) else { return 0 }
+        guard let files = FileManager.default.enumerator(at: url, includingPropertiesForKeys: [.fileSizeKey]) else { return 0 }
         return files.compactMap { $0 as? URL }.reduce(Int64(0)) { total, file in
             total + Int64((try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0)
         }

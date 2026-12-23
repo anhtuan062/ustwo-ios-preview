@@ -648,24 +648,11 @@ struct SentenceDetailView: View {
             if !sentence.chunks.isEmpty {
                 Section("Cụm trong ngữ cảnh") {
                     ForEach(sentence.chunks) { chunk in
-                        VStack(alignment: .leading, spacing: 5) {
-                            HStack {
-                                Button {
-                                    selectedChunkID = chunk.id
-                                } label: {
-                                    Text(chunk.surface).font(.headline)
-                                }
-                                Spacer()
-                                Button("Tra cứu") { lookupTerm = chunk.lemma }
-                                    .font(.caption)
-                                Button { SpeechService.shared.speak(chunk.surface) } label: {
-                                    Image(systemName: "speaker.wave.2").frame(width: 44, height: 44)
-                                }.accessibilityLabel("Nghe \(chunk.surface)")
-                            }
-                            Text("Dạng gốc: \(chunk.lemma)").font(.caption).foregroundStyle(.secondary)
-                            Text(chunk.meaningVi).font(.subheadline)
-                            Button("Lưu cụm và giữ câu làm ví dụ") { saveChunk(chunk) }
-                        }.padding(.vertical, 4)
+                        SentenceChunkRow(chunk: chunk,
+                            select: { selectedChunkID = chunk.id },
+                            lookup: { lookupTerm = chunk.lemma },
+                            speak: { SpeechService.shared.speak(chunk.surface) },
+                            save: { saveChunk(chunk) })
                     }
                 }
             } else {
@@ -734,13 +721,21 @@ struct SentenceDetailView: View {
         let headword = chunk.lemma.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !headword.isEmpty else { return }
         let key = SearchText.normalize(headword)
-        let lexeme = lexemes.first(where: { SearchText.normalize($0.headword) == key }) ?? {
+        let lexeme: LexemeRecord
+        if let existing = lexemes.first(where: { SearchText.normalize($0.headword) == key }) {
+            lexeme = existing
+        } else {
             let item = LexemeRecord(headword: headword, lexicalKind: .phrase)
             modelContext.insert(item)
-            return item
-        }()
+            lexeme = item
+        }
         let meaningKey = SearchText.normalize(chunk.meaningVi)
-        let sense = senses.first(where: { $0.lexemeID == lexeme.id && SearchText.normalize($0.selectedMeaning ?? $0.originalMeaning) == meaningKey }) ?? {
+        let sense: SenseRecord
+        if let existing = senses.first(where: {
+            $0.lexemeID == lexeme.id && SearchText.normalize($0.selectedMeaning ?? $0.originalMeaning) == meaningKey
+        }) {
+            sense = existing
+        } else {
             let item = SenseRecord(lexemeID: lexeme.id, originalMeaning: chunk.meaningVi,
                                    selectedMeaning: chunk.meaningVi, confirmationStatus: "contextSelected")
             modelContext.insert(item)
@@ -752,8 +747,8 @@ struct SentenceDetailView: View {
             capture.revision = (previousCaptures.filter { $0.id != capture.id }.map(\.revision).max() ?? 0) + 1
             modelContext.insert(JobRecord(targetID: lexeme.id, targetType: "lexeme", revision: capture.revision,
                 groups: ["definition", "examples", "forms", "collocations"], senseID: item.id))
-            return item
-        }()
+            sense = item
+        }
         let sentenceID = sentence.id
         let senseID = sense.id
         let exists = links.contains { $0.sentenceID == sentenceID && $0.senseID == senseID && $0.originalText == sentence.original }
@@ -771,6 +766,31 @@ struct SentenceDetailView: View {
             sentence.isInLibrary = false
             for link in links where link.sentenceID == sentence.id { link.sentenceID = nil }
         } else { modelContext.delete(sentence) }
+    }
+}
+
+private struct SentenceChunkRow: View {
+    let chunk: ChunkItem
+    let select: () -> Void
+    let lookup: () -> Void
+    let speak: () -> Void
+    let save: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack {
+                Button(action: select) { Text(chunk.surface).font(.headline) }
+                Spacer()
+                Button("Tra cứu", action: lookup).font(.caption)
+                Button(action: speak) {
+                    Image(systemName: "speaker.wave.2").frame(width: 44, height: 44)
+                }.accessibilityLabel("Nghe \(chunk.surface)")
+            }
+            Text("Dạng gốc: \(chunk.lemma)").font(.caption).foregroundStyle(.secondary)
+            Text(chunk.meaningVi).font(.subheadline)
+            Button("Lưu cụm và giữ câu làm ví dụ", action: save)
+        }
+        .padding(.vertical, 4)
     }
 }
 
