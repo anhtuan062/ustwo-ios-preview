@@ -676,7 +676,8 @@ struct SentenceDetailView: View {
             Button { SpeechService.shared.stop() } label: { Image(systemName: "stop.fill") }.accessibilityLabel("Dừng phát âm")
         } }
         .onDisappear { SpeechService.shared.stop() }
-        .sheet(item: Binding(get: { lookupTerm.map(LookupSelection.init) }, set: { lookupTerm = $0?.term })) { item in
+        .sheet(item: Binding(get: { lookupTerm.map { LookupSelection(term: $0) } },
+                             set: { lookupTerm = $0?.term })) { item in
             LocalLookupSheet(term: item.term)
         }
         .alert("Lexora", isPresented: Binding(get: { alertMessage != nil }, set: { if !$0 { alertMessage = nil } })) {
