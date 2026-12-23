@@ -16,7 +16,7 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section("Dịch vụ bổ sung") {
+                Section {
                     TextField("URL HTTPS của backend", text: $baseURLText)
                         .textInputAutocapitalization(.never).keyboardType(.URL).autocorrectionDisabled()
                         .accessibilityHint("Ví dụ https://lexora.example.net")
