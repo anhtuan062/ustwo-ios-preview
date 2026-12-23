@@ -641,10 +641,7 @@ struct SentenceDetailView: View {
                     }
                 }
             }
-            let missing = JSONValue.decode([String].self, from: sentence.missingFieldsJSON) ?? []
-            if !missing.isEmpty {
-                Section("Còn thiếu") { Text(missing.joined(separator: ", ")).font(.footnote).foregroundStyle(.secondary) }
-            }
+            MissingFieldsSection(json: sentence.missingFieldsJSON)
             if !sentence.chunks.isEmpty {
                 Section("Cụm trong ngữ cảnh") {
                     ForEach(sentence.chunks) { chunk in
@@ -791,6 +788,24 @@ private struct SentenceChunkRow: View {
             Button("Lưu cụm và giữ câu làm ví dụ", action: save)
         }
         .padding(.vertical, 4)
+    }
+}
+
+private struct MissingFieldsSection: View {
+    let json: String
+
+    private var fields: [String] {
+        JSONValue.decode([String].self, from: json) ?? []
+    }
+
+    @ViewBuilder var body: some View {
+        if !fields.isEmpty {
+            Section("Còn thiếu") {
+                Text(fields.joined(separator: ", "))
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+        }
     }
 }
 
