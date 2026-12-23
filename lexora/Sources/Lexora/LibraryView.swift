@@ -32,17 +32,31 @@ struct LibraryView: View {
     private var visibleLexemes: [LexemeRecord] {
         guard filter != .sentences else { return [] }
         return lexemes.filter { lexeme in
-            if filter == .review && !senses.contains(where: { $0.lexemeID == lexeme.id && $0.confirmationStatus == "needsReview" }) { return false }
+            if filter == .review {
+                let needsReview = senses.contains { sense in
+                    sense.lexemeID == lexeme.id && sense.confirmationStatus == "needsReview"
+                }
+                if !needsReview { return false }
+            }
             if filter == .incomplete && lexeme.status == "ready" { return false }
             if normalizedQuery.isEmpty { return true }
-            let senseText = senses.filter { $0.lexemeID == lexeme.id }.flatMap {
-                [$0.originalMeaning, $0.selectedMeaning ?? "", $0.suggestedMeaning ?? "", $0.definitionEn ?? "",
-                 $0.ipa ?? "", $0.examples.map { $0.english + " " + $0.vietnamese }.joined(separator: " ")]
-            }.joined(separator: " ")
-            return SearchText.normalize(([lexeme.headword, lexeme.note, lexeme.variantsJSON, senseText].joined(separator: " "))
-                .contains(normalizedQuery))
+            return SearchText.normalize(searchableText(for: lexeme)).contains(normalizedQuery)
         }
     }
+
+    private func searchableText(for lexeme: LexemeRecord) -> String {
+        let lexemeFields = [lexeme.headword, lexeme.note, lexeme.variantsJSON]
+        let relatedSenses = senses.filter { sense in sense.lexemeID == lexeme.id }
+        let senseFields = relatedSenses.flatMap { sense -> [String] in
+            let exampleText = sense.examples.map { example in
+                "\(example.english) \(example.vietnamese)"
+            }.joined(separator: " ")
+            return [sense.originalMeaning, sense.selectedMeaning ?? "", sense.suggestedMeaning ?? "",
+                    sense.definitionEn ?? "", sense.ipa ?? "", exampleText]
+        }
+        return (lexemeFields + senseFields).joined(separator: " ")
+    }
+
     private var visibleSentences: [SentenceRecord] {
         guard filter == .all || filter == .sentences else { return [] }
         return sentences.filter { sentence in
