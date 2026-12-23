@@ -38,6 +38,7 @@ migrate_working_dir/
 **/.xcodegen/
 **/DerivedData/
 **/*.xcresult
+artifacts/
 
 # Generated Flutter files left by the previous app
 ios/Flutter/Generated.xcconfig
