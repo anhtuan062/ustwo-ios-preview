@@ -13,7 +13,7 @@ concurrency:
 jobs:
   test-ios:
     name: Test Lexora on an available iOS simulator
-    runs-on: macos-26
+    runs-on: macos-26-intel
     timeout-minutes: 45
     steps:
       - name: Check out source
@@ -88,7 +88,7 @@ jobs:
   package-unsigned-ipa:
     name: Build and validate unsigned iPhone IPA
     needs: test-ios
-    runs-on: macos-26
+    runs-on: macos-26-intel
     timeout-minutes: 45
     steps:
       - name: Check out source

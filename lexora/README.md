@@ -115,7 +115,7 @@ xcodebuild test -project lexora/Lexora.xcodeproj -scheme Lexora \
   -destination 'platform=iOS Simulator,name=<iPhone simulator đang cài>'
 ```
 
-Trên Windows, sau khi mã nguồn có trong repository GitHub riêng, vào **Actions → Lexora iOS verification and unsigned IPA → Run workflow**. Workflow trên `macos-26` chọn simulator iPhone có sẵn, chạy `build-for-testing` và test, lưu xcresult, sau đó build riêng cho `iphoneos`, kiểm tra bundle ID, executable, platform, arm64, chữ ký và cấu trúc `Payload/Lexora.app`, rồi tạo checksum. Tên Xcode/SDK thực tế phải đọc trong log run; chưa có workflow run trong repository này nên chưa có báo cáo simulator hoặc IPA.
+Trên Windows, sau khi mã nguồn có trong repository GitHub riêng, vào **Actions → Lexora iOS verification and unsigned IPA → Run workflow**. Workflow trên `macos-26-intel` chọn simulator iPhone có sẵn, chạy `build-for-testing` và test, lưu xcresult, sau đó build riêng cho `iphoneos`, kiểm tra bundle ID, executable, platform, arm64, chữ ký và cấu trúc `Payload/Lexora.app`, rồi tạo checksum. Tên Xcode/SDK thực tế phải đọc trong log run; chưa có workflow run thành công trong repository này nên chưa có báo cáo simulator hoặc IPA.
 
 Artifact dự kiến có tên `Lexora-v1.0.0-unsigned-ipa` và chứa IPA cùng `.sha256`. IPA chưa ký không cài trực tiếp được. Không đổi tên bản simulator thành IPA. Chỉ lấy artifact sau khi workflow thực sự thành công.
 
