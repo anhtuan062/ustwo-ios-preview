@@ -81,11 +81,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: UsTwo-Appetize-${{ github.run_id }}
-          path: |
-            dist/preview/UsTwo-Simulator.app.zip
-            dist/preview/SHA256SUMS.txt
-            dist/preview/build-info.json
-            docs/APPETIZE-WINDOWS.md
+          path: dist/preview/
           if-no-files-found: error
           retention-days: 7
 

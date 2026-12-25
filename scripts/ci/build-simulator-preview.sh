@@ -80,4 +80,5 @@ cat > "${OUT_DIR}/build-info.json" <<EOF
 }
 EOF
 
+cp -f "${ROOT_DIR}/docs/APPETIZE-WINDOWS.md" "${OUT_DIR}/APPETIZE-WINDOWS.md"
 echo "Packaged ${ARCHIVE} (SHA-256: ${SHA256})"
