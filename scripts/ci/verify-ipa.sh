@@ -87,10 +87,14 @@ else
   echo "PASS: Bản Full chứa UsTwoWidgets.appex (WidgetKit, iOS arm64)."
 fi
 
-echo "=== [5/5] Check for leaked sensitive files inside IPA ==="
-LEAKS="$(find "${APP_DIR}" \( -name '.env' -o -name '*.p8' -o -name '*.p12' -o -name '*.mobileprovision' -o -name '*Secrets.xcconfig' \) || true)"
+echo "=== [5/5] Check for leaked sensitive files or Preview artifacts inside IPA ==="
+LEAKS="$(find "${APP_DIR}" \( -name '.env' -o -name '*.p8' -o -name '*.p12' -o -name '*.mobileprovision' -o -name '*Secrets.xcconfig' -o -name '*Preview*' \) || true)"
 if [[ -n "${LEAKS}" ]]; then
-  echo "FAIL: Phát hiện tệp nhạy cảm trong IPA: ${LEAKS}" >&2
+  echo "FAIL: Phát hiện tệp nhạy cảm hoặc tệp Preview trong IPA phát hành: ${LEAKS}" >&2
+  exit 1
+fi
+if strings "${EXEC_PATH}" | grep -q "preview_control_pill"; then
+  echo "FAIL: Phát hiện mã Preview (USTWO_PREVIEW) lọt vào IPA Core/Full!" >&2
   exit 1
 fi
 

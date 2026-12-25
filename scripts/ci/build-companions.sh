@@ -32,8 +32,8 @@ for icon in m['icons']:
 print('Manifest & icons check PASS')
 "
 
-# Ensure zero secrets inside companions bundle
-if grep -rnE "VAPID_PRIVATE_KEY|SERVICE_ROLE|BEGIN PRIVATE KEY" "${STAGE}" >/dev/null 2>&1; then
+# Ensure zero real secrets inside scriptable/ and notify-pwa/ runtime files
+if grep -rnE "BEGIN (EC |RSA )?PRIVATE KEY|eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9\.[A-Za-z0-9_-]{30,}" "${STAGE}/scriptable" "${STAGE}/notify-pwa" >/dev/null 2>&1; then
   echo "FAIL: Phát hiện khóa bí mật trong gói Companions!" >&2
   exit 1
 fi

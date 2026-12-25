@@ -22,12 +22,35 @@ struct UsTwoApp: App {
 
     init() {
         let schema = Schema([OutboxItem.self, PendingLocationRevocation.self, SyncCursorState.self])
+        #if USTWO_PREVIEW
+        let config = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)
+        let container = try! ModelContainer(for: schema, configurations: [config])
+        self.modelContainer = container
+        let previewStore = PreviewWorldStore()
+        let previewGateway = PreviewBackendGateway(store: previewStore)
+        let memKeys = InMemorySecureStore()
+        try? memKeys.setString(PreviewRole.an.userId.uuidString, forKey: KeychainStore.Key.userId)
+        try? memKeys.setString("preview-token", forKey: KeychainStore.Key.accessToken)
+        let environment = AppEnvironment(
+            config: AppConfig(
+                supabaseURL: nil, supabasePublishableKey: "", buildFlavor: .core,
+                appGroupIdentifier: nil, apnsEnvironment: "development",
+                widgetsEnabled: false, apnsEnabled: false
+            ),
+            clock: previewStore.clock,
+            secureStore: memKeys,
+            gateway: previewGateway,
+            modelContext: container.mainContext
+        )
+        _env = State(initialValue: environment)
+        #else
         let config = ModelConfiguration(schema: schema, isStoredInMemoryOnly: false)
         let container = (try? ModelContainer(for: schema, configurations: [config]))
             ?? (try! ModelContainer(for: schema, configurations: [ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)]))
         self.modelContainer = container
         let environment = AppEnvironment(modelContext: container.mainContext)
         _env = State(initialValue: environment)
+        #endif
     }
 
     var body: some Scene {

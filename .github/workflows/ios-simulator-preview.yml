@@ -1,0 +1,99 @@
+name: UsTwo iOS Simulator Preview (Appetize)
+
+run-name: "UsTwo Preview Simulator ${{ inputs.request_id || github.ref_name }}"
+
+on:
+  workflow_dispatch:
+    inputs:
+      request_id:
+        description: "Mã định danh duy nhất cho Build-Preview.ps1 (tùy chọn)"
+        required: false
+        default: ""
+        type: string
+  push:
+    branches:
+      - "preview/appetize"
+    tags:
+      - "ustwo-preview-*"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ustwo-preview-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-simulator-preview:
+    name: Build & Smoke-Test UsTwoPreview (iOS Simulator)
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Verify Apple Silicon runner, Xcode & Simulator runtimes
+        run: |
+          uname -m
+          xcode-select -p
+          xcodebuild -version
+          swift --version
+          xcodebuild -showsdks | grep iphonesimulator || true
+          xcrun simctl list runtimes available
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Secret scan before Preview build
+        run: python3 scripts/secret-scan.py
+
+      - name: Cache SwiftPM packages
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/Library/Caches/org.swift.swiftpm
+            ios/DerivedData-Preview/SourcePackages
+          key: spm-preview-${{ hashFiles('ios/project.yml') }}
+          restore-keys: |
+            spm-preview-
+
+      - name: Build & Package UsTwo-Simulator.app.zip
+        run: bash scripts/ci/build-simulator-preview.sh "${{ github.run_number }}" "${{ github.sha }}"
+
+      - name: Verify ZIP structure, Mach-O IOSSIMULATOR & Boot/Launch Smoke Test
+        run: bash scripts/ci/verify-simulator-preview.sh "dist/preview"
+
+      - name: Write job summary
+        run: |
+          {
+            echo "### UsTwo Simulator Preview (Appetize)"
+            echo "- Commit: \`${{ github.sha }}\`"
+            echo "- Build Number: \`${{ github.run_number }}\`"
+            echo '```json'
+            cat dist/preview/build-info.json
+            echo '```'
+            echo '```text'
+            cat dist/preview/SHA256SUMS.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload Appetize artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: UsTwo-Appetize-${{ github.run_id }}
+          path: |
+            dist/preview/UsTwo-Simulator.app.zip
+            dist/preview/SHA256SUMS.txt
+            dist/preview/build-info.json
+            docs/APPETIZE-WINDOWS.md
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Upload Simulator smoke-test evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: UsTwo-Appetize-Evidence-${{ github.run_id }}
+          path: dist/preview-evidence/
+          if-no-files-found: ignore
+          retention-days: 7

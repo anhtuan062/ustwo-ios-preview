@@ -81,14 +81,12 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Select Xcode 16 & print toolchain info
+      - name: Verify Xcode & iOS SDK toolchain
         run: |
-          if [ -d "/Applications/Xcode_16.2.app" ]; then
-            sudo xcode-select -s /Applications/Xcode_16.2.app/Contents/Developer
-          fi
+          xcode-select -p
           xcodebuild -version
           swift --version
-          xcodebuild -showsdks | grep iphoneos || true
+          xcodebuild -showsdks | grep -E "iphoneos|iphonesimulator" || true
 
       - name: Install XcodeGen
         run: brew install xcodegen

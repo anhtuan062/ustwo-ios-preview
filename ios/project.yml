@@ -14,12 +14,14 @@ configs:
   CoreRelease: release
   FullDebug: debug
   FullRelease: release
+  Preview: debug
 
 configFiles:
   CoreDebug: Config/Core.xcconfig
   CoreRelease: Config/Core.xcconfig
   FullDebug: Config/Full.xcconfig
   FullRelease: Config/Full.xcconfig
+  Preview: Config/Preview.xcconfig
 
 packages:
   Supabase:
@@ -105,6 +107,30 @@ targets:
         SKIP_INSTALL: "YES"
         SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) USTWO_WIDGET_EXTENSION
 
+  UsTwoPreview:
+    type: application
+    platform: iOS
+    deploymentTarget: "18.0"
+    sources:
+      - path: UsTwo
+      - path: Shared
+      - path: UsTwoPreviewSupport
+    info:
+      path: Config/UsTwo-Info.plist
+    entitlements:
+      path: Config/UsTwo-Core.entitlements
+    settings:
+      base:
+        PRODUCT_NAME: UsTwoPreview
+        PRODUCT_MODULE_NAME: UsTwo
+        PRODUCT_BUNDLE_IDENTIFIER: $(USTWO_BUNDLE_ID_PREFIX).ustwo.preview
+        INFOPLIST_KEY_CFBundleDisplayName: "UsTwo Preview"
+        CODE_SIGN_ENTITLEMENTS: Config/UsTwo-Core.entitlements
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) USTWO_PREVIEW
+    dependencies:
+      - package: Supabase
+        product: Supabase
+
   UsTwoTests:
     type: bundle.unit-test
     platform: iOS
@@ -130,9 +156,9 @@ targets:
       base:
         PRODUCT_NAME: UsTwoUITests
         GENERATE_INFOPLIST_FILE: "YES"
-        TEST_TARGET_NAME: UsTwoCore
+        TEST_TARGET_NAME: UsTwoPreview
     dependencies:
-      - target: UsTwoCore
+      - target: UsTwoPreview
 
 schemes:
   UsTwo-Core:
@@ -140,14 +166,12 @@ schemes:
       targets:
         UsTwoCore: all
         UsTwoTests: [test]
-        UsTwoUITests: [test]
     run:
       config: CoreDebug
     test:
       config: CoreDebug
       targets:
         - UsTwoTests
-        - UsTwoUITests
     profile:
       config: CoreRelease
     analyze:
@@ -173,6 +197,24 @@ schemes:
     archive:
       config: FullRelease
 
+  UsTwoPreview:
+    build:
+      targets:
+        UsTwoPreview: all
+        UsTwoUITests: [test]
+    run:
+      config: Preview
+    test:
+      config: Preview
+      targets:
+        - UsTwoUITests
+    profile:
+      config: Preview
+    analyze:
+      config: Preview
+    archive:
+      config: Preview
+
   UsTwoTests:
     build:
       targets:
@@ -186,9 +228,9 @@ schemes:
   UsTwoUITests:
     build:
       targets:
-        UsTwoCore: [test]
+        UsTwoPreview: [test]
         UsTwoUITests: all
     test:
-      config: CoreDebug
+      config: Preview
       targets:
         - UsTwoUITests

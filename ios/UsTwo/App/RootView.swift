@@ -41,6 +41,10 @@ public struct RootView: View {
                         }
                     )
             }
+
+            #if USTWO_PREVIEW
+            PreviewFloatingOverlay()
+            #endif
         }
         .alert("Thông báo", isPresented: Binding(
             get: { env.globalBannerMessage != nil },
