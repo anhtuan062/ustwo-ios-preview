@@ -2,6 +2,7 @@
 // Copy Secrets.xcconfig.example -> Secrets.xcconfig for local values (never committed).
 #include? "Secrets.xcconfig"
 
+USTWO_DISPLAY_NAME = UsTwo
 USTWO_BUNDLE_ID_PREFIX = com.example.private
 USTWO_DEVELOPMENT_TEAM =
 USTWO_APP_GROUP_ID = group.$(USTWO_BUNDLE_ID_PREFIX).ustwo

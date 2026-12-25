@@ -49,15 +49,13 @@ targets:
     sources:
       - path: UsTwo
       - path: Shared
-    info:
-      path: Config/UsTwo-Info.plist
-    entitlements:
-      path: Config/UsTwo-Core.entitlements
+      - path: Config/Assets.xcassets
     settings:
       base:
         PRODUCT_NAME: UsTwo
         PRODUCT_MODULE_NAME: UsTwo
         PRODUCT_BUNDLE_IDENTIFIER: $(USTWO_BUNDLE_ID_PREFIX).ustwo
+        INFOPLIST_FILE: Config/UsTwo-Info.plist
         CODE_SIGN_ENTITLEMENTS: Config/UsTwo-Core.entitlements
         SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) USTWO_CORE_BUILD
     dependencies:
@@ -71,15 +69,13 @@ targets:
     sources:
       - path: UsTwo
       - path: Shared
-    info:
-      path: Config/UsTwo-Info.plist
-    entitlements:
-      path: Config/UsTwo-Full.entitlements
+      - path: Config/Assets.xcassets
     settings:
       base:
         PRODUCT_NAME: UsTwo
         PRODUCT_MODULE_NAME: UsTwo
         PRODUCT_BUNDLE_IDENTIFIER: $(USTWO_BUNDLE_ID_PREFIX).ustwo
+        INFOPLIST_FILE: Config/UsTwo-Info.plist
         CODE_SIGN_ENTITLEMENTS: Config/UsTwo-Full.entitlements
         SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) USTWO_FULL_BUILD
     dependencies:
@@ -95,14 +91,11 @@ targets:
     sources:
       - path: UsTwoWidgets
       - path: Shared
-    info:
-      path: Config/UsTwoWidgets-Info.plist
-    entitlements:
-      path: Config/UsTwoWidgets-Full.entitlements
     settings:
       base:
         PRODUCT_NAME: UsTwoWidgets
         PRODUCT_BUNDLE_IDENTIFIER: $(USTWO_BUNDLE_ID_PREFIX).ustwo.widgets
+        INFOPLIST_FILE: Config/UsTwoWidgets-Info.plist
         CODE_SIGN_ENTITLEMENTS: Config/UsTwoWidgets-Full.entitlements
         SKIP_INSTALL: "YES"
         SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) USTWO_WIDGET_EXTENSION
@@ -115,16 +108,13 @@ targets:
       - path: UsTwo
       - path: Shared
       - path: UsTwoPreviewSupport
-    info:
-      path: Config/UsTwo-Info.plist
-    entitlements:
-      path: Config/UsTwo-Core.entitlements
+      - path: Config/Assets.xcassets
     settings:
       base:
         PRODUCT_NAME: UsTwoPreview
         PRODUCT_MODULE_NAME: UsTwo
         PRODUCT_BUNDLE_IDENTIFIER: $(USTWO_BUNDLE_ID_PREFIX).ustwo.preview
-        INFOPLIST_KEY_CFBundleDisplayName: "UsTwo Preview"
+        INFOPLIST_FILE: Config/UsTwo-Info.plist
         CODE_SIGN_ENTITLEMENTS: Config/UsTwo-Core.entitlements
         SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) USTWO_PREVIEW
     dependencies:
