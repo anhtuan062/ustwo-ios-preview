@@ -1,4 +1,4 @@
-﻿<#
+<#
 .SYNOPSIS
   Một lệnh duy nhất trên Windows 11 để kích hoạt GitHub Actions build IPA (Core/Full/Both) + Companions,
   theo dõi đúng run theo request_id, tải về dist/<run-id>/ và đối chiếu SHA-256.

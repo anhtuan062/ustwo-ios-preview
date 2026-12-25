@@ -1,4 +1,4 @@
-﻿<#
+<#
 .SYNOPSIS
   Một lệnh trên Windows 11 để build hoặc tải UsTwo-Simulator.app.zip cho Appetize từ GitHub Actions,
   đối chiếu SHA-256 và in đường dẫn tuyệt đối sẵn sàng upload lên https://appetize.io/upload.

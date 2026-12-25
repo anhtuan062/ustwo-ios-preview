@@ -36,18 +36,31 @@ EXEC_PATH="${APP_DIR}/${EXEC_NAME}"
 test -x "${EXEC_PATH}"
 
 echo "=== Verifying arm64 + IOSSIMULATOR platform ==="
-lipo -info "${EXEC_PATH}" | grep -q "arm64"
-if command -v vtool >/dev/null 2>&1; then
-  vtool -show-build "${EXEC_PATH}" | grep -qi "IOSSIMULATOR" || {
-    echo "FAIL: Binary không phải platform IOSSIMULATOR!" >&2
-    vtool -show-build "${EXEC_PATH}" >&2 || true
-    exit 1
-  }
-else
-  otool -l "${EXEC_PATH}" | grep -q "platform 7" || {
-    echo "FAIL: Binary thiếu platform IOSSIMULATOR (7)!" >&2
-    exit 1
-  }
+verify_sim_macho() {
+  local bin="$1"
+  lipo -info "${bin}" | grep -q "arm64" || { echo "FAIL: Thiếu kiến trúc arm64 trong ${bin}" >&2; exit 1; }
+  if command -v vtool >/dev/null 2>&1; then
+    vtool -show-build "${bin}" | grep -qi "IOSSIMULATOR" || {
+      echo "FAIL: ${bin} không phải platform IOSSIMULATOR!" >&2
+      vtool -show-build "${bin}" >&2 || true
+      exit 1
+    }
+  else
+    otool -l "${bin}" | grep -q "platform 7" || {
+      echo "FAIL: ${bin} thiếu platform IOSSIMULATOR (7)!" >&2
+      exit 1
+    }
+  fi
+}
+
+verify_sim_macho "${EXEC_PATH}"
+if [[ -d "${APP_DIR}/Frameworks" ]]; then
+  while IFS= read -r -d '' fw; do
+    fw_name="$(basename "${fw}" .framework)"
+    if [[ -f "${fw}/${fw_name}" ]]; then
+      verify_sim_macho "${fw}/${fw_name}"
+    fi
+  done < <(find "${APP_DIR}/Frameworks" -maxdepth 1 -name '*.framework' -print0)
 fi
 
 echo "=== Booting available iPhone Simulator & running install/launch smoke test ==="
@@ -70,9 +83,17 @@ xcrun simctl bootstatus "${SIM_UDID}" -b
 xcrun simctl install "${SIM_UDID}" "${APP_DIR}"
 LAUNCH_OUT="$(xcrun simctl launch "${SIM_UDID}" "${BUNDLE_ID}")"
 echo "Launch output: ${LAUNCH_OUT}"
+LAUNCH_PID="$(printf '%s\n' "${LAUNCH_OUT}" | awk '{print $NF}')"
 sleep 5
 
 # Verify process is still alive (no immediate crash) & capture home screen screenshot
+if [[ -n "${LAUNCH_PID}" ]] && ps -p "${LAUNCH_PID}" >/dev/null 2>&1; then
+  echo "PASS: UsTwoPreview process PID ${LAUNCH_PID} alive after 5s."
+else
+  echo "FAIL: UsTwoPreview crashed shortly after launch (PID ${LAUNCH_PID:-unknown} not running)." >&2
+  xcrun simctl io "${SIM_UDID}" screenshot "${EVIDENCE_DIR}/crash-screen.png" || true
+  exit 1
+fi
 xcrun simctl io "${SIM_UDID}" screenshot "${EVIDENCE_DIR}/01-launch-home.png"
 test -s "${EVIDENCE_DIR}/01-launch-home.png"
 

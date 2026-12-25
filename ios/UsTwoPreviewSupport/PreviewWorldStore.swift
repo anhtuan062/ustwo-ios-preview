@@ -288,17 +288,26 @@ public actor PreviewWorldStore {
             MemoryPinItem(id: UUID(), title: "Bãi Sau Vũng Tàu", note: "Chuyến đi biển đầu tiên", status: "visited", latitude: 10.3350, longitude: 107.0920, visitedDate: base.addingTimeInterval(-86400 * 120))
         ]
 
-        // Seed 6 journal memories
-        journal = (1...6).map { i in
-            JournalEntryItem(
-                id: UUID(), authorId: (i % 2 == 0 ? PreviewRole.binh : .an).userId,
+        // Seed 6 journal memories (explicit loop avoids Swift type-checker timeout)
+        var seededJournal: [JournalEntryItem] = []
+        for i in 1...6 {
+            let author: PreviewRole = (i % 2 == 0) ? .binh : .an
+            let entryDate = base.addingTimeInterval(Double(-i) * 86400.0 * 14.0)
+            let mediaId: UUID? = moments.indices.contains(i) ? moments[i].mediaId : nil
+            let place: String? = savedPlaces.isEmpty ? nil : savedPlaces[i % savedPlaces.count].name
+            let item = JournalEntryItem(
+                id: UUID(),
+                authorId: author.userId,
                 title: "Kỷ niệm #\(i): Ngày cuối tuần thật bình yên",
-                entryDate: base.addingTimeInterval(Double(-i * 86400 * 14)),
+                entryDate: entryDate,
                 body: "Hai đứa cùng đi dạo, ăn món yêu thích và chụp rất nhiều ảnh đẹp để lưu vào UsTwo.",
-                mediaId: moments.indices.contains(i) ? moments[i].mediaId : nil,
-                placeName: savedPlaces[i % savedPlaces.count].name, isReference: true
+                mediaId: mediaId,
+                placeName: place,
+                isReference: true
             )
+            seededJournal.append(item)
         }
+        journal = seededJournal
 
         // Seed 3 letters in 3 different states: Draft (An only), Future Locked (An -> Bình, +2h), Unlocked Voucher (Bình -> An)
         letters = [

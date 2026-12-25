@@ -2,6 +2,7 @@ import AppIntents
 import Foundation
 import Security
 import SwiftUI
+import UIKit
 import WidgetKit
 
 // MARK: - Extension-Local Keychain (works WITHOUT App Groups on SideStore Full builds! Section 5.5.2)
