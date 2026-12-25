@@ -1,0 +1,194 @@
+name: UsTwo
+options:
+  bundleIdPrefix: $(USTWO_BUNDLE_ID_PREFIX)
+  deploymentTarget:
+    iOS: "18.0"
+  xcodeVersion: "16.0"
+  createIntermediateGroups: true
+  generateEmptyDirectories: true
+  defaultConfig: CoreDebug
+  groupSortPosition: top
+
+configs:
+  CoreDebug: debug
+  CoreRelease: release
+  FullDebug: debug
+  FullRelease: release
+
+configFiles:
+  CoreDebug: Config/Core.xcconfig
+  CoreRelease: Config/Core.xcconfig
+  FullDebug: Config/Full.xcconfig
+  FullRelease: Config/Full.xcconfig
+
+packages:
+  Supabase:
+    url: https://github.com/supabase/supabase-swift.git
+    exactVersion: 2.25.0
+
+settings:
+  base:
+    SWIFT_VERSION: "5.9"
+    IPHONEOS_DEPLOYMENT_TARGET: "18.0"
+    TARGETED_DEVICE_FAMILY: "1"
+    SUPPORTS_MACCATALYST: "NO"
+    SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: "NO"
+    ENABLE_USER_SCRIPT_SANDBOXING: "YES"
+    DEVELOPMENT_TEAM: $(USTWO_DEVELOPMENT_TEAM)
+    CODE_SIGN_STYLE: Automatic
+    CURRENT_PROJECT_VERSION: "1"
+    MARKETING_VERSION: "2.0.0"
+
+targets:
+  UsTwoCore:
+    type: application
+    platform: iOS
+    deploymentTarget: "18.0"
+    sources:
+      - path: UsTwo
+      - path: Shared
+    info:
+      path: Config/UsTwo-Info.plist
+    entitlements:
+      path: Config/UsTwo-Core.entitlements
+    settings:
+      base:
+        PRODUCT_NAME: UsTwo
+        PRODUCT_MODULE_NAME: UsTwo
+        PRODUCT_BUNDLE_IDENTIFIER: $(USTWO_BUNDLE_ID_PREFIX).ustwo
+        CODE_SIGN_ENTITLEMENTS: Config/UsTwo-Core.entitlements
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) USTWO_CORE_BUILD
+    dependencies:
+      - package: Supabase
+        product: Supabase
+
+  UsTwoFull:
+    type: application
+    platform: iOS
+    deploymentTarget: "18.0"
+    sources:
+      - path: UsTwo
+      - path: Shared
+    info:
+      path: Config/UsTwo-Info.plist
+    entitlements:
+      path: Config/UsTwo-Full.entitlements
+    settings:
+      base:
+        PRODUCT_NAME: UsTwo
+        PRODUCT_MODULE_NAME: UsTwo
+        PRODUCT_BUNDLE_IDENTIFIER: $(USTWO_BUNDLE_ID_PREFIX).ustwo
+        CODE_SIGN_ENTITLEMENTS: Config/UsTwo-Full.entitlements
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) USTWO_FULL_BUILD
+    dependencies:
+      - package: Supabase
+        product: Supabase
+      - target: UsTwoWidgets
+        embed: true
+
+  UsTwoWidgets:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "18.0"
+    sources:
+      - path: UsTwoWidgets
+      - path: Shared
+    info:
+      path: Config/UsTwoWidgets-Info.plist
+    entitlements:
+      path: Config/UsTwoWidgets-Full.entitlements
+    settings:
+      base:
+        PRODUCT_NAME: UsTwoWidgets
+        PRODUCT_BUNDLE_IDENTIFIER: $(USTWO_BUNDLE_ID_PREFIX).ustwo.widgets
+        CODE_SIGN_ENTITLEMENTS: Config/UsTwoWidgets-Full.entitlements
+        SKIP_INSTALL: "YES"
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) USTWO_WIDGET_EXTENSION
+
+  UsTwoTests:
+    type: bundle.unit-test
+    platform: iOS
+    deploymentTarget: "18.0"
+    sources:
+      - path: UsTwoTests
+    settings:
+      base:
+        PRODUCT_NAME: UsTwoTests
+        GENERATE_INFOPLIST_FILE: "YES"
+        TEST_HOST: $(BUILT_PRODUCTS_DIR)/UsTwo.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/UsTwo
+        BUNDLE_LOADER: $(TEST_HOST)
+    dependencies:
+      - target: UsTwoCore
+
+  UsTwoUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    deploymentTarget: "18.0"
+    sources:
+      - path: UsTwoUITests
+    settings:
+      base:
+        PRODUCT_NAME: UsTwoUITests
+        GENERATE_INFOPLIST_FILE: "YES"
+        TEST_TARGET_NAME: UsTwoCore
+    dependencies:
+      - target: UsTwoCore
+
+schemes:
+  UsTwo-Core:
+    build:
+      targets:
+        UsTwoCore: all
+        UsTwoTests: [test]
+        UsTwoUITests: [test]
+    run:
+      config: CoreDebug
+    test:
+      config: CoreDebug
+      targets:
+        - UsTwoTests
+        - UsTwoUITests
+    profile:
+      config: CoreRelease
+    analyze:
+      config: CoreDebug
+    archive:
+      config: CoreRelease
+
+  UsTwo-Full:
+    build:
+      targets:
+        UsTwoFull: all
+        UsTwoWidgets: all
+    run:
+      config: FullDebug
+    test:
+      config: FullDebug
+      targets:
+        - UsTwoTests
+    profile:
+      config: FullRelease
+    analyze:
+      config: FullDebug
+    archive:
+      config: FullRelease
+
+  UsTwoTests:
+    build:
+      targets:
+        UsTwoCore: [test]
+        UsTwoTests: all
+    test:
+      config: CoreDebug
+      targets:
+        - UsTwoTests
+
+  UsTwoUITests:
+    build:
+      targets:
+        UsTwoCore: [test]
+        UsTwoUITests: all
+    test:
+      config: CoreDebug
+      targets:
+        - UsTwoUITests

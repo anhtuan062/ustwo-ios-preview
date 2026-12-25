@@ -1,0 +1,46 @@
+name: Backend & Contract Verification
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "supabase/**"
+      - "scripts/**"
+      - "ios/project.yml"
+      - "ios/Config/**"
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:15
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: ustwo_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install test deps
+        run: pip install pytest psycopg[binary] PyYAML
+      - name: Secret scan
+        run: python3 scripts/secret-scan.py
+      - name: Run Edge Function unit tests
+        run: node --test supabase/tests/test_functions.mjs
+      - name: Run PostgreSQL RLS & RPC suite
+        env:
+          USTWO_TEST_PG_DSN: postgresql://postgres:postgres@127.0.0.1:5432/ustwo_test
+        run: pytest -v supabase/tests/test_backend_suite.py

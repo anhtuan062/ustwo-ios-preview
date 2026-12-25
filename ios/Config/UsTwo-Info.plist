@@ -1,0 +1,89 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>vi</string>
+	<key>CFBundleDisplayName</key>
+	<string>UsTwo</string>
+	<key>CFBundleExecutable</key>
+	<string>$(EXECUTABLE_NAME)</string>
+	<key>CFBundleIdentifier</key>
+	<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleName</key>
+	<string>$(PRODUCT_NAME)</string>
+	<key>CFBundlePackageType</key>
+	<string>$(PRODUCT_BUNDLE_PACKAGE_TYPE)</string>
+	<key>CFBundleShortVersionString</key>
+	<string>$(MARKETING_VERSION)</string>
+	<key>CFBundleVersion</key>
+	<string>$(CURRENT_PROJECT_VERSION)</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeRole</key>
+			<string>Editor</string>
+			<key>CFBundleURLName</key>
+			<string>$(PRODUCT_BUNDLE_IDENTIFIER).deeplink</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>ustwo</string>
+			</array>
+		</dict>
+	</array>
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
+	<key>LSRequiresIPhoneOS</key>
+	<true/>
+	<key>NSCameraUsageDescription</key>
+	<string>UsTwo dùng máy ảnh để chụp khoảnh khắc, ảnh đôi và video ngắn gửi riêng cho người ấy.</string>
+	<key>NSFaceIDUsageDescription</key>
+	<string>UsTwo dùng Face ID để mở khóa ứng dụng và bảo vệ các nội dung riêng tư của hai bạn.</string>
+	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
+	<string>UsTwo chỉ cập nhật vị trí nền khi bạn chủ động bật chia sẻ hoặc phiên trực tiếp và có thể tắt bất kỳ lúc nào.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>UsTwo dùng vị trí khi bạn chủ động chia sẻ bản đồ hoặc đặt địa điểm quen thuộc cho người ấy.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>UsTwo dùng micro khi bạn ghi tin nhắn thoại hoặc quay video ngắn có tiếng.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>UsTwo chỉ lưu ảnh hoặc video tổng kết vào Thư viện ảnh khi bạn bấm lưu.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>UsTwo cần quyền truy cập thư viện ảnh khi bạn chọn ảnh để gửi khoảnh khắc, ảnh bìa hoặc nhật ký.</string>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>location</string>
+		<string>remote-notification</string>
+	</array>
+	<key>UILaunchScreen</key>
+	<dict>
+		<key>UIColorName</key>
+		<string>LaunchBackground</string>
+	</dict>
+	<key>UIRequiredDeviceCapabilities</key>
+	<array>
+		<string>arm64</string>
+	</array>
+	<key>UISupportedInterfaceOrientations</key>
+	<array>
+		<string>UIInterfaceOrientationPortrait</string>
+	</array>
+	<key>USTWO_APNS_ENVIRONMENT</key>
+	<string>$(USTWO_APNS_ENVIRONMENT)</string>
+	<key>USTWO_APP_GROUP_ID</key>
+	<string>$(USTWO_APP_GROUP_ID)</string>
+	<key>USTWO_BUILD_FLAVOR</key>
+	<string>$(USTWO_BUILD_FLAVOR)</string>
+	<key>USTWO_ENABLE_APNS</key>
+	<string>$(USTWO_ENABLE_APNS)</string>
+	<key>USTWO_ENABLE_APP_GROUP</key>
+	<string>$(USTWO_ENABLE_APP_GROUP)</string>
+	<key>USTWO_ENABLE_WIDGETS</key>
+	<string>$(USTWO_ENABLE_WIDGETS)</string>
+	<key>USTWO_SUPABASE_PUBLISHABLE_KEY</key>
+	<string>$(USTWO_SUPABASE_PUBLISHABLE_KEY)</string>
+	<key>USTWO_SUPABASE_URL</key>
+	<string>$(USTWO_SUPABASE_URL)</string>
+</dict>
+</plist>

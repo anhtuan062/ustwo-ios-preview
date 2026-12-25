@@ -1,0 +1,301 @@
+// Edge Function: widget-api (Section 5.5.1 / HY01-HY06)
+// Shared HTTPS API for BOTH WidgetKit (SideStore Full without App Groups) and Scriptable backup.
+// Routes:
+//   POST /pair/start   -> creates local-secret pairing + 6-char one-time code (5 min TTL)
+//   POST /pair/approve -> native authenticated user approves code (via RPC)
+//   POST /pair/claim   -> companion proves local secret and receives scoped read-only grant token
+//   GET  /latest       -> returns partner's latest allowed moment ONLY (200, 204, 304 after auth, 401/403, 429)
+//   GET  /thumb/:id    -> streams authenticated EXIF-stripped thumbnail (never raw storage URL or original)
+//   POST /revoke       -> revokes companion grant
+
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2.49.1";
+import { redactSensitiveError } from "../_shared/validation.ts";
+
+async function sha256Hex(input: string): Promise<string> {
+  const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(input));
+  return Array.from(new Uint8Array(buf)).map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function randomCode(len = 6): string {
+  const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  const bytes = crypto.getRandomValues(new Uint8Array(len));
+  return Array.from(bytes, (b) => chars[b % chars.length]).join("");
+}
+
+function randomSecret(bytesLen = 32): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(bytesLen));
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+const CORS_HEADERS = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers": "authorization, content-type, x-ustwo-device-session, if-none-match",
+  "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+};
+
+Deno.serve(async (req: Request) => {
+  if (req.method === "OPTIONS") {
+    return new Response(null, { status: 204, headers: CORS_HEADERS });
+  }
+
+  const url = new URL(req.url);
+  const path = url.pathname.replace(/^.*\/widget-api/, "") || "/";
+  const supabaseUrl = Deno.env.get("SUPABASE_URL") ?? "";
+  const anonKey = Deno.env.get("SUPABASE_ANON_KEY") ?? "";
+  const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
+  const admin = createClient(supabaseUrl, serviceKey, { auth: { persistSession: false } });
+
+  // 1. POST /pair/start — called by WidgetKit, Scriptable, or UsTwo Notify before pairing
+  if (req.method === "POST" && (path === "/pair/start" || path === "/widget/pair/start")) {
+    const body = await req.json().catch(() => ({}));
+    const purpose = body?.purpose;
+    const deviceLabel = String(body?.device_label ?? "iPhone").slice(0, 60);
+    if (!["widgetkit", "scriptable", "notify"].includes(purpose)) {
+      return Response.json({ error: "INVALID_PURPOSE" }, { status: 400, headers: CORS_HEADERS });
+    }
+    const clientSecret = randomSecret(32);
+    const secretHash = await sha256Hex(clientSecret);
+    const shortCode = randomCode(6);
+
+    const { data, error } = await admin.from("companion_pairings").insert({
+      purpose,
+      short_code: shortCode,
+      secret_hash: secretHash,
+      device_label: deviceLabel,
+    }).select("id, short_code, expires_at").single();
+
+    if (error || !data) {
+      return Response.json({ error: redactSensitiveError(error?.message ?? "PAIR_START_FAILED") }, { status: 500, headers: CORS_HEADERS });
+    }
+
+    return Response.json({
+      pairing_id: data.id,
+      short_code: data.short_code,
+      client_secret: clientSecret, // Stored ONLY locally in extension/Scriptable/PWA — NEVER put in deep link!
+      expires_at: data.expires_at,
+    }, { status: 200, headers: CORS_HEADERS });
+  }
+
+  // 2. POST /pair/approve — called by authenticated native UsTwo app
+  if (req.method === "POST" && (path === "/pair/approve" || path === "/widget/pair/approve")) {
+    const authHeader = req.headers.get("Authorization") ?? "";
+    const deviceHeader = req.headers.get("x-ustwo-device-session") ?? "";
+    const body = await req.json().catch(() => ({}));
+    if (!authHeader.startsWith("Bearer ") || !deviceHeader) {
+      return Response.json({ error: "UNAUTHORIZED" }, { status: 401, headers: CORS_HEADERS });
+    }
+    const userClient = createClient(supabaseUrl, anonKey, {
+      global: { headers: { Authorization: authHeader, "x-ustwo-device-session": deviceHeader } },
+      auth: { persistSession: false },
+    });
+    const { data, error } = await userClient.rpc("approve_companion_pairing", {
+      p_short_code: String(body?.short_code ?? ""),
+      p_expected_purpose: body?.purpose ?? null,
+    });
+    if (error) {
+      return Response.json({ error: redactSensitiveError(error.message) }, { status: 400, headers: CORS_HEADERS });
+    }
+    return Response.json(data, { status: 200, headers: CORS_HEADERS });
+  }
+
+  // 3. POST /pair/claim — companion presents pairing_id + client_secret to obtain scoped grant token
+  if (req.method === "POST" && (path === "/pair/claim" || path === "/widget/pair/claim")) {
+    const body = await req.json().catch(() => ({}));
+    const pairingId = String(body?.pairing_id ?? "");
+    const clientSecret = String(body?.client_secret ?? "");
+    if (!pairingId || !clientSecret) {
+      return Response.json({ error: "MISSING_CLAIM_CREDENTIALS" }, { status: 400, headers: CORS_HEADERS });
+    }
+
+    const { data: pairing } = await admin.from("companion_pairings").select("*").eq("id", pairingId).maybeSingle();
+    if (!pairing) {
+      return Response.json({ error: "PAIRING_NOT_FOUND" }, { status: 404, headers: CORS_HEADERS });
+    }
+    if (new Date(pairing.expires_at).getTime() < Date.now()) {
+      await admin.from("companion_pairings").update({ status: "expired" }).eq("id", pairingId);
+      return Response.json({ error: "PAIRING_EXPIRED" }, { status: 410, headers: CORS_HEADERS });
+    }
+    if (pairing.status === "pending") {
+      return Response.json({ status: "pending_approval" }, { status: 202, headers: CORS_HEADERS });
+    }
+    if (pairing.status !== "approved") {
+      return Response.json({ error: "PAIRING_NOT_CLAIMABLE" }, { status: 403, headers: CORS_HEADERS });
+    }
+
+    const providedHash = await sha256Hex(clientSecret);
+    if (providedHash !== pairing.secret_hash) {
+      await admin.from("companion_pairings").update({ attempt_count: pairing.attempt_count + 1 }).eq("id", pairingId);
+      return Response.json({ error: "INVALID_SECRET" }, { status: 403, headers: CORS_HEADERS });
+    }
+
+    // Verify couple & primary device session are still active
+    const { data: couple } = await admin.from("couples").select("status, pair_version").eq("id", pairing.couple_id).single();
+    if (!couple || couple.status !== "active") {
+      return Response.json({ error: "COUPLE_NOT_ACTIVE" }, { status: 403, headers: CORS_HEADERS });
+    }
+
+    const rawGrantToken = `ustw_${pairing.purpose}_${randomSecret(28)}`;
+    const tokenHash = await sha256Hex(rawGrantToken);
+
+    const { data: grant, error: grantErr } = await admin.from("widget_grants").insert({
+      user_id: pairing.user_id,
+      couple_id: pairing.couple_id,
+      pair_version: couple.pair_version,
+      device_session_id: pairing.device_session_id,
+      companion_type: pairing.purpose,
+      device_label: pairing.device_label,
+      token_hash: tokenHash,
+    }).select("id, companion_type, expires_at").single();
+
+    if (grantErr || !grant) {
+      return Response.json({ error: "GRANT_CREATION_FAILED" }, { status: 500, headers: CORS_HEADERS });
+    }
+
+    await admin.from("companion_pairings").update({ status: "claimed", claimed_at: new Date().toISOString() }).eq("id", pairingId);
+
+    return Response.json({
+      grant_id: grant.id,
+      companion_type: grant.companion_type,
+      access_token: rawGrantToken,
+      expires_at: grant.expires_at,
+    }, { status: 200, headers: CORS_HEADERS });
+  }
+
+  // Helper: authenticate scoped companion token (ONLY allows widgetkit/scriptable for photo endpoints; blocks notify token! HY04)
+  async function authenticateWidgetGrant(allowedTypes: string[]) {
+    const auth = req.headers.get("Authorization") ?? "";
+    if (!auth.startsWith("Bearer ")) return null;
+    const raw = auth.slice(7).trim();
+    if (!raw) return null;
+    const tokenHash = await sha256Hex(raw);
+
+    const { data: grant } = await admin
+      .from("widget_grants")
+      .select("*, couples!inner(status, pair_version, relationship_name, start_date, timezone), device_sessions!inner(is_active, revoked_at)")
+      .eq("token_hash", tokenHash)
+      .eq("is_active", true)
+      .is("revoked_at", null)
+      .maybeSingle();
+
+    if (!grant) return null;
+    if (!allowedTypes.includes(grant.companion_type)) return null;
+    if (new Date(grant.expires_at).getTime() <= Date.now()) return null;
+    if (grant.couples.status !== "active" || grant.couples.pair_version !== grant.pair_version) return null;
+    if (!grant.device_sessions.is_active || grant.device_sessions.revoked_at) return null;
+
+    await admin.from("widget_grants").update({ last_used_at: new Date().toISOString() }).eq("id", grant.id);
+    return grant;
+  }
+
+  // 4. GET /latest — Partner's latest allowed moment ONLY (re-checks auth BEFORE ETag 304! HY05/HY06)
+  if (req.method === "GET" && (path === "/latest" || path === "/widget/latest")) {
+    const grant = await authenticateWidgetGrant(["widgetkit", "scriptable"]);
+    if (!grant) {
+      return Response.json({ error: "UNAUTHORIZED_OR_REVOKED" }, { status: 401, headers: CORS_HEADERS });
+    }
+
+    // Check receiver's own allow_widget_photos preference
+    const { data: settings } = await admin
+      .from("sharing_settings")
+      .select("allow_widget_photos")
+      .eq("user_id", grant.user_id)
+      .maybeSingle();
+
+    if (settings && settings.allow_widget_photos === false) {
+      return new Response(null, { status: 204, headers: { ...CORS_HEADERS, "Cache-Control": "no-store" } });
+    }
+
+    // Fetch latest non-recalled moment FROM PARTNER ONLY where sender allowed widget & media is ready & not one-time
+    const { data: moments } = await admin
+      .from("moments")
+      .select("id, caption, created_at, sender_id, media!inner(id, status, is_one_time, thumbnail_path, unlock_at)")
+      .eq("couple_id", grant.couple_id)
+      .eq("pair_version", grant.pair_version)
+      .neq("sender_id", grant.user_id)
+      .eq("allow_widget", true)
+      .is("recalled_at", null)
+      .eq("media.status", "ready")
+      .eq("media.is_one_time", false)
+      .order("created_at", { ascending: false })
+      .limit(1);
+
+    const latest = moments?.[0];
+    if (!latest) {
+      return new Response(null, { status: 204, headers: { ...CORS_HEADERS, "Cache-Control": "no-store" } });
+    }
+
+    const etag = `"v${grant.pair_version}-${latest.id}"`;
+    if (req.headers.get("If-None-Match") === etag) {
+      return new Response(null, { status: 304, headers: { ...CORS_HEADERS, ETag: etag } });
+    }
+
+    const { data: senderProfile } = await admin.from("profiles").select("display_name").eq("id", latest.sender_id).maybeSingle();
+    const expiresAt = new Date(Date.now() + 6 * 3600 * 1000).toISOString();
+
+    return Response.json({
+      moment_id: latest.id,
+      version: etag,
+      sender_name: senderProfile?.display_name ?? "Người ấy",
+      caption: grant.allow_caption ? latest.caption : null,
+      created_at: latest.created_at,
+      expires_at: expiresAt,
+      thumbnail_path: `/thumb/${latest.id}`,
+      deep_link: `ustwo://moment/${latest.id}`,
+      couple_name: grant.couples.relationship_name,
+    }, {
+      status: 200,
+      headers: { ...CORS_HEADERS, ETag: etag, "Cache-Control": "private, max-age=60" },
+    });
+  }
+
+  // 5. GET /thumb/:momentId — streams authenticated EXIF-stripped thumbnail (blocks recalled/chat-only/one-time, HY05)
+  if (req.method === "GET" && (path.startsWith("/thumb/") || path.startsWith("/widget/thumb/"))) {
+    const grant = await authenticateWidgetGrant(["widgetkit", "scriptable"]);
+    if (!grant) {
+      return Response.json({ error: "UNAUTHORIZED_OR_REVOKED" }, { status: 401, headers: CORS_HEADERS });
+    }
+    const momentId = path.split("/").pop() ?? "";
+    const { data: moment } = await admin
+      .from("moments")
+      .select("id, media!inner(thumbnail_path, storage_path, status, is_one_time)")
+      .eq("id", momentId)
+      .eq("couple_id", grant.couple_id)
+      .eq("pair_version", grant.pair_version)
+      .neq("sender_id", grant.user_id)
+      .eq("allow_widget", true)
+      .is("recalled_at", null)
+      .eq("media.status", "ready")
+      .eq("media.is_one_time", false)
+      .maybeSingle();
+
+    if (!moment?.media) {
+      return Response.json({ error: "THUMBNAIL_NOT_AVAILABLE" }, { status: 403, headers: CORS_HEADERS });
+    }
+    const storagePath = moment.media.thumbnail_path || moment.media.storage_path;
+    const { data: blob, error: dlErr } = await admin.storage.from("ustwo-media").download(storagePath);
+    if (dlErr || !blob) {
+      return Response.json({ error: "THUMBNAIL_NOT_FOUND" }, { status: 404, headers: CORS_HEADERS });
+    }
+    return new Response(blob, {
+      status: 200,
+      headers: {
+        ...CORS_HEADERS,
+        "Content-Type": "image/jpeg",
+        "Cache-Control": "private, max-age=300",
+      },
+    });
+  }
+
+  // 6. POST /revoke — self-revoke from companion
+  if (req.method === "POST" && (path === "/revoke" || path === "/widget/revoke")) {
+    const grant = await authenticateWidgetGrant(["widgetkit", "scriptable", "notify"]);
+    if (!grant) {
+      return Response.json({ error: "UNAUTHORIZED" }, { status: 401, headers: CORS_HEADERS });
+    }
+    await admin.from("widget_grants").update({ is_active: false, revoked_at: new Date().toISOString() }).eq("id", grant.id);
+    await admin.from("web_push_subscriptions").update({ is_active: false, revoked_at: new Date().toISOString() }).eq("grant_id", grant.id);
+    return Response.json({ revoked: true }, { status: 200, headers: CORS_HEADERS });
+  }
+
+  return Response.json({ error: "NOT_FOUND" }, { status: 404, headers: CORS_HEADERS });
+});

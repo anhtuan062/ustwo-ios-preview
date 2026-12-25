@@ -1,0 +1,136 @@
+name: UsTwo iOS Unsigned IPA & Companions
+
+run-name: "UsTwo IPA (${{ inputs.variant || 'both' }}) ${{ inputs.request_id || github.ref_name }}"
+
+on:
+  workflow_dispatch:
+    inputs:
+      variant:
+        description: "Variant cần build: core, full, hoặc both"
+        required: true
+        default: "both"
+        type: choice
+        options:
+          - both
+          - full
+          - core
+      request_id:
+        description: "Mã định danh duy nhất cho Build-UsTwo.ps1 (tùy chọn)"
+        required: false
+        default: ""
+        type: string
+  push:
+    tags:
+      - "ustwo-ios-*"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ustwo-ipa-${{ github.ref }}-${{ inputs.variant || 'both' }}
+  cancel-in-progress: false
+
+jobs:
+  companions-and-backend:
+    name: Companions (Scriptable + Notify PWA) & Backend Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Setup Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install Python test tools
+        run: pip install pytest PyYAML
+
+      - name: Run secret scan & unit/contract tests
+        run: |
+          python3 scripts/secret-scan.py
+          node --test supabase/tests/test_functions.mjs
+          pytest -v supabase/tests/test_backend_suite.py
+
+      - name: Build & verify UsTwo-Companions artifact
+        run: bash scripts/ci/build-companions.sh "${{ github.run_number }}" "${{ github.sha }}"
+
+      - name: Upload UsTwo-Companions artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: UsTwo-Companions-${{ github.run_id }}
+          path: dist/companions/
+          if-no-files-found: error
+          retention-days: 7
+
+  build-ios-ipa:
+    name: Build Unsigned IPA (${{ matrix.variant }})
+    runs-on: macos-15
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: ${{ fromJson(inputs.variant == 'core' && '["core"]' || (inputs.variant == 'full' && '["full"]' || '["core", "full"]')) }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Select Xcode 16 & print toolchain info
+        run: |
+          if [ -d "/Applications/Xcode_16.2.app" ]; then
+            sudo xcode-select -s /Applications/Xcode_16.2.app/Contents/Developer
+          fi
+          xcodebuild -version
+          swift --version
+          xcodebuild -showsdks | grep iphoneos || true
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Secret scan before build
+        run: python3 scripts/secret-scan.py
+
+      - name: Cache SwiftPM packages
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/Library/Caches/org.swift.swiftpm
+            ios/DerivedData-${{ matrix.variant }}/SourcePackages
+          key: spm-ios-${{ matrix.variant }}-${{ hashFiles('ios/project.yml') }}
+          restore-keys: |
+            spm-ios-${{ matrix.variant }}-
+
+      - name: Build unsigned Release IPA (${{ matrix.variant }})
+        run: bash scripts/ci/build-ipa.sh "${{ matrix.variant }}" "${{ github.run_number }}" "${{ github.sha }}"
+
+      - name: Verify IPA structure, Mach-O iOS platform & SHA-256
+        run: bash scripts/ci/verify-ipa.sh "${{ matrix.variant }}" "dist/${{ matrix.variant }}"
+
+      - name: Write job summary
+        run: |
+          {
+            echo "### UsTwo Unsigned IPA — \`${{ matrix.variant }}\`"
+            echo "- Commit: \`${{ github.sha }}\`"
+            echo "- Build Number: \`${{ github.run_number }}\`"
+            echo "- Xcode: \`$(xcodebuild -version | tr '\n' ' ')\`"
+            echo '```json'
+            cat "dist/${{ matrix.variant }}/build-info.json"
+            echo '```'
+            echo '```text'
+            cat "dist/${{ matrix.variant }}/SHA256SUMS.txt"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload IPA artifact (${{ matrix.variant }})
+        uses: actions/upload-artifact@v4
+        with:
+          name: UsTwo-${{ matrix.variant }}-unsigned-${{ github.run_id }}
+          path: dist/${{ matrix.variant }}/
+          if-no-files-found: error
+          retention-days: 7

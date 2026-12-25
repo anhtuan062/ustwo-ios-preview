@@ -1,0 +1,453 @@
+import Foundation
+import Supabase
+
+// MARK: - Domain Transfer Objects (One canonical source of truth per entity)
+
+public struct AuthSessionInfo: Equatable, Sendable {
+    public let userId: UUID
+    public let email: String
+    public let accessToken: String
+    public let refreshToken: String
+}
+
+public enum DeviceRegistrationResult: Equatable, Sendable {
+    case active(sessionId: UUID)
+    case replacementRequired(existingDeviceName: String, lastSeenAt: Date?)
+}
+
+public struct CoupleSummary: Codable, Equatable, Sendable, Identifiable {
+    public let id: UUID
+    public var status: String // pending | active | disconnected
+    public var pairVersion: Int
+    public var relationshipName: String
+    public var startDate: Date?
+    public var timezone: String
+    public var selfConfirmed: Bool
+    public var partnerConfirmed: Bool
+    public var partnerId: UUID
+    public var partnerDisplayName: String
+    public var selfDisplayName: String
+}
+
+public struct ProfileFieldItem: Codable, Equatable, Sendable, Identifiable {
+    public let id: UUID
+    public let fieldKey: String
+    public var fieldLabel: String
+    public var fieldValue: String
+    public var isShared: Bool
+}
+
+public struct PrivateNoteItem: Codable, Equatable, Sendable, Identifiable {
+    public let id: UUID
+    public let ownerId: UUID
+    public var title: String
+    public var body: String
+    public var updatedAt: Date
+}
+
+public struct ViewerOverrideItem: Codable, Equatable, Sendable {
+    public var partnerNickname: String?
+    public var selfPronoun: String?
+    public var partnerPronoun: String?
+    public var partnerAccentHex: String?
+    public var homeCardOrder: [String]
+    public var hiddenHomeCards: [String]
+    public var hideV2World: Bool
+
+    public static let `default` = ViewerOverrideItem(
+        partnerNickname: nil,
+        selfPronoun: nil,
+        partnerPronoun: nil,
+        partnerAccentHex: nil,
+        homeCardOrder: ["moment", "mini_map", "memory", "room"],
+        hiddenHomeCards: [],
+        hideV2World: false
+    )
+}
+
+public struct SharingSettingsDTO: Codable, Equatable, Sendable {
+    public var locationMode: LocationSharingMode
+    public var locationPrecision: LocationPrecision
+    public var shareBattery: Bool
+    public var shareCharging: Bool
+    public var shareActivity: Bool
+    public var shareLastActive: Bool
+    public var shareReadReceipts: Bool
+    public var allowWidgetPhotos: Bool
+    public var notifyPreview: Bool
+    public var quietHoursStart: String?
+    public var quietHoursEnd: String?
+    public var mutedTypes: [String]
+
+    public static let privacyDefault = SharingSettingsDTO(
+        locationMode: .private,
+        locationPrecision: .approximate,
+        shareBattery: false,
+        shareCharging: false,
+        shareActivity: false,
+        shareLastActive: false,
+        shareReadReceipts: true,
+        allowWidgetPhotos: true,
+        notifyPreview: false,
+        quietHoursStart: nil,
+        quietHoursEnd: nil,
+        mutedTypes: []
+    )
+}
+
+public struct PartnerStatusDTO: Codable, Equatable, Sendable {
+    public var preset: StatusPreset
+    public var customText: String?
+    public var moodEmoji: String?
+    public var expiresAt: Date?
+    public var batteryLevel: Int?
+    public var isCharging: Bool?
+    public var batteryMeasuredAt: Date?
+    public var activityLabel: String?
+    public var lastActiveAt: Date?
+    public var updatedAt: Date
+}
+
+public struct PartnerLocationDTO: Codable, Equatable, Sendable {
+    public let shared: Bool
+    public let hasFix: Bool
+    public let mode: LocationSharingMode
+    public let precisionLevel: LocationPrecision?
+    public let latitude: Double?
+    public let longitude: Double?
+    public let accuracyMeters: Double?
+    public let speedMps: Double?
+    public let headingDeg: Double?
+    public let placeLabel: String?
+    public let measuredAt: Date?
+    public let receivedAt: Date?
+    public let expiresAt: Date?
+    public let liveExpiresAt: Date?
+}
+
+public struct MomentItem: Codable, Equatable, Sendable, Identifiable {
+    public let id: UUID
+    public let coupleId: UUID
+    public let senderId: UUID
+    public let mediaId: UUID
+    public let caption: String?
+    public let allowWidget: Bool
+    public let recalledAt: Date?
+    public let createdAt: Date
+    public var localThumbnailData: Data?
+}
+
+public enum MessageDeliveryState: String, Codable, Sendable {
+    case pending
+    case sending
+    case sent
+    case delivered
+    case read
+    case failed
+}
+
+public struct ChatMessageItem: Codable, Equatable, Sendable, Identifiable {
+    public let id: UUID
+    public let seq: Int64
+    public let clientMessageId: String
+    public let coupleId: UUID
+    public let senderId: UUID
+    public let kind: String
+    public var body: String?
+    public let mediaId: UUID?
+    public let momentId: UUID?
+    public let replyToMessageId: UUID?
+    public let stickerKey: String?
+    public var isPinned: Bool
+    public var isFavorite: Bool
+    public let isOneTime: Bool
+    public let disappearAfterSeconds: Int?
+    public let expiresAt: Date?
+    public let scheduledFor: Date?
+    public var editedAt: Date?
+    public var recalledAt: Date?
+    public var reactions: [UUID: String]
+    public var deliveryState: MessageDeliveryState
+    public let createdAt: Date
+}
+
+public struct DrawingStrokeItem: Codable, Equatable, Sendable, Identifiable {
+    public let id: UUID
+    public let seq: Int64
+    public let clientStrokeId: String
+    public let authorId: UUID
+    public let colorHex: String
+    public let lineWidth: Double
+    public let points: [NormalizedPoint]
+    public var undoneAt: Date?
+}
+
+public struct NormalizedPoint: Codable, Equatable, Sendable {
+    public let x: Double
+    public let y: Double
+}
+
+public struct JournalEntryItem: Codable, Equatable, Sendable, Identifiable {
+    public let id: UUID
+    public let authorId: UUID
+    public var title: String
+    public var entryDate: Date
+    public var body: String
+    public var mediaId: UUID?
+    public var placeName: String?
+    public var isReference: Bool
+}
+
+public struct MemoryPinItem: Codable, Equatable, Sendable, Identifiable {
+    public let id: UUID
+    public var title: String
+    public var note: String?
+    public var status: String // "visited" | "planned"
+    public var latitude: Double
+    public var longitude: Double
+    public var visitedDate: Date?
+}
+
+public struct LetterItem: Codable, Equatable, Sendable, Identifiable {
+    public let id: UUID
+    public let senderId: UUID
+    public let recipientId: UUID
+    public let letterType: String
+    public var status: String
+    public var title: String
+    public var openWhenPrompt: String?
+    public var body: String
+    public let unlockAt: Date?
+    public let displayTimezone: String
+    public let requireBiometric: Bool
+    public let isOneTime: Bool
+    public var openedAt: Date?
+    public var voucherRedeemedAt: Date?
+    public let createdAt: Date
+}
+
+public struct DuoSessionItem: Codable, Equatable, Sendable, Identifiable {
+    public let id: UUID
+    public let initiatorId: UUID
+    public var promptText: String?
+    public var status: String
+    public var seat1MediaId: UUID?
+    public var seat2MediaId: UUID?
+    public let expiresAt: Date
+}
+
+public struct SavedPlaceItem: Codable, Equatable, Sendable, Identifiable {
+    public let id: UUID
+    public var name: String
+    public var latitude: Double
+    public var longitude: Double
+    public var radiusMeters: Double
+    public var notifyOnArrive: Bool
+    public var notifyOnDepart: Bool
+    public var arriveNote: String?
+    public var departNote: String?
+}
+
+public struct CalendarEventItem: Codable, Equatable, Sendable, Identifiable {
+    public let id: UUID
+    public var title: String
+    public var notes: String?
+    public var placeName: String?
+    public var startsAt: Date
+    public var endsAt: Date
+    public var eventKind: String
+    public var rsvpStatus: String
+}
+
+public struct SharedListItem: Codable, Equatable, Sendable, Identifiable {
+    public let id: UUID
+    public var category: String // eat | play | movie | gift | bucket
+    public var title: String
+    public var note: String?
+    public var isCompleted: Bool
+}
+
+public struct SharedFundEntryItem: Codable, Equatable, Sendable, Identifiable {
+    public let id: UUID
+    public let recordedBy: UUID
+    public let entryType: String // deposit | expense
+    public let amountVnd: Int64
+    public let category: String
+    public let note: String?
+    public let entryDate: Date
+}
+
+public struct RoomPlacementItem: Codable, Equatable, Sendable, Identifiable {
+    public var id: String { itemCode }
+    public let itemCode: String
+    public var x: Double
+    public var y: Double
+}
+
+public struct RoomCatalogItem: Codable, Equatable, Sendable, Identifiable {
+    public var id: String { itemCode }
+    public let itemCode: String
+    public let titleVi: String
+    public let category: String
+    public let priceCoins: Int
+}
+
+public struct VirtualPetState: Codable, Equatable, Sendable {
+    public var species: String // cat | dog | rabbit
+    public var name: String
+    public var stage: Int
+    public var xp: Int
+    public var happiness: Int
+    public var fullness: Int
+    public var cleanliness: Int
+    public var isSleeping: Bool
+    public var equippedOutfit: String?
+}
+
+public struct LoveTreeState: Codable, Equatable, Sendable {
+    public var level: Int
+    public var growthPoints: Int
+    public var isBlooming: Bool
+    public var attachedMomentIds: [UUID]
+}
+
+public struct DailyQuestionReveal: Codable, Equatable, Sendable {
+    public let questionId: Int
+    public let promptVi: String
+    public let revealed: Bool
+    public let selfAnswer: String?
+    public let partnerAnswer: String?
+}
+
+public struct GameSessionDTO: Codable, Equatable, Sendable, Identifiable {
+    public let id: UUID
+    public let gameType: String
+    public var status: String
+    public var currentTurnUserId: UUID?
+    public var roundNumber: Int
+    public var board: [String] // Caro 15x15 or 9x9
+    public var revealedMoves: [String: String]
+}
+
+public enum BackendError: Error, LocalizedError, Equatable {
+    case notConfigured
+    case unauthenticated
+    case deviceRevoked
+    case forbidden(String)
+    case networkUnavailable
+    case rateLimited
+    case serverError(String)
+
+    public var errorDescription: String? {
+        switch self {
+        case .notConfigured: return "Chưa cấu hình kết nối máy chủ UsTwo."
+        case .unauthenticated: return "Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại."
+        case .deviceRevoked: return "Thiết bị này đã bị thu hồi vì tài khoản được đăng nhập trên iPhone khác."
+        case .forbidden(let msg): return "Không có quyền truy cập: \(msg)"
+        case .networkUnavailable: return "Không có kết nối mạng. Dữ liệu sẽ tự đồng bộ khi có mạng."
+        case .rateLimited: return "Bạn đang thao tác quá nhanh, vui lòng chờ một chút."
+        case .serverError(let msg): return "Lỗi máy chủ: \(msg)"
+        }
+    }
+}
+
+// MARK: - Gateway Protocol
+
+public struct CompanionGrantDTO: Codable, Equatable, Sendable, Identifiable {
+    public let id: UUID
+    public let companionType: String // widgetkit | scriptable | notify
+    public let deviceLabel: String
+    public let isActive: Bool
+    public let lastUsedAt: Date?
+    public let expiresAt: Date
+}
+
+public protocol BackendGatewayProtocol: Sendable {
+    func approveCompanionPairing(shortCode: String, expectedPurpose: String) async throws
+    func listCompanionGrants() async throws -> [CompanionGrantDTO]
+    func revokeCompanionGrant(grantId: UUID) async throws
+    func signIn(email: String, password: String) async throws -> AuthSessionInfo
+    func sendPasswordReset(email: String) async throws
+    func signOut() async
+    func registerOrVerifyDevice(identifier: String, deviceName: String) async throws -> DeviceRegistrationResult
+    func replaceDevice(identifier: String, deviceName: String) async throws -> UUID
+    func revokeDevice(sessionId: UUID) async throws
+    func fetchCoupleSummary() async throws -> CoupleSummary
+    func confirmPair(coupleId: UUID, displayName: String, accept: Bool) async throws -> CoupleSummary
+    func disconnectPair(coupleId: UUID) async throws
+    func updateCoupleInfo(coupleId: UUID, name: String, startDate: Date?, timezone: String) async throws
+
+    // Profiles & Privacy
+    func fetchSharingSettings(coupleId: UUID) async throws -> SharingSettingsDTO
+    func updateSharingSettings(coupleId: UUID, settings: SharingSettingsDTO) async throws -> Int64
+    func fetchOwnProfileFields() async throws -> [ProfileFieldItem]
+    func upsertProfileField(coupleId: UUID, field: ProfileFieldItem) async throws
+    func fetchPartnerSharedFields(coupleId: UUID) async throws -> [ProfileFieldItem]
+    func fetchPrivateNotes() async throws -> [PrivateNoteItem]
+    func savePrivateNote(_ note: PrivateNoteItem) async throws
+    func deletePrivateNote(id: UUID) async throws
+    func fetchViewerOverrides() async throws -> ViewerOverrideItem
+    func saveViewerOverrides(coupleId: UUID, overrides: ViewerOverrideItem) async throws
+
+    // Presence & Location
+    func updateOwnStatus(coupleId: UUID, status: PartnerStatusDTO) async throws
+    func fetchPartnerStatus(coupleId: UUID) async throws -> PartnerStatusDTO?
+    func startLiveLocation(coupleId: UUID, durationMinutes: Int, precision: LocationPrecision) async throws -> (grantVersion: Int64, expiresAt: Date)
+    func stopLocationSharing(coupleId: UUID, revertToPrevious: Bool, minGrantVersion: Int64?) async throws -> Int64
+    func publishLocation(coupleId: UUID, grantVersion: Int64, lat: Double, lng: Double, accuracy: Double, measuredAt: Date, speed: Double?, heading: Double?, placeLabel: String?) async throws -> Bool
+    func readPartnerLocation(coupleId: UUID) async throws -> PartnerLocationDTO
+
+    // Media, Moments & Chat
+    func reserveAndUploadMedia(coupleId: UUID, kind: String, mimeType: String, data: Data, thumbnailData: Data?, durationSeconds: Double?, isOneTime: Bool, unlockAt: Date?) async throws -> UUID
+    func finalizeMoment(coupleId: UUID, clientMomentId: String, mediaId: UUID, caption: String?, allowWidget: Bool) async throws -> (momentId: UUID, messageId: UUID)
+    func fetchMoments(coupleId: UUID, limit: Int) async throws -> [MomentItem]
+    func fetchMessages(coupleId: UUID, afterSeq: Int64, limit: Int) async throws -> [ChatMessageItem]
+    func sendMessage(coupleId: UUID, clientMessageId: String, kind: String, body: String?, mediaId: UUID?, replyTo: UUID?, stickerKey: String?, isOneTime: Bool, disappearSeconds: Int?, scheduledFor: Date?) async throws -> ChatMessageItem
+    func markMessageReceived(messageId: UUID) async throws
+    func markMessageRead(messageId: UUID) async throws
+    func recallMessage(messageId: UUID) async throws
+    func reactToMessage(coupleId: UUID, messageId: UUID, emoji: String) async throws
+    func registerPushToken(deviceSessionId: UUID, environment: String, token: String) async throws
+
+    // V1.1 Interactions & Drawing
+    func sendTouch(coupleId: UUID, clientEventId: String, kind: String, note: String?) async throws -> (matched: Bool, todayMissCount: Int)
+    func submitDrawingStroke(sessionId: UUID, stroke: DrawingStrokeItem) async throws -> Int64
+    func undoDrawingStroke(strokeId: UUID) async throws
+    func fetchDrawingStrokes(sessionId: UUID) async throws -> [DrawingStrokeItem]
+
+    // V1.2 Journal, Memory Map & Letters
+    func fetchJournal(coupleId: UUID) async throws -> [JournalEntryItem]
+    func saveJournalEntry(coupleId: UUID, entry: JournalEntryItem) async throws
+    func fetchMemoryPins(coupleId: UUID) async throws -> [MemoryPinItem]
+    func addMemoryPin(coupleId: UUID, pin: MemoryPinItem) async throws
+    func fetchLetters(coupleId: UUID) async throws -> [LetterItem]
+    func scheduleLetter(coupleId: UUID, letter: LetterItem, saveAsDraft: Bool) async throws -> UUID
+    func cancelLetter(letterId: UUID) async throws
+    func readLetter(letterId: UUID) async throws -> LetterItem
+    func redeemVoucher(letterId: UUID) async throws
+
+    // V1.3 Activities
+    func createDuoSession(coupleId: UUID, prompt: String?) async throws -> DuoSessionItem
+    func submitDuoPhoto(sessionId: UUID, mediaId: UUID) async throws -> DuoSessionItem
+    func fetchSavedPlaces() async throws -> [SavedPlaceItem]
+    func savePlace(coupleId: UUID, place: SavedPlaceItem) async throws
+    func fetchCalendarEvents(coupleId: UUID) async throws -> [CalendarEventItem]
+    func addCalendarEvent(coupleId: UUID, event: CalendarEventItem) async throws
+    func fetchSharedLists(coupleId: UUID) async throws -> [SharedListItem]
+    func upsertSharedListItem(coupleId: UUID, item: SharedListItem) async throws
+    func fetchSharedFund(coupleId: UUID) async throws -> [SharedFundEntryItem]
+    func addFundEntry(coupleId: UUID, entry: SharedFundEntryItem) async throws
+
+    // V2.0 Together World
+    func fetchCoinBalance(coupleId: UUID) async throws -> Int
+    func awardCoins(coupleId: UUID, idempotencyKey: String, amount: Int, reason: String) async throws -> Int
+    func spendCoins(coupleId: UUID, idempotencyKey: String, itemCode: String) async throws -> Int
+    func fetchRoomState(coupleId: UUID) async throws -> (placements: [RoomPlacementItem], ownedCodes: Set<String>, catalog: [RoomCatalogItem])
+    func saveRoomPlacements(coupleId: UUID, placements: [RoomPlacementItem], framedMomentId: UUID?) async throws
+    func fetchPet(coupleId: UUID) async throws -> VirtualPetState
+    func updatePet(coupleId: UUID, pet: VirtualPetState) async throws
+    func fetchLoveTree(coupleId: UUID) async throws -> LoveTreeState
+    func fetchDailyQuestion(coupleId: UUID, date: Date) async throws -> DailyQuestionReveal
+    func submitDailyAnswer(coupleId: UUID, questionId: Int, date: Date, answer: String) async throws -> DailyQuestionReveal
+    func submitGameMove(sessionId: UUID, round: Int, moveIndex: Int, payload: [String: String]) async throws -> Bool
+}

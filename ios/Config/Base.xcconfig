@@ -1,0 +1,10 @@
+// Base build settings shared across Core and Full configurations.
+// Copy Secrets.xcconfig.example -> Secrets.xcconfig for local values (never committed).
+#include? "Secrets.xcconfig"
+
+USTWO_BUNDLE_ID_PREFIX = com.example.private
+USTWO_DEVELOPMENT_TEAM =
+USTWO_APP_GROUP_ID = group.$(USTWO_BUNDLE_ID_PREFIX).ustwo
+USTWO_SUPABASE_URL = https:/$()/127.0.0.1:54321
+USTWO_SUPABASE_PUBLISHABLE_KEY =
+USTWO_APNS_ENVIRONMENT = development
