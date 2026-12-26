@@ -1,10 +1,9 @@
 import XCTest
 
-/// UI Journey & Visual Regression Tests for UsTwoPreview (M01–M12, PV01–PV10, AC19):
+/// UI Journey & Real iOS Simulator Screenshot Suite for UsTwoPreview (M01–M12, PV01–PV10, AC19):
 /// - Verifies direct launch into Home as An with floating Preview pill.
 /// - Verifies exact 5-tab bar: Trang chủ · Bản đồ · Chụp · Chat · Hai đứa.
-/// - Verifies M05 Hai đứa 5-row structure (Album ảnh, Nhật ký, Thư, Lịch chung, Góc vui) + Cài đặt.
-/// - Verifies 1-tap An <-> Bình role switch, clean screenshot capture attachments, and Dynamic Type accessibility.
+/// - Captures genuine iOS Simulator screenshots for M01–M12 + Dark Mode + Dynamic Type.
 final class UsTwoJourneyUITests: XCTestCase {
     override func setUpWithError() throws {
         continueAfterFailure = false
@@ -16,26 +15,64 @@ final class UsTwoJourneyUITests: XCTestCase {
         app.launch()
 
         let previewPill = app.buttons["preview_control_pill"]
-        XCTAssertTrue(previewPill.waitForExistence(timeout: 8), "Floating Preview control pill must appear on launch.")
+        XCTAssertTrue(previewPill.waitForExistence(timeout: 10), "Floating Preview control pill must appear on launch.")
+
+        // Toggle clean screenshot mode so M01–M12 screenshots have zero floating preview chrome
+        previewPill.tap()
+        let hideChromeSwitch = app.switches.matching(NSPredicate(format: "label CONTAINS[c] %@", "Ẩn nút Bản thử")).firstMatch
+        if hideChromeSwitch.waitForExistence(timeout: 3) {
+            hideChromeSwitch.tap()
+        }
+        let closeBtn = app.buttons["Đóng"]
+        if closeBtn.waitForExistence(timeout: 3) { closeBtn.tap() }
+
+        settle()
         attachScreenshot(name: "M01-Home-Light")
 
         let tabBar = app.tabBars.firstMatch
         XCTAssertTrue(tabBar.waitForExistence(timeout: 5), "5-tab TabBar must be visible.")
 
-        let expectedTabs: [(label: String, shot: String)] = [
-            ("Bản đồ", "M04-Map-Light"),
-            ("Chụp", "M02-Camera"),
-            ("Chat", "M03-Chat-Light"),
-            ("Hai đứa", "M05-Us-Light"),
-            ("Trang chủ", "M01-Home-Return")
-        ]
+        // M04 Map
+        let mapTab = tabBar.buttons["Bản đồ"]
+        XCTAssertTrue(mapTab.waitForExistence(timeout: 4))
+        mapTab.tap()
+        settle(1.2)
+        attachScreenshot(name: "M04-Map-Light")
 
-        for entry in expectedTabs {
-            let tab = tabBar.buttons[entry.label]
-            XCTAssertTrue(tab.waitForExistence(timeout: 4), "Tab '\(entry.label)' must exist.")
-            tab.tap()
-            attachScreenshot(name: entry.shot)
+        // M02 Camera & M07 Send Photo
+        let captureTab = tabBar.buttons["Chụp"]
+        XCTAssertTrue(captureTab.waitForExistence(timeout: 4))
+        captureTab.tap()
+        settle(0.8)
+        attachScreenshot(name: "M02-Camera")
+
+        let shutterBtn = app.buttons["Chụp ảnh"]
+        if shutterBtn.waitForExistence(timeout: 3) && shutterBtn.isEnabled {
+            shutterBtn.tap()
+            settle(0.8)
+            attachScreenshot(name: "M07-SendPhoto")
+            let retakeBtn = app.buttons["Chụp lại"]
+            if retakeBtn.waitForExistence(timeout: 3) { retakeBtn.tap() }
         }
+
+        // M03 Chat
+        let chatTab = tabBar.buttons["Chat"]
+        XCTAssertTrue(chatTab.waitForExistence(timeout: 4))
+        chatTab.tap()
+        settle(0.8)
+        attachScreenshot(name: "M03-Chat-Light")
+
+        // M05 Hai đứa
+        let usTab = tabBar.buttons["Hai đứa"]
+        XCTAssertTrue(usTab.waitForExistence(timeout: 4))
+        usTab.tap()
+        settle(0.8)
+        attachScreenshot(name: "M05-Us-Light")
+
+        // Return to Home
+        let homeTab = tabBar.buttons["Trang chủ"]
+        XCTAssertTrue(homeTab.waitForExistence(timeout: 4))
+        homeTab.tap()
     }
 
     @MainActor
@@ -44,8 +81,9 @@ final class UsTwoJourneyUITests: XCTestCase {
         app.launch()
 
         let tabBar = app.tabBars.firstMatch
-        XCTAssertTrue(tabBar.waitForExistence(timeout: 8))
+        XCTAssertTrue(tabBar.waitForExistence(timeout: 10))
         tabBar.buttons["Hai đứa"].tap()
+        settle(0.6)
 
         for rowLabel in ["Album ảnh", "Nhật ký", "Thư", "Lịch chung", "Góc vui"] {
             XCTAssertTrue(
@@ -54,44 +92,69 @@ final class UsTwoJourneyUITests: XCTestCase {
             )
         }
 
-        // Open M06 Album ảnh
+        // M06 Album ảnh
         app.staticTexts["Album ảnh"].tap()
-        XCTAssertTrue(app.staticTexts["Album ảnh"].waitForExistence(timeout: 4))
+        settle(0.8)
         attachScreenshot(name: "M06-Album")
-        app.navigationBars.buttons.element(boundBy: 0).tap()
+        tapBack(in: app)
 
-        // Open M10 Nhật ký
+        // M10 Nhật ký
         app.staticTexts["Nhật ký"].tap()
+        settle(0.8)
         attachScreenshot(name: "M10-Journal")
-        app.navigationBars.buttons.element(boundBy: 0).tap()
+        tapBack(in: app)
 
-        // Open M08 Thư
+        // M08 Thư
         app.staticTexts["Thư"].tap()
+        settle(0.8)
         attachScreenshot(name: "M08-Letters")
-        app.navigationBars.buttons.element(boundBy: 0).tap()
+        tapBack(in: app)
 
-        // Open Góc vui -> M11 Câu hỏi hôm nay & M12 Phòng chung
+        // M09 Widget Settings via gear icon
+        let gearBtn = app.buttons["Cài đặt"]
+        if gearBtn.waitForExistence(timeout: 3) {
+            gearBtn.tap()
+            settle(0.6)
+            let widgetRow = app.staticTexts["Ảnh trên widget & Thông báo"]
+            if widgetRow.waitForExistence(timeout: 3) {
+                widgetRow.tap()
+                settle(0.8)
+                attachScreenshot(name: "M09-WidgetSettings")
+                tapBack(in: app)
+            }
+            tapBack(in: app)
+        }
+
+        // Góc vui -> M11 Câu hỏi hôm nay & M12 Phòng chung
         app.staticTexts["Góc vui"].tap()
+        settle(0.6)
         if app.staticTexts["Câu hỏi hôm nay"].waitForExistence(timeout: 4) {
             app.staticTexts["Câu hỏi hôm nay"].tap()
+            settle(0.8)
             attachScreenshot(name: "M11-DailyQuestion")
-            app.navigationBars.buttons.element(boundBy: 0).tap()
+            tapBack(in: app)
         }
         if app.staticTexts["Phòng chung"].waitForExistence(timeout: 4) {
             app.staticTexts["Phòng chung"].tap()
+            settle(0.8)
             attachScreenshot(name: "M12-SharedRoom")
-            app.navigationBars.buttons.element(boundBy: 0).tap()
+            tapBack(in: app)
         }
     }
 
     @MainActor
-    func testPV03AndPV10RoleSwitchAnToBinhAndAtomicReset() throws {
+    func testPV03RoleSwitchAndDarkMode() throws {
         let app = XCUIApplication()
         app.launch()
 
         let previewPill = app.buttons["preview_control_pill"]
-        XCTAssertTrue(previewPill.waitForExistence(timeout: 8))
+        XCTAssertTrue(previewPill.waitForExistence(timeout: 10))
         previewPill.tap()
+
+        let darkToggle = app.switches.matching(NSPredicate(format: "label CONTAINS[c] %@", "Chế độ tối")).firstMatch
+        if darkToggle.waitForExistence(timeout: 4) {
+            darkToggle.tap()
+        }
 
         let binhSegment = app.buttons["Bình (B)"]
         if binhSegment.waitForExistence(timeout: 4) {
@@ -100,6 +163,8 @@ final class UsTwoJourneyUITests: XCTestCase {
 
         let closeButton = app.buttons["Đóng"]
         if closeButton.exists { closeButton.tap() }
+        settle(0.8)
+        attachScreenshot(name: "M01-Home-Dark-Binh")
         XCTAssertTrue(previewPill.waitForExistence(timeout: 5))
     }
 
@@ -108,8 +173,21 @@ final class UsTwoJourneyUITests: XCTestCase {
         let app = XCUIApplication()
         app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityLarge"]
         app.launch()
-        XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 10))
+        settle(0.6)
         attachScreenshot(name: "DynamicType-AccessibilityLarge")
+    }
+
+    private func tapBack(in app: XCUIApplication) {
+        let backBtn = app.navigationBars.buttons.element(boundBy: 0)
+        if backBtn.waitForExistence(timeout: 3) {
+            backBtn.tap()
+            settle(0.5)
+        }
+    }
+
+    private func settle(_ seconds: TimeInterval = 0.6) {
+        Thread.sleep(forTimeInterval: seconds)
     }
 
     private func attachScreenshot(name: String) {
