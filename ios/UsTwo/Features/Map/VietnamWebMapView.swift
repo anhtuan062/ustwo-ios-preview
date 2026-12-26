@@ -425,7 +425,7 @@ public struct VietnamMemoryPinsWebMapView: UIViewRepresentable {
             <body>
               <div id="map"></div>
               <script>
-                let gmap, markers = [], didCenter = false;
+                let gmap, markers = [], lastPinSig = '';
                 function initGMap() {
                   gmap = new google.maps.Map(document.getElementById('map'), {
                     center: { lat: 14.0583, lng: 108.2772 },
@@ -466,8 +466,9 @@ public struct VietnamMemoryPinsWebMapView: UIViewRepresentable {
                     });
                     markers.push(m);
                   });
-                  if (pins.length > 0 && !didCenter) {
-                    didCenter = true;
+                  const sig = pins.map(p => p.id).join(',');
+                  if (pins.length > 0 && sig !== lastPinSig) {
+                    lastPinSig = sig;
                     if (pins.length === 1) { gmap.setCenter({ lat: pins[0].lat, lng: pins[0].lng }); gmap.setZoom(14); }
                     else { gmap.fitBounds(bounds, { top: 60, bottom: 80, left: 40, right: 40 }); }
                   }
@@ -522,7 +523,7 @@ public struct VietnamMemoryPinsWebMapView: UIViewRepresentable {
               L.marker([isl.lat, isl.lng], { icon, interactive: false }).addTo(map);
             });
 
-            let pinLayers = [], didCenter = false;
+            let pinLayers = [], lastPinSig = '';
 
             window.ustwoRenderMemoryPins = function(pins) {
               pinLayers.forEach(l => map.removeLayer(l));
@@ -546,8 +547,9 @@ public struct VietnamMemoryPinsWebMapView: UIViewRepresentable {
                 });
                 pinLayers.push(marker);
               });
-              if (pts.length > 0 && !didCenter) {
-                didCenter = true;
+              const sig = pins.map(p => p.id).join(',');
+              if (pts.length > 0 && sig !== lastPinSig) {
+                lastPinSig = sig;
                 if (pts.length === 1) {
                   map.setView(pts[0], 14, { animate: true });
                 } else {

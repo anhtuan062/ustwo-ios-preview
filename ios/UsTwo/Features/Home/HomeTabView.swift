@@ -1193,8 +1193,7 @@ public struct MomentFullScreenView: View {
         NavigationStack {
             VStack(spacing: 0) {
                 Spacer()
-                MomentImageView(moment: moment)
-                    .aspectRatio(contentMode: .fit)
+                MomentImageView(moment: moment, contentMode: .fit)
                     .scaleEffect(zoomScale)
                     .gesture(
                         MagnificationGesture()
@@ -1253,10 +1252,11 @@ public struct MomentFullScreenView: View {
 
     private func saveAsJournal() async {
         guard let cid = env.couple?.id, let uid = env.activeUserId else { return }
+        let cleanCaption = StyledCaption.parse(moment.caption)?.text ?? ""
         let entry = JournalEntryItem(
             id: UUID(), authorId: uid,
-            title: moment.caption?.isEmpty == false ? moment.caption! : "Khoảnh khắc đáng nhớ",
-            entryDate: moment.createdAt, body: moment.caption ?? "",
+            title: cleanCaption.isEmpty ? "Khoảnh khắc đáng nhớ" : cleanCaption,
+            entryDate: moment.createdAt, body: cleanCaption,
             mediaId: moment.mediaId, placeName: nil, isReference: true
         )
         try? await env.gateway.saveJournalEntry(coupleId: cid, entry: entry)
@@ -1284,8 +1284,8 @@ private struct PartnerQuickDetailSheet: View {
                         VStack(alignment: .leading, spacing: 4) {
                             Text(env.partnerDisplayLabel)
                                 .font(UsTwoTheme.editorialTitle(22))
-                            if let st = env.activePartnerStatus {
-                                Text(st.customText?.isEmpty == false ? st.customText! : st.preset.labelVi)
+                            if let displayStatus = AppEnvironment.formatStatusDisplay(env.activePartnerStatus) {
+                                Text(displayStatus)
                                     .font(.subheadline)
                                     .foregroundStyle(UsTwoTheme.textSecondary)
                             } else {

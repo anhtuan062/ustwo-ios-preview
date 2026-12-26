@@ -273,9 +273,6 @@ private enum WidgetHTTPSClient {
         var req = URLRequest(url: base.appendingPathComponent("latest"))
         req.httpMethod = "GET"
         req.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
-        if let etag = ExtensionKeychain.get("last_etag") {
-            req.setValue(etag, forHTTPHeaderField: "If-None-Match")
-        }
 
         guard let (data, resp) = try? await makeSession().data(for: req),
               let http = resp as? HTTPURLResponse else {

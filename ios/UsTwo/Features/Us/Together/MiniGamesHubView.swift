@@ -1004,8 +1004,8 @@ private struct KnowEachOtherGameView: View {
             await loadSession()
             while !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(3000))
-                if !Task.isCancelled && reveal?.revealed != true {
-                    await refreshReveal()
+                if !Task.isCancelled {
+                    await syncSessionAndReveal()
                 }
             }
         }
@@ -1019,6 +1019,22 @@ private struct KnowEachOtherGameView: View {
         if let s = try? await env.gateway.getOrCreateGameSession(coupleId: cid, gameType: "know_each_other") {
             session = s
             round = max(1, s.roundNumber)
+            await refreshReveal()
+        }
+    }
+
+    private func syncSessionAndReveal() async {
+        guard let cid = env.couple?.id else { return }
+        if let s = try? await env.gateway.getOrCreateGameSession(coupleId: cid, gameType: "know_each_other") {
+            session = s
+            // Follow partner if they skipped ahead while we haven't viewed a reveal yet
+            if reveal?.revealed != true && s.roundNumber > round {
+                round = s.roundNumber
+                guess = ""
+                submittedLocalNote = nil
+            }
+        }
+        if reveal?.revealed != true {
             await refreshReveal()
         }
     }
@@ -1045,10 +1061,25 @@ private struct KnowEachOtherGameView: View {
     }
 
     private func nextQuestion() {
-        round += 1
+        let nextRound = round + 1
+        round = nextRound
         guess = ""
         reveal = nil
         submittedLocalNote = nil
+        if let s = session {
+            Task {
+                if let updated = try? await env.gateway.updateGameState(
+                    sessionId: s.id,
+                    publicState: nil,
+                    nextTurnUserId: nil,
+                    roundNumber: nextRound,
+                    winnerUserId: nil,
+                    status: nil
+                ) {
+                    session = updated
+                }
+            }
+        }
     }
 }
 
@@ -1510,8 +1541,13 @@ private struct DecisionWheelView: View {
             eventKind: "date",
             rsvpStatus: "pending"
         )
-        try? await env.gateway.addCalendarEvent(coupleId: cid, event: ev)
-        scheduledNotice = "Đã thêm \"\(title)\" vào Lịch chung."
+        do {
+            try await env.gateway.addCalendarEvent(coupleId: cid, event: ev)
+            scheduledNotice = "Đã thêm \"\(title)\" vào Lịch chung."
+            UsTwoHaptics.success()
+        } catch {
+            scheduledNotice = "Chưa thêm được vào Lịch chung: \(error.localizedDescription)"
+        }
     }
 }
 

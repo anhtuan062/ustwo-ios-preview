@@ -6,7 +6,9 @@ import Supabase
 public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Sendable {
     private let config: AppConfig
     private let secureStore: SecureStoreProtocol
+    private let clientLock = NSLock()
     private var cachedClient: SupabaseClient?
+    private var cachedClientKey: String?
 
     public init(config: AppConfig, secureStore: SecureStoreProtocol) {
         self.config = config
@@ -19,11 +21,20 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
             throw BackendError.notConfigured
         }
         let deviceSessionId = secureStore.getString(forKey: KeychainStore.Key.deviceSessionId) ?? ""
+        let cacheKey = "\(url.absoluteString)|\(effective.supabasePublishableKey)|\(deviceSessionId)"
+
+        clientLock.lock()
+        defer { clientLock.unlock() }
+        if let existing = cachedClient, cachedClientKey == cacheKey {
+            return existing
+        }
+
         let options = SupabaseClientOptions(
             global: .init(headers: deviceSessionId.isEmpty ? [:] : ["x-ustwo-device-session": deviceSessionId])
         )
         let client = SupabaseClient(supabaseURL: url, supabaseKey: effective.supabasePublishableKey, options: options)
         self.cachedClient = client
+        self.cachedClientKey = cacheKey
         return client
     }
 
@@ -112,6 +123,10 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
         secureStore.delete(forKey: KeychainStore.Key.accessToken)
         secureStore.delete(forKey: KeychainStore.Key.refreshToken)
         secureStore.delete(forKey: KeychainStore.Key.deviceSessionId)
+        clientLock.lock()
+        cachedClient = nil
+        cachedClientKey = nil
+        clientLock.unlock()
     }
 
     public func registerOrVerifyDevice(identifier: String, deviceName: String) async throws -> DeviceRegistrationResult {
@@ -265,6 +280,17 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
             let relationship_name: String
             let start_date: Date?
             let timezone: String
+
+            enum CodingKeys: String, CodingKey {
+                case relationship_name, start_date, timezone
+            }
+
+            func encode(to encoder: Encoder) throws {
+                var c = encoder.container(keyedBy: CodingKeys.self)
+                try c.encode(relationship_name, forKey: .relationship_name)
+                try c.encode(start_date, forKey: .start_date)
+                try c.encode(timezone, forKey: .timezone)
+            }
         }
         let supa = try client()
         do {
@@ -416,6 +442,25 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
             let viewer_id: UUID; let couple_id: UUID; let partner_nickname: String?; let self_pronoun: String?
             let partner_pronoun: String?; let partner_accent_hex: String?; let home_card_order: [String]
             let hidden_home_cards: [String]; let hide_v2_world: Bool; let custom_partner_avatar_media_id: UUID?
+
+            enum CodingKeys: String, CodingKey {
+                case viewer_id, couple_id, partner_nickname, self_pronoun, partner_pronoun
+                case partner_accent_hex, home_card_order, hidden_home_cards, hide_v2_world, custom_partner_avatar_media_id
+            }
+
+            func encode(to encoder: Encoder) throws {
+                var c = encoder.container(keyedBy: CodingKeys.self)
+                try c.encode(viewer_id, forKey: .viewer_id)
+                try c.encode(couple_id, forKey: .couple_id)
+                try c.encode(partner_nickname, forKey: .partner_nickname)
+                try c.encode(self_pronoun, forKey: .self_pronoun)
+                try c.encode(partner_pronoun, forKey: .partner_pronoun)
+                try c.encode(partner_accent_hex, forKey: .partner_accent_hex)
+                try c.encode(home_card_order, forKey: .home_card_order)
+                try c.encode(hidden_home_cards, forKey: .hidden_home_cards)
+                try c.encode(hide_v2_world, forKey: .hide_v2_world)
+                try c.encode(custom_partner_avatar_media_id, forKey: .custom_partner_avatar_media_id)
+            }
         }
         let supa = try client()
         guard let uidStr = secureStore.getString(forKey: KeychainStore.Key.userId), let uid = UUID(uuidString: uidStr) else {
@@ -502,7 +547,14 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
     }
 
     public func updateProfileBirthday(_ birthday: Date?) async throws {
-        struct Params: Encodable { let p_birthday: Date? }
+        struct Params: Encodable {
+            let p_birthday: Date?
+            enum CodingKeys: String, CodingKey { case p_birthday }
+            func encode(to encoder: Encoder) throws {
+                var c = encoder.container(keyedBy: CodingKeys.self)
+                try c.encode(p_birthday, forKey: .p_birthday)
+            }
+        }
         let supa = try client()
         try await supa.rpc("update_profile_birthday", params: Params(p_birthday: birthday)).execute()
     }
@@ -598,20 +650,68 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
         let rows: [MediaRow] = try await supa.from("media").select("storage_path,thumbnail_path,is_one_time").eq("id", value: mediaId.uuidString).limit(1).execute().value
         guard let row = rows.first else { throw BackendError.forbidden("Nội dung không còn khả dụng.") }
         guard !row.is_one_time else { throw BackendError.forbidden("Nội dung chỉ xem 1 lần phải mở bằng xác nhận riêng.") }
-        let path = row.thumbnail_path ?? row.storage_path
+        // Download full EXIF-stripped 1600px asset (storage_path) for crisp display; fallback to thumbnail_path only if empty
+        let path = row.storage_path.isEmpty ? (row.thumbnail_path ?? row.storage_path) : row.storage_path
         return try await supa.storage.from("ustwo-media").download(path: path)
     }
 
     public func openOneTimeMedia(messageId: UUID) async throws -> Data {
-        struct Body: Encodable { let message_id: String; let consume_one_time: Bool }
+        struct MsgRow: Decodable { let media_id: UUID? }
         struct AccessRes: Decodable { let signed_url: String }
         let supa = try client()
-        let res: AccessRes = try await supa.functions.invoke(
-            "media-access",
-            options: FunctionInvokeOptions(body: Body(message_id: messageId.uuidString, consume_one_time: true))
-        )
-        guard let url = URL(string: res.signed_url) else { throw BackendError.serverError("Liên kết media không hợp lệ.") }
-        let (data, _) = try await URLSession.shared.data(from: url)
+        let rows: [MsgRow] = try await supa.from("messages")
+            .select("media_id")
+            .eq("id", value: messageId.uuidString)
+            .limit(1)
+            .execute()
+            .value
+        guard let mediaId = rows.first?.media_id else {
+            throw BackendError.forbidden("Không tìm thấy nội dung chỉ xem 1 lần.")
+        }
+
+        let effective = config.applyingRuntimeOverride(from: secureStore)
+        guard let baseURL = effective.supabaseURL else {
+            throw BackendError.notConfigured
+        }
+        let accessToken = (try? await supa.auth.session.accessToken)
+            ?? secureStore.getString(forKey: KeychainStore.Key.accessToken)
+            ?? ""
+        let deviceSessionId = secureStore.getString(forKey: KeychainStore.Key.deviceSessionId) ?? ""
+        guard !accessToken.isEmpty, !deviceSessionId.isEmpty else {
+            throw BackendError.unauthenticated
+        }
+
+        var req = URLRequest(url: baseURL.appendingPathComponent("functions/v1/media-access"))
+        req.httpMethod = "POST"
+        req.timeoutInterval = 20
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
+        req.setValue(effective.supabasePublishableKey, forHTTPHeaderField: "apikey")
+        req.setValue(deviceSessionId, forHTTPHeaderField: "x-ustwo-device-session")
+        req.httpBody = try JSONSerialization.data(withJSONObject: [
+            "media_id": mediaId.uuidString,
+            "variant": "original"
+        ])
+
+        let (data, resp) = try await URLSession.shared.data(for: req)
+        guard let http = resp as? HTTPURLResponse else {
+            throw BackendError.networkUnavailable
+        }
+        guard http.statusCode == 200 else {
+            let msg = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["error"] as? String
+            throw BackendError.forbidden(msg ?? "Nội dung chỉ xem 1 lần đã được mở hoặc không còn khả dụng.")
+        }
+
+        let contentType = (http.value(forHTTPHeaderField: "Content-Type") ?? "").lowercased()
+        if contentType.contains("application/json") {
+            let res = try JSONDecoder().decode(AccessRes.self, from: data)
+            guard let url = URL(string: res.signed_url) else {
+                throw BackendError.serverError("Liên kết media không hợp lệ.")
+            }
+            let (imgData, _) = try await URLSession.shared.data(from: url)
+            return imgData
+        }
+        // Recipient one-time stream returns raw image bytes directly
         return data
     }
 
@@ -713,13 +813,29 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
     }
 
     public func updateProfileAvatar(mediaId: UUID?) async throws {
-        struct Params: Encodable { let p_media_id: UUID? }
+        struct Params: Encodable {
+            let p_media_id: UUID?
+            enum CodingKeys: String, CodingKey { case p_media_id }
+            func encode(to encoder: Encoder) throws {
+                var c = encoder.container(keyedBy: CodingKeys.self)
+                try c.encode(p_media_id, forKey: .p_media_id)
+            }
+        }
         let supa = try client()
         try await supa.rpc("update_profile_avatar", params: Params(p_media_id: mediaId)).execute()
     }
 
     public func updateCoupleCover(coupleId: UUID, mediaId: UUID?) async throws {
-        struct Params: Encodable { let p_couple_id: UUID; let p_media_id: UUID? }
+        struct Params: Encodable {
+            let p_couple_id: UUID
+            let p_media_id: UUID?
+            enum CodingKeys: String, CodingKey { case p_couple_id, p_media_id }
+            func encode(to encoder: Encoder) throws {
+                var c = encoder.container(keyedBy: CodingKeys.self)
+                try c.encode(p_couple_id, forKey: .p_couple_id)
+                try c.encode(p_media_id, forKey: .p_media_id)
+            }
+        }
         let supa = try client()
         try await supa.rpc("update_couple_cover", params: Params(p_couple_id: coupleId, p_media_id: mediaId)).execute()
     }
@@ -926,7 +1042,16 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
     }
 
     public func updateMemoryPinMedia(pinId: UUID, mediaId: UUID?) async throws {
-        struct Params: Encodable { let p_pin_id: UUID; let p_media_id: UUID? }
+        struct Params: Encodable {
+            let p_pin_id: UUID
+            let p_media_id: UUID?
+            enum CodingKeys: String, CodingKey { case p_pin_id, p_media_id }
+            func encode(to encoder: Encoder) throws {
+                var c = encoder.container(keyedBy: CodingKeys.self)
+                try c.encode(p_pin_id, forKey: .p_pin_id)
+                try c.encode(p_media_id, forKey: .p_media_id)
+            }
+        }
         let supa = try client()
         try await supa.rpc("update_memory_pin_media", params: Params(p_pin_id: pinId, p_media_id: mediaId)).execute()
     }
@@ -1007,11 +1132,14 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
     }
 
     public func createDuoSession(coupleId: UUID, prompt: String?) async throws -> DuoSessionItem {
+        struct CoupleVer: Decodable { let pair_version: Int }
         struct Row: Encodable { let couple_id: UUID; let pair_version: Int; let initiator_id: UUID; let prompt_text: String? }
         struct Res: Decodable { let id: UUID; let initiator_id: UUID; let prompt_text: String?; let status: String; let seat1_media_id: UUID?; let seat2_media_id: UUID?; let expires_at: Date }
         let supa = try client()
         guard let uidStr = secureStore.getString(forKey: KeychainStore.Key.userId), let uid = UUID(uuidString: uidStr) else { throw BackendError.unauthenticated }
-        let res: Res = try await supa.from("duo_sessions").insert(Row(couple_id: coupleId, pair_version: 1, initiator_id: uid, prompt_text: prompt)).select().single().execute().value
+        let vers: [CoupleVer] = (try? await supa.from("couples").select("pair_version").eq("id", value: coupleId.uuidString).limit(1).execute().value) ?? []
+        let activeVersion = vers.first?.pair_version ?? 1
+        let res: Res = try await supa.from("duo_sessions").insert(Row(couple_id: coupleId, pair_version: activeVersion, initiator_id: uid, prompt_text: prompt)).select().single().execute().value
         return DuoSessionItem(id: res.id, initiatorId: res.initiator_id, promptText: res.prompt_text, status: res.status, seat1AuthorId: nil, seat1MediaId: res.seat1_media_id, seat2AuthorId: nil, seat2MediaId: res.seat2_media_id, expiresAt: res.expires_at)
     }
 

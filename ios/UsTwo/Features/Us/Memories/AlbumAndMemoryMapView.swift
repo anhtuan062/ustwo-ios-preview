@@ -24,6 +24,7 @@ public struct AlbumAndMemoryMapView: View {
     @State private var activeDetailPin: MemoryPinItem?
     @State private var showAddPin = false
     @State private var mapFilter: String = "all" // all | visited | planned
+    @State private var pinSaveError: String?
 
     enum AlbumFilter: String, CaseIterable, Identifiable {
         case all = "Tất cả"
@@ -158,7 +159,16 @@ public struct AlbumAndMemoryMapView: View {
                 if let localPhotoData {
                     pinPhotoDataById[pin.id] = localPhotoData
                 }
-                Task { try? await env.gateway.addMemoryPin(coupleId: cid, pin: pin) }
+                pinSaveError = nil
+                Task {
+                    do {
+                        try await env.gateway.addMemoryPin(coupleId: cid, pin: pin)
+                    } catch {
+                        pins.removeAll { $0.id == pin.id }
+                        pinPhotoDataById.removeValue(forKey: pin.id)
+                        pinSaveError = "Chưa lưu được ghim kỷ niệm: \(error.localizedDescription)"
+                    }
+                }
             }
         }
         .task {
@@ -291,6 +301,19 @@ public struct AlbumAndMemoryMapView: View {
 
     private var memoryMapView: some View {
         VStack(spacing: 0) {
+            if let pinSaveError {
+                HStack {
+                    Text(pinSaveError)
+                        .font(.caption)
+                        .foregroundStyle(UsTwoTheme.statusDanger)
+                    Spacer()
+                    Button("Đóng") { self.pinSaveError = nil }
+                        .font(.caption.weight(.semibold))
+                }
+                .padding(.horizontal, 16)
+                .padding(.bottom, 6)
+            }
+
             HStack(spacing: 8) {
                 filterChip(title: "Tất cả (\(pins.count))", tag: "all")
                 filterChip(title: "Đã đến (\(pins.filter { $0.status == "visited" }.count))", tag: "visited")
