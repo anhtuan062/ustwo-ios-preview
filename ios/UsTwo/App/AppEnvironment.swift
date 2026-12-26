@@ -583,7 +583,8 @@ public final class AppEnvironment {
         try await gateway.clearOwnStatus(coupleId: couple.id)
     }
 
-    public static func formatStatusDisplay(_ status: PartnerStatusDTO) -> String {
+    public static func formatStatusDisplay(_ status: PartnerStatusDTO?) -> String? {
+        guard let status else { return nil }
         let base = status.preset.labelVi
         if let note = status.customText?.trimmingCharacters(in: .whitespacesAndNewlines), !note.isEmpty {
             return "\(base) · \(note)"

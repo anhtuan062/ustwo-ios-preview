@@ -275,8 +275,8 @@ public struct HomeTabView: View {
     private var coupleStatusStrip: some View {
         let ownSt = env.activeOwnStatus
         let partnerSt = env.activePartnerStatus
-        let ownLabel = ownSt.map { AppEnvironment.formatStatusDisplay($0) } ?? "Đặt trạng thái"
-        let partnerLabel = partnerSt.map { AppEnvironment.formatStatusDisplay($0) } ?? "Chưa đặt trạng thái"
+        let ownLabel = AppEnvironment.formatStatusDisplay(ownSt) ?? "Đặt trạng thái"
+        let partnerLabel = AppEnvironment.formatStatusDisplay(partnerSt) ?? "Chưa đặt trạng thái"
 
         return ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
