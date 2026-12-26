@@ -1,0 +1,906 @@
+import CoreLocation
+import Foundation
+import Observation
+import SwiftData
+import SwiftUI
+import UIKit
+import WidgetKit
+
+public enum MainTab: Int, Hashable, CaseIterable {
+    case home = 0
+    case map = 1
+    case capture = 2
+    case chat = 3
+    case us = 4
+}
+
+/// Complete typed route registry for all 18 destinations (R01–R18) + deep-linked details (U05 / B06).
+public enum UsRoute: Hashable {
+    case albumAndMemoryMap       // R01
+    case journal                 // R02
+    case letters                 // R03
+    case letterDetail(UUID)      // R03 deep link target
+    case milestones              // R04
+    case quickInteractions       // R05
+    case sharedDrawing           // R06
+    case duoPhoto                // R07
+    case savedPlaces             // R08
+    case dateAndSleep            // R09
+    case calendarAndLists        // R10
+    case sharedRoom              // R11
+    case virtualPet              // R12
+    case loveTree                // R13
+    case dailyQuestion           // R14
+    case miniGames               // R15
+    case profileHub              // R16
+    case widgetAndNotify         // R17
+    case privacySettings         // R18
+    case settingsHub             // Gear from Hai đứa (contains R08, R16, R17, R18)
+    case funHub                  // Góc vui (contains R05, R06, R11, R12, R13, R14, R15)
+}
+
+public enum AppAuthRoute: Equatable {
+    case unconfigured
+    case login
+    case deviceReplacement(existingDeviceName: String, lastSeenAt: Date?)
+    case pairConfirmation
+    case disconnected
+    case ready
+}
+
+/// Central application container & state store (single source of truth per entity, MainActor-safe).
+@MainActor
+@Observable
+public final class AppEnvironment {
+    public private(set) var config: AppConfig
+    private let baseConfig: AppConfig
+    public let clock: ClockProtocol
+    public let secureStore: SecureStoreProtocol
+    public let mediaStore: ProtectedMediaStore
+    public let widgetStore: WidgetSnapshotStore
+    public let gateway: BackendGatewayProtocol
+    public let appLock: AppLockManager
+    public let syncEngine: SyncEngine
+    public let realtime: RealtimeCoordinator
+    public let locationService: LocationPrivacyService
+    public let notificationService: NotificationService
+    public let voiceHaptic: VoiceAndHapticService
+    public let seenStore: MomentSeenStore
+
+    // Navigation & Auth State (per-tab path persistence, B06 / U05 / V6)
+    public var authRoute: AppAuthRoute = .login
+    public var selectedTab: MainTab = .home
+    public var usPath: [UsRoute] = []
+    public var activeUserId: UUID?
+    public var couple: CoupleSummary?
+    public var globalBannerMessage: String?
+
+    // Canonical P0 Data
+    public var sharingSettings: SharingSettingsDTO = .privacyDefault
+    public var viewerOverrides: ViewerOverrideItem = .default
+    public var ownStatus: PartnerStatusDTO?
+    public var partnerStatus: PartnerStatusDTO?
+    public var moments: [MomentItem] = []
+
+    // V6 Home Partner-Only Paginated Stream & Viewer-Private Seen State (Section 4.2 & 4.3)
+    public var partnerMoments: [MomentItem] = []
+    public var hasMorePartnerMoments: Bool = false
+    public var isLoadingPartnerMomentsPage: Bool = false
+    public var seenMomentIds: Set<UUID> = []
+    public var unseenPartnerMomentCount: Int = 0
+    public var selectedHomeMomentId: UUID?
+    public var draftRepliesByMomentId: [UUID: String] = [:]
+    public var cameraReplyContext: MomentItem?
+    public var pendingIncomingPartnerCountBanner: Int = 0
+
+    public var messages: [ChatMessageItem] = []
+    public var replyingToMessage: ChatMessageItem?
+    public var focusedMomentId: UUID?
+    public var focusedMessageId: UUID?
+    public var focusedLetterId: UUID?
+    public var lastSeq: Int64 = 0
+    public var todayMissCount: Int = 0
+    public var mutualMissBanner: String?
+    public var savedMomentIds: Set<UUID> = []
+    public var unreadLettersCount: Int = 0
+
+    // Authorized in-memory media thumbnail cache (wiped on lock/logout/role switch; never holds one-time items!)
+    public var mediaCache: [UUID: Data] = [:]
+
+    // Preview clean-screenshot mode & Dark Mode QA override
+    public var hidePreviewChromeForCapture: Bool = false
+    public var forceDarkMode: Bool = false
+
+    public init(
+        config: AppConfig = .fromBundle(),
+        clock: ClockProtocol = SystemClock(),
+        secureStore: SecureStoreProtocol = KeychainStore(),
+        gateway: BackendGatewayProtocol? = nil,
+        modelContext: ModelContext? = nil,
+        seenStore: MomentSeenStore = MomentSeenStore()
+    ) {
+        self.baseConfig = config
+        let effectiveConfig = (gateway == nil) ? config.applyingRuntimeOverride(from: secureStore) : config
+        self.config = effectiveConfig
+        self.clock = clock
+        self.secureStore = secureStore
+        self.seenStore = seenStore
+        self.mediaStore = ProtectedMediaStore(userNamespace: secureStore.getString(forKey: KeychainStore.Key.userId) ?? "guest")
+        self.widgetStore = WidgetSnapshotStore(appGroupIdentifier: effectiveConfig.appGroupIdentifier)
+        let resolvedGateway = gateway ?? SupabaseBackendGateway(config: config, secureStore: secureStore)
+        self.gateway = resolvedGateway
+        self.appLock = AppLockManager(store: secureStore)
+        self.syncEngine = SyncEngine(gateway: resolvedGateway, mediaStore: self.mediaStore, clock: clock, modelContext: modelContext)
+        self.realtime = RealtimeCoordinator()
+        self.locationService = LocationPrivacyService(gateway: resolvedGateway, syncEngine: self.syncEngine, clock: clock)
+        self.notificationService = NotificationService(config: effectiveConfig, gateway: resolvedGateway, secureStore: secureStore)
+        self.voiceHaptic = VoiceAndHapticService()
+
+        #if USTWO_PREVIEW
+        let args = ProcessInfo.processInfo.arguments
+        if args.contains("--clean-screenshots") {
+            self.hidePreviewChromeForCapture = true
+        }
+        if args.contains("--dark-mode") {
+            self.forceDarkMode = true
+        }
+        #endif
+
+        if !effectiveConfig.isConfigured && gateway == nil {
+            self.authRoute = .unconfigured
+        }
+
+        self.realtime.onRefreshSignal = { [weak self] in
+            await self?.refreshDelta()
+        }
+    }
+
+    // MARK: - Runtime Server Connection Management (SideStore / Self-Hosted Supabase)
+
+    public var hasCustomServerOverride: Bool {
+        AppConfig.hasRuntimeOverride(in: secureStore)
+    }
+
+    /// Saves a validated Supabase Project URL + Publishable/anon key into device-local Keychain.
+    /// Allows configuring or switching servers right on iPhone without rebuilding the IPA.
+    public func saveRuntimeServerConfig(urlString: String, publishableKey: String) async throws {
+        let validated = try AppConfig.validateRuntimeInput(urlString: urlString, publishableKey: publishableKey)
+        let previousURL = config.supabaseURL?.absoluteString.lowercased()
+        let isSwitchingServer = previousURL != nil && previousURL != validated.url.absoluteString.lowercased()
+
+        if isSwitchingServer && authRoute == .ready {
+            await signOut()
+        }
+
+        try secureStore.setString(validated.url.absoluteString, forKey: KeychainStore.Key.customSupabaseURL)
+        try secureStore.setString(validated.key, forKey: KeychainStore.Key.customSupabasePublishableKey)
+        self.config = baseConfig.applyingRuntimeOverride(from: secureStore)
+
+        if authRoute == .unconfigured {
+            authRoute = .login
+        }
+    }
+
+    /// Removes device-local Keychain server override and falls back to Info.plist build config.
+    public func clearRuntimeServerConfig() async {
+        if authRoute == .ready {
+            await signOut()
+        }
+        secureStore.delete(forKey: KeychainStore.Key.customSupabaseURL)
+        secureStore.delete(forKey: KeychainStore.Key.customSupabasePublishableKey)
+        self.config = baseConfig
+        if !self.config.isConfigured {
+            authRoute = .unconfigured
+        } else {
+            authRoute = .login
+        }
+    }
+
+    /// Lightweight live connectivity check against `<url>/auth/v1/settings` using the publishable key.
+    public func testServerConnection(urlString: String, publishableKey: String) async -> (ok: Bool, message: String) {
+        let validated: (url: URL, key: String)
+        do {
+            validated = try AppConfig.validateRuntimeInput(urlString: urlString, publishableKey: publishableKey)
+        } catch {
+            return (false, error.localizedDescription)
+        }
+
+        let settingsURL = validated.url.appendingPathComponent("auth/v1/settings")
+        var req = URLRequest(url: settingsURL)
+        req.httpMethod = "GET"
+        req.timeoutInterval = 8
+        req.setValue(validated.key, forHTTPHeaderField: "apikey")
+        req.setValue("Bearer \(validated.key)", forHTTPHeaderField: "Authorization")
+
+        do {
+            let (data, resp) = try await URLSession.shared.data(for: req)
+            guard let http = resp as? HTTPURLResponse else {
+                return (false, "Không nhận được phản hồi hợp lệ từ máy chủ.")
+            }
+            if http.statusCode == 200 {
+                if let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                   let disableSignup = json["disable_signup"] as? Bool,
+                   disableSignup == false {
+                    return (true, "Kết nối thành công! Lưu ý: hãy tắt 'Allow new users to sign up' trong Supabase Auth để khóa chỉ 2 người dùng.")
+                }
+                return (true, "Kết nối máy chủ Supabase thành công và đã khóa đăng ký công khai.")
+            }
+            if http.statusCode == 401 || http.statusCode == 403 {
+                return (false, "Máy chủ từ chối khóa (HTTP \(http.statusCode)). Hãy kiểm tra lại Publishable / anon key.")
+            }
+            return (false, "Máy chủ trả về mã HTTP \(http.statusCode). Hãy kiểm tra lại Project URL.")
+        } catch {
+            return (false, "Không thể kết nối tới máy chủ: \(error.localizedDescription)")
+        }
+    }
+
+    // MARK: - B01 Honest Partner Status (never fake online dot!)
+
+    /// Returns partner's self-shared status ONLY when unexpired (B01 / U01 / U16).
+    public var activePartnerStatus: PartnerStatusDTO? {
+        guard let st = partnerStatus else { return nil }
+        if let exp = st.expiresAt, clock.now >= exp { return nil }
+        return st
+    }
+
+    /// True ONLY when partner explicitly shared lastActiveAt and it is fresh (<5 min) — never inferred from GPS/chat/battery (B01).
+    public var hasTrustedPartnerOnlinePresence: Bool {
+        guard let st = activePartnerStatus, let activeAt = st.lastActiveAt else { return false }
+        let age = clock.now.timeIntervalSince(activeAt)
+        return age >= -30 && age <= 300
+    }
+
+    /// Deterministic shared drawing session ID per couple so both phones join the exact same board (B07 / U39).
+    public var sharedDrawingSessionId: UUID {
+        couple?.id ?? UUID(uuidString: "dddddddd-dddd-dddd-dddd-dddddddddddd")!
+    }
+
+    public var partnerDisplayLabel: String {
+        viewerOverrides.partnerNickname?.isEmpty == false
+            ? viewerOverrides.partnerNickname!
+            : (couple?.partnerDisplayName ?? "Người ấy")
+    }
+
+    public var selfDisplayLabel: String {
+        couple?.selfDisplayName ?? "Bạn"
+    }
+
+    // MARK: - V6 Avatar & Independent Couple Cover Resolution (Section 3.2)
+
+    /// Priority: viewer's custom partner avatar -> partner's real avatar -> nil (initials fallback).
+    public var resolvedPartnerAvatarMediaId: UUID? {
+        viewerOverrides.customPartnerAvatarMediaId ?? couple?.partnerAvatarMediaId
+    }
+
+    public var resolvedPartnerAvatarData: Data? {
+        guard let mid = resolvedPartnerAvatarMediaId else { return nil }
+        return mediaCache[mid]
+    }
+
+    public var resolvedSelfAvatarData: Data? {
+        guard let mid = couple?.selfAvatarMediaId else { return nil }
+        return mediaCache[mid]
+    }
+
+    /// Independent couple cover photo (couples.cover_media_id) — NEVER overwritten automatically by moments.first!
+    public var resolvedCoupleCoverData: Data? {
+        guard let mid = couple?.coverMediaId else { return nil }
+        return mediaCache[mid]
+    }
+
+    // MARK: - Authorized Media Loader (B05)
+
+    public func loadMediaData(mediaId: UUID) async -> Data? {
+        if let cached = mediaCache[mediaId] { return cached }
+        if let mom = moments.first(where: { $0.mediaId == mediaId }), let data = mom.localThumbnailData {
+            mediaCache[mediaId] = data
+            return data
+        }
+        if let data = try? await gateway.fetchMediaData(mediaId: mediaId) {
+            mediaCache[mediaId] = data
+            return data
+        }
+        return nil
+    }
+
+    // MARK: - Auth & Device Lifecycle
+
+    public func restoreSessionIfAvailable() async {
+        guard authRoute != .unconfigured else { return }
+        guard let uidStr = secureStore.getString(forKey: KeychainStore.Key.userId),
+              let uid = UUID(uuidString: uidStr),
+              secureStore.getString(forKey: KeychainStore.Key.accessToken) != nil else {
+            authRoute = .login
+            return
+        }
+        activeUserId = uid
+        await verifyDeviceAndLoadCouple()
+    }
+
+    public func signIn(email: String, password: String) async throws {
+        let session = try await gateway.signIn(email: email, password: password)
+        activeUserId = session.userId
+        await verifyDeviceAndLoadCouple()
+    }
+
+    public func verifyDeviceAndLoadCouple() async {
+        let deviceId = (secureStore as? KeychainStore)?.stableDeviceIdentifier()
+            ?? secureStore.getString(forKey: KeychainStore.Key.deviceIdentifier)
+            ?? "ios-device-\(UUID().uuidString.prefix(8))"
+        let deviceName = UIDevice.current.name
+
+        do {
+            let result = try await gateway.registerOrVerifyDevice(identifier: deviceId, deviceName: deviceName)
+            switch result {
+            case .active:
+                try await loadCoupleAndBootstrap()
+            case .replacementRequired(let existingName, let lastSeen):
+                authRoute = .deviceReplacement(existingDeviceName: existingName, lastSeenAt: lastSeen)
+            }
+        } catch BackendError.deviceRevoked {
+            await handleSessionRevoked()
+        } catch {
+            globalBannerMessage = error.localizedDescription
+            authRoute = .login
+        }
+    }
+
+    public func confirmDeviceReplacement() async throws {
+        let deviceId = (secureStore as? KeychainStore)?.stableDeviceIdentifier() ?? "ios-replaced-\(UUID().uuidString.prefix(8))"
+        _ = try await gateway.replaceDevice(identifier: deviceId, deviceName: UIDevice.current.name)
+        try await loadCoupleAndBootstrap()
+    }
+
+    public func confirmPair(displayName: String, accept: Bool) async throws {
+        guard let coupleId = couple?.id else { return }
+        let updated = try await gateway.confirmPair(coupleId: coupleId, displayName: displayName, accept: accept)
+        self.couple = updated
+        if updated.status == "active" {
+            authRoute = .ready
+            await bootstrapActiveCouple(updated)
+        } else {
+            authRoute = .pairConfirmation
+        }
+    }
+
+    public func disconnectPair() async throws {
+        guard let coupleId = couple?.id else { return }
+        try await gateway.disconnectPair(coupleId: coupleId)
+        voiceHaptic.stopAllPlayback()
+        await locationService.stopSharingImmediately(revertToPrevious: false)
+        locationService.clearPartnerState()
+        realtime.detach()
+        mediaCache.removeAll()
+        widgetStore.wipeAll()
+        reloadWidgetsIfEnabled()
+        couple?.status = "disconnected"
+        authRoute = .disconnected
+    }
+
+    public func signOut() async {
+        if let sidStr = secureStore.getString(forKey: KeychainStore.Key.deviceSessionId),
+           let sid = UUID(uuidString: sidStr) {
+            try? await gateway.revokeDevice(sessionId: sid)
+        }
+        await gateway.signOut()
+        await cleanupSensitiveLocalState()
+        authRoute = .login
+    }
+
+    public func handleSessionRevoked() async {
+        globalBannerMessage = BackendError.deviceRevoked.localizedDescription
+        await cleanupSensitiveLocalState()
+        authRoute = .login
+    }
+
+    public func cleanupSensitiveLocalState() async {
+        voiceHaptic.stopAllPlayback()
+        voiceHaptic.cancelRecording()
+        realtime.detach()
+        await locationService.stopSharingImmediately(revertToPrevious: false)
+        locationService.clearPartnerState()
+        syncEngine.purgeAllPendingForUserSwitchOrRevoke()
+        mediaStore.purgeAll()
+        mediaCache.removeAll()
+        widgetStore.wipeAll()
+        reloadWidgetsIfEnabled()
+        moments = []
+        partnerMoments = []
+        hasMorePartnerMoments = false
+        seenMomentIds = []
+        savedMomentIds = []
+        unseenPartnerMomentCount = 0
+        selectedHomeMomentId = nil
+        draftRepliesByMomentId = [:]
+        cameraReplyContext = nil
+        pendingIncomingPartnerCountBanner = 0
+        messages = []
+        usPath = []
+        couple = nil
+        activeUserId = nil
+        replyingToMessage = nil
+        focusedMomentId = nil
+        focusedMessageId = nil
+        focusedLetterId = nil
+        lastSeq = 0
+    }
+
+    private func loadCoupleAndBootstrap() async throws {
+        let summary = try await gateway.fetchCoupleSummary()
+        self.couple = summary
+        switch summary.status {
+        case "active":
+            authRoute = .ready
+            await bootstrapActiveCouple(summary)
+        case "disconnected":
+            authRoute = .disconnected
+        default:
+            authRoute = .pairConfirmation
+        }
+    }
+
+    private func bootstrapActiveCouple(_ summary: CoupleSummary) async {
+        realtime.attach(coupleId: summary.id)
+        if let settings = try? await gateway.fetchSharingSettings(coupleId: summary.id) {
+            self.sharingSettings = settings
+            locationService.configure(coupleId: summary.id, settings: settings)
+        }
+        #if USTWO_PREVIEW
+        if let gw = gateway as? PreviewBackendGateway {
+            let role = await gw.store.activeRole
+            if let own = await gw.store.locationByRole[role] {
+                let loc = CLLocation(
+                    coordinate: CLLocationCoordinate2D(latitude: own.lat, longitude: own.lng),
+                    altitude: 0,
+                    horizontalAccuracy: own.acc,
+                    verticalAccuracy: own.acc,
+                    timestamp: own.measuredAt
+                )
+                locationService.seedPreviewOwnFix(
+                    location: loc,
+                    liveExpiresAt: own.mode == .live ? own.liveExp : nil
+                )
+            }
+        }
+        #endif
+        if let ov = try? await gateway.fetchViewerOverrides() {
+            self.viewerOverrides = ov
+        }
+        // Load durable viewer-private seen & saved sets scoped by (viewerId, coupleId, pairVersion)
+        if let uid = activeUserId {
+            self.seenMomentIds = seenStore.seenIds(viewerId: uid, coupleId: summary.id, pairVersion: summary.pairVersion)
+            self.savedMomentIds = seenStore.savedIds(viewerId: uid, coupleId: summary.id, pairVersion: summary.pairVersion)
+        }
+        // Reset Home partner stream cleanly for this role/session
+        self.partnerMoments = []
+        self.selectedHomeMomentId = nil
+        self.draftRepliesByMomentId = [:]
+        self.cameraReplyContext = nil
+        // Preload avatars & couple cover asynchronously without blocking launch
+        await preloadIdentityMedia(for: summary)
+        await refreshDelta()
+        await syncEngine.flushAllPending(activeSenderId: activeUserId)
+    }
+
+    public func preloadIdentityMedia(for summary: CoupleSummary) async {
+        let ids: [UUID] = [
+            viewerOverrides.customPartnerAvatarMediaId,
+            summary.partnerAvatarMediaId,
+            summary.selfAvatarMediaId,
+            summary.coverMediaId
+        ].compactMap { $0 }
+        for mid in Set(ids) {
+            _ = await loadMediaData(mediaId: mid)
+        }
+    }
+
+    // MARK: - Delta Sync, V6 Partner Pagination & Seen Tracking
+
+    public func refreshDelta() async {
+        guard authRoute == .ready, let couple else { return }
+        do {
+            async let newMoments = gateway.fetchMoments(coupleId: couple.id, limit: 60)
+            async let partnerPage = gateway.fetchPartnerMomentsPage(coupleId: couple.id, beforeCreatedAt: nil, beforeId: nil, limit: 30)
+            async let newMessages = gateway.fetchMessages(coupleId: couple.id, afterSeq: lastSeq, limit: 120)
+            async let pStatus = gateway.fetchPartnerStatus(coupleId: couple.id)
+            async let lettersList = gateway.fetchLetters(coupleId: couple.id)
+
+            let fetchedMoments = try await newMoments
+            let fetchedPartnerPage = try await partnerPage
+            let fetchedMessages = try await newMessages
+            let fetchedStatus = try await pStatus
+            let fetchedLetters = (try? await lettersList) ?? []
+
+            self.moments = fetchedMoments.filter { $0.recalledAt == nil }
+            for m in self.moments {
+                if let d = m.localThumbnailData { mediaCache[m.mediaId] = d }
+            }
+
+            mergePartnerMomentsPage(fetchedPartnerPage, isRefreshHead: true)
+            mergeMessages(fetchedMessages)
+            self.partnerStatus = fetchedStatus
+            self.unreadLettersCount = fetchedLetters.filter { $0.recipientId == activeUserId && $0.openedAt == nil && $0.status != "draft" && $0.status != "cancelled" }.count
+            await locationService.refreshPartnerLocation()
+            updateWidgetSnapshot()
+        } catch BackendError.deviceRevoked {
+            await handleSessionRevoked()
+        } catch {
+            // Preserve cached state when offline; OfflineStatusBanner reflects status
+        }
+    }
+
+    /// Merges a cursor page of partner moments without discarding older already-loaded pages or jumping scroll!
+    public func mergePartnerMomentsPage(_ page: MomentPageResult, isRefreshHead: Bool) {
+        guard let couple, let uid = activeUserId else { return }
+        let serverSeen = Set(page.items.filter { $0.isSeenByViewer == true }.map(\.id))
+        if !serverSeen.isEmpty {
+            seenStore.mergeServerSeenIds(serverSeen, viewerId: uid, coupleId: couple.id, pairVersion: couple.pairVersion)
+            seenMomentIds.formUnion(serverSeen)
+        }
+
+        let previousNewestId = partnerMoments.first?.id
+        var byId = Dictionary(uniqueKeysWithValues: partnerMoments.map { ($0.id, $0) })
+        for item in page.items where item.recalledAt == nil {
+            if let d = item.localThumbnailData { mediaCache[item.mediaId] = d }
+            byId[item.id] = item
+        }
+        // Remove any recalled moments reported missing only when explicitly recalled
+        let merged = byId.values
+            .filter { $0.recalledAt == nil && $0.senderId == couple.partnerId }
+            .sorted {
+                if $0.createdAt != $1.createdAt { return $0.createdAt > $1.createdAt }
+                return $0.id.uuidString > $1.id.uuidString
+            }
+
+        self.partnerMoments = merged
+        if !isRefreshHead || partnerMoments.count <= 30 {
+            self.hasMorePartnerMoments = page.hasMore
+        } else if page.hasMore {
+            self.hasMorePartnerMoments = true
+        }
+
+        // Reconcile any locally-seen moments that server hasn't acknowledged yet (offline-to-online catch-up!)
+        let pendingLocalSeenIds = page.items
+            .filter { $0.recalledAt == nil && $0.isSeenByViewer != true && seenMomentIds.contains($0.id) }
+            .map(\.id)
+        if !pendingLocalSeenIds.isEmpty {
+            let cid = couple.id
+            Task {
+                for pendingId in pendingLocalSeenIds {
+                    try? await self.gateway.markMomentSeen(coupleId: cid, momentId: pendingId)
+                }
+            }
+        }
+
+        // Compute honest unseen count combining server total & local optimistic marks
+        let adjustedServerUnseen = max(0, page.unseenTotalCount - pendingLocalSeenIds.count)
+        let localUnseenInLoaded = merged.filter { !seenMomentIds.contains($0.id) }.count
+        self.unseenPartnerMomentCount = max(adjustedServerUnseen, localUnseenInLoaded)
+
+        // Preserve user's current selection if valid; never yank them away while reading older photo or typing!
+        if let currentId = selectedHomeMomentId, merged.contains(where: { $0.id == currentId }) {
+            if let newest = merged.first, let prev = previousNewestId, newest.id != prev, currentId != newest.id {
+                pendingIncomingPartnerCountBanner += 1
+            }
+        } else {
+            selectedHomeMomentId = merged.first?.id
+        }
+    }
+
+    /// Loads next older cursor page of partner moments (supports 125+ history cleanly without duplicate or scroll jump).
+    @discardableResult
+    public func loadMorePartnerMoments(pageSize: Int = 30) async -> Bool {
+        guard let couple, hasMorePartnerMoments, !isLoadingPartnerMomentsPage else { return false }
+        guard let oldest = partnerMoments.last else { return false }
+        isLoadingPartnerMomentsPage = true
+        defer { isLoadingPartnerMomentsPage = false }
+        do {
+            let page = try await gateway.fetchPartnerMomentsPage(
+                coupleId: couple.id,
+                beforeCreatedAt: oldest.createdAt,
+                beforeId: oldest.id,
+                limit: pageSize
+            )
+            mergePartnerMomentsPage(page, isRefreshHead: false)
+            self.hasMorePartnerMoments = page.hasMore
+            return !page.items.isEmpty
+        } catch {
+            return false
+        }
+    }
+
+    /// Marks an authorized partner moment as seen ONLY after real visibility qualification (V6 Section 4.2).
+    public func commitMomentSeen(_ momentId: UUID) async {
+        guard let couple, let uid = activeUserId else { return }
+        guard let target = partnerMoments.first(where: { $0.id == momentId && $0.recalledAt == nil && $0.senderId == couple.partnerId }) else {
+            return
+        }
+        guard !seenMomentIds.contains(target.id) else { return }
+
+        seenMomentIds.insert(target.id)
+        seenStore.markSeen(momentId: target.id, viewerId: uid, coupleId: couple.id, pairVersion: couple.pairVersion)
+        unseenPartnerMomentCount = max(0, unseenPartnerMomentCount - 1)
+
+        do {
+            try await gateway.markMomentSeen(coupleId: couple.id, momentId: target.id)
+            if let freshCount = try? await gateway.fetchUnseenPartnerMomentsCount(coupleId: couple.id) {
+                unseenPartnerMomentCount = freshCount
+            }
+        } catch {
+            // Kept durably in local MomentSeenStore; will reconcile idempotently on next sync
+        }
+    }
+
+    /// Jumps to the oldest unseen partner moment across full history (auto-paginating older pages if needed — V6-03/V6-05).
+    public func jumpToOldestUnseenPartnerMoment() async -> UUID? {
+        while hasMorePartnerMoments && partnerMoments.filter({ !seenMomentIds.contains($0.id) }).count < unseenPartnerMomentCount {
+            let loaded = await loadMorePartnerMoments(pageSize: 40)
+            if !loaded { break }
+        }
+        // Chronological oldest unseen (partnerMoments is newest-first, so .last unseen is oldest!)
+        if let oldestUnseen = partnerMoments.reversed().first(where: { !seenMomentIds.contains($0.id) }) {
+            selectedHomeMomentId = oldestUnseen.id
+            focusedMomentId = oldestUnseen.id
+            return oldestUnseen.id
+        }
+        return nil
+    }
+
+    /// Resolves real linked chat message ID for any moment (even outside current Chat page — V6 Section 4.3 / V6-06).
+    public func resolveLinkedMessageId(for moment: MomentItem) async -> UUID? {
+        if let local = messages.first(where: { $0.momentId == moment.id && $0.recalledAt == nil }) {
+            return local.id
+        }
+        guard let couple else { return nil }
+        return try? await gateway.findMessageId(forMomentId: moment.id, coupleId: couple.id)
+    }
+
+    /// Updates couple cover photo independently of Home moments & persists across relaunch (V6 Section 3.2 / V6-14).
+    public func updateCoupleCoverMedia(imageData: Data) async throws {
+        guard let couple else { return }
+        guard let processed = CameraMediaProcessor.sanitizeAndCompress(imageData: imageData) else {
+            throw BackendError.serverError("Không thể xử lý ảnh bìa.")
+        }
+        let mediaId = try await gateway.reserveAndUploadMedia(
+            coupleId: couple.id, kind: "photo", mimeType: "image/jpeg",
+            data: processed.fullJpegData, thumbnailData: processed.thumbnailJpegData,
+            durationSeconds: nil, isOneTime: false, unlockAt: nil
+        )
+        try await gateway.updateCoupleCover(coupleId: couple.id, mediaId: mediaId)
+        self.couple?.coverMediaId = mediaId
+        self.mediaCache[mediaId] = processed.fullJpegData
+    }
+
+    /// Updates self profile avatar & persists across relaunch.
+    public func updateSelfAvatarMedia(imageData: Data) async throws {
+        guard let couple else { return }
+        guard let processed = CameraMediaProcessor.sanitizeAndCompress(imageData: imageData, maxDimension: 600) else {
+            throw BackendError.serverError("Không thể xử lý ảnh đại diện.")
+        }
+        let mediaId = try await gateway.reserveAndUploadMedia(
+            coupleId: couple.id, kind: "photo", mimeType: "image/jpeg",
+            data: processed.fullJpegData, thumbnailData: processed.thumbnailJpegData,
+            durationSeconds: nil, isOneTime: false, unlockAt: nil
+        )
+        try await gateway.updateProfileAvatar(mediaId: mediaId)
+        self.couple?.selfAvatarMediaId = mediaId
+        self.mediaCache[mediaId] = processed.fullJpegData
+    }
+
+    public func mergeMessages(_ incoming: [ChatMessageItem]) {
+        guard !incoming.isEmpty else { return }
+        var map = Dictionary(uniqueKeysWithValues: messages.map { ($0.clientMessageId, $0) })
+        for msg in incoming {
+            map[msg.clientMessageId] = msg
+            if msg.seq > lastSeq {
+                lastSeq = msg.seq
+            }
+        }
+        messages = map.values.sorted { ($0.createdAt, $0.seq) < ($1.createdAt, $1.seq) }
+    }
+
+    /// Rebuilds minimal WidgetSnapshot honoring the strict two-gate privacy rule (AC05/AC06/AC08/B05).
+    public func updateWidgetSnapshot() {
+        guard let couple, couple.status == "active" else {
+            widgetStore.wipeAll()
+            reloadWidgetsIfEnabled()
+            return
+        }
+
+        let eligibleMoment = moments.first { moment in
+            WidgetSnapshot.canDisplayMomentOnWidget(
+                isMomentNotChatOnly: true,
+                senderAllowedWidget: moment.allowWidget,
+                receiverEnabledWidget: sharingSettings.allowWidgetPhotos,
+                isRecalled: moment.recalledAt != nil,
+                isOneTime: false
+            )
+        }
+
+        let daysCount = couple.startDate.flatMap {
+            CoupleCalendarMath.loveDayCount(startDate: $0, now: clock.now, timeZoneIdentifier: couple.timezone)
+        }
+        let milestone = daysCount.flatMap { CoupleCalendarMath.nextMilestone(currentDays: $0) }
+        let distMeters = LocationPrivacyService.safeDistanceMeters(
+            ownLocation: locationService.lastOwnFix,
+            partner: locationService.partnerLocation,
+            now: clock.now
+        )
+        let distText = distMeters.map { m in
+            m < 1000 ? "~\(Int(m)) m" : String(format: "~%.1f km", m / 1000.0)
+        }
+        let activeSt = activePartnerStatus
+
+        let thumbName = eligibleMoment.map { "moment_\($0.id.uuidString.lowercased()).jpg" }
+        let snapshot = WidgetSnapshot(
+            pairVersion: couple.pairVersion,
+            updatedAt: clock.now,
+            expiresAt: clock.now.addingTimeInterval(60 * 60 * 12),
+            momentId: eligibleMoment?.id,
+            momentCaption: eligibleMoment?.caption,
+            momentSenderName: eligibleMoment?.senderId == activeUserId ? couple.selfDisplayName : partnerDisplayLabel,
+            momentCreatedAt: eligibleMoment?.createdAt,
+            thumbnailFilename: thumbName,
+            isDiscreetMode: eligibleMoment == nil || !sharingSettings.allowWidgetPhotos,
+            coupleName: couple.relationshipName,
+            loveDaysCount: daysCount,
+            nextMilestoneTitle: milestone.map { "Mốc \($0.targetDays) ngày" },
+            nextMilestoneDays: milestone?.daysRemaining,
+            partnerNickname: partnerDisplayLabel,
+            partnerStatusText: activeSt?.customText ?? activeSt?.preset.labelVi,
+            partnerMoodEmoji: activeSt?.moodEmoji,
+            partnerBatteryPercent: activeSt?.batteryLevel,
+            approximateDistanceText: distText
+        )
+
+        try? widgetStore.save(snapshot: snapshot, thumbnailData: eligibleMoment?.localThumbnailData)
+        reloadWidgetsIfEnabled()
+    }
+
+    public func reloadWidgetsIfEnabled() {
+        if config.widgetsEnabled {
+            WidgetCenter.shared.reloadAllTimelines()
+        }
+    }
+
+    // MARK: - Safe Deep Link & Typed Route Navigation (B06 / U05)
+
+    public func navigateToUs(_ route: UsRoute) {
+        selectedTab = .us
+        if usPath.last != route {
+            usPath.append(route)
+        }
+    }
+
+    public func handleIncomingURL(_ url: URL) {
+        guard let link = UsTwoDeepLink.parse(url) else {
+            selectedTab = .home
+            return
+        }
+        if !appLock.isUnlocked {
+            voiceHaptic.stopAllPlayback()
+            appLock.enqueueDeepLink(link)
+            return
+        }
+        routeDeepLink(link)
+    }
+
+    public func flushPendingDeepLinkAfterUnlock() {
+        if let link = appLock.consumePendingDeepLinkIfUnlocked() {
+            routeDeepLink(link)
+        }
+    }
+
+    private func routeDeepLink(_ link: UsTwoDeepLink) {
+        guard authRoute == .ready else { return }
+        switch link {
+        case .home:
+            selectedTab = .home
+        case .moment(let id):
+            if let moment = partnerMoments.first(where: { $0.id == id && $0.recalledAt == nil })
+                ?? moments.first(where: { $0.id == id && $0.recalledAt == nil }) {
+                focusedMomentId = moment.id
+                selectedHomeMomentId = moment.id
+                selectedTab = .home
+            } else if let cid = couple?.id {
+                Task {
+                    if let fetched = try? await gateway.fetchMomentById(coupleId: cid, momentId: id) {
+                        if fetched.senderId == couple?.partnerId && !partnerMoments.contains(where: { $0.id == fetched.id }) {
+                            partnerMoments.append(fetched)
+                            partnerMoments.sort { ($0.createdAt, $0.id.uuidString) > ($1.createdAt, $1.id.uuidString) }
+                        }
+                        focusedMomentId = fetched.id
+                        selectedHomeMomentId = fetched.id
+                        selectedTab = .home
+                    } else {
+                        focusedMomentId = nil
+                        globalBannerMessage = "Ảnh này không còn khả dụng hoặc đã được thu hồi."
+                    }
+                }
+            } else {
+                focusedMomentId = nil
+                globalBannerMessage = "Ảnh này không còn khả dụng hoặc đã được thu hồi."
+            }
+        case .chat(let messageId):
+            focusedMessageId = messageId
+            selectedTab = .chat
+        case .map:
+            selectedTab = .map
+        case .capture:
+            cameraReplyContext = nil
+            selectedTab = .capture
+        case .touch:
+            // V6 Section 7.2: Route ustwo://touch/{kind} to Hai đứa -> Góc vui -> Tương tác (NEVER revive Home touch row!)
+            selectedTab = .us
+            usPath = [.funHub, .quickInteractions]
+        case .letter(let id):
+            focusedLetterId = id
+            selectedTab = .us
+            usPath = [.letters, .letterDetail(id)]
+        case .dailyQuestion:
+            selectedTab = .us
+            usPath = [.funHub, .dailyQuestion]
+        case .pet:
+            selectedTab = .us
+            usPath = [.funHub, .sharedRoom, .virtualPet]
+        }
+    }
+
+    // MARK: - Quick Actions
+
+    public func sendQuickTouch(kind: String, note: String? = nil) async {
+        guard let couple else { return }
+        do {
+            let res = try await gateway.sendTouch(
+                coupleId: couple.id,
+                clientEventId: "touch-\(UUID().uuidString.lowercased())",
+                kind: kind,
+                note: note
+            )
+            voiceHaptic.triggerSoftHaptic()
+            if kind == "miss" {
+                todayMissCount = max(todayMissCount + 1, res.todayMissCount)
+                if res.matched {
+                    mutualMissBanner = "Hai bạn vừa cùng nhớ nhau!"
+                }
+            }
+        } catch {
+            globalBannerMessage = error.localizedDescription
+        }
+    }
+
+    public func replyToMoment(_ moment: MomentItem) {
+        if let linkedMsg = messages.first(where: { $0.momentId == moment.id }) {
+            replyingToMessage = linkedMsg
+        } else {
+            replyingToMessage = ChatMessageItem(
+                id: moment.id, seq: 0, clientMessageId: "ref-\(moment.id.uuidString)",
+                coupleId: moment.coupleId, senderId: moment.senderId, kind: "moment",
+                body: moment.caption ?? "Khoảnh khắc", mediaId: moment.mediaId, momentId: moment.id,
+                replyToMessageId: nil, stickerKey: nil, isPinned: false, isFavorite: false,
+                isOneTime: false, disappearAfterSeconds: nil, expiresAt: nil, scheduledFor: nil,
+                editedAt: nil, recalledAt: nil, reactions: [:], deliveryState: .sent, createdAt: moment.createdAt
+            )
+        }
+        selectedTab = .chat
+    }
+
+    public func openCameraReply(for moment: MomentItem) {
+        cameraReplyContext = moment
+        selectedTab = .capture
+    }
+
+    public func toggleSaveMoment(_ moment: MomentItem) {
+        let nowSaved: Bool
+        if savedMomentIds.contains(moment.id) {
+            savedMomentIds.remove(moment.id)
+            nowSaved = false
+        } else {
+            savedMomentIds.insert(moment.id)
+            nowSaved = true
+        }
+        if let uid = activeUserId, let couple {
+            seenStore.setSaved(nowSaved, momentId: moment.id, viewerId: uid, coupleId: couple.id, pairVersion: couple.pairVersion)
+        }
+    }
+}

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- Full SideStore-compatible configuration: embeds WidgetKit extension WITHOUT requiring paid App Groups or native APNs entitlements.
+	     WidgetKit fetches authenticated thumbnails directly over HTTPS via /widget-api using its own extension Keychain.
+	     If you later upgrade to a paid Apple Developer account and want optional App Groups / APNs, see UsTwo-FullPaid.entitlements.example. -->
+</dict>
+</plist>

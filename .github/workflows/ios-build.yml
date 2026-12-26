@@ -1,0 +1,40 @@
+name: iOS Build & Test (Manual)
+
+on:
+  workflow_dispatch:
+    inputs:
+      flavor:
+        description: "Build flavor (core or full)"
+        required: true
+        default: "core"
+        type: choice
+        options:
+          - core
+          - full
+
+jobs:
+  build-and-test:
+    runs-on: macos-26-intel
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Verify Xcode
+        run: |
+          xcode-select -p
+          xcodebuild -version
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Secret scan
+        run: python3 scripts/secret-scan.py
+
+      - name: Generate Xcode project
+        run: bash scripts/generate-xcode-project.sh
+
+      - name: Build Simulator (${{ inputs.flavor }})
+        run: bash scripts/build-ios.sh "${{ inputs.flavor }}" sim
+
+      - name: Run Unit Tests
+        run: bash scripts/build-ios.sh core test

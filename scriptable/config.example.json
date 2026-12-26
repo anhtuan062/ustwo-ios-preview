@@ -1,0 +1,5 @@
+{
+  "supabase_project_url": "https://YOUR-PROJECT-REF.supabase.co",
+  "widget_api_url": "https://YOUR-PROJECT-REF.supabase.co/functions/v1/widget-api",
+  "notes_vi": "Không nhập token hoặc mật khẩu vào file này. Chạy scriptable/UsTwoPhoto.js trong app Scriptable để tạo mã ghép 6 ký tự một lần và lưu quyền trong Keychain cục bộ."
+}

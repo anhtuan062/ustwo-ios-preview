@@ -1,0 +1,7 @@
+#include "Base.xcconfig"
+
+USTWO_BUILD_FLAVOR = full
+USTWO_ENABLE_WIDGETS = YES
+// Default Full targets SideStore free signing (direct HTTPS WidgetKit + Web Push Notify, no paid APNs/App Group required)
+USTWO_ENABLE_APNS = NO
+USTWO_ENABLE_APP_GROUP = NO

@@ -1,0 +1,165 @@
+name: UsTwo iOS Simulator Preview (Appetize)
+
+run-name: "UsTwo Preview Simulator ${{ inputs.request_id || github.ref_name }}"
+
+on:
+  workflow_dispatch:
+    inputs:
+      request_id:
+        description: "Mã định danh duy nhất cho Build-Preview.ps1 (tùy chọn)"
+        required: false
+        default: ""
+        type: string
+  push:
+    branches:
+      - "preview/appetize"
+    tags:
+      - "ustwo-preview-*"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ustwo-preview-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-simulator-preview:
+    name: Build & Smoke-Test UsTwoPreview (iOS Simulator)
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Verify Apple Silicon runner, Xcode & Simulator runtimes
+        run: |
+          uname -m
+          xcode-select -p
+          xcodebuild -version
+          swift --version
+          xcodebuild -showsdks | grep iphonesimulator || true
+          xcrun simctl list runtimes available
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Secret scan before Preview build
+        run: python3 scripts/secret-scan.py
+
+      - name: Cache SwiftPM packages
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/Library/Caches/org.swift.swiftpm
+            ios/DerivedData-Preview/SourcePackages
+          key: spm-preview-${{ hashFiles('ios/project.yml') }}
+          restore-keys: |
+            spm-preview-
+
+      - name: Build & Package UsTwo-Simulator.app.zip
+        run: bash scripts/ci/build-simulator-preview.sh "${{ github.run_number }}" "${{ github.sha }}"
+
+      - name: Verify ZIP structure, Mach-O IOSSIMULATOR & Boot/Launch Smoke Test
+        run: bash scripts/ci/verify-simulator-preview.sh "dist/preview"
+
+      - name: Run UsTwoTests (Core Unit Tests) & UsTwoUITests (Real iOS Simulator V6 Screenshots)
+        run: |
+          mkdir -p dist/preview-evidence/screenshots
+          SIM_UDID="$(python3 -c '
+          import json, subprocess, sys
+          data = json.loads(subprocess.check_output(["xcrun", "simctl", "list", "devices", "available", "-j"]))
+          for runtime, devices in sorted(data.get("devices", {}).items(), reverse=True):
+              if "iOS" not in runtime: continue
+              for d in devices:
+                  if d.get("isAvailable") and "iPhone" in d.get("name", ""):
+                      print(d["udid"]); sys.exit(0)
+          sys.exit(1)
+          ')"
+          echo "Running UsTwoTests + UsTwoUITests on Simulator UDID: $SIM_UDID"
+
+          # 1. Run Core domain/privacy/V6 unit tests first
+          xcodebuild test \
+            -project ios/UsTwo.xcodeproj \
+            -scheme UsTwo-Core \
+            -derivedDataPath ios/DerivedData-CoreTest \
+            -destination "platform=iOS Simulator,id=$SIM_UDID" \
+            CODE_SIGNING_ALLOWED=NO
+
+          # 2. Run UsTwoPreview XCUITests & capture V6 screenshots
+          rm -rf dist/preview-evidence/UsTwoPreviewUITests.xcresult
+          TEST_EXIT=0
+          xcodebuild test \
+            -project ios/UsTwo.xcodeproj \
+            -scheme UsTwoPreview \
+            -derivedDataPath ios/DerivedData-Preview \
+            -destination "platform=iOS Simulator,id=$SIM_UDID" \
+            -resultBundlePath dist/preview-evidence/UsTwoPreviewUITests.xcresult \
+            CODE_SIGNING_ALLOWED=NO || TEST_EXIT=$?
+
+          # Always extract full unique PNG names from .xcresult (never collide on underscore!)
+          RAW_DIR="dist/preview-evidence/raw-attachments"
+          mkdir -p "$RAW_DIR"
+          xcrun xcresulttool export attachments \
+            --path dist/preview-evidence/UsTwoPreviewUITests.xcresult \
+            --output-path "$RAW_DIR" || true
+
+          python3 -c '
+          import json, pathlib, re, shutil
+          raw = pathlib.Path("dist/preview-evidence/raw-attachments")
+          out = pathlib.Path("dist/preview-evidence/screenshots")
+          out.mkdir(parents=True, exist_ok=True)
+          manifest = raw / "manifest.json"
+          seen = set()
+          if manifest.is_file():
+              entries = json.loads(manifest.read_text(encoding="utf-8"))
+              for entry in entries:
+                  for att in entry.get("attachments", []):
+                      exported = raw / att.get("exportedFileName", "")
+                      suggested = att.get("suggestedHumanReadableName", exported.name)
+                      if exported.is_file() and exported.suffix.lower() in (".png", ".jpg", ".jpeg"):
+                          # Strip Xcode trailing _<index>_<UUID>.png suffix while keeping full hyphenated V6 name!
+                          stem = re.sub(r"_\d+_[0-9A-Fa-f-]{36}$", "", pathlib.Path(suggested).stem)
+                          clean = f"{stem}.png"
+                          if clean in seen:
+                              idx = 2
+                              while f"{stem}-{idx}.png" in seen:
+                                  idx += 1
+                              clean = f"{stem}-{idx}.png"
+                          seen.add(clean)
+                          shutil.copy2(exported, out / clean)
+          print("Extracted V6 screenshots:", sorted(p.name for p in out.glob("*.png")))
+          '
+          rm -rf "$RAW_DIR"
+          exit "$TEST_EXIT"
+
+      - name: Write job summary
+        run: |
+          {
+            echo "### UsTwo Simulator Preview (Appetize)"
+            echo "- Commit: \`${{ github.sha }}\`"
+            echo "- Build Number: \`${{ github.run_number }}\`"
+            echo '```json'
+            cat dist/preview/build-info.json
+            echo '```'
+            echo '```text'
+            cat dist/preview/SHA256SUMS.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload Appetize artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: UsTwo-Appetize-${{ github.run_id }}
+          path: dist/preview/
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Upload Simulator smoke-test evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: UsTwo-Appetize-Evidence-${{ github.run_id }}
+          path: dist/preview-evidence/
+          if-no-files-found: ignore
+          retention-days: 7

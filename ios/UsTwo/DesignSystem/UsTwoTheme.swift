@@ -1,0 +1,176 @@
+import SwiftUI
+import UIKit
+
+/// UsTwo V6 Official Editorial Design System (UsTwo-V6 Specification)
+/// - Light: Warm Paper #FCF8F3, Espresso Ink #301A16, Secondary #685F5B, Wine Burgundy #8B1125 (white onAccent), Incoming Bubble #F2E7DC.
+/// - Dark:  Obsidian #1A1718, Elevated #292324, Ink #F8F3EF, Secondary #B2A8A3, Rose Accent #F1A7B2 (#231417 onAccent).
+/// - Camera: Pure #000000 with warm peach active tab #F3A683 and crisp silver-gray inactive tabs.
+/// - Restraint first: flat paper surfaces, hairline dividers, New York serif for titles/captions, SF Pro for chat/controls.
+public enum UsTwoTheme {
+    // MARK: - Core Semantic Colors (Adaptive Light & Dark, >= 4.5:1 Contrast)
+
+    public static let background = Color(uiColor: UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 0.102, green: 0.090, blue: 0.094, alpha: 1.0) // #1A1718
+            : UIColor(red: 0.988, green: 0.973, blue: 0.953, alpha: 1.0) // #FCF8F3
+    })
+
+    public static let surface = Color(uiColor: UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 0.161, green: 0.137, blue: 0.141, alpha: 1.0) // #292324
+            : UIColor(red: 1.000, green: 1.000, blue: 1.000, alpha: 1.0) // #FFFFFF
+    })
+
+    public static let surfaceElevated = Color(uiColor: UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 0.196, green: 0.169, blue: 0.173, alpha: 1.0) // #322B2C
+            : UIColor(red: 0.957, green: 0.929, blue: 0.902, alpha: 1.0) // #F4EDE6
+    })
+
+    public static let accent = Color(uiColor: UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 0.945, green: 0.655, blue: 0.698, alpha: 1.0) // #F1A7B2
+            : UIColor(red: 0.545, green: 0.067, blue: 0.145, alpha: 1.0) // #8B1125
+    })
+
+    public static let onAccent = Color(uiColor: UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 0.137, green: 0.078, blue: 0.090, alpha: 1.0) // #231417
+            : UIColor(red: 1.000, green: 1.000, blue: 1.000, alpha: 1.0) // #FFFFFF
+    })
+
+    public static let accentSoft = Color(uiColor: UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 0.945, green: 0.655, blue: 0.698, alpha: 0.16)
+            : UIColor(red: 0.961, green: 0.906, blue: 0.902, alpha: 1.0) // #F5E7E6
+    })
+
+    public static let textPrimary = Color(uiColor: UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 0.973, green: 0.953, blue: 0.937, alpha: 1.0) // #F8F3EF
+            : UIColor(red: 0.188, green: 0.102, blue: 0.086, alpha: 1.0) // #301A16
+    })
+
+    public static let textSecondary = Color(uiColor: UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 0.698, green: 0.659, blue: 0.639, alpha: 1.0) // #B2A8A3
+            : UIColor(red: 0.408, green: 0.373, blue: 0.357, alpha: 1.0) // #685F5B
+    })
+
+    public static let divider = Color(uiColor: UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(white: 1.0, alpha: 0.12)
+            : UIColor(red: 0.188, green: 0.102, blue: 0.086, alpha: 0.10)
+    })
+
+    public static let bubbleIncoming = Color(uiColor: UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 0.188, green: 0.165, blue: 0.169, alpha: 1.0) // #302A2B
+            : UIColor(red: 0.949, green: 0.906, blue: 0.863, alpha: 1.0) // #F2E7DC
+    })
+
+    public static let quoteSurface = Color(uiColor: UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 0.247, green: 0.184, blue: 0.196, alpha: 1.0)
+            : UIColor(red: 0.965, green: 0.906, blue: 0.902, alpha: 1.0) // #F6E7E6
+    })
+
+    public static let cameraActiveTint = Color(red: 0.953, green: 0.651, blue: 0.514) // #F3A683 warm peach
+    public static let accentDeep = accent
+    public static let peach = Color(red: 0.78, green: 0.44, blue: 0.31)
+    public static let sage = Color(red: 0.24, green: 0.47, blue: 0.35)
+    public static let honey = Color(red: 0.72, green: 0.49, blue: 0.16)
+    public static let plum = Color(red: 0.45, green: 0.34, blue: 0.55)
+    public static let cardShadow = Color.black.opacity(0.05)
+
+    public static let statusOnline = sage
+    public static let statusWarning = honey
+    public static let statusDanger = Color(red: 0.76, green: 0.16, blue: 0.22)
+
+    // MARK: - Typography (New York serif for titles/captions/letters, SF Pro for chat/controls)
+
+    public static func editorialTitle(_ size: CGFloat = 22) -> Font {
+        .system(size: size, weight: .bold, design: .serif)
+    }
+
+    public static func editorialDisplay(_ size: CGFloat = 32) -> Font {
+        .system(size: size, weight: .bold, design: .serif)
+    }
+
+    public static func editorialBody(_ size: CGFloat = 17) -> Font {
+        .system(size: size, weight: .regular, design: .serif)
+    }
+
+    public static let sectionEyebrow: Font = .caption.weight(.semibold)
+
+    // MARK: - Spacing & Radius Rhythm (4 / 8 / 12 / 16 / 24 pt, 44x44pt min touch)
+
+    public static let spacingXXS: CGFloat = 4
+    public static let spacingXS: CGFloat = 8
+    public static let spacingSM: CGFloat = 12
+    public static let spacingMD: CGFloat = 16
+    public static let spacingLG: CGFloat = 24
+    public static let spacingXL: CGFloat = 32
+
+    public static let cornerSM: CGFloat = 12
+    public static let cornerMD: CGFloat = 16
+    public static let cornerLG: CGFloat = 20
+    public static let gridGap: CGFloat = 2
+    public static let minTouchSize: CGFloat = 44
+
+    public static let quickAnimation = Animation.easeOut(duration: 0.18)
+}
+
+public enum UsTwoHaptics {
+    @MainActor public static func light() { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
+    @MainActor public static func medium() { UIImpactFeedbackGenerator(style: .medium).impactOccurred() }
+    @MainActor public static func success() { UINotificationFeedbackGenerator().notificationOccurred(.success) }
+}
+
+/// Clean flat surface container with subtle 1pt hairline border (zero heavy drop shadow or AI glow).
+public struct UsTwoCardModifier: ViewModifier {
+    let cornerRadius: CGFloat
+    let padding: CGFloat
+
+    public init(cornerRadius: CGFloat = UsTwoTheme.cornerMD, padding: CGFloat = UsTwoTheme.spacingMD) {
+        self.cornerRadius = cornerRadius
+        self.padding = padding
+    }
+
+    public func body(content: Content) -> some View {
+        content
+            .padding(padding)
+            .background(UsTwoTheme.surface)
+            .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .stroke(UsTwoTheme.divider, lineWidth: 1)
+            )
+    }
+}
+
+/// Clean flat editorial canvas (preserves symbol compatibility without decorative radial blobs).
+public struct UsTwoAmbientBackground: View {
+    public init() {}
+    public var body: some View {
+        UsTwoTheme.background.ignoresSafeArea()
+    }
+}
+
+/// Subtle opacity press state without layout shift (respects accessibilityReduceMotion).
+public struct UsTwoTactileButtonStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    public init() {}
+
+    public func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .opacity(configuration.isPressed ? 0.78 : 1.0)
+            .animation(reduceMotion ? .none : UsTwoTheme.quickAnimation, value: configuration.isPressed)
+    }
+}
+
+public extension View {
+    func usTwoCard(cornerRadius: CGFloat = UsTwoTheme.cornerMD, padding: CGFloat = UsTwoTheme.spacingMD) -> some View {
+        modifier(UsTwoCardModifier(cornerRadius: cornerRadius, padding: padding))
+    }
+}

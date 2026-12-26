@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- Optional Paid Apple Developer entitlements (only if you have a paid $99/yr account and want App Groups + Native APNs). -->
+	<key>aps-environment</key>
+	<string>$(USTWO_APNS_ENVIRONMENT)</string>
+	<key>com.apple.security.application-groups</key>
+	<array>
+		<string>$(USTWO_APP_GROUP_ID)</string>
+	</array>
+</dict>
+</plist>

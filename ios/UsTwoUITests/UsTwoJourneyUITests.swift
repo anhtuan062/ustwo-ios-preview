@@ -1,0 +1,232 @@
+import XCTest
+
+/// UsTwo V6 UI Journey & Real iOS Simulator Screenshot Suite (V6-01..V6-22, M01–M12, R01–R18):
+/// - Verifies V6-01/V6-02/V6-03: "Hôm nay", 2 unseen partner moments after 08:20 qualifies (1s),
+///   out-of-order jump ("2 ảnh chưa xem" -> 08:12 -> "1 ảnh chưa xem" -> 08:16 -> 0), and ZERO QuickTouch row on Home.
+/// - Captures unique hyphenated PNG screenshots across all 5 V6 tabs, sub-screens, Dark Mode & Dynamic Type.
+final class UsTwoJourneyUITests: XCTestCase {
+    override func setUpWithError() throws {
+        continueAfterFailure = false
+    }
+
+    @MainActor
+    func testV6FiveMainTabsAndUnseenFlow() throws {
+        let app = XCUIApplication()
+        app.launchArguments += ["--clean-screenshots"]
+        app.launch()
+
+        let tabBar = app.tabBars.firstMatch
+        XCTAssertTrue(tabBar.waitForExistence(timeout: 12), "5-tab TabBar must be visible.")
+
+        // V6-01: Verify V6 Home layout (NO old Nhớ/Ôm/Hôn QuickTouch row on Home!)
+        XCTAssertTrue(app.staticTexts["Hôm nay"].waitForExistence(timeout: 6), "V6 Home must display 'Hôm nay' header.")
+        XCTAssertFalse(app.buttons["Nhớ"].exists, "V6-01 violation: QuickTouch 'Nhớ' must NOT appear on Home.")
+
+        // V6-02: Wait >1.0s so 08:20 iced coffee photo qualifies as seen -> leaving exact "2 ảnh chưa xem" (08:12 & 08:16)!
+        let unseenBtn = app.buttons["home_unseen_button"]
+        XCTAssertTrue(unseenBtn.waitForExistence(timeout: 5), "V6-02: Unseen button must appear on launch.")
+        let twoUnreadPred = NSPredicate(format: "label CONTAINS '2 ảnh chưa xem'")
+        let twoUnreadExp = XCTNSPredicateExpectation(predicate: twoUnreadPred, object: unseenBtn)
+        XCTAssertEqual(XCTWaiter.wait(for: [twoUnreadExp], timeout: 4.5), .completed, "V6-02: Header must decrement to '2 ảnh chưa xem' once 08:20 qualifies (>=1s).")
+        attachScreenshot(name: "V6-M01-Home-2Unread-Light-An")
+
+        // V6-03: Tap "2 ảnh chưa xem" -> jumps to oldest unseen (08:12), waits >=1s -> decrements to 1, tap -> 08:16 -> disappears!
+        unseenBtn.tap()
+        let oneUnreadPred = NSPredicate(format: "label CONTAINS '1 ảnh chưa xem'")
+        let oneUnreadExp = XCTNSPredicateExpectation(predicate: oneUnreadPred, object: unseenBtn)
+        XCTAssertEqual(XCTWaiter.wait(for: [oneUnreadExp], timeout: 4.5), .completed, "V6-03: 1 unseen moment (08:16) should remain after viewing 08:12 >=1s.")
+        unseenBtn.tap()
+        let zeroUnreadPred = NSPredicate(format: "exists == false")
+        let zeroUnreadExp = XCTNSPredicateExpectation(predicate: zeroUnreadPred, object: unseenBtn)
+        XCTAssertEqual(XCTWaiter.wait(for: [zeroUnreadExp], timeout: 4.5), .completed, "V6-03: Unseen indicator must hide once all unseen photos have been viewed >=1s.")
+
+        // Tab 2: Bản đồ (02-Ban-do.png)
+        let mapTab = tabBar.buttons["Bản đồ"]
+        XCTAssertTrue(mapTab.waitForExistence(timeout: 4))
+        mapTab.tap()
+        settle(3.2)
+        attachScreenshot(name: "V6-M04-Map-Light")
+
+        // Tab 3: Chụp (03-Chup.png) & M07 SendPhoto
+        let captureTab = tabBar.buttons["Chụp"]
+        XCTAssertTrue(captureTab.waitForExistence(timeout: 4))
+        captureTab.tap()
+        settle(0.9)
+        attachScreenshot(name: "V6-M02-Camera")
+
+        let shutterBtn = app.buttons["Chụp ảnh"]
+        XCTAssertTrue(shutterBtn.waitForExistence(timeout: 4) && shutterBtn.isEnabled, "Preview shutter must be active.")
+        shutterBtn.tap()
+        settle(0.8)
+        attachScreenshot(name: "V6-M07-SendPhoto")
+        let retakeBtn = app.buttons["Chụp lại"]
+        XCTAssertTrue(retakeBtn.waitForExistence(timeout: 4), "M07 review must show 'Chụp lại'.")
+        retakeBtn.tap()
+        settle(0.5)
+
+        // Tab 4: Chat (04-Chat.png)
+        let chatTab = tabBar.buttons["Chat"]
+        XCTAssertTrue(chatTab.waitForExistence(timeout: 4))
+        chatTab.tap()
+        settle(1.0)
+        attachScreenshot(name: "V6-M03-Chat-Light")
+
+        // Tab 5: Hai đứa (05-Hai-dua.png)
+        let usTab = tabBar.buttons["Hai đứa"]
+        XCTAssertTrue(usTab.waitForExistence(timeout: 4))
+        usTab.tap()
+        settle(0.9)
+        attachScreenshot(name: "V6-M05-Us-Light")
+
+        // Return to Home & verify selection preserved (V6-01)
+        let homeTab = tabBar.buttons["Trang chủ"]
+        XCTAssertTrue(homeTab.waitForExistence(timeout: 4))
+        homeTab.tap()
+        settle(0.5)
+        XCTAssertTrue(app.staticTexts["Hôm nay"].waitForExistence(timeout: 4))
+    }
+
+    @MainActor
+    func testM05UsTabFiveRowsAndSubScreens() throws {
+        let app = XCUIApplication()
+        app.launchArguments += ["--clean-screenshots"]
+        app.launch()
+
+        let tabBar = app.tabBars.firstMatch
+        XCTAssertTrue(tabBar.waitForExistence(timeout: 10))
+        tabBar.buttons["Hai đứa"].tap()
+        settle(0.7)
+
+        for rowLabel in ["Album ảnh", "Nhật ký", "Thư", "Lịch chung", "Góc vui"] {
+            XCTAssertTrue(
+                app.staticTexts[rowLabel].waitForExistence(timeout: 4),
+                "V6 Hai đứa row '\(rowLabel)' must be visible."
+            )
+        }
+
+        // M06 Album ảnh
+        app.staticTexts["Album ảnh"].tap()
+        settle(0.8)
+        attachScreenshot(name: "V6-M06-Album")
+        tapBack(in: app)
+
+        // M10 Nhật ký
+        app.staticTexts["Nhật ký"].tap()
+        settle(0.8)
+        attachScreenshot(name: "V6-M10-Journal")
+        tapBack(in: app)
+
+        // M08 Thư & Editorial Letter Reader
+        app.staticTexts["Thư"].tap()
+        settle(0.8)
+        attachScreenshot(name: "V6-M08-Letters")
+        let loveLetterRow = app.staticTexts["Cảm ơn anh vì những buổi chiều thật yên"]
+        if loveLetterRow.waitForExistence(timeout: 3) {
+            loveLetterRow.tap()
+            settle(0.8)
+            attachScreenshot(name: "V6-M08-LetterReader")
+            let closeSheet = app.buttons["Đóng"]
+            if closeSheet.waitForExistence(timeout: 3) { closeSheet.tap() }
+            settle(0.4)
+        }
+        tapBack(in: app)
+
+        // M09 Widget Settings via gear icon
+        let gearBtn = app.buttons["Cài đặt"]
+        XCTAssertTrue(gearBtn.waitForExistence(timeout: 4))
+        gearBtn.tap()
+        settle(0.6)
+        let widgetRow = app.staticTexts["Ảnh trên widget & Thông báo"]
+        if widgetRow.waitForExistence(timeout: 3) {
+            widgetRow.tap()
+            settle(0.8)
+            attachScreenshot(name: "V6-M09-WidgetSettings")
+            tapBack(in: app)
+        }
+        tapBack(in: app)
+
+        // Góc vui -> M11 Câu hỏi hôm nay, M12 Phòng chung & R05 Tương tác & Chạm đồng thời
+        app.staticTexts["Góc vui"].tap()
+        settle(0.6)
+        if app.staticTexts["Câu hỏi hôm nay"].waitForExistence(timeout: 4) {
+            app.staticTexts["Câu hỏi hôm nay"].tap()
+            settle(0.8)
+            attachScreenshot(name: "V6-M11-DailyQuestion")
+            tapBack(in: app)
+        }
+        if app.staticTexts["Phòng chung"].waitForExistence(timeout: 4) {
+            app.staticTexts["Phòng chung"].tap()
+            settle(0.8)
+            attachScreenshot(name: "V6-M12-SharedRoom")
+            tapBack(in: app)
+        }
+        if app.staticTexts["Tương tác & Chạm đồng thời"].waitForExistence(timeout: 4) {
+            app.staticTexts["Tương tác & Chạm đồng thời"].tap()
+            settle(0.8)
+            attachScreenshot(name: "V6-R05-QuickInteractions")
+            tapBack(in: app)
+        }
+    }
+
+    @MainActor
+    func testPV03RoleSwitchAndDarkMode() throws {
+        let app = XCUIApplication()
+        app.launch()
+
+        let previewPill = app.buttons["preview_control_pill"]
+        XCTAssertTrue(previewPill.waitForExistence(timeout: 10), "Preview control pill must appear on normal launch.")
+        previewPill.tap()
+
+        let darkToggle = app.switches["preview_dark_mode_toggle"].firstMatch
+        XCTAssertTrue(darkToggle.waitForExistence(timeout: 4))
+        tapSwitchControl(darkToggle)
+
+        let hideToggle = app.switches["preview_hide_chrome_toggle"].firstMatch
+        XCTAssertTrue(hideToggle.waitForExistence(timeout: 4))
+        tapSwitchControl(hideToggle)
+
+        let binhSegment = app.buttons["Bình (B)"]
+        XCTAssertTrue(binhSegment.waitForExistence(timeout: 4))
+        binhSegment.tap()
+
+        let closeButton = app.buttons["Đóng"]
+        if closeButton.exists { closeButton.tap() }
+        settle(1.0)
+        attachScreenshot(name: "V6-M01-Home-Dark-Binh")
+        XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 5))
+    }
+
+    @MainActor
+    func testDynamicTypeLargeTextRemainsAccessible() throws {
+        let app = XCUIApplication()
+        app.launchArguments += ["--clean-screenshots", "-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityLarge"]
+        app.launch()
+        XCTAssertTrue(app.tabBars.firstMatch.waitForExistence(timeout: 10))
+        settle(0.8)
+        attachScreenshot(name: "V6-DynamicType-AccessibilityLarge")
+    }
+
+    private func tapSwitchControl(_ element: XCUIElement) {
+        element.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
+    }
+
+    private func tapBack(in app: XCUIApplication) {
+        let backBtn = app.navigationBars.buttons.element(boundBy: 0)
+        if backBtn.waitForExistence(timeout: 3) {
+            backBtn.tap()
+            settle(0.5)
+        }
+    }
+
+    private func settle(_ seconds: TimeInterval = 0.6) {
+        Thread.sleep(forTimeInterval: seconds)
+    }
+
+    private func attachScreenshot(name: String) {
+        let shot = XCUIScreen.main.screenshot()
+        let attachment = XCTAttachment(screenshot: shot)
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+}

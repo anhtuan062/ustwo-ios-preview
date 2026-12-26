@@ -1,0 +1,340 @@
+import CoreLocation
+import Foundation
+import Observation
+import UIKit
+
+/// Smart privacy-first Location service (T04 / AC09 / AC10 / AC11 / B03 / U06–U10).
+/// - Single canonical freshness + accuracy + consent check shared across Map, Home, distance, and directions.
+/// - Confirms mode transitions with server BEFORE reporting active; retains previous choice on failure.
+/// - Distinguishes network fetch errors from revoked/expired permissions (clears partner pin immediately on revoke).
+@MainActor
+@Observable
+public final class LocationPrivacyService: NSObject {
+    public private(set) var authorizationStatus: CLAuthorizationStatus = .notDetermined
+    public private(set) var sharingMode: LocationSharingMode = .private
+    public private(set) var previousMode: LocationSharingMode = .private
+    public private(set) var precision: LocationPrecision = .approximate
+    public private(set) var grantVersion: Int64 = 1
+    public private(set) var liveExpiresAt: Date?
+    public private(set) var lastOwnFix: CLLocation?
+    public private(set) var partnerLocation: PartnerLocationDTO?
+    public private(set) var partnerFetchError: String?
+    public private(set) var pendingOfflineStopSync: Bool = false
+
+    private let manager = CLLocationManager()
+    private let gateway: BackendGatewayProtocol
+    private let syncEngine: SyncEngine
+    private let clock: ClockProtocol
+    private var activeCoupleId: UUID?
+    private var lastPublishedAt: Date?
+
+    public static let maxFreshAgeSeconds: TimeInterval = 30 * 60
+    public static let maxDistanceAccuracyMeters: Double = 300
+
+    public init(gateway: BackendGatewayProtocol, syncEngine: SyncEngine, clock: ClockProtocol = SystemClock()) {
+        self.gateway = gateway
+        self.syncEngine = syncEngine
+        self.clock = clock
+        super.init()
+        self.manager.delegate = self
+        self.authorizationStatus = manager.authorizationStatus
+        self.manager.pausesLocationUpdatesAutomatically = true
+    }
+
+    public func configure(coupleId: UUID, settings: SharingSettingsDTO) {
+        self.activeCoupleId = coupleId
+        self.sharingMode = settings.locationMode
+        self.previousMode = settings.locationMode == .live ? .private : settings.locationMode
+        self.precision = settings.locationPrecision
+        if settings.locationMode == .private {
+            self.liveExpiresAt = nil
+        }
+        applyCoreLocationMode()
+    }
+
+    public func clearPartnerState() {
+        partnerLocation = nil
+        partnerFetchError = nil
+    }
+
+    #if USTWO_PREVIEW
+    public func seedPreviewOwnFix(location: CLLocation, liveExpiresAt: Date?) {
+        self.lastOwnFix = location
+        if let exp = liveExpiresAt, exp > clock.now {
+            self.sharingMode = .live
+            self.liveExpiresAt = exp
+        }
+    }
+    #endif
+
+    public func requestWhenInUsePermission() {
+        manager.requestWhenInUseAuthorization()
+    }
+
+    public func requestAlwaysPermission() {
+        manager.requestAlwaysAuthorization()
+    }
+
+    /// Waits for server confirmation before marking sharing active (U08 / B03).
+    public func setMode(_ mode: LocationSharingMode, precision: LocationPrecision) async throws {
+        guard let coupleId = activeCoupleId else { throw BackendError.unauthenticated }
+        if mode == .private {
+            await stopSharingImmediately(revertToPrevious: false)
+            return
+        }
+        var dto = SharingSettingsDTO.privacyDefault
+        dto.locationMode = mode
+        dto.locationPrecision = precision
+        let version = try await gateway.updateSharingSettings(coupleId: coupleId, settings: dto)
+        self.grantVersion = version
+        self.sharingMode = mode
+        self.previousMode = mode
+        self.precision = precision
+        self.liveExpiresAt = nil
+        self.pendingOfflineStopSync = false
+        applyCoreLocationMode()
+    }
+
+    /// Live sharing strictly supports 15/30/60 minutes and requires server confirmation (B03 / U08).
+    public func startLive(durationMinutes: Int, precision: LocationPrecision) async throws {
+        guard [15, 30, 60].contains(durationMinutes), let coupleId = activeCoupleId else {
+            throw BackendError.forbidden("Thời lượng chia sẻ trực tiếp chỉ hỗ trợ 15, 30 hoặc 60 phút.")
+        }
+        let priorMode = (sharingMode == .live) ? previousMode : sharingMode
+        let result = try await gateway.startLiveLocation(coupleId: coupleId, durationMinutes: durationMinutes, precision: precision)
+        self.previousMode = priorMode
+        self.grantVersion = result.grantVersion
+        self.liveExpiresAt = result.expiresAt
+        self.sharingMode = .live
+        self.precision = precision
+        self.pendingOfflineStopSync = false
+        applyCoreLocationMode()
+    }
+
+    /// Stops sharing immediately on device, bumps grantVersion, and persists durable revocation if offline (AC10 / B03 / U09).
+    public func stopSharingImmediately(revertToPrevious: Bool = false) async {
+        let nextMode: LocationSharingMode = (revertToPrevious && sharingMode == .live) ? previousMode : .private
+        sharingMode = nextMode
+        liveExpiresAt = nil
+        grantVersion += 1
+        lastPublishedAt = nil
+        applyCoreLocationMode()
+
+        guard let coupleId = activeCoupleId else { return }
+        do {
+            let serverVersion = try await gateway.stopLocationSharing(
+                coupleId: coupleId,
+                revertToPrevious: revertToPrevious,
+                minGrantVersion: grantVersion
+            )
+            grantVersion = max(grantVersion, serverVersion)
+            pendingOfflineStopSync = false
+        } catch {
+            syncEngine.enqueueLocationRevocation(coupleId: coupleId, minGrantVersion: grantVersion, revertToPrevious: revertToPrevious)
+            pendingOfflineStopSync = true
+        }
+    }
+
+    /// Refreshes partner location: clears pin immediately when revoked/expired; preserves distinction for network error (B03 / U09).
+    public func refreshPartnerLocation() async {
+        guard let coupleId = activeCoupleId else { return }
+        do {
+            let loc = try await gateway.readPartnerLocation(coupleId: coupleId)
+            partnerFetchError = nil
+            if !loc.shared || !loc.hasFix {
+                partnerLocation = nil
+            } else if let exp = loc.expiresAt, clock.now >= exp {
+                partnerLocation = nil
+            } else if loc.mode == .live, let liveExp = loc.liveExpiresAt, clock.now >= liveExp {
+                partnerLocation = nil
+            } else {
+                partnerLocation = loc
+            }
+        } catch BackendError.forbidden {
+            partnerLocation = nil
+            partnerFetchError = nil
+        } catch {
+            partnerFetchError = "Không thể cập nhật vị trí lúc này. Thử lại khi có mạng."
+        }
+    }
+
+    // MARK: - Canonical Freshness & Privacy Helpers (Single Source of Truth for Map, Home, Distance & Directions)
+
+    public static func isPartnerFixAuthorized(_ partner: PartnerLocationDTO?, now: Date) -> Bool {
+        guard let p = partner, p.shared, p.hasFix, p.latitude != nil, p.longitude != nil else { return false }
+        if let exp = p.expiresAt, now >= exp { return false }
+        if p.mode == .live, let liveExp = p.liveExpiresAt, now >= liveExp { return false }
+        return true
+    }
+
+    public static func isPartnerFixFresh(_ partner: PartnerLocationDTO?, now: Date) -> Bool {
+        guard isPartnerFixAuthorized(partner, now: now),
+              let p = partner,
+              let measured = p.measuredAt else { return false }
+        let age = now.timeIntervalSince(measured)
+        return age >= -60 && age <= maxFreshAgeSeconds
+    }
+
+    public static func canOpenDirectDirections(partner: PartnerLocationDTO?, now: Date) -> Bool {
+        guard isPartnerFixFresh(partner, now: now),
+              let p = partner,
+              let acc = p.accuracyMeters else { return false }
+        return acc <= maxDistanceAccuracyMeters
+    }
+
+    public static func recommendedIntervalSeconds(
+        mode: LocationSharingMode,
+        speedMps: Double,
+        batteryPercent: Int,
+        isLowPowerMode: Bool
+    ) -> TimeInterval {
+        if mode == .private { return .infinity }
+        if batteryPercent < 10 || isLowPowerMode {
+            return mode == .live ? 60 : 1200
+        }
+        if mode == .live {
+            return batteryPercent < 20 ? 15 : 5
+        }
+        if mode == .batterySaver {
+            return 900
+        }
+        let multiplier: Double = batteryPercent < 20 ? 2.0 : 1.0
+        if speedMps >= 5.0 { return 20 * multiplier }
+        if speedMps >= 0.8 { return 45 * multiplier }
+        return 900 * multiplier
+    }
+
+    public static func fuzzCoordinate(lat: Double, lng: Double) -> (lat: Double, lng: Double) {
+        let step = 0.005
+        return (
+            lat: (lat / step).rounded() * step,
+            lng: (lng / step).rounded() * step
+        )
+    }
+
+    public static func safeDistanceMeters(
+        ownLocation: CLLocation?,
+        partner: PartnerLocationDTO?,
+        now: Date
+    ) -> Double? {
+        guard let own = ownLocation,
+              isPartnerFixFresh(partner, now: now),
+              let p = partner,
+              let pLat = p.latitude, let pLng = p.longitude,
+              let pAcc = p.accuracyMeters else { return nil }
+
+        guard now.timeIntervalSince(own.timestamp) <= maxFreshAgeSeconds,
+              own.horizontalAccuracy >= 0 && own.horizontalAccuracy <= maxDistanceAccuracyMeters,
+              pAcc <= maxDistanceAccuracyMeters else {
+            return nil
+        }
+        let partnerLoc = CLLocation(latitude: pLat, longitude: pLng)
+        return own.distance(from: partnerLoc)
+    }
+
+    public func checkLiveExpiryIfNeeded() {
+        if sharingMode == .live, let exp = liveExpiresAt, clock.now >= exp {
+            sharingMode = previousMode
+            liveExpiresAt = nil
+            applyCoreLocationMode()
+        }
+        if let p = partnerLocation, !Self.isPartnerFixAuthorized(p, now: clock.now) {
+            partnerLocation = nil
+        }
+    }
+
+    private func applyCoreLocationMode() {
+        manager.stopUpdatingLocation()
+        manager.stopMonitoringSignificantLocationChanges()
+
+        guard sharingMode != .private else {
+            manager.allowsBackgroundLocationUpdates = false
+            return
+        }
+
+        let lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
+        switch sharingMode {
+        case .private:
+            break
+        case .batterySaver:
+            manager.desiredAccuracy = kCLLocationAccuracyHundredMeters
+            manager.distanceFilter = 250
+            manager.startMonitoringSignificantLocationChanges()
+        case .smart:
+            manager.desiredAccuracy = lowPower ? kCLLocationAccuracyHundredMeters : kCLLocationAccuracyNearestTenMeters
+            manager.distanceFilter = lowPower ? 150 : 35
+            manager.allowsBackgroundLocationUpdates = (authorizationStatus == .authorizedAlways)
+            manager.startMonitoringSignificantLocationChanges()
+            manager.startUpdatingLocation()
+        case .live:
+            manager.desiredAccuracy = precision == .precise ? kCLLocationAccuracyBest : kCLLocationAccuracyHundredMeters
+            manager.distanceFilter = 10
+            manager.allowsBackgroundLocationUpdates = (authorizationStatus == .authorizedAlways)
+            manager.startUpdatingLocation()
+        }
+    }
+
+    private func handleIncomingLocation(_ location: CLLocation) {
+        checkLiveExpiryIfNeeded()
+        lastOwnFix = location
+
+        guard sharingMode != .private, let coupleId = activeCoupleId else { return }
+
+        UIDevice.current.isBatteryMonitoringEnabled = true
+        let rawBattery = UIDevice.current.batteryLevel
+        let batteryPct = rawBattery >= 0 ? Int(rawBattery * 100) : 100
+        let interval = Self.recommendedIntervalSeconds(
+            mode: sharingMode,
+            speedMps: max(0, location.speed),
+            batteryPercent: batteryPct,
+            isLowPowerMode: ProcessInfo.processInfo.isLowPowerModeEnabled
+        )
+
+        if let last = lastPublishedAt, clock.now.timeIntervalSince(last) < interval {
+            return
+        }
+        lastPublishedAt = clock.now
+
+        let coords: (lat: Double, lng: Double)
+        if precision == .approximate {
+            coords = Self.fuzzCoordinate(lat: location.coordinate.latitude, lng: location.coordinate.longitude)
+        } else {
+            coords = (location.coordinate.latitude, location.coordinate.longitude)
+        }
+
+        let currentVersion = grantVersion
+        let speedVal: Double? = (precision == .precise && location.speed >= 0) ? location.speed : nil
+        let headingVal: Double? = (precision == .precise && location.course >= 0) ? location.course : nil
+
+        Task {
+            _ = try? await gateway.publishLocation(
+                coupleId: coupleId,
+                grantVersion: currentVersion,
+                lat: coords.lat,
+                lng: coords.lng,
+                accuracy: location.horizontalAccuracy,
+                measuredAt: location.timestamp,
+                speed: speedVal,
+                heading: headingVal,
+                placeLabel: nil
+            )
+        }
+    }
+}
+
+extension LocationPrivacyService: CLLocationManagerDelegate {
+    nonisolated public func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
+        let status = manager.authorizationStatus
+        Task { @MainActor in
+            self.authorizationStatus = status
+            self.applyCoreLocationMode()
+        }
+    }
+
+    nonisolated public func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
+        guard let latest = locations.last else { return }
+        Task { @MainActor in
+            self.handleIncomingLocation(latest)
+        }
+    }
+}

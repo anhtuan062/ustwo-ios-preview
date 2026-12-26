@@ -1,0 +1,40 @@
+# Secrets & local environment
+.env
+.env.*
+!.env.example
+ios/Config/Secrets.xcconfig
+!ios/Config/Secrets.xcconfig.example
+*.p8
+*.p12
+*.cer
+*.mobileprovision
+*.provisionprofile
+ExportOptions.plist
+!ios/Config/ExportOptions-AdHoc.plist.example
+
+# Xcode & Swift
+ios/UsTwo.xcodeproj/
+ios/build/
+ios/DerivedData*/
+dist/
+DerivedData/
+*.xcarchive
+*.ipa
+*.dSYM.zip
+*.dSYM
+.swiftpm/
+.build/
+
+# Supabase local
+supabase/.temp/
+supabase/.branches/
+
+# Python & Node
+__pycache__/
+*.pyc
+.pytest_cache/
+node_modules/
+
+# OS
+.DS_Store
+Thumbs.db
