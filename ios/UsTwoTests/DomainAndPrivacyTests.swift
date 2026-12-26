@@ -163,4 +163,69 @@ final class DomainAndPrivacyTests: XCTestCase {
         lockManager.setLockEnabled(false)
         XCTAssertEqual(lockManager.consumePendingDeepLinkIfUnlocked(), link)
     }
+
+    // V6-02 / V6-04: Continuous 1.0s >=60% visibility gate (cancels at 0.9s on sheet/lock/background/switch/low-visibility)
+    func testV6MomentVisibilityGateQualificationAndCancellation() {
+        var gate = MomentVisibilityGate(requiredSeconds: 1.0)
+        let momA = UUID()
+        let momB = UUID()
+        let t0 = Date(timeIntervalSince1970: 1_760_000_000)
+
+        // Thumbnail / non-primary never qualifies
+        XCTAssertNil(gate.evaluate(momentId: momA, imageLoaded: true, isPrimaryOrFullScreen: false, appActive: true, isUnlocked: true, isObscuredBySheet: false, visibleFraction: 1.0, now: t0))
+        XCTAssertNil(gate.evaluate(momentId: momA, imageLoaded: true, isPrimaryOrFullScreen: false, appActive: true, isUnlocked: true, isObscuredBySheet: false, visibleFraction: 1.0, now: t0.addingTimeInterval(2.0)))
+
+        // Start primary display at t0 -> at +0.9s NOT yet seen
+        XCTAssertNil(gate.evaluate(momentId: momA, imageLoaded: true, isPrimaryOrFullScreen: true, appActive: true, isUnlocked: true, isObscuredBySheet: false, visibleFraction: 0.85, now: t0))
+        XCTAssertNil(gate.evaluate(momentId: momA, imageLoaded: true, isPrimaryOrFullScreen: true, appActive: true, isUnlocked: true, isObscuredBySheet: false, visibleFraction: 0.85, now: t0.addingTimeInterval(0.9)))
+
+        // Sheet opens at 0.95s -> resets timer!
+        XCTAssertNil(gate.evaluate(momentId: momA, imageLoaded: true, isPrimaryOrFullScreen: true, appActive: true, isUnlocked: true, isObscuredBySheet: true, visibleFraction: 0.85, now: t0.addingTimeInterval(0.95)))
+        // Sheet closes at 1.0s -> must re-measure full 1.0s from 1.0s, NOT qualify at 1.5s!
+        XCTAssertNil(gate.evaluate(momentId: momA, imageLoaded: true, isPrimaryOrFullScreen: true, appActive: true, isUnlocked: true, isObscuredBySheet: false, visibleFraction: 0.85, now: t0.addingTimeInterval(1.0)))
+        XCTAssertNil(gate.evaluate(momentId: momA, imageLoaded: true, isPrimaryOrFullScreen: true, appActive: true, isUnlocked: true, isObscuredBySheet: false, visibleFraction: 0.85, now: t0.addingTimeInterval(1.9)))
+        // Reaches full 1.0s continuous at t = 2.0s -> QUALIFIES!
+        XCTAssertEqual(gate.evaluate(momentId: momA, imageLoaded: true, isPrimaryOrFullScreen: true, appActive: true, isUnlocked: true, isObscuredBySheet: false, visibleFraction: 0.60, now: t0.addingTimeInterval(2.0)), momA)
+
+        // Switching to momB resets immediately; <60% visible never qualifies
+        XCTAssertNil(gate.evaluate(momentId: momB, imageLoaded: true, isPrimaryOrFullScreen: true, appActive: true, isUnlocked: true, isObscuredBySheet: false, visibleFraction: 0.59, now: t0.addingTimeInterval(3.0)))
+        XCTAssertNil(gate.evaluate(momentId: momB, imageLoaded: true, isPrimaryOrFullScreen: true, appActive: true, isUnlocked: true, isObscuredBySheet: false, visibleFraction: 0.59, now: t0.addingTimeInterval(5.0)))
+    }
+
+    // V6-03 / V6-20: MomentSeenStore isolates seen & saved state strictly by (viewerId, coupleId, pairVersion)
+    func testV6MomentSeenStoreViewerIsolationAndDurableBookmarks() throws {
+        let suiteName = "ustwo.v6.test.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let store = MomentSeenStore(defaults: defaults)
+        let viewerA = UUID()
+        let viewerB = UUID()
+        let couple = UUID()
+        let m1 = UUID()
+        let m2 = UUID()
+
+        XCTAssertTrue(store.markSeen(momentId: m1, viewerId: viewerA, coupleId: couple, pairVersion: 1))
+        XCTAssertFalse(store.markSeen(momentId: m1, viewerId: viewerA, coupleId: couple, pairVersion: 1), "Idempotent duplicate seen")
+
+        // Viewer B & new pairVersion 2 must NEVER see Viewer A's seen state!
+        XCTAssertEqual(store.seenIds(viewerId: viewerA, coupleId: couple, pairVersion: 1), [m1])
+        XCTAssertTrue(store.seenIds(viewerId: viewerB, coupleId: couple, pairVersion: 1).isEmpty)
+        XCTAssertTrue(store.seenIds(viewerId: viewerA, coupleId: couple, pairVersion: 2).isEmpty)
+
+        // Bookmarks persist across re-instantiation & stay independent of seen set
+        store.setSaved(true, momentId: m2, viewerId: viewerA, coupleId: couple, pairVersion: 1)
+        let reloadedStore = MomentSeenStore(defaults: defaults)
+        XCTAssertEqual(reloadedStore.savedIds(viewerId: viewerA, coupleId: couple, pairVersion: 1), [m2])
+        XCTAssertFalse(reloadedStore.seenIds(viewerId: viewerA, coupleId: couple, pairVersion: 1).contains(m2))
+    }
+
+    // V6-15: Deep link parser preserves chat messageId & touch kind
+    func testV6DeepLinkChatMessageIdAndTouchKind() {
+        let msgId = UUID()
+        XCTAssertEqual(UsTwoDeepLink.parse(URL(string: "ustwo://chat?messageId=\(msgId.uuidString)")!), .chat(messageId: msgId))
+        XCTAssertEqual(UsTwoDeepLink.parse(URL(string: "ustwo://chat")!), .chat(messageId: nil))
+        XCTAssertEqual(UsTwoDeepLink.parse(URL(string: "ustwo://touch/miss")!), .touch(kind: "miss"))
+        XCTAssertEqual(UsTwoDeepLink.parse(URL(string: "ustwo://touch/note")!), .touch(kind: "note"))
+    }
 }

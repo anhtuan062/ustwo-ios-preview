@@ -192,6 +192,23 @@ def test_ios_swift_sources_structural_integrity_and_no_placeholders():
         assert "10.7769" not in feat_text and "106.7009" not in feat_text, f"B03 violation: hardcoded fallback coordinate in {feat_file.name}"
         assert "bitcoinsign" not in feat_text, f"U57/U59 violation: Bitcoin icon found in {feat_file.name}"
 
+    # V6 structural & asset isolation guards (Section 3.2, 4.1, 7.1, 7.2)
+    home_src = re.sub(r"//[^\n]*", "", (ROOT / "ios" / "UsTwo" / "Features" / "Home" / "HomeTabView.swift").read_text(encoding="utf-8"))
+    assert "quickTouchRow" not in home_src, "V6-01 violation: quickTouchRow must be removed from HomeTabView"
+    assert "home_unseen_button" in home_src, "V6-02 violation: Home must expose unseen counter button"
+
+    env_src = (ROOT / "ios" / "UsTwo" / "App" / "AppEnvironment.swift").read_text(encoding="utf-8")
+    assert "usPath = [.funHub, .quickInteractions]" in env_src, "V6 Section 7.2 violation: .touch deep link must route to FunHub -> QuickInteractions"
+
+    icons_root = ROOT / "ios" / "UsTwo" / "Resources" / "V6Icons.xcassets"
+    for icon_name in ["us_icon_album", "us_icon_journal", "us_icon_letters", "us_icon_calendar", "us_icon_fun"]:
+        png = icons_root / f"{icon_name}.imageset" / f"{icon_name}.png"
+        assert png.is_file() and png.read_bytes().startswith(b"\x89PNG\r\n\x1a\n"), f"Missing bespoke V6 artwork PNG: {icon_name}"
+
+    preview_assets = ROOT / "ios" / "UsTwoPreviewSupport" / "PreviewAssets.xcassets"
+    assert preview_assets.is_dir(), "PreviewAssets.xcassets must live exclusively under UsTwoPreviewSupport"
+    assert not (ROOT / "ios" / "UsTwo" / "PreviewAssets.xcassets").exists(), "Preview photos must NEVER be bundled into UsTwoCore/UsTwoFull"
+
 
 def test_required_deliverable_docs_present():
     required_docs = [

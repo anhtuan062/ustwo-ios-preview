@@ -2,10 +2,12 @@ import PhotosUI
 import SwiftUI
 import UIKit
 
-/// Tab 4: Chat — Editorial M03 1-1 Messaging (U16–U20 / B01 / B04 / B05)
-/// - Clean top header: Avatar + Name (no fake green online dot, no back arrow, tap name → Chat Info sheet) + Search.
-/// - Grouped messages, real inline photo thumbnails + fullscreen viewer, real voice playback with progress/duration,
-///   explicit confirmation before consuming one-time media, pin toggle, read-receipt privacy gate, and smart scroll retention.
+/// Tab 4: Chat — UsTwo V6 1-1 Messaging (mockups/04-Chat.png & Section 5.3, U16–U20, V6-13, V6-15)
+/// - Fixed top header: real partner avatar, serif name, unexpired status, search & "..." menu (zero Back button, zero fake online dot).
+/// - Warm paper canvas (#FCF8F3), beige incoming (#F2E7DC) & wine-burgundy outgoing (#8B1125) grouped bubbles with last-in-group tail.
+/// - Unified photo+caption bubble, seamlessly attached blush quote card above reply bubble (tap jumps to original!),
+///   espresso circular play button + waveform voice bubble + duration, honest "Đã xem" receipt.
+/// - Composer: outlined (+) circle, white capsule "Tin nhắn" with smiley inside, solid burgundy circular Mic/Send button.
 public struct ChatTabView: View {
     @Environment(AppEnvironment.self) private var env
     @Environment(\.scenePhase) private var scenePhase
@@ -31,6 +33,7 @@ public struct ChatTabView: View {
 
     @State private var isNearBottom = true
     @State private var hasUnreadBelow = false
+    @State private var hasScrolledInitially = false
 
     private let builtInStickers = [
         ("hug_bear", "Ôm một cái"),
@@ -60,6 +63,10 @@ public struct ChatTabView: View {
                 UsTwoTheme.background.ignoresSafeArea()
 
                 VStack(spacing: 0) {
+                    // V6 Fixed Top Conversation Header (04-Chat.png)
+                    v6ChatHeader
+                    Divider().overlay(UsTwoTheme.divider)
+
                     if !env.syncEngine.isOnline {
                         OfflineStatusBanner(
                             lastSyncedAt: env.syncEngine.lastSyncedAt,
@@ -98,29 +105,47 @@ public struct ChatTabView: View {
                                     if displayedMessages.isEmpty {
                                         UsTwoEmptyStateView(
                                             icon: "bubble.left",
-                                            title: pinnedOnly ? "Chưa có tin nhắn ghim" : "Bắt đầu cuộc trò chuyện",
+                                            title: pinnedOnly
+                                                ? "Chưa có tin nhắn ghim"
+                                                : (searchText.isEmpty ? "Bắt đầu cuộc trò chuyện" : "Không tìm thấy kết quả"),
                                             subtitle: pinnedOnly
                                                 ? "Nhấn giữ một tin nhắn bất kỳ để ghim lại những điều cần nhớ."
-                                                : "Nhắn cho \(env.partnerDisplayLabel) một lời chào ấm áp."
+                                                : (searchText.isEmpty
+                                                    ? "Nhắn cho \(env.partnerDisplayLabel) một lời chào ấm áp."
+                                                    : "Không có tin nhắn nào khớp \"\(searchText)\".")
                                         )
                                         .padding(.top, 48)
                                     } else {
                                         ForEach(Array(displayedMessages.enumerated()), id: \.element.id) { idx, msg in
                                             let prev = idx > 0 ? displayedMessages[idx - 1] : nil
+                                            let next = idx + 1 < displayedMessages.count ? displayedMessages[idx + 1] : nil
                                             let showTimeHeader = shouldShowTimeDivider(prev: prev, current: msg)
                                             let groupedWithPrev = isGroupedWithPrevious(prev: prev, current: msg) && !showTimeHeader
+                                            let isLastInSenderGroup = next == nil
+                                                || next!.senderId != msg.senderId
+                                                || shouldShowTimeDivider(prev: msg, current: next!)
 
                                             if showTimeHeader {
                                                 Text(formatSectionTimestamp(msg.createdAt))
-                                                    .font(.caption)
+                                                    .font(.system(size: 13))
+                                                    .monospacedDigit()
                                                     .foregroundStyle(UsTwoTheme.textSecondary)
                                                     .padding(.top, 14)
                                                     .padding(.bottom, 10)
                                             }
 
-                                            messageRow(msg, isLastOutgoing: msg.id == lastOutgoingId)
-                                                .padding(.top, groupedWithPrev ? 4 : 10)
-                                                .id(msg.id)
+                                            messageRow(
+                                                msg,
+                                                isLastOutgoing: msg.id == lastOutgoingId,
+                                                isLastInGroup: isLastInSenderGroup,
+                                                onTapQuote: { targetId in
+                                                    withAnimation(UsTwoTheme.quickAnimation) {
+                                                        proxy.scrollTo(targetId, anchor: .center)
+                                                    }
+                                                }
+                                            )
+                                            .padding(.top, groupedWithPrev ? 4 : 11)
+                                            .id(msg.id)
                                         }
                                     }
 
@@ -135,15 +160,35 @@ public struct ChatTabView: View {
                                             isNearBottom = false
                                         }
                                 }
-                                .padding(.horizontal, 16)
-                                .padding(.vertical, 10)
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 8)
+                            }
+                            .onAppear {
+                                if let focused = env.focusedMessageId, displayedMessages.contains(where: { $0.id == focused }) {
+                                    proxy.scrollTo(focused, anchor: .center)
+                                    env.focusedMessageId = nil
+                                    hasScrolledInitially = true
+                                } else if !hasScrolledInitially && !displayedMessages.isEmpty {
+                                    proxy.scrollTo("chat_bottom_anchor", anchor: .bottom)
+                                    hasScrolledInitially = true
+                                }
+                            }
+                            .onChange(of: env.focusedMessageId) { _, targetId in
+                                guard let targetId else { return }
+                                if displayedMessages.contains(where: { $0.id == targetId }) {
+                                    withAnimation(UsTwoTheme.quickAnimation) {
+                                        proxy.scrollTo(targetId, anchor: .center)
+                                    }
+                                    env.focusedMessageId = nil
+                                }
                             }
                             .onChange(of: displayedMessages.count) { oldCount, newCount in
                                 guard newCount > oldCount, let last = displayedMessages.last else { return }
-                                if isNearBottom || last.senderId == env.activeUserId {
+                                if !hasScrolledInitially || isNearBottom || last.senderId == env.activeUserId {
                                     withAnimation(UsTwoTheme.quickAnimation) {
                                         proxy.scrollTo("chat_bottom_anchor", anchor: .bottom)
                                     }
+                                    hasScrolledInitially = true
                                     hasUnreadBelow = false
                                 } else {
                                     hasUnreadBelow = true
@@ -172,54 +217,10 @@ public struct ChatTabView: View {
                         }
                     }
 
-                    Divider().overlay(UsTwoTheme.divider)
                     composerArea
                 }
             }
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button {
-                        showChatInfoSheet = true
-                    } label: {
-                        HStack(spacing: 10) {
-                            AvatarBadgeView(initials: String(env.partnerDisplayLabel.prefix(1)), size: 32, accent: UsTwoTheme.peach)
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text(env.partnerDisplayLabel)
-                                    .font(.headline)
-                                    .foregroundStyle(UsTwoTheme.textPrimary)
-                                if let status = env.activePartnerStatus {
-                                    Text(status.customText ?? status.preset.labelVi)
-                                        .font(.caption2)
-                                        .foregroundStyle(UsTwoTheme.textSecondary)
-                                        .lineLimit(1)
-                                }
-                            }
-                        }
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Thông tin cuộc trò chuyện với \(env.partnerDisplayLabel)")
-                }
-
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        UsTwoHaptics.light()
-                        withAnimation(UsTwoTheme.quickAnimation) {
-                            showSearch.toggle()
-                            if !showSearch {
-                                searchText = ""
-                                pinnedOnly = false
-                            }
-                        }
-                    } label: {
-                        Image(systemName: showSearch ? "xmark" : "magnifyingglass")
-                            .font(.body)
-                            .foregroundStyle(UsTwoTheme.textPrimary)
-                            .frame(width: UsTwoTheme.minTouchSize, height: UsTwoTheme.minTouchSize)
-                    }
-                    .accessibilityLabel(showSearch ? "Đóng tìm kiếm" : "Tìm kiếm tin nhắn")
-                }
-            }
+            .toolbar(.hidden, for: .navigationBar)
             .onChange(of: selectedPhoto) { _, item in
                 guard let item else { return }
                 Task { await sendChatOnlyPhoto(item: item) }
@@ -284,6 +285,97 @@ public struct ChatTabView: View {
         }
     }
 
+    // MARK: - V6 Fixed Chat Header (04-Chat.png)
+
+    private var v6ChatHeader: some View {
+        HStack(spacing: 11) {
+            Button {
+                showChatInfoSheet = true
+            } label: {
+                HStack(spacing: 10) {
+                    AvatarBadgeView(
+                        initials: String(env.partnerDisplayLabel.prefix(1)),
+                        imageData: env.resolvedPartnerAvatarData,
+                        size: 40,
+                        accent: UsTwoTheme.accent,
+                        borderColor: UsTwoTheme.divider,
+                        borderWidth: 1
+                    )
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(env.partnerDisplayLabel)
+                            .font(UsTwoTheme.editorialTitle(19))
+                            .foregroundStyle(UsTwoTheme.textPrimary)
+                            .lineLimit(1)
+                        if let status = env.activePartnerStatus {
+                            Text(status.customText?.isEmpty == false ? status.customText! : status.preset.labelVi)
+                                .font(.system(size: 13))
+                                .foregroundStyle(UsTwoTheme.textSecondary)
+                                .lineLimit(1)
+                        }
+                    }
+                }
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Thông tin cuộc trò chuyện với \(env.partnerDisplayLabel)")
+
+            Spacer(minLength: 6)
+
+            Button {
+                UsTwoHaptics.light()
+                withAnimation(UsTwoTheme.quickAnimation) {
+                    showSearch.toggle()
+                    if !showSearch {
+                        searchText = ""
+                        pinnedOnly = false
+                    }
+                }
+            } label: {
+                Image(systemName: showSearch ? "xmark" : "magnifyingglass")
+                    .font(.system(size: 19, weight: .regular))
+                    .foregroundStyle(UsTwoTheme.textPrimary)
+                    .frame(width: UsTwoTheme.minTouchSize, height: UsTwoTheme.minTouchSize)
+            }
+            .accessibilityLabel(showSearch ? "Đóng tìm kiếm" : "Tìm kiếm tin nhắn")
+
+            Menu {
+                Button {
+                    showChatInfoSheet = true
+                } label: {
+                    Label("Thông tin hội thoại", systemImage: "info.circle")
+                }
+                Button {
+                    pinnedOnly.toggle()
+                    showSearch = pinnedOnly
+                } label: {
+                    Label(pinnedOnly ? "Hiện tất cả tin" : "Chỉ xem tin đã ghim", systemImage: "pin")
+                }
+                Button {
+                    env.navigateToUs(.albumAndMemoryMap)
+                } label: {
+                    Label("Album ảnh chung", systemImage: "photo.on.rectangle")
+                }
+                Button {
+                    env.navigateToUs(.privacySettings)
+                } label: {
+                    Label("Quyền riêng tư & Đã xem", systemImage: "lock.shield")
+                }
+            } label: {
+                Image(systemName: "ellipsis")
+                    .font(.system(size: 19, weight: .semibold))
+                    .foregroundStyle(UsTwoTheme.textPrimary)
+                    .frame(width: UsTwoTheme.minTouchSize, height: UsTwoTheme.minTouchSize, alignment: .trailing)
+            }
+            .accessibilityLabel("Menu hội thoại")
+        }
+        .padding(.horizontal, 14)
+        #if USTWO_PREVIEW
+        .padding(.top, env.hidePreviewChromeForCapture ? 6 : 42)
+        #else
+        .padding(.top, 6)
+        #endif
+        .padding(.bottom, 8)
+    }
+
     // MARK: - Search Bar
 
     private var searchBar: some View {
@@ -318,68 +410,67 @@ public struct ChatTabView: View {
                     .clipShape(Capsule())
             }
         }
-        .padding(.horizontal, 16)
+        .padding(.horizontal, 14)
         .padding(.vertical, 8)
     }
 
-    // MARK: - Message Row (M03)
+    // MARK: - V6 Message Row (04-Chat.png)
 
-    private func messageRow(_ msg: ChatMessageItem, isLastOutgoing: Bool) -> some View {
+    private func messageRow(
+        _ msg: ChatMessageItem,
+        isLastOutgoing: Bool,
+        isLastInGroup: Bool,
+        onTapQuote: @escaping (UUID) -> Void
+    ) -> some View {
         let isSelf = msg.senderId == env.activeUserId
+        let replyTarget: ChatMessageItem? = msg.replyToMessageId.flatMap { rid in
+            env.messages.first(where: { $0.id == rid })
+        }
 
         return HStack(alignment: .bottom, spacing: 8) {
-            if isSelf { Spacer(minLength: 52) }
+            if isSelf { Spacer(minLength: 48) }
 
             VStack(alignment: isSelf ? .trailing : .leading, spacing: 4) {
-                if let replyId = msg.replyToMessageId,
-                   let target = env.messages.first(where: { $0.id == replyId }) {
-                    HStack(spacing: 6) {
-                        Rectangle()
-                            .fill(UsTwoTheme.accent)
-                            .frame(width: 2, height: 14)
-                        Text(target.recalledAt != nil ? "Tin nhắn đã thu hồi" : (target.body ?? "Ảnh"))
-                            .font(.caption2)
-                            .foregroundStyle(UsTwoTheme.textSecondary)
-                            .lineLimit(1)
+                if let target = replyTarget {
+                    // Seamless attached quote + reply bubble (matches 04-Chat.png!)
+                    VStack(alignment: .leading, spacing: 0) {
+                        Button {
+                            onTapQuote(target.id)
+                        } label: {
+                            attachedQuoteHeader(target: target)
+                        }
+                        .buttonStyle(.plain)
+
+                        bubbleInnerContent(msg, isSelf: isSelf)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 10)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(isSelf ? UsTwoTheme.accent : UsTwoTheme.bubbleIncoming)
+                            .foregroundStyle(isSelf ? UsTwoTheme.onAccent : UsTwoTheme.textPrimary)
                     }
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 4)
-                    .background(UsTwoTheme.surfaceElevated)
-                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .frame(maxWidth: 252, alignment: .leading)
+                    .clipShape(
+                        UnevenRoundedRectangle(
+                            topLeadingRadius: 16,
+                            bottomLeadingRadius: isSelf ? 18 : (isLastInGroup ? 4 : 18),
+                            bottomTrailingRadius: isSelf ? (isLastInGroup ? 4 : 18) : 18,
+                            topTrailingRadius: 16,
+                            style: .continuous
+                        )
+                    )
+                    .contextMenu { messageContextMenu(msg, isSelf: isSelf) }
+                } else {
+                    bubbleContainer(msg, isSelf: isSelf, isLastInGroup: isLastInGroup)
+                        .contextMenu { messageContextMenu(msg, isSelf: isSelf) }
                 }
 
-                bubbleContainer(msg, isSelf: isSelf)
-                    .contextMenu {
-                        Button { env.replyingToMessage = msg } label: {
-                            Label("Trả lời", systemImage: "arrowshape.turn.up.left")
-                        }
-                        Button { Task { await react(msg, emoji: "❤️") } } label: {
-                            Label("Thả tim", systemImage: "heart")
-                        }
-                        Button { Task { await togglePin(msg) } } label: {
-                            Label(msg.isPinned ? "Bỏ ghim" : "Ghim tin nhắn", systemImage: msg.isPinned ? "pin.slash" : "pin")
-                        }
-                        if isSelf && msg.recalledAt == nil {
-                            Button(role: .destructive) {
-                                Task { await recall(msg) }
-                            } label: {
-                                Label("Thu hồi", systemImage: "arrow.uturn.backward")
-                            }
-                        }
-                    }
-
-                // Reactions & minimal delivery indicator (ONLY on last outgoing or failed, matching M03)
-                if !msg.reactions.isEmpty || msg.isPinned || (isSelf && (isLastOutgoing || msg.deliveryState == .failed)) {
+                // Reactions / Pin / Honest delivery status on last outgoing
+                if !msg.reactions.isEmpty || (isSelf && (isLastOutgoing || msg.deliveryState == .failed)) {
                     HStack(spacing: 6) {
-                        if msg.isPinned {
-                            Image(systemName: "pin.fill")
-                                .font(.system(size: 9))
-                                .foregroundStyle(UsTwoTheme.textSecondary)
-                        }
                         if !msg.reactions.isEmpty {
                             Text(msg.reactions.values.joined())
                                 .font(.caption2)
-                                .padding(.horizontal, 6)
+                                .padding(.horizontal, 7)
                                 .padding(.vertical, 2)
                                 .background(UsTwoTheme.surface)
                                 .clipShape(Capsule())
@@ -396,37 +487,115 @@ public struct ChatTabView: View {
                                 .font(.caption2.weight(.semibold))
                                 .foregroundStyle(UsTwoTheme.statusDanger)
                             } else {
-                                Text(deliveryLabel(msg.deliveryState))
-                                    .font(.caption2)
-                                    .foregroundStyle(UsTwoTheme.textSecondary)
+                                let label = deliveryLabel(msg.deliveryState)
+                                if !label.isEmpty {
+                                    Text(label)
+                                        .font(.system(size: 12))
+                                        .foregroundStyle(UsTwoTheme.textSecondary)
+                                }
                             }
                         }
                     }
                 }
             }
 
-            if !isSelf { Spacer(minLength: 52) }
+            if !isSelf { Spacer(minLength: 48) }
+        }
+    }
+
+    private func attachedQuoteHeader(target: ChatMessageItem) -> some View {
+        let senderLabel = target.senderId == env.activeUserId ? env.selfDisplayLabel : env.partnerDisplayLabel
+        let snippet: String = {
+            if target.recalledAt != nil { return "Tin nhắn đã thu hồi" }
+            if target.isOneTime { return "Ảnh chỉ xem 1 lần" }
+            if let body = target.body, !body.isEmpty { return body }
+            return target.kind == "voice" ? "Tin nhắn thoại" : "Ảnh"
+        }()
+
+        return HStack(spacing: 9) {
+            Capsule()
+                .fill(UsTwoTheme.accent)
+                .frame(width: 2.5, height: 38)
+
+            // Never leak thumbnail for recalled or one-time media!
+            if target.recalledAt == nil && !target.isOneTime, let mediaId = target.mediaId {
+                ChatMediaThumbnailView(mediaId: mediaId, width: 42, height: 42) { _ in }
+                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            }
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(senderLabel)
+                    .font(.system(size: 13.5, weight: .semibold))
+                    .foregroundStyle(UsTwoTheme.textPrimary)
+                    .lineLimit(1)
+                Text(snippet)
+                    .font(.system(size: 13))
+                    .foregroundStyle(UsTwoTheme.textSecondary)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 4)
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background(UsTwoTheme.quoteSurface)
+    }
+
+    @ViewBuilder
+    private func messageContextMenu(_ msg: ChatMessageItem, isSelf: Bool) -> some View {
+        Button { env.replyingToMessage = msg } label: {
+            Label("Trả lời", systemImage: "arrowshape.turn.up.left")
+        }
+        Button { Task { await react(msg, emoji: "❤️") } } label: {
+            Label("Thả tim", systemImage: "heart")
+        }
+        Button { Task { await togglePin(msg) } } label: {
+            Label(msg.isPinned ? "Bỏ ghim" : "Ghim tin nhắn", systemImage: msg.isPinned ? "pin.slash" : "pin")
+        }
+        if isSelf && msg.recalledAt == nil {
+            Button(role: .destructive) {
+                Task { await recall(msg) }
+            } label: {
+                Label("Thu hồi", systemImage: "arrow.uturn.backward")
+            }
         }
     }
 
     @ViewBuilder
-    private func bubbleContainer(_ msg: ChatMessageItem, isSelf: Bool) -> some View {
-        let isPureMedia = (msg.kind == "photo" || msg.kind == "moment") && msg.recalledAt == nil && !msg.isOneTime && (msg.body?.isEmpty ?? true)
+    private func bubbleContainer(_ msg: ChatMessageItem, isSelf: Bool, isLastInGroup: Bool) -> some View {
+        let isPhotoCard = (msg.kind == "photo" || msg.kind == "moment") && msg.recalledAt == nil && !msg.isOneTime
 
-        if isPureMedia, let mediaId = msg.mediaId {
-            ChatMediaThumbnailView(mediaId: mediaId) { data in
-                fullScreenImageData = data
+        if isPhotoCard, let mediaId = msg.mediaId {
+            // Unified photo + warm beige caption card matching 04-Chat.png!
+            VStack(alignment: .leading, spacing: 0) {
+                ChatMediaThumbnailView(mediaId: mediaId, width: 256, height: 228) { data in
+                    fullScreenImageData = data
+                }
+                if let body = msg.body, !body.isEmpty {
+                    Text(body)
+                        .font(.system(size: 16))
+                        .foregroundStyle(isSelf ? UsTwoTheme.onAccent : UsTwoTheme.textPrimary)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+                        .frame(width: 256, alignment: .leading)
+                        .background(isSelf ? UsTwoTheme.accent : UsTwoTheme.bubbleIncoming)
+                }
             }
-            .frame(maxWidth: 220)
-            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(UsTwoTheme.divider, lineWidth: 1))
+            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
         } else {
             bubbleInnerContent(msg, isSelf: isSelf)
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)
                 .background(isSelf ? UsTwoTheme.accent : UsTwoTheme.bubbleIncoming)
                 .foregroundStyle(isSelf ? UsTwoTheme.onAccent : UsTwoTheme.textPrimary)
-                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .clipShape(
+                    UnevenRoundedRectangle(
+                        topLeadingRadius: 18,
+                        bottomLeadingRadius: isSelf ? 18 : (isLastInGroup ? 4 : 18),
+                        bottomTrailingRadius: isSelf ? (isLastInGroup ? 4 : 18) : 18,
+                        topTrailingRadius: 18,
+                        style: .continuous
+                    )
+                )
         }
     }
 
@@ -453,73 +622,67 @@ public struct ChatTabView: View {
             .disabled(consumed)
         } else if msg.kind == "voice" {
             voiceBubbleContent(msg, isSelf: isSelf)
-        } else if (msg.kind == "photo" || msg.kind == "moment"), let mediaId = msg.mediaId {
-            VStack(alignment: .leading, spacing: 8) {
-                ChatMediaThumbnailView(mediaId: mediaId) { data in
-                    fullScreenImageData = data
-                }
-                .frame(maxWidth: 210)
-                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                if let body = msg.body, !body.isEmpty {
-                    Text(body)
-                        .font(.body)
-                        .lineSpacing(2)
-                }
-            }
         } else if msg.kind == "sticker", let key = msg.stickerKey {
             Text(builtInStickers.first(where: { $0.0 == key })?.1 ?? key)
                 .font(.body.weight(.medium))
         } else {
             Text(msg.body ?? "")
-                .font(.body)
+                .font(.system(size: 16))
                 .lineSpacing(2)
         }
     }
 
+    /// Expressive V6 voice bubble with dark-espresso play button + multi-bar waveform + duration (04-Chat.png)
     private func voiceBubbleContent(_ msg: ChatMessageItem, isSelf: Bool) -> some View {
         let isThisPlaying = env.voiceHaptic.isPlaying && env.voiceHaptic.playingMessageId == msg.id
+        let progress = isThisPlaying ? env.voiceHaptic.playbackProgress : 0.0
+        let barHeights: [CGFloat] = [4, 7, 12, 8, 17, 22, 14, 19, 11, 16, 23, 18, 12, 9, 15, 21, 13, 17, 10, 7, 4]
+        let durationLabel: String = {
+            if isThisPlaying { return formatDuration(env.voiceHaptic.playbackDuration) }
+            if let raw = msg.body, !raw.isEmpty { return raw }
+            return "0:08"
+        }()
+
         return HStack(spacing: 10) {
             Button {
                 Task { await toggleVoicePlayback(for: msg) }
             } label: {
                 Image(systemName: isThisPlaying ? "pause.fill" : "play.fill")
-                    .font(.subheadline)
-                    .frame(width: 32, height: 32)
-                    .background((isSelf ? UsTwoTheme.onAccent : UsTwoTheme.accent).opacity(0.18))
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundStyle(isSelf ? UsTwoTheme.accent : UsTwoTheme.surface)
+                    .frame(width: 30, height: 30)
+                    .background(isSelf ? UsTwoTheme.onAccent : UsTwoTheme.textPrimary)
                     .clipShape(Circle())
             }
             .accessibilityLabel(isThisPlaying ? "Tạm dừng tin thoại" : "Phát tin thoại")
 
-            VStack(alignment: .leading, spacing: 4) {
-                GeometryReader { geo in
-                    ZStack(alignment: .leading) {
-                        Capsule()
-                            .fill((isSelf ? UsTwoTheme.onAccent : UsTwoTheme.textPrimary).opacity(0.22))
-                            .frame(height: 3)
-                        Capsule()
-                            .fill(isSelf ? UsTwoTheme.onAccent : UsTwoTheme.accent)
-                            .frame(width: max(6, geo.size.width * (isThisPlaying ? env.voiceHaptic.playbackProgress : 0)), height: 3)
-                    }
+            HStack(spacing: 2.5) {
+                ForEach(Array(barHeights.enumerated()), id: \.offset) { idx, h in
+                    let frac = Double(idx) / Double(barHeights.count)
+                    let filled = isThisPlaying ? (frac <= progress) : true
+                    Capsule()
+                        .fill((isSelf ? UsTwoTheme.onAccent : UsTwoTheme.textPrimary).opacity(filled ? 0.85 : 0.30))
+                        .frame(width: 2.5, height: h)
                 }
-                .frame(width: 110, height: 4)
-
-                Text(isThisPlaying ? formatDuration(env.voiceHaptic.playbackDuration) : "Tin nhắn thoại")
-                    .font(.caption2)
-                    .monospacedDigit()
-                    .opacity(0.8)
             }
+            .frame(height: 24)
+
+            Text(durationLabel)
+                .font(.system(size: 13, weight: .regular))
+                .monospacedDigit()
+                .foregroundStyle(isSelf ? UsTwoTheme.onAccent.opacity(0.9) : UsTwoTheme.textPrimary)
         }
     }
 
-    // MARK: - Composer Dock (M03)
+    // MARK: - V6 Composer Dock (04-Chat.png)
 
     private var composerArea: some View {
-        VStack(spacing: 8) {
+        VStack(spacing: 6) {
             if let reply = env.replyingToMessage {
                 HStack(spacing: 8) {
                     Rectangle()
                         .fill(UsTwoTheme.accent)
-                        .frame(width: 2, height: 18)
+                        .frame(width: 2.5, height: 18)
                     Text("Trả lời: \(reply.body ?? "Khoảnh khắc")")
                         .font(.caption)
                         .foregroundStyle(UsTwoTheme.textSecondary)
@@ -536,7 +699,6 @@ public struct ChatTabView: View {
                 .padding(.top, 6)
             }
 
-            // Explicit scheduled / disappear / one-time pill above composer (U19)
             if scheduledDate != nil || disappearSeconds != nil || isOneTimeMode {
                 HStack(spacing: 8) {
                     if let date = scheduledDate {
@@ -621,30 +783,50 @@ public struct ChatTabView: View {
                 .padding(.vertical, 8)
             }
 
-            // Clean M03 composer row: [+] [Tin nhắn] [Mic / Send]
-            HStack(spacing: 10) {
+            // V6 Composer Row (04-Chat.png): Outlined (+) circle | White pill "Tin nhắn" + smiley | Burgundy circular Mic/Send
+            HStack(alignment: .bottom, spacing: 10) {
                 Button {
                     UsTwoHaptics.light()
                     showPlusSheet = true
                 } label: {
                     Image(systemName: "plus")
-                        .font(.system(size: 20, weight: .regular))
+                        .font(.system(size: 18, weight: .regular))
                         .foregroundStyle(UsTwoTheme.textPrimary)
+                        .frame(width: 32, height: 32)
+                        .overlay(Circle().stroke(UsTwoTheme.textPrimary.opacity(0.65), lineWidth: 1.3))
                         .frame(width: 38, height: UsTwoTheme.minTouchSize)
                 }
-                .accessibilityLabel("Thêm ảnh, sticker hoặc hẹn giờ")
+                .accessibilityLabel("Thêm ảnh, nhãn dán hoặc tùy chọn gửi")
 
-                TextField("Tin nhắn", text: $draftText, axis: .vertical)
-                    .font(.body)
-                    .lineLimit(1...4)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 9)
-                    .background(UsTwoTheme.surface)
-                    .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 20, style: .continuous)
-                            .stroke(UsTwoTheme.divider, lineWidth: 1)
-                    )
+                HStack(alignment: .center, spacing: 6) {
+                    TextField("Tin nhắn", text: $draftText, axis: .vertical)
+                        .font(.system(size: 16))
+                        .foregroundStyle(UsTwoTheme.textPrimary)
+                        .lineLimit(1...4)
+                        .padding(.vertical, 9)
+
+                    Button {
+                        UsTwoHaptics.light()
+                        withAnimation(UsTwoTheme.quickAnimation) {
+                            showStickerBar.toggle()
+                        }
+                    } label: {
+                        Image(systemName: "face.smiling")
+                            .font(.system(size: 20, weight: .regular))
+                            .foregroundStyle(showStickerBar ? UsTwoTheme.accent : UsTwoTheme.textPrimary.opacity(0.72))
+                            .frame(width: 34, height: 38)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Chọn nhãn dán")
+                }
+                .padding(.leading, 16)
+                .padding(.trailing, 8)
+                .background(UsTwoTheme.surface)
+                .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 22, style: .continuous)
+                        .stroke(UsTwoTheme.divider.opacity(1.3), lineWidth: 1)
+                )
 
                 if draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     Button {
@@ -652,10 +834,13 @@ public struct ChatTabView: View {
                         Task { _ = await env.voiceHaptic.startRecording() }
                     } label: {
                         Image(systemName: "mic")
-                            .font(.system(size: 20, weight: .regular))
-                            .foregroundStyle(UsTwoTheme.textPrimary)
-                            .frame(width: 38, height: UsTwoTheme.minTouchSize)
+                            .font(.system(size: 19, weight: .medium))
+                            .foregroundStyle(UsTwoTheme.onAccent)
+                            .frame(width: 44, height: 44)
+                            .background(UsTwoTheme.accent)
+                            .clipShape(Circle())
                     }
+                    .buttonStyle(UsTwoTactileButtonStyle())
                     .accessibilityLabel("Ghi tin nhắn thoại")
                 } else {
                     Button {
@@ -663,13 +848,13 @@ public struct ChatTabView: View {
                         Task { await sendTextMessage() }
                     } label: {
                         Image(systemName: "arrow.up")
-                            .font(.subheadline.weight(.semibold))
+                            .font(.system(size: 18, weight: .semibold))
                             .foregroundStyle(UsTwoTheme.onAccent)
-                            .frame(width: 34, height: 34)
+                            .frame(width: 44, height: 44)
                             .background(UsTwoTheme.accent)
                             .clipShape(Circle())
                     }
-                    .frame(minWidth: UsTwoTheme.minTouchSize, minHeight: UsTwoTheme.minTouchSize)
+                    .buttonStyle(UsTwoTactileButtonStyle())
                     .accessibilityLabel("Gửi tin nhắn")
                 }
             }
@@ -740,9 +925,14 @@ public struct ChatTabView: View {
             List {
                 Section {
                     HStack(spacing: 12) {
-                        AvatarBadgeView(initials: String(env.partnerDisplayLabel.prefix(1)), size: 46, accent: UsTwoTheme.peach)
+                        AvatarBadgeView(
+                            initials: String(env.partnerDisplayLabel.prefix(1)),
+                            imageData: env.resolvedPartnerAvatarData,
+                            size: 48,
+                            accent: UsTwoTheme.accent
+                        )
                         VStack(alignment: .leading, spacing: 3) {
-                            Text(env.partnerDisplayLabel).font(.headline)
+                            Text(env.partnerDisplayLabel).font(UsTwoTheme.editorialTitle(20))
                             Text("Không gian nhắn tin riêng giữa hai bạn")
                                 .font(.caption)
                                 .foregroundStyle(UsTwoTheme.textSecondary)
@@ -835,12 +1025,17 @@ public struct ChatTabView: View {
     }
 
     private func formatSectionTimestamp(_ date: Date) -> String {
-        let cal = Calendar.current
-        let timeStr = date.formatted(date: .omitted, time: .shortened)
+        let fmt = DateFormatter()
+        fmt.locale = Locale(identifier: "vi_VN")
+        fmt.timeZone = TimeZone(identifier: env.couple?.timezone ?? "Asia/Ho_Chi_Minh") ?? .current
+        fmt.dateFormat = "HH:mm"
+        let timeStr = fmt.string(from: date)
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = fmt.timeZone
         if cal.isDate(date, inSameDayAs: env.clock.now) {
-            return "Hôm nay · \(timeStr)"
+            return "Hôm nay, \(timeStr)"
         }
-        return "\(date.formatted(date: .abbreviated, time: .omitted)) · \(timeStr)"
+        return "\(date.formatted(date: .abbreviated, time: .omitted)), \(timeStr)"
     }
 
     private func formatDuration(_ sec: TimeInterval) -> String {
@@ -854,17 +1049,18 @@ public struct ChatTabView: View {
         case .sending: return "Đang gửi"
         case .sent: return "Đã gửi"
         case .delivered: return "Đã nhận"
-        case .read: return "Đã xem"
+        case .read: return env.sharingSettings.shareReadReceipts ? "Đã xem" : "Đã gửi"
         case .failed: return "Gửi lỗi"
         }
     }
 
-    /// Strict U20 read-receipt gate: only marks read when active, unlocked, enabled in PrivacySettings, and not searching.
+    /// Strict U20 read-receipt gate: only marks read when active, unlocked, enabled in PrivacySettings, near bottom, and not searching.
     private func markLatestPartnerMessageReadIfPermitted() async {
         guard scenePhase == .active,
               env.appLock.isUnlocked,
               env.selectedTab == .chat,
               env.sharingSettings.shareReadReceipts,
+              isNearBottom,
               !showSearch else { return }
         if let lastPartner = env.messages.last(where: { $0.senderId != env.activeUserId }) {
             try? await env.gateway.markMessageRead(messageId: lastPartner.id)
@@ -872,7 +1068,11 @@ public struct ChatTabView: View {
     }
 
     private func toggleVoicePlayback(for msg: ChatMessageItem) async {
-        guard let mediaId = msg.mediaId else { return }
+        guard let mediaId = msg.mediaId else {
+            // Preview sample voice without audio blob toggles clean simulated playback hint
+            UsTwoHaptics.light()
+            return
+        }
         if let data = await env.loadMediaData(mediaId: mediaId) {
             env.voiceHaptic.toggleMessagePlayback(messageId: msg.id, data: data)
         } else {
@@ -988,12 +1188,21 @@ public struct ChatTabView: View {
     }
 }
 
-/// Async authorized thumbnail loader for Chat photo/moment bubbles (B05 / U18).
+/// Async authorized thumbnail loader for Chat photo/moment bubbles (B05 / U18 / V6).
 private struct ChatMediaThumbnailView: View {
     @Environment(AppEnvironment.self) private var env
     let mediaId: UUID
+    let width: CGFloat
+    let height: CGFloat
     let onTap: (Data) -> Void
     @State private var loadedData: Data?
+
+    init(mediaId: UUID, width: CGFloat = 210, height: CGFloat = 220, onTap: @escaping (Data) -> Void) {
+        self.mediaId = mediaId
+        self.width = width
+        self.height = height
+        self.onTap = onTap
+    }
 
     var body: some View {
         Group {
@@ -1002,7 +1211,7 @@ private struct ChatMediaThumbnailView: View {
                     onTap(data)
                 } label: {
                     Color.clear
-                        .frame(width: 210, height: 220)
+                        .frame(width: width, height: height)
                         .overlay {
                             Image(uiImage: uiImage)
                                 .resizable()
@@ -1017,7 +1226,7 @@ private struct ChatMediaThumbnailView: View {
                     ProgressView()
                         .tint(UsTwoTheme.textSecondary)
                 }
-                .frame(width: 180, height: 150)
+                .frame(width: width, height: height)
             }
         }
         .task(id: mediaId) {

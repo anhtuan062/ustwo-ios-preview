@@ -1,36 +1,36 @@
 import SwiftUI
 import UIKit
 
-/// UsTwo Official Editorial Design System (UsTwo-Redesign Specification)
-/// - Light: Canvas #FCFAF7, Ink #22211F, Secondary #686360, Accent #953747 (white text on accent).
-/// - Dark:  Canvas #1A1718, Ink #F5F2EE, Secondary #AEA8A4, Accent #F1A7B2 (#231417 text on accent).
-/// - Restraint first: flat surfaces, hairline dividers, SF Pro for actions/chat, New York serif for titles/letters/journal.
-/// - Zero decorative gradients, zero heavy drop shadows, zero fake online indicators.
+/// UsTwo V6 Official Editorial Design System (UsTwo-V6 Specification)
+/// - Light: Warm Paper #FCF8F3, Espresso Ink #301A16, Secondary #685F5B, Wine Burgundy #8B1125 (white onAccent), Incoming Bubble #F2E7DC.
+/// - Dark:  Obsidian #1A1718, Elevated #292324, Ink #F8F3EF, Secondary #B2A8A3, Rose Accent #F1A7B2 (#231417 onAccent).
+/// - Camera: Pure #000000 with warm peach active tab #F3A683 and crisp silver-gray inactive tabs.
+/// - Restraint first: flat paper surfaces, hairline dividers, New York serif for titles/captions, SF Pro for chat/controls.
 public enum UsTwoTheme {
     // MARK: - Core Semantic Colors (Adaptive Light & Dark, >= 4.5:1 Contrast)
 
     public static let background = Color(uiColor: UIColor { trait in
         trait.userInterfaceStyle == .dark
             ? UIColor(red: 0.102, green: 0.090, blue: 0.094, alpha: 1.0) // #1A1718
-            : UIColor(red: 0.988, green: 0.980, blue: 0.969, alpha: 1.0) // #FCFAF7
+            : UIColor(red: 0.988, green: 0.973, blue: 0.953, alpha: 1.0) // #FCF8F3
     })
 
     public static let surface = Color(uiColor: UIColor { trait in
         trait.userInterfaceStyle == .dark
-            ? UIColor(red: 0.145, green: 0.129, blue: 0.133, alpha: 1.0) // #252122
+            ? UIColor(red: 0.161, green: 0.137, blue: 0.141, alpha: 1.0) // #292324
             : UIColor(red: 1.000, green: 1.000, blue: 1.000, alpha: 1.0) // #FFFFFF
     })
 
     public static let surfaceElevated = Color(uiColor: UIColor { trait in
         trait.userInterfaceStyle == .dark
-            ? UIColor(red: 0.188, green: 0.169, blue: 0.173, alpha: 1.0) // #302B2C
-            : UIColor(red: 0.949, green: 0.933, blue: 0.914, alpha: 1.0) // #F2EEE9
+            ? UIColor(red: 0.196, green: 0.169, blue: 0.173, alpha: 1.0) // #322B2C
+            : UIColor(red: 0.957, green: 0.929, blue: 0.902, alpha: 1.0) // #F4EDE6
     })
 
     public static let accent = Color(uiColor: UIColor { trait in
         trait.userInterfaceStyle == .dark
             ? UIColor(red: 0.945, green: 0.655, blue: 0.698, alpha: 1.0) // #F1A7B2
-            : UIColor(red: 0.584, green: 0.216, blue: 0.278, alpha: 1.0) // #953747
+            : UIColor(red: 0.545, green: 0.067, blue: 0.145, alpha: 1.0) // #8B1125
     })
 
     public static let onAccent = Color(uiColor: UIColor { trait in
@@ -39,49 +39,61 @@ public enum UsTwoTheme {
             : UIColor(red: 1.000, green: 1.000, blue: 1.000, alpha: 1.0) // #FFFFFF
     })
 
+    public static let accentSoft = Color(uiColor: UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 0.945, green: 0.655, blue: 0.698, alpha: 0.16)
+            : UIColor(red: 0.961, green: 0.906, blue: 0.902, alpha: 1.0) // #F5E7E6
+    })
+
     public static let textPrimary = Color(uiColor: UIColor { trait in
         trait.userInterfaceStyle == .dark
-            ? UIColor(red: 0.961, green: 0.949, blue: 0.933, alpha: 1.0) // #F5F2EE
-            : UIColor(red: 0.133, green: 0.129, blue: 0.122, alpha: 1.0) // #22211F
+            ? UIColor(red: 0.973, green: 0.953, blue: 0.937, alpha: 1.0) // #F8F3EF
+            : UIColor(red: 0.188, green: 0.102, blue: 0.086, alpha: 1.0) // #301A16
     })
 
     public static let textSecondary = Color(uiColor: UIColor { trait in
         trait.userInterfaceStyle == .dark
-            ? UIColor(red: 0.682, green: 0.659, blue: 0.643, alpha: 1.0) // #AEA8A4
-            : UIColor(red: 0.408, green: 0.388, blue: 0.376, alpha: 1.0) // #686360
+            ? UIColor(red: 0.698, green: 0.659, blue: 0.639, alpha: 1.0) // #B2A8A3
+            : UIColor(red: 0.408, green: 0.373, blue: 0.357, alpha: 1.0) // #685F5B
     })
 
     public static let divider = Color(uiColor: UIColor { trait in
         trait.userInterfaceStyle == .dark
             ? UIColor(white: 1.0, alpha: 0.12)
-            : UIColor(red: 0.133, green: 0.129, blue: 0.122, alpha: 0.10)
+            : UIColor(red: 0.188, green: 0.102, blue: 0.086, alpha: 0.10)
     })
 
     public static let bubbleIncoming = Color(uiColor: UIColor { trait in
         trait.userInterfaceStyle == .dark
-            ? UIColor(red: 0.188, green: 0.169, blue: 0.173, alpha: 1.0)
-            : UIColor(red: 0.937, green: 0.922, blue: 0.902, alpha: 1.0) // #EFEBE6
+            ? UIColor(red: 0.188, green: 0.165, blue: 0.169, alpha: 1.0) // #302A2B
+            : UIColor(red: 0.949, green: 0.906, blue: 0.863, alpha: 1.0) // #F2E7DC
     })
 
-    public static let accentSoft = accent.opacity(0.11)
+    public static let quoteSurface = Color(uiColor: UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 0.247, green: 0.184, blue: 0.196, alpha: 1.0)
+            : UIColor(red: 0.965, green: 0.906, blue: 0.902, alpha: 1.0) // #F6E7E6
+    })
+
+    public static let cameraActiveTint = Color(red: 0.953, green: 0.651, blue: 0.514) // #F3A683 warm peach
     public static let accentDeep = accent
-    public static let peach = Color(red: 0.72, green: 0.42, blue: 0.30)
-    public static let sage = Color(red: 0.25, green: 0.49, blue: 0.36)
-    public static let honey = Color(red: 0.71, green: 0.49, blue: 0.16)
-    public static let plum = Color(red: 0.44, green: 0.35, blue: 0.56)
-    public static let cardShadow = Color.black.opacity(0.04)
+    public static let peach = Color(red: 0.78, green: 0.44, blue: 0.31)
+    public static let sage = Color(red: 0.24, green: 0.47, blue: 0.35)
+    public static let honey = Color(red: 0.72, green: 0.49, blue: 0.16)
+    public static let plum = Color(red: 0.45, green: 0.34, blue: 0.55)
+    public static let cardShadow = Color.black.opacity(0.05)
 
     public static let statusOnline = sage
     public static let statusWarning = honey
-    public static let statusDanger = Color(red: 0.75, green: 0.19, blue: 0.24)
+    public static let statusDanger = Color(red: 0.76, green: 0.16, blue: 0.22)
 
-    // MARK: - Typography (SF Pro default + New York serif for titles/letters/journal)
+    // MARK: - Typography (New York serif for titles/captions/letters, SF Pro for chat/controls)
 
-    public static func editorialTitle(_ size: CGFloat = 24) -> Font {
-        .system(size: size, weight: .semibold, design: .serif)
+    public static func editorialTitle(_ size: CGFloat = 22) -> Font {
+        .system(size: size, weight: .bold, design: .serif)
     }
 
-    public static func editorialDisplay(_ size: CGFloat = 30) -> Font {
+    public static func editorialDisplay(_ size: CGFloat = 32) -> Font {
         .system(size: size, weight: .bold, design: .serif)
     }
 
@@ -91,8 +103,9 @@ public enum UsTwoTheme {
 
     public static let sectionEyebrow: Font = .caption.weight(.semibold)
 
-    // MARK: - Spacing & Radius Rhythm (8 / 12 / 16 / 24 pt, 44x44pt min touch)
+    // MARK: - Spacing & Radius Rhythm (4 / 8 / 12 / 16 / 24 pt, 44x44pt min touch)
 
+    public static let spacingXXS: CGFloat = 4
     public static let spacingXS: CGFloat = 8
     public static let spacingSM: CGFloat = 12
     public static let spacingMD: CGFloat = 16
@@ -100,8 +113,8 @@ public enum UsTwoTheme {
     public static let spacingXL: CGFloat = 32
 
     public static let cornerSM: CGFloat = 12
-    public static let cornerMD: CGFloat = 14
-    public static let cornerLG: CGFloat = 18
+    public static let cornerMD: CGFloat = 16
+    public static let cornerLG: CGFloat = 20
     public static let gridGap: CGFloat = 2
     public static let minTouchSize: CGFloat = 44
 

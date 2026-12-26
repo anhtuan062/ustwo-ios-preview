@@ -178,7 +178,40 @@ public final class PreviewBackendGateway: BackendGatewayProtocol, @unchecked Sen
     }
 
     public func fetchMoments(coupleId: UUID, limit: Int) async throws -> [MomentItem] {
-        await store.moments.filter { $0.recalledAt == nil }
+        Array(await store.moments.filter { $0.recalledAt == nil }.prefix(limit))
+    }
+
+    public func fetchPartnerMomentsPage(coupleId: UUID, beforeCreatedAt: Date?, beforeId: UUID?, limit: Int) async throws -> MomentPageResult {
+        try await simulateNetworkChecks(isWrite: false)
+        return await store.fetchPartnerMomentsPageForActiveRole(beforeCreatedAt: beforeCreatedAt, beforeId: beforeId, limit: limit)
+    }
+
+    public func fetchMomentById(coupleId: UUID, momentId: UUID) async throws -> MomentItem? {
+        try await simulateNetworkChecks(isWrite: false)
+        return await store.moments.first(where: { $0.id == momentId && $0.recalledAt == nil })
+    }
+
+    public func markMomentSeen(coupleId: UUID, momentId: UUID) async throws {
+        try await simulateNetworkChecks(isWrite: true)
+        await store.markMomentSeenForActiveRole(momentId: momentId)
+    }
+
+    public func fetchUnseenPartnerMomentsCount(coupleId: UUID) async throws -> Int {
+        await store.unseenPartnerMomentsCountForActiveRole()
+    }
+
+    public func findMessageId(forMomentId momentId: UUID, coupleId: UUID) async throws -> UUID? {
+        await store.messages.first(where: { $0.momentId == momentId && $0.recalledAt == nil })?.id
+    }
+
+    public func updateProfileAvatar(mediaId: UUID?) async throws {
+        try await simulateNetworkChecks(isWrite: true)
+        await store.setAvatarForActiveRole(mediaId: mediaId)
+    }
+
+    public func updateCoupleCover(coupleId: UUID, mediaId: UUID?) async throws {
+        try await simulateNetworkChecks(isWrite: true)
+        await store.setCoupleCover(mediaId: mediaId)
     }
 
     public func fetchMessages(coupleId: UUID, afterSeq: Int64, limit: Int) async throws -> [ChatMessageItem] {
@@ -211,7 +244,7 @@ public final class PreviewBackendGateway: BackendGatewayProtocol, @unchecked Sen
 
     public func sendTouch(coupleId: UUID, clientEventId: String, kind: String, note: String?) async throws -> (matched: Bool, todayMissCount: Int) {
         try await simulateNetworkChecks(isWrite: true)
-        return (kind == "miss", 2)
+        return try await store.recordPreviewTouch(clientEventId: clientEventId, kind: kind, note: note)
     }
 
     public func syncSimultaneousTouch(coupleId: UUID, holding: Bool) async throws -> TouchPresenceDTO {
@@ -359,8 +392,98 @@ extension PreviewWorldStore {
             partnerConfirmed: confirmedRoles.contains(activeRole.partner),
             partnerId: activeRole.partner.userId,
             partnerDisplayName: activeRole.partner.displayName,
-            selfDisplayName: activeRole.displayName
+            selfDisplayName: activeRole.displayName,
+            selfAvatarMediaId: avatarMediaByRole[activeRole],
+            partnerAvatarMediaId: avatarMediaByRole[activeRole.partner],
+            coverMediaId: coupleCoverMediaId
         )
+    }
+
+    func fetchPartnerMomentsPageForActiveRole(beforeCreatedAt: Date?, beforeId: UUID?, limit: Int) -> MomentPageResult {
+        let partnerId = activeRole.partner.userId
+        let seenSet = seenMomentIdsByRole[activeRole] ?? []
+        let allPartner = moments
+            .filter { $0.senderId == partnerId && $0.recalledAt == nil }
+            .sorted {
+                if $0.createdAt != $1.createdAt { return $0.createdAt > $1.createdAt }
+                return $0.id.uuidString > $1.id.uuidString
+            }
+
+        let filtered: [MomentItem]
+        if let beforeCreatedAt {
+            let cursorId = beforeId?.uuidString ?? "ffffffff-ffff-ffff-ffff-ffffffffffff"
+            filtered = allPartner.filter {
+                if $0.createdAt < beforeCreatedAt { return true }
+                if $0.createdAt == beforeCreatedAt { return $0.id.uuidString < cursorId }
+                return false
+            }
+        } else {
+            filtered = allPartner
+        }
+
+        let hasMore = filtered.count > limit
+        let page = Array(filtered.prefix(limit)).map { item -> MomentItem in
+            var copy = item
+            copy.isSeenByViewer = seenSet.contains(item.id)
+            return copy
+        }
+        let unseenTotal = allPartner.filter { !seenSet.contains($0.id) }.count
+        return MomentPageResult(items: page, hasMore: hasMore, unseenTotalCount: unseenTotal)
+    }
+
+    func markMomentSeenForActiveRole(momentId: UUID) {
+        seenMomentIdsByRole[activeRole, default: []].insert(momentId)
+    }
+
+    func unseenPartnerMomentsCountForActiveRole() -> Int {
+        let partnerId = activeRole.partner.userId
+        let seenSet = seenMomentIdsByRole[activeRole] ?? []
+        return moments.filter { $0.senderId == partnerId && $0.recalledAt == nil && !seenSet.contains($0.id) }.count
+    }
+
+    func setAvatarForActiveRole(mediaId: UUID?) {
+        if let mediaId {
+            avatarMediaByRole[activeRole] = mediaId
+        } else {
+            avatarMediaByRole.removeValue(forKey: activeRole)
+        }
+    }
+
+    func setCoupleCover(mediaId: UUID?) {
+        coupleCoverMediaId = mediaId
+    }
+
+    func recordPreviewTouch(clientEventId: String, kind: String, note: String?) throws -> (matched: Bool, todayMissCount: Int) {
+        let allowed: Set<String> = ["miss", "hug", "kiss", "heart", "poke", "pat", "makeup", "note", "date_invite", "cheer", "goodnight", "goodmorning"]
+        guard allowed.contains(kind) else {
+            throw BackendError.serverError("Loại tương tác không hợp lệ: \(kind)")
+        }
+        if let existing = touchEvents.first(where: { $0.sender == activeRole && $0.clientEventId == clientEventId }) {
+            let todayMiss = countTodayMiss()
+            return (existing.matched, todayMiss)
+        }
+        let now = clock.now
+        var matched = false
+        if kind == "miss" {
+            let partner = activeRole.partner
+            if let idx = touchEvents.firstIndex(where: {
+                $0.sender == partner && $0.kind == "miss" && !$0.matched &&
+                now.timeIntervalSince($0.createdAt) >= 0 && now.timeIntervalSince($0.createdAt) <= 30.0
+            }) {
+                touchEvents[idx].matched = true
+                matched = true
+            }
+        }
+        touchEvents.append(PreviewTouchRecord(
+            id: UUID(), sender: activeRole, clientEventId: clientEventId,
+            kind: kind, note: note, createdAt: now, matched: matched
+        ))
+        return (matched, countTodayMiss())
+    }
+
+    private func countTodayMiss() -> Int {
+        let cal = Calendar.current
+        return touchEvents.filter { $0.kind == "miss" && cal.isDate($0.createdAt, inSameDayAs: clock.now) }.count
     }
 
     func confirmActiveRole(accept: Bool) -> CoupleSummary {
@@ -416,7 +539,7 @@ extension PreviewWorldStore {
     func startLiveForActiveRole(minutes: Int) -> (Int64, Date) {
         let exp = clock.now.addingTimeInterval(Double(minutes * 60))
         let existing = locationByRole[activeRole]
-        locationByRole[activeRole] = (existing?.lat ?? 10.7769, existing?.lng ?? 106.7009, 10.0, existing?.place ?? "Quận 1, TP.HCM", clock.now, .live, exp)
+        locationByRole[activeRole] = (existing?.lat ?? 21.0384, existing?.lng ?? 105.8336, 10.0, existing?.place ?? "Ba Đình", clock.now, .live, exp)
         sharingByRole[activeRole]?.locationMode = .live
         return (Int64(pairVersion + 2), exp)
     }
@@ -671,10 +794,16 @@ extension PreviewWorldStore {
     }
 
     func updateSimultaneousTouch(holding: Bool) -> TouchPresenceDTO {
-        if holding { touchHoldingRoles.insert(activeRole) } else { touchHoldingRoles.remove(activeRole) }
-        let partnerHolding = touchHoldingRoles.contains(activeRole.partner)
+        let now = clock.now
+        if holding {
+            touchPresenceExpiryByRole[activeRole] = now.addingTimeInterval(15)
+        } else {
+            touchPresenceExpiryByRole.removeValue(forKey: activeRole)
+        }
+        let partnerExp = touchPresenceExpiryByRole[activeRole.partner]
+        let partnerHolding = partnerExp.map { $0 > now } ?? false
         let matched = holding && partnerHolding
-        return TouchPresenceDTO(partnerHolding: partnerHolding, matched: matched, updatedAt: clock.now)
+        return TouchPresenceDTO(partnerHolding: partnerHolding, matched: matched, updatedAt: now)
     }
 
     func fetchValidDuoSession() -> DuoSessionItem? {

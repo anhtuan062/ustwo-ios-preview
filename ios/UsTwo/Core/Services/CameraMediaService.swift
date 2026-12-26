@@ -156,6 +156,22 @@ public final class LiveCameraController: NSObject, ObservableObject {
         configureAndRun()
     }
 
+    public func setZoom(factor: CGFloat) {
+        guard isCameraHardwareAvailable else { return }
+        sessionQueue.async { [session] in
+            guard let input = session.inputs.first as? AVCaptureDeviceInput else { return }
+            let device = input.device
+            let clamped = min(max(1.0, factor), min(device.activeFormat.videoMaxZoomFactor, 5.0))
+            do {
+                try device.lockForConfiguration()
+                device.videoZoomFactor = clamped
+                device.unlockForConfiguration()
+            } catch {
+                // Ignore if device refuses zoom lock
+            }
+        }
+    }
+
     public func capturePhoto() async -> Data? {
         guard isAuthorized,
               isCameraHardwareAvailable,

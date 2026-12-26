@@ -1,8 +1,10 @@
+import PhotosUI
 import SwiftUI
+import UIKit
 
-/// U50 — Hồ sơ & Ghi chú riêng
+/// U50 / V6 — Hồ sơ, Avatar, Ảnh bìa & Ghi chú riêng
 /// - Clean 3-tab structure: Tôi | <Partner> | Hai đứa + dedicated locked entry for "Ghi chú riêng" ("Chỉ mình bạn thấy", zero "RLS" jargon).
-/// - Per-field clear visibility labels ("<Partner> thấy" vs "Chỉ mình tôi") and honest inline error/retry.
+/// - Supports real avatar & independent couple cover updates persisted via profiles.avatar_media_id & couples.cover_media_id.
 public struct ProfileHubView: View {
     @Environment(AppEnvironment.self) private var env
     @State private var selectedSegment = 0
@@ -10,6 +12,9 @@ public struct ProfileHubView: View {
     @State private var partnerFields: [ProfileFieldItem] = []
     @State private var privateNotes: [PrivateNoteItem] = []
     @State private var showPrivateNotesSheet = false
+    @State private var avatarPickerItem: PhotosPickerItem?
+    @State private var coverPickerItem: PhotosPickerItem?
+    @State private var isUploadingMedia = false
 
     // Couple edit state
     @State private var coupleName = ""
@@ -81,6 +86,38 @@ public struct ProfileHubView: View {
         .sheet(isPresented: $showPrivateNotesSheet) {
             PrivateNotesVaultSheet(notes: $privateNotes)
         }
+        .onChange(of: avatarPickerItem) { _, item in
+            guard let item else { return }
+            Task {
+                isUploadingMedia = true
+                defer { isUploadingMedia = false; avatarPickerItem = nil }
+                if let data = try? await item.loadTransferable(type: Data.self) {
+                    do {
+                        try await env.updateSelfAvatarMedia(imageData: data)
+                        statusBanner = "Đã cập nhật ảnh đại diện."
+                        errorBanner = nil
+                    } catch {
+                        errorBanner = error.localizedDescription
+                    }
+                }
+            }
+        }
+        .onChange(of: coverPickerItem) { _, item in
+            guard let item else { return }
+            Task {
+                isUploadingMedia = true
+                defer { isUploadingMedia = false; coverPickerItem = nil }
+                if let data = try? await item.loadTransferable(type: Data.self) {
+                    do {
+                        try await env.updateCoupleCoverMedia(imageData: data)
+                        statusBanner = "Đã cập nhật ảnh bìa của hai đứa."
+                        errorBanner = nil
+                    } catch {
+                        errorBanner = error.localizedDescription
+                    }
+                }
+            }
+        }
         .task { await loadAll() }
     }
 
@@ -88,6 +125,28 @@ public struct ProfileHubView: View {
 
     @ViewBuilder
     private var selfSection: some View {
+        Section("Ảnh đại diện của tôi") {
+            HStack(spacing: 14) {
+                AvatarBadgeView(
+                    initials: String(env.selfDisplayLabel.prefix(1)),
+                    imageData: env.resolvedSelfAvatarData,
+                    size: 56,
+                    accent: UsTwoTheme.accent
+                )
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(env.selfDisplayLabel)
+                        .font(.headline)
+                    PhotosPicker(selection: $avatarPickerItem, matching: .images) {
+                        Text(isUploadingMedia ? "Đang cập nhật..." : "Đổi ảnh đại diện")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(UsTwoTheme.accent)
+                    }
+                    .disabled(isUploadingMedia)
+                }
+            }
+            .padding(.vertical, 4)
+        }
+
         Section {
             Button {
                 showPrivateNotesSheet = true
@@ -199,6 +258,24 @@ public struct ProfileHubView: View {
 
     @ViewBuilder
     private var coupleSection: some View {
+        Section("Ảnh bìa tab Hai đứa") {
+            PhotosPicker(selection: $coverPickerItem, matching: .images) {
+                HStack(spacing: 12) {
+                    Image(systemName: "photo.on.rectangle")
+                        .foregroundStyle(UsTwoTheme.accent)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(isUploadingMedia ? "Đang cập nhật ảnh bìa..." : "Đổi ảnh bìa chung")
+                            .font(.body.weight(.medium))
+                            .foregroundStyle(UsTwoTheme.textPrimary)
+                        Text("Ảnh bìa giữ cố định, không tự đổi khi có ảnh mới trên Trang chủ.")
+                            .font(.caption)
+                            .foregroundStyle(UsTwoTheme.textSecondary)
+                    }
+                }
+            }
+            .disabled(isUploadingMedia)
+        }
+
         Section("Hồ sơ chung của hai đứa") {
             TextField("Tên cặp đôi", text: $coupleName)
             Toggle("Đặt ngày bắt đầu (Ngày 1)", isOn: $hasStartDate)

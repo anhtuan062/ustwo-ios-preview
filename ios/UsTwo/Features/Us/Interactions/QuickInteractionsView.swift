@@ -147,37 +147,39 @@ public struct QuickInteractionsView: View {
                     }
                     .usTwoCard(cornerRadius: 16)
 
-                    // Makeup & Encouragement Note
+                    // Makeup, Encouragement & Short Warm Note (kind: makeup / cheer / note — V6 Section 7.1)
                     VStack(alignment: .leading, spacing: 12) {
-                        Text("Lời nhắn làm hòa & động viên")
+                        Text("Lời nhắn ngắn, làm hòa & động viên")
                             .font(UsTwoTheme.editorialTitle(20))
                             .foregroundStyle(UsTwoTheme.textPrimary)
 
-                        TextField("Viết lời nhắn nhẹ nhàng...", text: $makeupNote)
+                        TextField("Viết lời nhắn ngắn (tối đa 200 ký tự)...", text: $makeupNote)
                             .font(.body)
                             .padding(.vertical, 6)
                         Divider().overlay(UsTwoTheme.divider)
 
-                        HStack(spacing: 10) {
-                            Button("Gửi làm hòa") {
-                                Task {
-                                    await env.sendQuickTouch(kind: "makeup", note: makeupNote)
-                                    makeupNote = ""
-                                    feedbackText = "Đã gửi lời làm hòa."
-                                }
+                        HStack(spacing: 8) {
+                            Button("Lời nhắn") {
+                                Task { await sendNoteTouch(kind: "note", successLabel: "Đã gửi lời nhắn ngắn.") }
                             }
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(UsTwoTheme.onAccent)
                             .frame(maxWidth: .infinity, minHeight: UsTwoTheme.minTouchSize)
                             .background(UsTwoTheme.accent)
                             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .disabled(makeupNote.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
 
-                            Button("Gửi động viên") {
-                                Task {
-                                    await env.sendQuickTouch(kind: "cheer", note: makeupNote)
-                                    makeupNote = ""
-                                    feedbackText = "Đã gửi lời động viên."
-                                }
+                            Button("Làm hòa") {
+                                Task { await sendNoteTouch(kind: "makeup", successLabel: "Đã gửi lời làm hòa.") }
+                            }
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(UsTwoTheme.textPrimary)
+                            .frame(maxWidth: .infinity, minHeight: UsTwoTheme.minTouchSize)
+                            .background(UsTwoTheme.surfaceElevated)
+                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+
+                            Button("Động viên") {
+                                Task { await sendNoteTouch(kind: "cheer", successLabel: "Đã gửi lời động viên.") }
                             }
                             .font(.subheadline.weight(.medium))
                             .foregroundStyle(UsTwoTheme.textPrimary)
@@ -284,6 +286,33 @@ public struct QuickInteractionsView: View {
         guard let cid = env.couple?.id else { return }
         if let res = try? await env.gateway.syncSimultaneousTouch(coupleId: cid, holding: false) {
             partnerTouchActive = res.partnerHolding
+        }
+    }
+
+    private func sendNoteTouch(kind: String, successLabel: String) async {
+        guard let cid = env.couple?.id else { return }
+        let trimmed = makeupNote.trimmingCharacters(in: .whitespacesAndNewlines)
+        if kind == "note" && trimmed.isEmpty {
+            feedbackText = "Vui lòng nhập lời nhắn trước khi gửi."
+            return
+        }
+        if trimmed.count > 200 {
+            feedbackText = "Lời nhắn tối đa 200 ký tự (hiện tại \(trimmed.count) ký tự)."
+            return
+        }
+        do {
+            _ = try await env.gateway.sendTouch(
+                coupleId: cid,
+                clientEventId: "touch-\(UUID().uuidString.lowercased())",
+                kind: kind,
+                note: trimmed.isEmpty ? nil : trimmed
+            )
+            env.voiceHaptic.triggerSoftHaptic()
+            makeupNote = ""
+            feedbackText = successLabel
+        } catch {
+            // Preserve draft on error!
+            feedbackText = "Chưa gửi được: \(error.localizedDescription)"
         }
     }
 }

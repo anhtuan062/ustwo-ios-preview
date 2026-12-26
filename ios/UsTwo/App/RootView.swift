@@ -64,35 +64,49 @@ public struct RootView: View {
     }
 }
 
-/// Exact five-tab navigation shell required by Section 4 & mockups M01–M05:
+/// Exact five-tab navigation shell required by UsTwo V6 mockups (01–05):
 /// Trang chủ -> Bản đồ -> Chụp -> Chat -> Hai đứa
+/// Icons: house, mappin, camera, bubble.left, person.2
+/// Camera tab uses pure black toolbar with warm peach active tint and crisp readable silver-gray inactive icons!
 public struct MainFiveTabView: View {
     @Environment(AppEnvironment.self) private var env
 
     public var body: some View {
         @Bindable var env = env
+        let isCameraTab = env.selectedTab == .capture
         TabView(selection: $env.selectedTab) {
             HomeTabView()
                 .tabItem { Label("Trang chủ", systemImage: "house") }
                 .tag(MainTab.home)
+                .toolbarBackground(UsTwoTheme.background, for: .tabBar)
+                .toolbarBackground(.visible, for: .tabBar)
 
             MapTabView()
-                .tabItem { Label("Bản đồ", systemImage: "map") }
+                .tabItem { Label("Bản đồ", systemImage: "mappin") }
                 .tag(MainTab.map)
+                .toolbarBackground(UsTwoTheme.background, for: .tabBar)
+                .toolbarBackground(.visible, for: .tabBar)
 
             CaptureTabView()
                 .tabItem { Label("Chụp", systemImage: "camera") }
                 .tag(MainTab.capture)
+                .toolbarBackground(Color.black, for: .tabBar)
+                .toolbarBackground(.visible, for: .tabBar)
+                .toolbarColorScheme(.dark, for: .tabBar)
 
             ChatTabView()
                 .tabItem { Label("Chat", systemImage: "bubble.left") }
                 .tag(MainTab.chat)
+                .toolbarBackground(UsTwoTheme.background, for: .tabBar)
+                .toolbarBackground(.visible, for: .tabBar)
 
             UsTabView()
-                .tabItem { Label("Hai đứa", systemImage: "heart") }
+                .tabItem { Label("Hai đứa", systemImage: "person.2") }
                 .tag(MainTab.us)
+                .toolbarBackground(UsTwoTheme.background, for: .tabBar)
+                .toolbarBackground(.visible, for: .tabBar)
         }
-        .tint(UsTwoTheme.accent)
+        .tint(isCameraTab ? UsTwoTheme.cameraActiveTint : UsTwoTheme.accent)
     }
 }
 

@@ -1,13 +1,18 @@
+import PhotosUI
 import SwiftUI
 import UIKit
 
-/// Tab 5: Hai đứa — Editorial M05 Couple Hub (U21–U26 / R01–R18)
-/// - Matches M05 faithfully: Serif "Hai đứa" + top-right gear (Cài đặt), clean couple cover photo,
-///   centered serif "An & Bình" + tappable "X ngày bên nhau" (Milestones), and 5 hairline rows:
-///   Album ảnh, Nhật ký, Thư, Lịch chung, Góc vui.
-/// - Preserves 100% of all 18 feature destinations (R01–R18) via typed UsRoute navigation.
+/// Tab 5: Hai đứa — UsTwo V6 Editorial Couple Hub (mockups/05-Hai-dua.png & Section 5.4, U21–U26, R01–R18)
+/// - Large serif "Hai đứa" + top-right gear (Cài đặt).
+/// - Wide ~60% height/width rounded couple cover photo (INDEPENDENT of moments.first; editable & persisted via couples.cover_media_id!).
+/// - Centered bold serif "An & Bình" + thin heart + burgundy "313 ngày bên nhau ›" tapping to Milestones.
+/// - Exact 5 hairline rows with 5 bespoke painterly editorial illustrations:
+///   Album ảnh, Nhật ký, Thư (+ unread badge), Lịch chung, Góc vui.
 public struct UsTabView: View {
     @Environment(AppEnvironment.self) private var env
+    @State private var coverPickerItem: PhotosPickerItem?
+    @State private var isUpdatingCover = false
+    @State private var coverError: String?
 
     public var body: some View {
         @Bindable var bindableEnv = env
@@ -17,7 +22,7 @@ public struct UsTabView: View {
 
                 ScrollView(showsIndicators: false) {
                     VStack(spacing: 0) {
-                        // Top bar: Large serif "Hai đứa" + gear icon (M05)
+                        // Top bar: Large serif "Hai đứa" + gear icon (05-Hai-dua.png)
                         HStack(alignment: .center) {
                             Text("Hai đứa")
                                 .font(UsTwoTheme.editorialDisplay(32))
@@ -28,84 +33,93 @@ public struct UsTabView: View {
                                 env.usPath.append(.settingsHub)
                             } label: {
                                 Image(systemName: "gearshape")
-                                    .font(.system(size: 21, weight: .regular))
+                                    .font(.system(size: 22, weight: .regular))
                                     .foregroundStyle(UsTwoTheme.textPrimary)
-                                    .frame(width: UsTwoTheme.minTouchSize, height: UsTwoTheme.minTouchSize)
+                                    .frame(width: UsTwoTheme.minTouchSize, height: UsTwoTheme.minTouchSize, alignment: .trailing)
                             }
                             .accessibilityLabel("Cài đặt")
                         }
-                        .padding(.horizontal, 20)
+                        .padding(.horizontal, 18)
                         #if USTWO_PREVIEW
-                        .padding(.top, env.hidePreviewChromeForCapture ? 10 : 42)
+                        .padding(.top, env.hidePreviewChromeForCapture ? 6 : 42)
                         #else
-                        .padding(.top, 10)
+                        .padding(.top, 6)
                         #endif
-                        .padding(.bottom, 16)
+                        .padding(.bottom, 12)
 
-                        // Wide couple cover photo (M05 — clean, zero text overlaid on photo)
+                        // Independent couple cover photo (~60% aspect ratio, ZERO text overlay — 05-Hai-dua.png)
                         coupleCoverPhoto
-                            .padding(.horizontal, 20)
+                            .padding(.horizontal, 18)
 
-                        // Centered couple title + tappable love day count → Milestones (R04)
+                        if let coverError {
+                            Text(coverError)
+                                .font(.caption)
+                                .foregroundStyle(UsTwoTheme.statusDanger)
+                                .padding(.top, 6)
+                        }
+
+                        // Centered couple title + thin heart + burgundy love day count -> Milestones (05-Hai-dua.png)
                         VStack(spacing: 6) {
-                            Text("\(env.selfDisplayLabel) & \(env.partnerDisplayLabel)")
-                                .font(UsTwoTheme.editorialTitle(24))
+                            Text(coupleHeadingTitle)
+                                .font(UsTwoTheme.editorialDisplay(27))
                                 .foregroundStyle(UsTwoTheme.textPrimary)
+                                .multilineTextAlignment(.center)
 
                             Button {
+                                UsTwoHaptics.light()
                                 env.usPath.append(.milestones)
                             } label: {
-                                Text(loveDaysLabel)
-                                    .font(.subheadline)
-                                    .foregroundStyle(UsTwoTheme.textSecondary)
-                                    .frame(minHeight: 30)
+                                HStack(spacing: 6) {
+                                    Image(systemName: "heart")
+                                        .font(.system(size: 14, weight: .medium))
+                                    Text(loveDaysLabel)
+                                        .font(.system(size: 15, weight: .medium))
+                                        .monospacedDigit()
+                                    Image(systemName: "chevron.right")
+                                        .font(.system(size: 11, weight: .semibold))
+                                }
+                                .foregroundStyle(UsTwoTheme.accent)
+                                .frame(minHeight: 34)
                             }
                             .buttonStyle(.plain)
                             .accessibilityHint("Mở Cột mốc ngày kỷ niệm")
                         }
-                        .padding(.top, 18)
-                        .padding(.bottom, 22)
+                        .padding(.top, 14)
+                        .padding(.bottom, 14)
 
-                        // Exact 5 editorial hairline rows (M05)
+                        // Exact 5 editorial rows with bespoke painterly artwork icons (05-Hai-dua.png)
                         VStack(spacing: 0) {
-                            Divider().overlay(UsTwoTheme.divider)
-
                             NavigationLink(value: UsRoute.albumAndMemoryMap) {
-                                UsTwoHairlineRow(title: "Album ảnh", systemImage: "photo.on.rectangle")
+                                UsTwoV6UsRow(artwork: .album, title: "Album ảnh")
                             }
                             .buttonStyle(.plain)
                             Divider().overlay(UsTwoTheme.divider)
 
                             NavigationLink(value: UsRoute.journal) {
-                                UsTwoHairlineRow(title: "Nhật ký", systemImage: "book.closed")
+                                UsTwoV6UsRow(artwork: .journal, title: "Nhật ký")
                             }
                             .buttonStyle(.plain)
                             Divider().overlay(UsTwoTheme.divider)
 
                             NavigationLink(value: UsRoute.letters) {
-                                UsTwoHairlineRow(
-                                    title: "Thư",
-                                    systemImage: "envelope",
-                                    badgeText: env.unreadLettersCount > 0 ? "\(env.unreadLettersCount)" : nil
-                                )
+                                UsTwoV6UsRow(artwork: .letters, title: "Thư", badgeCount: env.unreadLettersCount)
                             }
                             .buttonStyle(.plain)
                             Divider().overlay(UsTwoTheme.divider)
 
                             NavigationLink(value: UsRoute.calendarAndLists) {
-                                UsTwoHairlineRow(title: "Lịch chung", systemImage: "calendar")
+                                UsTwoV6UsRow(artwork: .calendar, title: "Lịch chung")
                             }
                             .buttonStyle(.plain)
                             Divider().overlay(UsTwoTheme.divider)
 
                             NavigationLink(value: UsRoute.funHub) {
-                                UsTwoHairlineRow(title: "Góc vui", systemImage: "sparkles")
+                                UsTwoV6UsRow(artwork: .fun, title: "Góc vui")
                             }
                             .buttonStyle(.plain)
-                            Divider().overlay(UsTwoTheme.divider)
                         }
-                        .padding(.horizontal, 20)
-                        .padding(.bottom, 32)
+                        .padding(.horizontal, 18)
+                        .padding(.bottom, 28)
                     }
                 }
             }
@@ -113,40 +127,66 @@ public struct UsTabView: View {
             .navigationDestination(for: UsRoute.self) { route in
                 destinationView(for: route)
             }
-        }
-    }
-
-    // MARK: - Cover Photo & Love Days
-
-    private var coupleCoverPhoto: some View {
-        let coverData = env.moments.first.flatMap { $0.localThumbnailData ?? env.mediaCache[$0.mediaId] }
-
-        return Color.clear
-            .frame(maxWidth: .infinity)
-            .frame(height: 200)
-            .background(UsTwoTheme.surfaceElevated)
-            .overlay {
-                if let coverData, let uiImage = UIImage(data: coverData) {
-                    Image(uiImage: uiImage)
-                        .resizable()
-                        .scaledToFill()
-                } else {
-                    VStack(spacing: 8) {
-                        Image(systemName: "photo")
-                            .font(.title2)
-                            .foregroundStyle(UsTwoTheme.textSecondary.opacity(0.7))
-                        Text("Chụp bức ảnh đầu tiên của hai đứa")
-                            .font(.caption)
-                            .foregroundStyle(UsTwoTheme.textSecondary)
+            .onChange(of: coverPickerItem) { _, item in
+                guard let item else { return }
+                Task {
+                    isUpdatingCover = true
+                    coverError = nil
+                    defer { isUpdatingCover = false; coverPickerItem = nil }
+                    if let data = try? await item.loadTransferable(type: Data.self) {
+                        do {
+                            try await env.updateCoupleCoverMedia(imageData: data)
+                            UsTwoHaptics.success()
+                        } catch {
+                            coverError = error.localizedDescription
+                        }
                     }
                 }
             }
-            .clipped()
-            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .stroke(UsTwoTheme.divider, lineWidth: 1)
-            )
+        }
+    }
+
+    // MARK: - Independent Couple Cover Photo (NEVER auto-overwritten by moments.first!)
+
+    private var coupleHeadingTitle: String {
+        if let name = env.couple?.relationshipName, !name.trimmingCharacters(in: .whitespaces).isEmpty {
+            return name
+        }
+        return "\(env.selfDisplayLabel) & \(env.partnerDisplayLabel)"
+    }
+
+    private var coupleCoverPhoto: some View {
+        let coverData = env.resolvedCoupleCoverData
+
+        return PhotosPicker(selection: $coverPickerItem, matching: .images) {
+            Color.clear
+                .aspectRatio(1.64, contentMode: .fit)
+                .background(UsTwoTheme.surfaceElevated)
+                .overlay {
+                    if let coverData, let uiImage = UIImage(data: coverData) {
+                        Image(uiImage: uiImage)
+                            .resizable()
+                            .scaledToFill()
+                    } else {
+                        VStack(spacing: 8) {
+                            UsTwoV6ArtworkIcon(kind: .album, size: 46)
+                            Text("Chạm để chọn ảnh bìa của hai đứa")
+                                .font(.caption)
+                                .foregroundStyle(UsTwoTheme.textSecondary)
+                        }
+                    }
+                }
+                .overlay {
+                    if isUpdatingCover {
+                        Color.black.opacity(0.35)
+                        ProgressView().tint(.white)
+                    }
+                }
+                .clipped()
+                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Ảnh bìa của hai đứa. Chạm để đổi ảnh bìa.")
     }
 
     private var loveDaysLabel: String {
@@ -213,7 +253,8 @@ public struct UsTabView: View {
     }
 }
 
-/// Góc vui — Editorial sub-hub linking Câu hỏi ngày (M11), Phòng chung (M12), Thú cưng, Cây, Trò chơi, Chạm đồng thời, Bảng vẽ, Ảnh đôi, Buổi hẹn & Ngủ.
+/// Góc vui — Editorial sub-hub linking Câu hỏi hôm nay, Trò chơi (8 games), Tương tác & Chạm đồng thời (R05),
+/// Bảng vẽ chung (R06), Phòng chung (R11–R13), Ảnh đôi (R07) & Buổi hẹn (R09).
 public struct FunHubView: View {
     @Environment(AppEnvironment.self) private var env
 
@@ -222,18 +263,28 @@ public struct FunHubView: View {
             UsTwoTheme.background.ignoresSafeArea()
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 24) {
-                    if !env.viewerOverrides.hideV2World {
-                        sectionGroup(title: "Góc nhỏ của hai đứa") {
-                            NavigationLink(value: UsRoute.dailyQuestion) {
-                                UsTwoHairlineRow(
-                                    title: "Câu hỏi hôm nay",
-                                    subtitle: "Cùng mở khi cả hai đã trả lời",
-                                    systemImage: "questionmark.bubble"
-                                )
-                            }
-                            .buttonStyle(.plain)
-                            Divider().overlay(UsTwoTheme.divider)
+                    sectionGroup(title: "Góc nhỏ của hai đứa") {
+                        NavigationLink(value: UsRoute.dailyQuestion) {
+                            UsTwoHairlineRow(
+                                title: "Câu hỏi hôm nay",
+                                subtitle: "Cùng mở khi cả hai đã trả lời",
+                                systemImage: "questionmark.bubble"
+                            )
+                        }
+                        .buttonStyle(.plain)
+                        Divider().overlay(UsTwoTheme.divider)
 
+                        NavigationLink(value: UsRoute.miniGames) {
+                            UsTwoHairlineRow(
+                                title: "Trò chơi hai người",
+                                subtitle: "Caro, Kéo búa bao, Vẽ đoán, Đố vui & Vòng quay",
+                                systemImage: "gamecontroller"
+                            )
+                        }
+                        .buttonStyle(.plain)
+
+                        if !env.viewerOverrides.hideV2World {
+                            Divider().overlay(UsTwoTheme.divider)
                             NavigationLink(value: UsRoute.sharedRoom) {
                                 UsTwoHairlineRow(
                                     title: "Phòng chung",
@@ -262,24 +313,14 @@ public struct FunHubView: View {
                                 )
                             }
                             .buttonStyle(.plain)
-                            Divider().overlay(UsTwoTheme.divider)
-
-                            NavigationLink(value: UsRoute.miniGames) {
-                                UsTwoHairlineRow(
-                                    title: "Trò chơi hai người",
-                                    subtitle: "Caro, Kéo búa bao, Vẽ đoán, Đố vui & Vòng quay",
-                                    systemImage: "gamecontroller"
-                                )
-                            }
-                            .buttonStyle(.plain)
                         }
                     }
 
-                    sectionGroup(title: "Tương tác & Hẹn hò") {
+                    sectionGroup(title: "Tương tác & Cùng làm") {
                         NavigationLink(value: UsRoute.quickInteractions) {
                             UsTwoHairlineRow(
-                                title: "Chạm đồng thời",
-                                subtitle: "Giữ tay cùng lúc và gửi tín hiệu nhanh",
+                                title: "Tương tác & Chạm đồng thời",
+                                subtitle: "Nhớ, Ôm, Hôn, lời nhắn và giữ tay cùng lúc",
                                 systemImage: "hand.tap"
                             )
                         }
@@ -289,7 +330,7 @@ public struct FunHubView: View {
                         NavigationLink(value: UsRoute.sharedDrawing) {
                             UsTwoHairlineRow(
                                 title: "Bảng vẽ chung",
-                                subtitle: "Cùng vẽ tự do và gửi thành ảnh kỷ niệm",
+                                subtitle: "Cùng vẽ tự do và lưu vào album ảnh",
                                 systemImage: "pencil.and.scribble"
                             )
                         }
@@ -339,7 +380,7 @@ public struct FunHubView: View {
     }
 }
 
-/// Cài đặt — Editorial settings hub accessed from gear icon in Hai đứa (M05 → M09 / R08 / R16–R18).
+/// Cài đặt — Editorial settings hub accessed from gear icon in Hai đứa (05-Hai-dua.png -> R08 / R16–R18).
 public struct SettingsHubView: View {
     public var body: some View {
         ZStack {
@@ -351,7 +392,7 @@ public struct SettingsHubView: View {
                     NavigationLink(value: UsRoute.profileHub) {
                         UsTwoHairlineRow(
                             title: "Hồ sơ & Ghi chú riêng",
-                            subtitle: "Thông tin hai đứa và ghi chú chỉ mình bạn thấy",
+                            subtitle: "Ảnh đại diện, ảnh bìa, thông tin hai đứa và ghi chú riêng",
                             systemImage: "person.2"
                         )
                     }

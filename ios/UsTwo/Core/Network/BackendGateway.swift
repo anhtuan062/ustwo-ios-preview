@@ -27,6 +27,41 @@ public struct CoupleSummary: Codable, Equatable, Sendable, Identifiable {
     public var partnerId: UUID
     public var partnerDisplayName: String
     public var selfDisplayName: String
+    public var selfAvatarMediaId: UUID?
+    public var partnerAvatarMediaId: UUID?
+    public var coverMediaId: UUID?
+
+    public init(
+        id: UUID,
+        status: String,
+        pairVersion: Int,
+        relationshipName: String,
+        startDate: Date?,
+        timezone: String,
+        selfConfirmed: Bool,
+        partnerConfirmed: Bool,
+        partnerId: UUID,
+        partnerDisplayName: String,
+        selfDisplayName: String,
+        selfAvatarMediaId: UUID? = nil,
+        partnerAvatarMediaId: UUID? = nil,
+        coverMediaId: UUID? = nil
+    ) {
+        self.id = id
+        self.status = status
+        self.pairVersion = pairVersion
+        self.relationshipName = relationshipName
+        self.startDate = startDate
+        self.timezone = timezone
+        self.selfConfirmed = selfConfirmed
+        self.partnerConfirmed = partnerConfirmed
+        self.partnerId = partnerId
+        self.partnerDisplayName = partnerDisplayName
+        self.selfDisplayName = selfDisplayName
+        self.selfAvatarMediaId = selfAvatarMediaId
+        self.partnerAvatarMediaId = partnerAvatarMediaId
+        self.coverMediaId = coverMediaId
+    }
 }
 
 public struct ProfileFieldItem: Codable, Equatable, Sendable, Identifiable {
@@ -53,6 +88,27 @@ public struct ViewerOverrideItem: Codable, Equatable, Sendable {
     public var homeCardOrder: [String]
     public var hiddenHomeCards: [String]
     public var hideV2World: Bool
+    public var customPartnerAvatarMediaId: UUID?
+
+    public init(
+        partnerNickname: String?,
+        selfPronoun: String?,
+        partnerPronoun: String?,
+        partnerAccentHex: String?,
+        homeCardOrder: [String],
+        hiddenHomeCards: [String],
+        hideV2World: Bool,
+        customPartnerAvatarMediaId: UUID? = nil
+    ) {
+        self.partnerNickname = partnerNickname
+        self.selfPronoun = selfPronoun
+        self.partnerPronoun = partnerPronoun
+        self.partnerAccentHex = partnerAccentHex
+        self.homeCardOrder = homeCardOrder
+        self.hiddenHomeCards = hiddenHomeCards
+        self.hideV2World = hideV2World
+        self.customPartnerAvatarMediaId = customPartnerAvatarMediaId
+    }
 
     public static let `default` = ViewerOverrideItem(
         partnerNickname: nil,
@@ -61,7 +117,8 @@ public struct ViewerOverrideItem: Codable, Equatable, Sendable {
         partnerAccentHex: nil,
         homeCardOrder: ["moment", "mini_map", "memory", "room"],
         hiddenHomeCards: [],
-        hideV2World: false
+        hideV2World: false,
+        customPartnerAvatarMediaId: nil
     )
 }
 
@@ -135,6 +192,43 @@ public struct MomentItem: Codable, Equatable, Sendable, Identifiable {
     public let recalledAt: Date?
     public let createdAt: Date
     public var localThumbnailData: Data?
+    public var isSeenByViewer: Bool?
+
+    public init(
+        id: UUID,
+        coupleId: UUID,
+        senderId: UUID,
+        mediaId: UUID,
+        caption: String?,
+        allowWidget: Bool,
+        recalledAt: Date?,
+        createdAt: Date,
+        localThumbnailData: Data? = nil,
+        isSeenByViewer: Bool? = nil
+    ) {
+        self.id = id
+        self.coupleId = coupleId
+        self.senderId = senderId
+        self.mediaId = mediaId
+        self.caption = caption
+        self.allowWidget = allowWidget
+        self.recalledAt = recalledAt
+        self.createdAt = createdAt
+        self.localThumbnailData = localThumbnailData
+        self.isSeenByViewer = isSeenByViewer
+    }
+}
+
+public struct MomentPageResult: Equatable, Sendable {
+    public let items: [MomentItem]
+    public let hasMore: Bool
+    public let unseenTotalCount: Int
+
+    public init(items: [MomentItem], hasMore: Bool, unseenTotalCount: Int) {
+        self.items = items
+        self.hasMore = hasMore
+        self.unseenTotalCount = unseenTotalCount
+    }
 }
 
 public enum MessageDeliveryState: String, Codable, Sendable {
@@ -452,6 +546,13 @@ public protocol BackendGatewayProtocol: Sendable {
     func openOneTimeMedia(messageId: UUID) async throws -> Data
     func finalizeMoment(coupleId: UUID, clientMomentId: String, mediaId: UUID, caption: String?, allowWidget: Bool) async throws -> (momentId: UUID, messageId: UUID)
     func fetchMoments(coupleId: UUID, limit: Int) async throws -> [MomentItem]
+    func fetchPartnerMomentsPage(coupleId: UUID, beforeCreatedAt: Date?, beforeId: UUID?, limit: Int) async throws -> MomentPageResult
+    func fetchMomentById(coupleId: UUID, momentId: UUID) async throws -> MomentItem?
+    func markMomentSeen(coupleId: UUID, momentId: UUID) async throws
+    func fetchUnseenPartnerMomentsCount(coupleId: UUID) async throws -> Int
+    func findMessageId(forMomentId momentId: UUID, coupleId: UUID) async throws -> UUID?
+    func updateProfileAvatar(mediaId: UUID?) async throws
+    func updateCoupleCover(coupleId: UUID, mediaId: UUID?) async throws
     func fetchMessages(coupleId: UUID, afterSeq: Int64, limit: Int) async throws -> [ChatMessageItem]
     func sendMessage(coupleId: UUID, clientMessageId: String, kind: String, body: String?, mediaId: UUID?, replyTo: UUID?, stickerKey: String?, isOneTime: Bool, disappearSeconds: Int?, scheduledFor: Date?) async throws -> ChatMessageItem
     func markMessageReceived(messageId: UUID) async throws

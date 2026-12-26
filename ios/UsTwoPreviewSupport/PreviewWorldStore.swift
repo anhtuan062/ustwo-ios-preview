@@ -17,7 +17,8 @@ public enum PreviewRole: String, CaseIterable, Sendable {
 }
 
 public enum PreviewScenario: String, CaseIterable, Identifiable, Sendable {
-    case paired = "Đã ghép đầy đủ"
+    case paired = "Đã ghép đầy đủ (chuẩn V6)"
+    case longHistory125 = "Lịch sử dài (125+ ảnh đối phương)"
     case firstTime = "Lần đầu đăng nhập"
     case pendingConfirm = "Chờ xác nhận ghép đôi"
     case emptyPhotos = "Chưa có ảnh"
@@ -33,121 +34,60 @@ public enum PreviewScenario: String, CaseIterable, Identifiable, Sendable {
     public var id: String { rawValue }
 }
 
-/// Pure on-device generator for 10 rich editorial illustrated sample photos (sunset, dawn, sea, night bokeh, hills)
-/// — zero external downloads, zero clipped raw text, designed to shine inside the Polaroid Hero Card.
+/// Loads real bundled Hanoi lifestyle preview photos from PreviewAssets.xcassets (ONLY compiled into UsTwoPreview!).
+/// Falls back cleanly to calm warm solid cards if an asset is missing in unit tests.
 public enum PreviewAssetFactory {
+    public static let timelineAssetNames: [String] = [
+        "preview_photo_house",
+        "preview_photo_bougainvillea",
+        "preview_photo_bicycle",
+        "preview_photo_cat_nap",
+        "preview_photo_coffee"
+    ]
+
+    public static func loadBundledJPEG(named name: String, quality: CGFloat = 0.85) -> Data? {
+        guard let image = UIImage(named: name) else { return nil }
+        return image.jpegData(compressionQuality: quality)
+    }
+
     public static func makeSamplePhoto(index: Int, title: String, isLandscape: Bool = false) -> Data {
-        let size = isLandscape ? CGSize(width: 720, height: 480) : CGSize(width: 600, height: 760)
-        let themes: [(top: UIColor, mid: UIColor, bottom: UIColor, sun: UIColor, hill1: UIColor, hill2: UIColor)] = [
-            // 0: Warm Morning Latte Sunset
-            (UIColor(red: 0.96, green: 0.78, blue: 0.72, alpha: 1),
-             UIColor(red: 0.91, green: 0.62, blue: 0.58, alpha: 1),
-             UIColor(red: 0.52, green: 0.31, blue: 0.38, alpha: 1),
-             UIColor(red: 1.00, green: 0.92, blue: 0.76, alpha: 1),
-             UIColor(red: 0.62, green: 0.36, blue: 0.42, alpha: 0.85),
-             UIColor(red: 0.36, green: 0.21, blue: 0.28, alpha: 0.92)),
-            // 1: Saigon Twilight River
-            (UIColor(red: 0.24, green: 0.34, blue: 0.54, alpha: 1),
-             UIColor(red: 0.56, green: 0.46, blue: 0.64, alpha: 1),
-             UIColor(red: 0.91, green: 0.67, blue: 0.56, alpha: 1),
-             UIColor(red: 1.00, green: 0.86, blue: 0.68, alpha: 1),
-             UIColor(red: 0.22, green: 0.26, blue: 0.42, alpha: 0.85),
-             UIColor(red: 0.14, green: 0.17, blue: 0.30, alpha: 0.95)),
-            // 2: Golden Hour Dalat Pine Hills
-            (UIColor(red: 0.95, green: 0.87, blue: 0.69, alpha: 1),
-             UIColor(red: 0.88, green: 0.68, blue: 0.48, alpha: 1),
-             UIColor(red: 0.44, green: 0.49, blue: 0.38, alpha: 1),
-             UIColor(red: 1.00, green: 0.95, blue: 0.82, alpha: 1),
-             UIColor(red: 0.38, green: 0.48, blue: 0.36, alpha: 0.85),
-             UIColor(red: 0.23, green: 0.32, blue: 0.25, alpha: 0.94)),
-            // 3: Coastal Mist & Sea
-            (UIColor(red: 0.74, green: 0.87, blue: 0.92, alpha: 1),
-             UIColor(red: 0.45, green: 0.69, blue: 0.78, alpha: 1),
-             UIColor(red: 0.20, green: 0.40, blue: 0.52, alpha: 1),
-             UIColor(red: 0.98, green: 0.97, blue: 0.90, alpha: 1),
-             UIColor(red: 0.24, green: 0.47, blue: 0.58, alpha: 0.82),
-             UIColor(red: 0.14, green: 0.30, blue: 0.41, alpha: 0.92)),
-            // 4: Velvet Rose Evening
-            (UIColor(red: 0.31, green: 0.20, blue: 0.38, alpha: 1),
-             UIColor(red: 0.66, green: 0.35, blue: 0.50, alpha: 1),
-             UIColor(red: 0.90, green: 0.62, blue: 0.58, alpha: 1),
-             UIColor(red: 1.00, green: 0.88, blue: 0.80, alpha: 1),
-             UIColor(red: 0.35, green: 0.20, blue: 0.34, alpha: 0.88),
-             UIColor(red: 0.20, green: 0.12, blue: 0.22, alpha: 0.95))
+        let name = timelineAssetNames[abs(index) % timelineAssetNames.count]
+        if let realData = loadBundledJPEG(named: name) {
+            return realData
+        }
+        // Minimal fallback for headless XCTest without asset bundle
+        let size = isLandscape ? CGSize(width: 720, height: 480) : CGSize(width: 600, height: 600)
+        let palette: [UIColor] = [
+            UIColor(red: 0.89, green: 0.78, blue: 0.56, alpha: 1),
+            UIColor(red: 0.85, green: 0.52, blue: 0.62, alpha: 1),
+            UIColor(red: 0.79, green: 0.70, blue: 0.55, alpha: 1),
+            UIColor(red: 0.78, green: 0.56, blue: 0.40, alpha: 1),
+            UIColor(red: 0.69, green: 0.51, blue: 0.39, alpha: 1)
         ]
-        let t = themes[index % themes.count]
         let renderer = UIGraphicsImageRenderer(size: size)
         let img = renderer.image { ctx in
-            let cg = ctx.cgContext
-            let space = CGColorSpaceCreateDeviceRGB()
-
-            // 1) Multi-stop atmospheric sky gradient
-            if let grad = CGGradient(
-                colorsSpace: space,
-                colors: [t.top.cgColor, t.mid.cgColor, t.bottom.cgColor] as CFArray,
-                locations: [0.0, 0.52, 1.0]
-            ) {
-                cg.drawLinearGradient(
-                    grad,
-                    start: CGPoint(x: size.width * 0.2, y: 0),
-                    end: CGPoint(x: size.width * 0.8, y: size.height),
-                    options: []
-                )
-            }
-
-            // 2) Luminous sun / moon orb with soft concentric halo
-            let orbX = size.width * (index % 2 == 0 ? 0.64 : 0.36)
-            let orbY = size.height * 0.30
-            let orbR = min(size.width, size.height) * 0.16
-            t.sun.withAlphaComponent(0.18).setFill()
-            cg.fillEllipse(in: CGRect(x: orbX - orbR * 1.9, y: orbY - orbR * 1.9, width: orbR * 3.8, height: orbR * 3.8))
-            t.sun.withAlphaComponent(0.32).setFill()
-            cg.fillEllipse(in: CGRect(x: orbX - orbR * 1.35, y: orbY - orbR * 1.35, width: orbR * 2.7, height: orbR * 2.7))
-            t.sun.withAlphaComponent(0.95).setFill()
-            cg.fillEllipse(in: CGRect(x: orbX - orbR, y: orbY - orbR, width: orbR * 2, height: orbR * 2))
-
-            // 3) Soft artistic bokeh orbs
-            for b in 0..<6 {
-                let bx = size.width * CGFloat(((index * 37 + b * 23) % 86) + 7) / 100.0
-                let by = size.height * CGFloat(((index * 19 + b * 29) % 45) + 8) / 100.0
-                let br = CGFloat(10 + (b % 3) * 8)
-                UIColor.white.withAlphaComponent(0.14).setFill()
-                cg.fillEllipse(in: CGRect(x: bx - br, y: by - br, width: br * 2, height: br * 2))
-            }
-
-            // 4) Layered organic rolling hills / horizon silhouette
-            let hill1 = UIBezierPath()
-            hill1.move(to: CGPoint(x: 0, y: size.height * 0.64))
-            hill1.addCurve(
-                to: CGPoint(x: size.width, y: size.height * 0.58),
-                controlPoint1: CGPoint(x: size.width * 0.32, y: size.height * 0.48),
-                controlPoint2: CGPoint(x: size.width * 0.68, y: size.height * 0.72)
-            )
-            hill1.addLine(to: CGPoint(x: size.width, y: size.height))
-            hill1.addLine(to: CGPoint(x: 0, y: size.height))
-            hill1.close()
-            t.hill1.setFill()
-            hill1.fill()
-
-            let hill2 = UIBezierPath()
-            hill2.move(to: CGPoint(x: 0, y: size.height * 0.76))
-            hill2.addCurve(
-                to: CGPoint(x: size.width, y: size.height * 0.72),
-                controlPoint1: CGPoint(x: size.width * 0.28, y: size.height * 0.86),
-                controlPoint2: CGPoint(x: size.width * 0.66, y: size.height * 0.60)
-            )
-            hill2.addLine(to: CGPoint(x: size.width, y: size.height))
-            hill2.addLine(to: CGPoint(x: 0, y: size.height))
-            hill2.close()
-            t.hill2.setFill()
-            hill2.fill()
+            palette[abs(index) % palette.count].setFill()
+            ctx.fill(CGRect(origin: .zero, size: size))
         }
-        return img.jpegData(compressionQuality: 0.86) ?? Data()
+        return img.jpegData(compressionQuality: 0.82) ?? Data()
+    }
+
+    public static func avatarData(for role: PreviewRole) -> Data? {
+        loadBundledJPEG(named: role == .an ? "preview_avatar_an" : "preview_avatar_binh", quality: 0.84)
+    }
+
+    public static func coupleCoverData() -> Data? {
+        loadBundledJPEG(named: "preview_cover_sunset", quality: 0.85)
+    }
+
+    public static func cameraViewfinderCatData() -> Data? {
+        loadBundledJPEG(named: "preview_camera_cat", quality: 0.86)
     }
 }
 
-/// Consistent local in-memory actor store for BOTH An (A) and Bình (B) in Preview mode (Section 2.4).
-/// Enforces per-role privacy (private notes, drafts, blind daily answers, future-locked letters, widget permissions).
+/// Consistent local in-memory actor store for BOTH An (A) and Bình (B) in Preview mode (V6 Section 4 & 7).
+/// Enforces per-role privacy, independent couple cover, real avatars, per-viewer seen IDs,
+/// real 30s mutual Miss matching, and TTL simultaneous touch presence!
 public actor PreviewWorldStore {
     public let coupleId = UUID(uuidString: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa")!
     public let clock: FixedClock
@@ -168,6 +108,8 @@ public actor PreviewWorldStore {
     public var startDate: Date?
     public var timezone: String = "Asia/Ho_Chi_Minh"
     public var confirmedRoles: Set<PreviewRole> = [.an, .binh]
+    public var avatarMediaByRole: [PreviewRole: UUID] = [:]
+    public var coupleCoverMediaId: UUID?
 
     public var sharingByRole: [PreviewRole: SharingSettingsDTO] = [:]
     public var overridesByRole: [PreviewRole: ViewerOverrideItem] = [:]
@@ -178,8 +120,22 @@ public actor PreviewWorldStore {
 
     public var mediaBlobs: [UUID: Data] = [:]
     public var moments: [MomentItem] = []
+    public var seenMomentIdsByRole: [PreviewRole: Set<UUID>] = [:]
     public var messages: [ChatMessageItem] = []
     public var seqCounter: Int64 = 0
+
+    // Real 30s mutual Miss tracking & TTL simultaneous touch presence (Section 7.1)
+    public struct PreviewTouchRecord: Sendable {
+        public let id: UUID
+        public let sender: PreviewRole
+        public let clientEventId: String
+        public let kind: String
+        public let note: String?
+        public let createdAt: Date
+        public var matched: Bool
+    }
+    public var touchEvents: [PreviewTouchRecord] = []
+    public var touchPresenceExpiryByRole: [PreviewRole: Date] = [:]
 
     public var strokes: [DrawingStrokeItem] = []
     public var journal: [JournalEntryItem] = []
@@ -201,15 +157,30 @@ public actor PreviewWorldStore {
     public var secretGameChoices: [String: [PreviewRole: String]] = [:]
     public var gamePayloadsByRound: [String: [PreviewRole: [String: String]]] = [:]
     public var activeDuoSession: DuoSessionItem?
-    public var touchHoldingRoles: Set<PreviewRole> = []
     public var consumedOneTimeMessageIds: Set<UUID> = []
     public var companionGrantsByRole: [PreviewRole: [CompanionGrantDTO]] = [:]
 
     private var autoReplyTask: Task<Void, Never>?
 
-    public init(baseDate: Date = Date()) {
-        self.clock = FixedClock(baseDate)
+    public init(baseDate: Date? = nil) {
+        let resolvedBase = baseDate ?? Self.defaultV6SeedDate()
+        self.clock = FixedClock(resolvedBase)
         Task { await self.resetToSeed() }
+    }
+
+    /// Deterministic V6 morning time (08:22 Asia/Ho_Chi_Minh) so 08:05 / 08:08 / 08:12 / 08:16 / 08:20 render identically to mockup 01-Trang-chu.png!
+    public static func defaultV6SeedDate() -> Date {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(identifier: "Asia/Ho_Chi_Minh") ?? .current
+        let today = cal.dateComponents([.year, .month, .day], from: Date())
+        var comps = DateComponents()
+        comps.year = today.year
+        comps.month = today.month
+        comps.day = today.day
+        comps.hour = 8
+        comps.minute = 22
+        comps.second = 0
+        return cal.date(from: comps) ?? Date()
     }
 
     public func setActiveRole(_ role: PreviewRole) {
@@ -223,7 +194,7 @@ public actor PreviewWorldStore {
 
     public func resetToSeed(scenario: PreviewScenario = .paired) {
         cancelPendingTasks()
-        let base = Date()
+        let base = Self.defaultV6SeedDate()
         clock.set(base)
         offlineRoles = []
         slowNetworkEnabled = false
@@ -232,195 +203,279 @@ public actor PreviewWorldStore {
         staleLocationMode = false
         lowBatteryMode = false
         autoReplyEnabled = false
+        touchEvents = []
+        touchPresenceExpiryByRole = [:]
 
         coupleStatus = "active"
         pairVersion = 1
         relationshipName = "An & Bình"
+        // 313 days together (Day 1 = startDate -> -312 days)
         startDate = Calendar.current.date(byAdding: .day, value: -312, to: base)
         timezone = "Asia/Ho_Chi_Minh"
         confirmedRoles = [.an, .binh]
 
         sharingByRole = [
-            .an: SharingSettingsDTO(locationMode: .smart, locationPrecision: .precise, shareBattery: true, shareCharging: false, shareActivity: true, shareLastActive: true, shareReadReceipts: true, allowWidgetPhotos: true, notifyPreview: false, quietHoursStart: "23:00", quietHoursEnd: "07:00", mutedTypes: []),
-            .binh: SharingSettingsDTO(locationMode: .smart, locationPrecision: .approximate, shareBattery: true, shareCharging: true, shareActivity: false, shareLastActive: true, shareReadReceipts: true, allowWidgetPhotos: true, notifyPreview: false, quietHoursStart: nil, quietHoursEnd: nil, mutedTypes: [])
+            .an: SharingSettingsDTO(locationMode: .live, locationPrecision: .precise, shareBattery: true, shareCharging: false, shareActivity: true, shareLastActive: true, shareReadReceipts: true, allowWidgetPhotos: true, notifyPreview: false, quietHoursStart: "23:00", quietHoursEnd: "07:00", mutedTypes: []),
+            .binh: SharingSettingsDTO(locationMode: .smart, locationPrecision: .precise, shareBattery: true, shareCharging: true, shareActivity: false, shareLastActive: true, shareReadReceipts: true, allowWidgetPhotos: true, notifyPreview: false, quietHoursStart: nil, quietHoursEnd: nil, mutedTypes: [])
         ]
 
+        // Natural names matching V6 mockups ("Bình" and "An") — user can still customize nicknames in Profile!
         overridesByRole = [
-            .an: ViewerOverrideItem(partnerNickname: "Bé Bình", selfPronoun: "Anh", partnerPronoun: "Em", partnerAccentHex: "#C97A7E", homeCardOrder: ["moment", "mini_map", "memory", "room"], hiddenHomeCards: [], hideV2World: false),
-            .binh: ViewerOverrideItem(partnerNickname: "Anh An", selfPronoun: "Em", partnerPronoun: "Anh", partnerAccentHex: "#D9825B", homeCardOrder: ["moment", "mini_map", "memory", "room"], hiddenHomeCards: [], hideV2World: false)
+            .an: ViewerOverrideItem(partnerNickname: nil, selfPronoun: "Anh", partnerPronoun: "Em", partnerAccentHex: "#8B1125", homeCardOrder: ["moment", "mini_map", "memory", "room"], hiddenHomeCards: [], hideV2World: false, customPartnerAvatarMediaId: nil),
+            .binh: ViewerOverrideItem(partnerNickname: nil, selfPronoun: "Em", partnerPronoun: "Anh", partnerAccentHex: "#8B1125", homeCardOrder: ["moment", "mini_map", "memory", "room"], hiddenHomeCards: [], hideV2World: false, customPartnerAvatarMediaId: nil)
         ]
 
         fieldsByRole = [
             .an: [
-                ProfileFieldItem(id: UUID(), fieldKey: "food", fieldLabel: "Món yêu thích", fieldValue: "Bún bò Huế ít cay", isShared: true),
+                ProfileFieldItem(id: UUID(), fieldKey: "food", fieldLabel: "Món yêu thích", fieldValue: "Phở tái nạm ít hành", isShared: true),
                 ProfileFieldItem(id: UUID(), fieldKey: "size", fieldLabel: "Size áo", fieldValue: "L (form rộng)", isShared: true),
                 ProfileFieldItem(id: UUID(), fieldKey: "secret_budget", fieldLabel: "Ngân sách quà sinh nhật", fieldValue: "2.500.000đ (riêng tư)", isShared: false)
             ],
             .binh: [
-                ProfileFieldItem(id: UUID(), fieldKey: "drink", fieldLabel: "Đồ uống hay gọi", fieldValue: "Trà đào cam sả ít đường", isShared: true),
+                ProfileFieldItem(id: UUID(), fieldKey: "drink", fieldLabel: "Đồ uống hay gọi", fieldValue: "Cà phê sữa đá ít sữa", isShared: true),
                 ProfileFieldItem(id: UUID(), fieldKey: "hobby", fieldLabel: "Sở thích", fieldValue: "Chụp ảnh phim, vẽ màu nước", isShared: true),
                 ProfileFieldItem(id: UUID(), fieldKey: "private_wish", fieldLabel: "Ghi chú riêng của Bình", fieldValue: "Bí mật không chia sẻ", isShared: false)
             ]
         ]
 
         privateNotesByRole = [
-            .an: [PrivateNoteItem(id: UUID(), ownerId: PreviewRole.an.userId, title: "Ý tưởng quà kỷ niệm 1 năm", body: "Đặt bánh kem vị dâu + in album ảnh Đà Lạt (chỉ An thấy).", updatedAt: base.addingTimeInterval(-7200))],
-            .binh: [PrivateNoteItem(id: UUID(), ownerId: PreviewRole.binh.userId, title: "Món muốn nấu bất ngờ cho An", body: "Tập nấu phở gà cuối tuần tới (chỉ Bình thấy).", updatedAt: base.addingTimeInterval(-3600))]
+            .an: [PrivateNoteItem(id: UUID(), ownerId: PreviewRole.an.userId, title: "Ý tưởng quà kỷ niệm 1 năm", body: "Đặt bánh kem vị dâu + in album ảnh Hồ Tây (chỉ An thấy).", updatedAt: base.addingTimeInterval(-7200))],
+            .binh: [PrivateNoteItem(id: UUID(), ownerId: PreviewRole.binh.userId, title: "Món muốn nấu bất ngờ cho An", body: "Tập nấu bún thang cuối tuần tới (chỉ Bình thấy).", updatedAt: base.addingTimeInterval(-3600))]
         ]
 
         statusByRole = [
-            .an: PartnerStatusDTO(preset: .free, customText: "Vừa xong việc, chuẩn bị đi cà phê", moodEmoji: "☕️", expiresAt: base.addingTimeInterval(7200), batteryLevel: 76, isCharging: false, batteryMeasuredAt: base.addingTimeInterval(-180), activityLabel: "Đi bộ", lastActiveAt: base, updatedAt: base),
-            .binh: PartnerStatusDTO(preset: .studying, customText: "Đang ôn bài ở thư viện", moodEmoji: "📚", expiresAt: base.addingTimeInterval(7200), batteryLevel: 64, isCharging: true, batteryMeasuredAt: base.addingTimeInterval(-240), activityLabel: "Ngồi yên", lastActiveAt: base.addingTimeInterval(-120), updatedAt: base.addingTimeInterval(-120))
+            .an: PartnerStatusDTO(preset: .commuting, customText: "Đang trên đường qua quán", moodEmoji: nil, expiresAt: base.addingTimeInterval(7200), batteryLevel: 76, isCharging: false, batteryMeasuredAt: base.addingTimeInterval(-180), activityLabel: "Đi bộ", lastActiveAt: base, updatedAt: base),
+            .binh: PartnerStatusDTO(preset: .free, customText: "Đang ở quán cà phê", moodEmoji: nil, expiresAt: base.addingTimeInterval(7200), batteryLevel: 64, isCharging: true, batteryMeasuredAt: base.addingTimeInterval(-120), activityLabel: "Ngồi yên", lastActiveAt: base.addingTimeInterval(-120), updatedAt: base.addingTimeInterval(-120))
         ]
 
+        // Hanoi West Lake / Trúc Bạch preview coordinates matching mockup 02-Ban-do.png (~1.2 km apart, 12 mins left live!)
         locationByRole = [
-            .an: (10.7769, 106.7009, 14.0, "Quận 1, TP.HCM", base.addingTimeInterval(-180), .smart, nil),
-            .binh: (10.7825, 106.6958, 35.0, "Gần Công viên Tao Đàn", base.addingTimeInterval(-240), .smart, nil)
+            .an: (21.0384, 105.8336, 12.0, "Ba Đình", base.addingTimeInterval(-60), .live, base.addingTimeInterval(12 * 60)),
+            .binh: (21.0458, 105.8422, 18.0, "Gần Trúc Bạch", base.addingTimeInterval(-120), .smart, nil)
         ]
 
-        // Seed 10 distinct sample photos & moments
+        // Seed real avatars & independent sunset couple cover
         mediaBlobs = [:]
-        moments = []
-        let captions = [
-            "Ly cà phê sáng nay thơm lắm ☕️",
-            "Trời chiều nay nắng nhẹ quá ☀️",
-            "Bát bún bò nóng hổi cho bữa trưa 🍜",
-            "Góc bàn học gọn gàng hôm nay 📚",
-            "Hoàng hôn nhìn từ ban công 🌇",
-            "Cây xanh mới ra thêm lá non 🌿",
-            "Bánh mì bơ tỏi tự nướng nè 🥖",
-            "Mèo hàng xóm lại ghé chơi 🐱",
-            "Đường về nhà tối nay ít xe ✨",
-            "Đêm mưa nghe nhạc chill 🌧️"
-        ]
-        for i in 0..<10 {
-            let mid = UUID()
-            let data = PreviewAssetFactory.makeSamplePhoto(index: i, title: captions[i], isLandscape: i % 3 == 0)
-            mediaBlobs[mid] = data
-            let sender: PreviewRole = (i % 2 == 0) ? .binh : .an
-            let moment = MomentItem(
-                id: UUID(), coupleId: coupleId, senderId: sender.userId, mediaId: mid,
-                caption: captions[i], allowWidget: true, recalledAt: nil,
-                createdAt: base.addingTimeInterval(Double(-(i + 1) * 3600)),
-                localThumbnailData: data
-            )
-            moments.append(moment)
+        avatarMediaByRole = [:]
+        if let anData = PreviewAssetFactory.avatarData(for: .an) {
+            let id = UUID(uuidString: "a0000001-0000-0000-0000-000000000001")!
+            mediaBlobs[id] = anData
+            avatarMediaByRole[.an] = id
+        }
+        if let binhData = PreviewAssetFactory.avatarData(for: .binh) {
+            let id = UUID(uuidString: "a0000002-0000-0000-0000-000000000002")!
+            mediaBlobs[id] = binhData
+            avatarMediaByRole[.binh] = id
+        }
+        if let coverData = PreviewAssetFactory.coupleCoverData() {
+            let id = UUID(uuidString: "c0000001-0000-0000-0000-000000000001")!
+            mediaBlobs[id] = coverData
+            coupleCoverMediaId = id
         }
 
-        // Seed 32 natural Vietnamese messages (varied length, replies, stickers, voice, moments)
+        // Exact V6-02 Seed:
+        // 5 incoming partner (Bình -> An) moments at 08:05, 08:08, 08:12, 08:16, 08:20
+        // - 08:05 house (seen)
+        // - 08:08 bougainvillea (seen)
+        // - 08:12 bicycle (UNSEEN)
+        // - 08:16 cat_nap (UNSEEN)
+        // - 08:20 coffee ("Cà phê sáng nè") -> starts selected, becomes seen after 1s -> leaving exact "2 ảnh chưa xem ›"!
+        moments = []
         messages = []
         seqCounter = 0
-        let sampleChats: [(PreviewRole, String, String)] = [
-            (.an, "text", "Chào buổi sáng bé Bình, hôm nay ngủ có ngon không?"),
-            (.binh, "text", "Ngủ ngon lắm ạ, sáng nay trời mát ghê luôn!"),
-            (.an, "text", "Nhớ ăn sáng đầy đủ nha, đừng bỏ bữa đó."),
-            (.binh, "text", "Em vừa ăn bánh mì trứng với sữa đậu nành rồi nè."),
-            (.an, "sticker", "coffee_date"),
-            (.binh, "text", "Chiều nay tầm 5h30 em học xong, mình đi uống trà đào nha?"),
-            (.an, "text", "Okie luôn, anh qua đón em trước cổng thư viện nhé."),
-            (.binh, "voice", "Tin nhắn thoại mẫu #1 (0:08)"),
-            (.an, "text", "Giọng nghe vui quá trời 😄"),
-            (.binh, "text", "Hôm qua anh gửi tấm ảnh hoàng hôn đẹp xỉu, em đặt lên widget luôn rồi."),
-            (.an, "text", "Thấy đẹp nên chụp liền gửi cho em đó!"),
-            (.binh, "text", "Cuối tuần này mình có nên đi thử quán lẩu nấm mới mở bên quận 3 không? Nghe bạn em khen nước dùng thanh ngọt lắm, không bị ngấy."),
-            (.an, "text", "Nghe hấp dẫn đó, để anh ghi vào Danh sách Ăn uống chung luôn."),
-            (.binh, "text", "Với lại nhớ kiểm tra hộp thời gian nha, em có viết sẵn một lá thư hẹn tháng sau mới mở được đó."),
-            (.an, "text", "Uiii tò mò quá, nhưng server khóa trước hạn rồi đâu mở lén được 😂"),
-            (.binh, "sticker", "hug_bear"),
-            (.an, "voice", "Tin nhắn thoại mẫu #2 (0:12)"),
-            (.binh, "text", "À quên, hôm nay câu hỏi trong ngày hay lắm, anh trả lời đi để hai đứa cùng mở."),
-            (.an, "text", "Để lát anh vào Hai đứa → Câu hỏi trong ngày viết liền."),
-            (.binh, "text", "Mochi (bé mèo trong phòng chung) hình như hơi đói rồi đó anh."),
-            (.an, "text", "Anh vừa cho Mochi ăn với tắm sạch rồi, lên giai đoạn 2 luôn!"),
-            (.binh, "text", "Trời ơi cưng quá đi 🥰"),
-            (.an, "text", "Em đang ở thư viện pin còn bao nhiêu phần trăm?"),
-            (.binh, "text", "Còn 64% đang cắm sạc nên yên tâm nha."),
-            (.an, "text", "Anh bật chia sẻ Thông minh để tiết kiệm pin, lát chạy qua anh bật Trực tiếp 15 phút cho em dễ nhìn."),
-            (.binh, "text", "Dạ, tới gần hẵng bật cho đỡ hao pin."),
-            (.an, "voice", "Tin nhắn thoại mẫu #3 (0:06)"),
-            (.binh, "text", "Em vừa thêm 2 địa điểm dự định đi Đà Lạt vào Bản đồ kỷ niệm."),
-            (.an, "text", "Tháng tới sắp kỷ niệm 1 năm rồi, chuẩn bị đi chơi thôi!"),
-            (.binh, "text", "Anh thử chơi ván Cờ caro mới đi, em đi trước nước đầu rồi đó."),
-            (.an, "text", "Nhận kèo luôn, lần này anh không nhường đâu nha 😆"),
-            (.binh, "text", "Hihi chờ xem ai thắng nè!")
-        ]
-        for (idx, item) in sampleChats.enumerated() {
-            seqCounter += 1
-            messages.append(ChatMessageItem(
-                id: UUID(), seq: seqCounter, clientMessageId: "seed-msg-\(idx + 1)",
-                coupleId: coupleId, senderId: item.0.userId, kind: item.1,
-                body: item.1 == "sticker" ? nil : item.2, mediaId: nil, momentId: nil,
-                replyToMessageId: nil, stickerKey: item.1 == "sticker" ? item.2 : nil,
-                isPinned: idx == 11, isFavorite: idx == 9, isOneTime: false,
-                disappearAfterSeconds: nil, expiresAt: nil, scheduledFor: nil,
-                editedAt: nil, recalledAt: nil, reactions: idx == 21 ? [PreviewRole.an.userId: "❤️"] : [:],
-                deliveryState: .read, createdAt: base.addingTimeInterval(Double(-(sampleChats.count - idx) * 240))
-            ))
+        seenMomentIdsByRole = [.an: [], .binh: []]
+
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(identifier: timezone) ?? .current
+        let dayComps = cal.dateComponents([.year, .month, .day], from: base)
+        func todayAt(_ h: Int, _ m: Int) -> Date {
+            var c = dayComps
+            c.hour = h
+            c.minute = m
+            c.second = 0
+            return cal.date(from: c) ?? base
         }
 
-        // Seed 5 mock saved places & memory pins
+        let v6PartnerSeed: [(id: String, h: Int, m: Int, assetIdx: Int, caption: String, seenByAn: Bool)] = [
+            ("10000000-0000-0000-0000-000000000805", 8, 5, 0, "Nắng sớm qua ô cửa xanh", true),
+            ("10000000-0000-0000-0000-000000000808", 8, 8, 1, "Hoa giấy nở rực góc phố", true),
+            ("10000000-0000-0000-0000-000000000812", 8, 12, 2, "Chiếc xe đạp trước ngõ quen", false),
+            ("10000000-0000-0000-0000-000000000816", 8, 16, 3, "Mèo cam ngủ say nắng sáng", false),
+            ("10000000-0000-0000-0000-000000000820", 8, 20, 4, "Cà phê sáng nè", false)
+        ]
+
+        var coffeeMomentId = UUID()
+        var coffeeMessageId = UUID()
+        var coffeeMediaId = UUID()
+
+        for item in v6PartnerSeed {
+            let momId = UUID(uuidString: item.id)!
+            let mid = UUID()
+            let data = PreviewAssetFactory.makeSamplePhoto(index: item.assetIdx, title: item.caption, isLandscape: false)
+            mediaBlobs[mid] = data
+            let ts = todayAt(item.h, item.m)
+            let mom = MomentItem(
+                id: momId, coupleId: coupleId, senderId: PreviewRole.binh.userId, mediaId: mid,
+                caption: item.caption, allowWidget: true, recalledAt: nil, createdAt: ts,
+                localThumbnailData: data, isSeenByViewer: item.seenByAn
+            )
+            moments.append(mom)
+            if item.seenByAn {
+                seenMomentIdsByRole[.an, default: []].insert(momId)
+            }
+            if item.m == 20 {
+                coffeeMomentId = momId
+                coffeeMediaId = mid
+            } else {
+                // Linked chat message for earlier moments (outside bottom of chat viewport, resolvable by moment_id!)
+                seqCounter += 1
+                messages.append(ChatMessageItem(
+                    id: UUID(), seq: seqCounter, clientMessageId: "seed-mom-\(item.h)\(item.m)",
+                    coupleId: coupleId, senderId: PreviewRole.binh.userId, kind: "moment",
+                    body: item.caption, mediaId: mid, momentId: momId, replyToMessageId: nil,
+                    stickerKey: nil, isPinned: false, isFavorite: false, isOneTime: false,
+                    disappearAfterSeconds: nil, expiresAt: nil, scheduledFor: nil, editedAt: nil,
+                    recalledAt: nil, reactions: [:], deliveryState: .read, createdAt: ts
+                ))
+            }
+        }
+
+        // Add 2 own (An -> Bình) photos from yesterday so Album has both roles AND Home strictly filters partner-only!
+        let yesterday = base.addingTimeInterval(-86400)
+        for (i, cap) in [(0, "Chiều qua đi ngang Hồ Tây"), (2, "Góc phố quen sau giờ làm")] {
+            let mid = UUID()
+            let data = PreviewAssetFactory.makeSamplePhoto(index: i, title: cap, isLandscape: false)
+            mediaBlobs[mid] = data
+            let momId = UUID()
+            moments.append(MomentItem(
+                id: momId, coupleId: coupleId, senderId: PreviewRole.an.userId, mediaId: mid,
+                caption: cap, allowWidget: true, recalledAt: nil,
+                createdAt: yesterday.addingTimeInterval(Double(i * 1800)),
+                localThumbnailData: data
+            ))
+        }
+        moments.sort { ($0.createdAt, $0.id.uuidString) > ($1.createdAt, $1.id.uuidString) }
+
+        // Seed natural V6 conversation matching mockup 04-Chat.png at bottom of chat!
+        let coffeeTs = todayAt(8, 20)
+        seqCounter += 1
+        coffeeMessageId = UUID(uuidString: "20000000-0000-0000-0000-000000000820")!
+        messages.append(ChatMessageItem(
+            id: coffeeMessageId, seq: seqCounter, clientMessageId: "seed-mom-0820",
+            coupleId: coupleId, senderId: PreviewRole.binh.userId, kind: "moment",
+            body: "Cà phê sáng nè", mediaId: coffeeMediaId, momentId: coffeeMomentId,
+            replyToMessageId: nil, stickerKey: nil, isPinned: true, isFavorite: true, isOneTime: false,
+            disappearAfterSeconds: nil, expiresAt: nil, scheduledFor: nil, editedAt: nil,
+            recalledAt: nil, reactions: [:], deliveryState: .read, createdAt: coffeeTs
+        ))
+
+        seqCounter += 1
+        messages.append(ChatMessageItem(
+            id: UUID(), seq: seqCounter, clientMessageId: "seed-v6-reply-1",
+            coupleId: coupleId, senderId: PreviewRole.an.userId, kind: "text",
+            body: "Quán hôm trước hả em?", mediaId: nil, momentId: nil,
+            replyToMessageId: coffeeMessageId, stickerKey: nil, isPinned: false, isFavorite: false,
+            isOneTime: false, disappearAfterSeconds: nil, expiresAt: nil, scheduledFor: nil,
+            editedAt: nil, recalledAt: nil, reactions: [:], deliveryState: .read,
+            createdAt: coffeeTs.addingTimeInterval(45)
+        ))
+
+        seqCounter += 1
+        messages.append(ChatMessageItem(
+            id: UUID(), seq: seqCounter, clientMessageId: "seed-v6-binh-1",
+            coupleId: coupleId, senderId: PreviewRole.binh.userId, kind: "text",
+            body: "Dạ, vẫn bàn cạnh cửa sổ", mediaId: nil, momentId: nil,
+            replyToMessageId: nil, stickerKey: nil, isPinned: false, isFavorite: false,
+            isOneTime: false, disappearAfterSeconds: nil, expiresAt: nil, scheduledFor: nil,
+            editedAt: nil, recalledAt: nil, reactions: [:], deliveryState: .read,
+            createdAt: coffeeTs.addingTimeInterval(90)
+        ))
+
+        seqCounter += 1
+        messages.append(ChatMessageItem(
+            id: UUID(), seq: seqCounter, clientMessageId: "seed-v6-voice-1",
+            coupleId: coupleId, senderId: PreviewRole.binh.userId, kind: "voice",
+            body: "0:08", mediaId: nil, momentId: nil,
+            replyToMessageId: nil, stickerKey: nil, isPinned: false, isFavorite: false,
+            isOneTime: false, disappearAfterSeconds: nil, expiresAt: nil, scheduledFor: nil,
+            editedAt: nil, recalledAt: nil, reactions: [:], deliveryState: .read,
+            createdAt: coffeeTs.addingTimeInterval(105)
+        ))
+
+        seqCounter += 1
+        messages.append(ChatMessageItem(
+            id: UUID(), seq: seqCounter, clientMessageId: "seed-v6-an-final",
+            coupleId: coupleId, senderId: PreviewRole.an.userId, kind: "text",
+            body: "Đợi anh 10 phút nha", mediaId: nil, momentId: nil,
+            replyToMessageId: nil, stickerKey: nil, isPinned: false, isFavorite: false,
+            isOneTime: false, disappearAfterSeconds: nil, expiresAt: nil, scheduledFor: nil,
+            editedAt: nil, recalledAt: nil, reactions: [:], deliveryState: .read,
+            createdAt: coffeeTs.addingTimeInterval(130)
+        ))
+
+        // Seed saved places & memory pins around West Lake / Hanoi
         savedPlaces = [
-            SavedPlaceItem(id: UUID(), name: "Nhà An", latitude: 10.7769, longitude: 106.7009, radiusMeters: 150, notifyOnArrive: true, notifyOnDepart: false, arriveNote: "Anh về tới nhà rồi", departNote: nil),
-            SavedPlaceItem(id: UUID(), name: "Thư viện trường", latitude: 10.7825, longitude: 106.6958, radiusMeters: 150, notifyOnArrive: true, notifyOnDepart: true, arriveNote: "Em tới thư viện rồi", departNote: "Em chuẩn bị về"),
-            SavedPlaceItem(id: UUID(), name: "Quán cà phê quen", latitude: 10.7791, longitude: 106.6982, radiusMeters: 100, notifyOnArrive: false, notifyOnDepart: false, arriveNote: nil, departNote: nil),
-            SavedPlaceItem(id: UUID(), name: "Công viên Tao Đàn", latitude: 10.7745, longitude: 106.6924, radiusMeters: 200, notifyOnArrive: false, notifyOnDepart: false, arriveNote: nil, departNote: nil),
-            SavedPlaceItem(id: UUID(), name: "Rạp chiếu phim", latitude: 10.7720, longitude: 106.7040, radiusMeters: 120, notifyOnArrive: false, notifyOnDepart: false, arriveNote: nil, departNote: nil)
+            SavedPlaceItem(id: UUID(), name: "Quán cà phê Trúc Bạch", latitude: 21.0458, longitude: 105.8422, radiusMeters: 120, notifyOnArrive: true, notifyOnDepart: false, arriveNote: "Em tới quán quen rồi", departNote: nil),
+            SavedPlaceItem(id: UUID(), name: "Nhà An (Ba Đình)", latitude: 21.0384, longitude: 105.8336, radiusMeters: 150, notifyOnArrive: true, notifyOnDepart: false, arriveNote: "Anh về tới nhà rồi", departNote: nil),
+            SavedPlaceItem(id: UUID(), name: "Đường Thanh Niên", latitude: 21.0485, longitude: 105.8375, radiusMeters: 200, notifyOnArrive: false, notifyOnDepart: false, arriveNote: nil, departNote: nil)
         ]
 
         memoryPins = [
-            MemoryPinItem(id: UUID(), title: "Quán cà phê lần đầu gặp", note: "Trời mưa nhỏ nhưng nói chuyện tới tối", status: "visited", latitude: 10.7791, longitude: 106.6982, visitedDate: startDate),
-            MemoryPinItem(id: UUID(), title: "Hồ Xuân Hương Đà Lạt", note: "Dự định đi kỷ niệm 1 năm", status: "planned", latitude: 11.9404, longitude: 108.4583, visitedDate: nil),
-            MemoryPinItem(id: UUID(), title: "Bãi Sau Vũng Tàu", note: "Chuyến đi biển đầu tiên", status: "visited", latitude: 10.3350, longitude: 107.0920, visitedDate: base.addingTimeInterval(-86400 * 120))
+            MemoryPinItem(id: UUID(), title: "Quán cà phê góc phố cổ", note: "Buổi sáng hoa giấy nở rực", status: "visited", latitude: 21.0458, longitude: 105.8422, visitedDate: startDate),
+            MemoryPinItem(id: UUID(), title: "Hoàng hôn Hồ Tây", note: "Chiều ngồi cạnh nhau nhìn mặt trời lặn", status: "visited", latitude: 21.0520, longitude: 105.8260, visitedDate: base.addingTimeInterval(-86400 * 14)),
+            MemoryPinItem(id: UUID(), title: "Đà Lạt kỷ niệm 1 năm", note: "Dự định tháng sau đi cùng nhau", status: "planned", latitude: 11.9404, longitude: 108.4583, visitedDate: nil)
         ]
 
-        // Seed 6 journal memories (explicit loop avoids Swift type-checker timeout)
+        // Seed 5 journal memories
         var seededJournal: [JournalEntryItem] = []
-        for i in 1...6 {
+        let journalTitles = [
+            "Quán cũ, bàn cạnh cửa sổ",
+            "Chiều hoàng hôn bên Hồ Tây",
+            "Góc phố vàng và giàn hoa giấy",
+            "Buổi sáng cuối tuần không vội",
+            "Lần đầu gặp con mèo cam ở ngõ nhỏ"
+        ]
+        for i in 0..<journalTitles.count {
             let author: PreviewRole = (i % 2 == 0) ? .binh : .an
-            let entryDate = base.addingTimeInterval(Double(-i) * 86400.0 * 14.0)
+            let entryDate = base.addingTimeInterval(Double(-(i + 1)) * 86400.0 * 9.0)
             let mediaId: UUID? = moments.indices.contains(i) ? moments[i].mediaId : nil
             let place: String? = savedPlaces.isEmpty ? nil : savedPlaces[i % savedPlaces.count].name
-            let item = JournalEntryItem(
-                id: UUID(),
-                authorId: author.userId,
-                title: "Kỷ niệm #\(i): Ngày cuối tuần thật bình yên",
+            seededJournal.append(JournalEntryItem(
+                id: UUID(), authorId: author.userId, title: journalTitles[i],
                 entryDate: entryDate,
-                body: "Hai đứa cùng đi dạo, ăn món yêu thích và chụp rất nhiều ảnh đẹp để lưu vào UsTwo.",
-                mediaId: mediaId,
-                placeName: place,
-                isReference: true
-            )
-            seededJournal.append(item)
+                body: "Hai đứa cùng đi dạo, uống cà phê sữa đá và chụp lại vài khung hình thật bình yên để cất vào UsTwo.",
+                mediaId: mediaId, placeName: place, isReference: true
+            ))
         }
         journal = seededJournal
 
-        // Seed 4 letters covering all states: Draft (An only), Future Locked (An -> Bình, +2h), Unread Love Letter (Bình -> An), Voucher (Bình -> An)
+        // Seed 4 letters (2 unread incoming for An -> badge "2" on Tab 5 Hai đứa!)
         letters = [
-            LetterItem(id: UUID(), senderId: PreviewRole.binh.userId, recipientId: PreviewRole.an.userId, letterType: "love_letter", status: "delivered", title: "Cảm ơn anh vì những buổi chiều thật yên", openWhenPrompt: nil, body: "Anh An ơi,\n\nCó những ngày bận rộn đến quên cả giờ ăn, nhưng chỉ cần thấy một tấm ảnh nhỏ anh gửi hay dòng tin nhắn hỏi han ngắn gọn là lòng em lại dịu xuống ngay.\n\nCảm ơn anh vì luôn kiên nhẫn, luôn nhớ em thích trà đào ít đường và luôn chờ em trước cổng mỗi chiều mưa. Mình cứ đi thật chậm và thật bền bên nhau như thế này nhé.", unlockAt: nil, displayTimezone: timezone, requireBiometric: false, isOneTime: false, openedAt: nil, voucherRedeemedAt: nil, createdAt: base.addingTimeInterval(-14400)),
+            LetterItem(id: UUID(), senderId: PreviewRole.binh.userId, recipientId: PreviewRole.an.userId, letterType: "love_letter", status: "delivered", title: "Cảm ơn anh vì những buổi chiều thật yên", openWhenPrompt: nil, body: "Anh An ơi,\n\nCó những ngày bận rộn đến quên cả giờ ăn, nhưng chỉ cần thấy một tấm ảnh nhỏ anh gửi hay dòng tin nhắn hỏi han ngắn gọn là lòng em lại dịu xuống ngay.\n\nCảm ơn anh vì luôn kiên nhẫn và luôn chờ em ở bàn quen cạnh cửa sổ. Mình cứ đi thật chậm và thật bền bên nhau như thế này nhé.", unlockAt: nil, displayTimezone: timezone, requireBiometric: false, isOneTime: false, openedAt: nil, voucherRedeemedAt: nil, createdAt: base.addingTimeInterval(-14400)),
             LetterItem(id: UUID(), senderId: PreviewRole.an.userId, recipientId: PreviewRole.binh.userId, letterType: "love_letter", status: "draft", title: "Nháp thư kỷ niệm 1 năm (chỉ An thấy)", openWhenPrompt: nil, body: "Bản nháp riêng của An, Bình không bao giờ thấy trước khi gửi.", unlockAt: nil, displayTimezone: timezone, requireBiometric: false, isOneTime: false, openedAt: nil, voucherRedeemedAt: nil, createdAt: base.addingTimeInterval(-3600)),
             LetterItem(id: UUID(), senderId: PreviewRole.an.userId, recipientId: PreviewRole.binh.userId, letterType: "time_capsule", status: "scheduled", title: "Hộp thời gian mở sau 2 giờ nữa", openWhenPrompt: nil, body: "Chúc mừng em đã vượt qua tuần thi thật xuất sắc! Tua thời gian +2 giờ trong Bảng điều khiển để mở thử.", unlockAt: base.addingTimeInterval(7200), displayTimezone: timezone, requireBiometric: false, isOneTime: false, openedAt: nil, voucherRedeemedAt: nil, createdAt: base.addingTimeInterval(-1800)),
-            LetterItem(id: UUID(), senderId: PreviewRole.binh.userId, recipientId: PreviewRole.an.userId, letterType: "voucher", status: "delivered", title: "Phiếu mời 1 chầu trà sữa full topping", openWhenPrompt: nil, body: "Đổi 1 lần duy nhất bất cứ khi nào anh thấy mệt!", unlockAt: nil, displayTimezone: timezone, requireBiometric: false, isOneTime: false, openedAt: nil, voucherRedeemedAt: nil, createdAt: base.addingTimeInterval(-86400))
+            LetterItem(id: UUID(), senderId: PreviewRole.binh.userId, recipientId: PreviewRole.an.userId, letterType: "voucher", status: "delivered", title: "Phiếu mời 1 chầu cà phê sữa đá & bánh ngọt", openWhenPrompt: nil, body: "Đổi 1 lần duy nhất bất cứ khi nào anh thấy mệt!", unlockAt: nil, displayTimezone: timezone, requireBiometric: false, isOneTime: false, openedAt: nil, voucherRedeemedAt: nil, createdAt: base.addingTimeInterval(-86400))
         ]
 
-        // Seed 4 calendar events, lists & manual fund
+        // Calendar, Lists & Fund
         calendarEvents = [
-            CalendarEventItem(id: UUID(), title: "Đi uống trà đào chiều nay", notes: "Cổng thư viện", placeName: "Quán cà phê quen", startsAt: base.addingTimeInterval(10800), endsAt: base.addingTimeInterval(16200), eventKind: "date", rsvpStatus: "accepted"),
-            CalendarEventItem(id: UUID(), title: "Ăn lẩu nấm cuối tuần", notes: "Đặt bàn trước", placeName: "Quận 3", startsAt: base.addingTimeInterval(86400 * 3), endsAt: base.addingTimeInterval(86400 * 3 + 7200), eventKind: "date", rsvpStatus: "pending"),
+            CalendarEventItem(id: UUID(), title: "Cà phê sáng bàn cạnh cửa sổ", notes: "Quán quen gần Trúc Bạch", placeName: "Trúc Bạch", startsAt: base.addingTimeInterval(3600), endsAt: base.addingTimeInterval(7200), eventKind: "date", rsvpStatus: "accepted"),
+            CalendarEventItem(id: UUID(), title: "Đạp xe vòng Hồ Tây cuối tuần", notes: "Đi tầm 4h30 chiều đón hoàng hôn", placeName: "Đường Thanh Niên", startsAt: base.addingTimeInterval(86400 * 2), endsAt: base.addingTimeInterval(86400 * 2 + 7200), eventKind: "date", rsvpStatus: "pending"),
             CalendarEventItem(id: UUID(), title: "Kỷ niệm 365 ngày bên nhau", notes: "Chuyến đi Đà Lạt", placeName: "Đà Lạt", startsAt: base.addingTimeInterval(86400 * 53), endsAt: base.addingTimeInterval(86400 * 55), eventKind: "anniversary", rsvpStatus: "accepted"),
-            CalendarEventItem(id: UUID(), title: "Khoảng rảnh tối thứ 6", notes: "Cả hai đều rảnh sau 19h", placeName: nil, startsAt: base.addingTimeInterval(86400 * 2), endsAt: base.addingTimeInterval(86400 * 2 + 10800), eventKind: "free_slot", rsvpStatus: "accepted")
+            CalendarEventItem(id: UUID(), title: "Khoảng rảnh tối thứ 6", notes: "Cả hai đều rảnh sau 19h", placeName: nil, startsAt: base.addingTimeInterval(86400 * 3), endsAt: base.addingTimeInterval(86400 * 3 + 10800), eventKind: "free_slot", rsvpStatus: "accepted")
         ]
 
         sharedLists = [
-            SharedListItem(id: UUID(), category: "eat", title: "Lẩu nấm thiên nhiên Quận 3", note: "Thử nước lẩu thanh", isCompleted: false),
-            SharedListItem(id: UUID(), category: "movie", title: "Xem phim hoạt hình Ghibli", note: "Tối thứ 7", isCompleted: false),
-            SharedListItem(id: UUID(), category: "play", title: "Đạp xe quanh hồ sáng sớm", note: nil, isCompleted: true),
+            SharedListItem(id: UUID(), category: "eat", title: "Phở cuốn Ngũ Xã", note: "Ăn tối cuối tuần", isCompleted: false),
+            SharedListItem(id: UUID(), category: "movie", title: "Xem phim Ghibli ngoài trời", note: "Tối thứ 7", isCompleted: false),
+            SharedListItem(id: UUID(), category: "play", title: "Đạp xe quanh Hồ Tây sáng sớm", note: nil, isCompleted: true),
             SharedListItem(id: UUID(), category: "gift", title: "Cuộn phim Kodak Gold 200", note: "Cho máy ảnh phim", isCompleted: false)
         ]
 
         fundEntries = [
             SharedFundEntryItem(id: UUID(), recordedBy: PreviewRole.an.userId, entryType: "deposit", amountVnd: 500_000, category: "Đóng quỹ tháng", note: "An góp quỹ hẹn hò", entryDate: base.addingTimeInterval(-86400 * 5)),
             SharedFundEntryItem(id: UUID(), recordedBy: PreviewRole.binh.userId, entryType: "deposit", amountVnd: 500_000, category: "Đóng quỹ tháng", note: "Bình góp quỹ hẹn hò", entryDate: base.addingTimeInterval(-86400 * 5)),
-            SharedFundEntryItem(id: UUID(), recordedBy: PreviewRole.an.userId, entryType: "expense", amountVnd: 185_000, category: "Hẹn hò", note: "Cà phê & bánh ngọt cuối tuần", entryDate: base.addingTimeInterval(-86400 * 2))
+            SharedFundEntryItem(id: UUID(), recordedBy: PreviewRole.an.userId, entryType: "expense", amountVnd: 145_000, category: "Hẹn hò", note: "Cà phê sáng & bánh croissant", entryDate: base.addingTimeInterval(-86400 * 2))
         ]
 
         roomPlacements = [
@@ -440,7 +495,6 @@ public actor PreviewWorldStore {
         secretGameChoices = [:]
         gamePayloadsByRound = [:]
         activeDuoSession = nil
-        touchHoldingRoles = []
         consumedOneTimeMessageIds = []
         companionGrantsByRole = [
             .an: [
@@ -460,6 +514,28 @@ public actor PreviewWorldStore {
         case .paired:
             coupleStatus = "active"
             confirmedRoles = [.an, .binh]
+        case .longHistory125:
+            // V6-05: 125+ incoming partner moments including identical timestamps & an unseen item beyond page 60!
+            let anchor = clock.now.addingTimeInterval(-3600)
+            for idx in 1...125 {
+                let mid = UUID()
+                let data = PreviewAssetFactory.makeSamplePhoto(index: idx, title: "Khoảnh khắc #\(idx)")
+                mediaBlobs[mid] = data
+                // Inject intentional identical timestamps for idx 10 & 11 to test stable (createdAt, id) cursor tie-break
+                let offsetMinutes = (idx == 11) ? 10 : idx
+                let ts = anchor.addingTimeInterval(Double(-offsetMinutes * 600))
+                let momId = UUID()
+                let isSeen = (idx != 95 && idx != 2 && idx != 3) // Keep #95 (beyond 60!) unseen!
+                moments.append(MomentItem(
+                    id: momId, coupleId: coupleId, senderId: PreviewRole.binh.userId, mediaId: mid,
+                    caption: "Kỷ niệm phố cổ #\(idx)", allowWidget: true, recalledAt: nil, createdAt: ts,
+                    localThumbnailData: data, isSeenByViewer: isSeen
+                ))
+                if isSeen {
+                    seenMomentIdsByRole[.an, default: []].insert(momId)
+                }
+            }
+            moments.sort { ($0.createdAt, $0.id.uuidString) > ($1.createdAt, $1.id.uuidString) }
         case .firstTime:
             coupleStatus = "pending"
             confirmedRoles = []
@@ -469,7 +545,7 @@ public actor PreviewWorldStore {
         case .emptyPhotos:
             moments = []
         case .manyMessages:
-            for extra in 1...15 {
+            for extra in 1...25 {
                 seqCounter += 1
                 messages.append(ChatMessageItem(
                     id: UUID(), seq: seqCounter, clientMessageId: "extra-msg-\(extra)",

@@ -136,7 +136,7 @@ async function fetchWidgetPayload() {
 
 function buildWidget(result) {
   const w = new ListWidget();
-  w.backgroundColor = new Color("#FCFAF7");
+  w.backgroundColor = new Color("#FCF8F3");
   w.refreshAfterDate = new Date(Date.now() + 20 * 60 * 1000);
   const showCaption = kcGet(KC.showCaption) !== "false";
 
@@ -151,7 +151,7 @@ function buildWidget(result) {
     if (showCaption) {
       const stack = w.addStack();
       stack.layoutVertically();
-      stack.backgroundColor = new Color("#22211F", 0.56);
+      stack.backgroundColor = new Color("#301A16", 0.58);
       stack.cornerRadius = 8;
       stack.setPadding(5, 8, 5, 8);
 
@@ -172,11 +172,11 @@ function buildWidget(result) {
     w.setPadding(14, 14, 14, 14);
     const title = w.addText("UsTwo");
     title.font = Font.semiboldSystemFont(15);
-    title.textColor = new Color("#953747");
+    title.textColor = new Color("#8B1125");
     w.addSpacer(6);
     const sub = w.addText(result.note || "Chạm để mở UsTwo");
     sub.font = Font.regularSystemFont(12);
-    sub.textColor = new Color("#686360");
+    sub.textColor = new Color("#685F5B");
     sub.lineLimit = 3;
   }
   return w;

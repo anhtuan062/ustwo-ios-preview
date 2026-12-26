@@ -8,11 +8,11 @@ import WidgetKit
 // MARK: - Editorial Palette Constants (Light/Dark harmonized with UsTwoTheme)
 
 private enum WidgetPalette {
-    static let canvas = Color(red: 0.988, green: 0.980, blue: 0.969)   // #FCFAF7
-    static let ink = Color(red: 0.133, green: 0.129, blue: 0.122)      // #22211F
-    static let muted = Color(red: 0.408, green: 0.388, blue: 0.376)    // #686360
-    static let accent = Color(red: 0.584, green: 0.216, blue: 0.278)   // #953747
-    static let surfaceMuted = Color(red: 0.949, green: 0.933, blue: 0.914) // #F2EEE9
+    static let canvas = Color(red: 0.988, green: 0.973, blue: 0.953)       // #FCF8F3 (V6 paper)
+    static let ink = Color(red: 0.188, green: 0.102, blue: 0.086)          // #301A16 (V6 espresso ink)
+    static let muted = Color(red: 0.408, green: 0.373, blue: 0.357)        // #685F5B (V6 taupe)
+    static let accent = Color(red: 0.545, green: 0.067, blue: 0.145)       // #8B1125 (V6 burgundy)
+    static let surfaceMuted = Color(red: 0.949, green: 0.906, blue: 0.863) // #F2E7DC (V6 sand)
 }
 
 // MARK: - Extension-Local Keychain (works WITHOUT App Groups on SideStore Full builds)
