@@ -1,267 +1,401 @@
 import SwiftUI
+import UIKit
 
-/// Tab 5: Hai đứa — Editorial Bento Hub (replaces plain Settings List while preserving all 18 feature routes).
+/// Tab 5: Hai đứa — Editorial M05 Couple Hub (U21–U26 / R01–R18)
+/// - Matches M05 faithfully: Serif "Hai đứa" + top-right gear (Cài đặt), clean couple cover photo,
+///   centered serif "An & Bình" + tappable "X ngày bên nhau" (Milestones), and 5 hairline rows:
+///   Album ảnh, Nhật ký, Thư, Lịch chung, Góc vui.
+/// - Preserves 100% of all 18 feature destinations (R01–R18) via typed UsRoute navigation.
 public struct UsTabView: View {
     @Environment(AppEnvironment.self) private var env
 
-    private let twoColumns = [
-        GridItem(.flexible(), spacing: 12),
-        GridItem(.flexible(), spacing: 12)
-    ]
-
     public var body: some View {
-        NavigationStack {
+        @Bindable var bindableEnv = env
+        NavigationStack(path: $bindableEnv.usPath) {
             ZStack {
-                UsTwoAmbientBackground()
+                UsTwoTheme.background.ignoresSafeArea()
+
                 ScrollView(showsIndicators: false) {
-                    VStack(spacing: UsTwoTheme.spacingLG) {
-                        coupleHeroCard
-                        memoriesBentoSection
-                        interactionsCardSection
-                        activitiesCardSection
-
-                        if !env.viewerOverrides.hideV2World {
-                            togetherWorldBentoSection
+                    VStack(spacing: 0) {
+                        // Top bar: Large serif "Hai đứa" + gear icon (M05)
+                        HStack(alignment: .center) {
+                            Text("Hai đứa")
+                                .font(UsTwoTheme.editorialDisplay(32))
+                                .foregroundStyle(UsTwoTheme.textPrimary)
+                            Spacer()
+                            Button {
+                                UsTwoHaptics.light()
+                                env.usPath.append(.settingsHub)
+                            } label: {
+                                Image(systemName: "gearshape")
+                                    .font(.system(size: 21, weight: .regular))
+                                    .foregroundStyle(UsTwoTheme.textPrimary)
+                                    .frame(width: UsTwoTheme.minTouchSize, height: UsTwoTheme.minTouchSize)
+                            }
+                            .accessibilityLabel("Cài đặt")
                         }
+                        .padding(.horizontal, 20)
+                        #if USTWO_PREVIEW
+                        .padding(.top, env.hidePreviewChromeForCapture ? 10 : 42)
+                        #else
+                        .padding(.top, 10)
+                        #endif
+                        .padding(.bottom, 16)
 
-                        profileAndPrivacySection
+                        // Wide couple cover photo (M05 — clean, zero text overlaid on photo)
+                        coupleCoverPhoto
+                            .padding(.horizontal, 20)
+
+                        // Centered couple title + tappable love day count → Milestones (R04)
+                        VStack(spacing: 6) {
+                            Text("\(env.selfDisplayLabel) & \(env.partnerDisplayLabel)")
+                                .font(UsTwoTheme.editorialTitle(24))
+                                .foregroundStyle(UsTwoTheme.textPrimary)
+
+                            Button {
+                                env.usPath.append(.milestones)
+                            } label: {
+                                Text(loveDaysLabel)
+                                    .font(.subheadline)
+                                    .foregroundStyle(UsTwoTheme.textSecondary)
+                                    .frame(minHeight: 30)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityHint("Mở Cột mốc ngày kỷ niệm")
+                        }
+                        .padding(.top, 18)
+                        .padding(.bottom, 22)
+
+                        // Exact 5 editorial hairline rows (M05)
+                        VStack(spacing: 0) {
+                            Divider().overlay(UsTwoTheme.divider)
+
+                            NavigationLink(value: UsRoute.albumAndMemoryMap) {
+                                UsTwoHairlineRow(title: "Album ảnh", systemImage: "photo.on.rectangle")
+                            }
+                            .buttonStyle(.plain)
+                            Divider().overlay(UsTwoTheme.divider)
+
+                            NavigationLink(value: UsRoute.journal) {
+                                UsTwoHairlineRow(title: "Nhật ký", systemImage: "book.closed")
+                            }
+                            .buttonStyle(.plain)
+                            Divider().overlay(UsTwoTheme.divider)
+
+                            NavigationLink(value: UsRoute.letters) {
+                                UsTwoHairlineRow(
+                                    title: "Thư",
+                                    systemImage: "envelope",
+                                    badgeText: env.unreadLettersCount > 0 ? "\(env.unreadLettersCount)" : nil
+                                )
+                            }
+                            .buttonStyle(.plain)
+                            Divider().overlay(UsTwoTheme.divider)
+
+                            NavigationLink(value: UsRoute.calendarAndLists) {
+                                UsTwoHairlineRow(title: "Lịch chung", systemImage: "calendar")
+                            }
+                            .buttonStyle(.plain)
+                            Divider().overlay(UsTwoTheme.divider)
+
+                            NavigationLink(value: UsRoute.funHub) {
+                                UsTwoHairlineRow(title: "Góc vui", systemImage: "sparkles")
+                            }
+                            .buttonStyle(.plain)
+                            Divider().overlay(UsTwoTheme.divider)
+                        }
+                        .padding(.horizontal, 20)
+                        .padding(.bottom, 32)
                     }
-                    .padding(.horizontal, UsTwoTheme.spacingMD)
-                    .padding(.top, 8)
-                    .padding(.bottom, UsTwoTheme.spacingXL)
                 }
             }
-            .navigationTitle("Hai đứa")
-            .navigationBarTitleDisplayMode(.large)
-        }
-    }
-
-    private var coupleHeroCard: some View {
-        let selfName = env.couple?.selfDisplayName ?? "Bạn"
-        let partnerName = env.viewerOverrides.partnerNickname ?? env.couple?.partnerDisplayName ?? "Người ấy"
-        let days = env.couple?.startDate.flatMap {
-            CoupleCalendarMath.loveDayCount(
-                startDate: $0,
-                now: env.clock.now,
-                timeZoneIdentifier: env.couple?.timezone ?? "Asia/Ho_Chi_Minh"
-            )
-        }
-
-        return VStack(alignment: .leading, spacing: 16) {
-            HStack(spacing: 14) {
-                HStack(spacing: -14) {
-                    AvatarBadgeView(initials: String(selfName.prefix(1)), size: 54, accent: UsTwoTheme.accent)
-                    AvatarBadgeView(initials: String(partnerName.prefix(1)), size: 54, accent: UsTwoTheme.peach, showOnlineDot: true)
-                }
-                VStack(alignment: .leading, spacing: 3) {
-                    Text("KHÔNG GIAN CỦA HAI ĐỨA")
-                        .font(UsTwoTheme.sectionEyebrow)
-                        .tracking(1.0)
-                        .foregroundStyle(UsTwoTheme.accent)
-                    Text("\(selfName) & \(partnerName)")
-                        .font(UsTwoTheme.editorialTitle(22))
-                        .foregroundStyle(UsTwoTheme.textPrimary)
-                        .lineLimit(1)
-                }
-                Spacer()
-            }
-
-            HStack(spacing: 10) {
-                heroMetric(value: days.map { "\($0)" } ?? "—", label: "Ngày yêu", tint: UsTwoTheme.accent)
-                heroMetric(value: "\(env.moments.count)", label: "Khoảnh khắc", tint: UsTwoTheme.peach)
-                heroMetric(value: "\(env.messages.count)", label: "Tin nhắn", tint: UsTwoTheme.plum)
-            }
-        }
-        .padding(18)
-        .background(UsTwoTheme.warmHeroGradient)
-        .clipShape(RoundedRectangle(cornerRadius: UsTwoTheme.cornerLG, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: UsTwoTheme.cornerLG, style: .continuous)
-                .stroke(UsTwoTheme.accent.opacity(0.22), lineWidth: 1)
-        )
-        .shadow(color: UsTwoTheme.cardShadow, radius: 16, x: 0, y: 8)
-    }
-
-    private func heroMetric(value: String, label: String, tint: Color) -> some View {
-        VStack(spacing: 2) {
-            Text(value)
-                .font(UsTwoTheme.editorialTitle(20))
-                .monospacedDigit()
-                .foregroundStyle(tint)
-            Text(label)
-                .font(.caption2.weight(.semibold))
-                .foregroundStyle(UsTwoTheme.textSecondary)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 10)
-        .background(UsTwoTheme.surface.opacity(0.88))
-        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-    }
-
-    private var memoriesBentoSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            UsTwoSectionHeader(eyebrow: "LƯU GIỮ", title: "Kỷ niệm & Thư")
-            LazyVGrid(columns: twoColumns, spacing: 12) {
-                NavigationLink { AlbumAndMemoryMapView() } label: {
-                    bentoTile(title: "Album & Bản đồ", subtitle: "Ảnh và ghim nơi đã qua", icon: "photo.stack.fill", tint: UsTwoTheme.accent)
-                }
-                NavigationLink { JournalView() } label: {
-                    bentoTile(title: "Nhật ký chung", subtitle: "Ghi chép chuyện hai đứa", icon: "book.pages.fill", tint: UsTwoTheme.honey)
-                }
-                NavigationLink { LettersHubView() } label: {
-                    bentoTile(title: "Thư & Phiếu quà", subtitle: "Hẹn giờ & hộp thời gian", icon: "envelope.open.fill", tint: UsTwoTheme.peach)
-                }
-                NavigationLink { MilestonesView() } label: {
-                    bentoTile(title: "Cột mốc", subtitle: "Đếm ngược ngày kỷ niệm", icon: "calendar.badge.clock", tint: UsTwoTheme.plum)
-                }
+            .toolbar(.hidden, for: .navigationBar)
+            .navigationDestination(for: UsRoute.self) { route in
+                destinationView(for: route)
             }
         }
     }
 
-    private var interactionsCardSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            UsTwoSectionHeader(eyebrow: "KẾT NỐI", title: "Tương tác nhanh")
-            VStack(spacing: 0) {
-                NavigationLink { QuickInteractionsView() } label: {
-                    hubRow(title: "Chạm đồng thời, Nhớ & Chúc ngủ ngon", subtitle: "Gửi tín hiệu tức thì", icon: "hand.tap.fill", tint: UsTwoTheme.accent)
-                }
-                Divider().padding(.leading, 64)
-                NavigationLink { SharedDrawingView() } label: {
-                    hubRow(title: "Bảng vẽ chung", subtitle: "Phác họa & gửi làm ảnh kỷ niệm", icon: "pencil.and.scribble", tint: UsTwoTheme.plum)
-                }
-            }
-            .usTwoCard(cornerRadius: 22, padding: 6)
-        }
-    }
+    // MARK: - Cover Photo & Love Days
 
-    private var activitiesCardSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            UsTwoSectionHeader(eyebrow: "HẰNG NGÀY", title: "Hoạt động chung")
-            VStack(spacing: 0) {
-                NavigationLink { DuoPhotoView() } label: {
-                    hubRow(title: "Ảnh đôi mỗi ngày", subtitle: "Ghép ảnh hai máy trên thiết bị", icon: "rectangle.split.2x1.fill", tint: UsTwoTheme.peach)
-                }
-                Divider().padding(.leading, 64)
-                NavigationLink { SavedPlacesView() } label: {
-                    hubRow(title: "Địa điểm quen thuộc", subtitle: "Quán quen, nhà & nơi hẹn", icon: "mappin.and.ellipse", tint: UsTwoTheme.sage)
-                }
-                Divider().padding(.leading, 64)
-                NavigationLink { DateAndSleepView() } label: {
-                    hubRow(title: "Buổi hẹn & Chế độ ngủ", subtitle: "Gợi ý hẹn hò & giờ nghỉ ngơi", icon: "moon.stars.fill", tint: UsTwoTheme.plum)
-                }
-                Divider().padding(.leading, 64)
-                NavigationLink { CalendarAndListsView() } label: {
-                    hubRow(title: "Lịch chung, Danh sách, Quỹ & Tổng kết", subtitle: "Mọi kế hoạch trong một nơi", icon: "list.bullet.rectangle.portrait.fill", tint: UsTwoTheme.honey)
-                }
-            }
-            .usTwoCard(cornerRadius: 22, padding: 6)
-        }
-    }
+    private var coupleCoverPhoto: some View {
+        let coverData = env.moments.first.flatMap { $0.localThumbnailData ?? env.mediaCache[$0.mediaId] }
 
-    private var togetherWorldBentoSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            UsTwoSectionHeader(eyebrow: "THẾ GIỚI CHUNG", title: "Góc nhỏ & Trò chơi")
-            LazyVGrid(columns: twoColumns, spacing: 12) {
-                NavigationLink { SharedRoomView() } label: {
-                    bentoTile(title: "Căn phòng chung", subtitle: "Trang trí nội thất", icon: "sofa.fill", tint: UsTwoTheme.plum)
-                }
-                NavigationLink { VirtualPetView() } label: {
-                    bentoTile(title: "Thú cưng chung", subtitle: "Cho ăn & chăm sóc bé", icon: "pawprint.fill", tint: UsTwoTheme.peach)
-                }
-                NavigationLink { LoveTreeView() } label: {
-                    bentoTile(title: "Cây tình yêu & Xu", subtitle: "Tưới cây và xem sổ xu", icon: "leaf.fill", tint: UsTwoTheme.sage)
-                }
-                NavigationLink { DailyQuestionView() } label: {
-                    bentoTile(title: "Câu hỏi ngày", subtitle: "Đáp án kín cho đến khi cả hai trả lời", icon: "questionmark.bubble.fill", tint: UsTwoTheme.honey)
-                }
-            }
-            NavigationLink { MiniGamesHubView() } label: {
-                HStack(spacing: 14) {
-                    UsTwoIconBadge(systemName: "gamecontroller.fill", tint: UsTwoTheme.accent, size: 46)
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("Trò chơi hai người")
-                            .font(.headline)
-                            .foregroundStyle(UsTwoTheme.textPrimary)
-                        Text("Caro, Kéo Búa Bao, Đố vui, Vẽ đoán & Vòng quay")
+        return Group {
+            if let coverData, let uiImage = UIImage(data: coverData) {
+                Image(uiImage: uiImage)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 200)
+                    .clipped()
+            } else {
+                ZStack {
+                    UsTwoTheme.surfaceElevated
+                    VStack(spacing: 8) {
+                        Image(systemName: "photo")
+                            .font(.title2)
+                            .foregroundStyle(UsTwoTheme.textSecondary.opacity(0.7))
+                        Text("Chụp bức ảnh đầu tiên của hai đứa")
                             .font(.caption)
                             .foregroundStyle(UsTwoTheme.textSecondary)
                     }
-                    Spacer()
-                    Image(systemName: "chevron.right")
-                        .font(.caption.weight(.bold))
-                        .foregroundStyle(UsTwoTheme.textSecondary)
                 }
-                .usTwoCard(cornerRadius: 22, padding: 14)
+                .frame(maxWidth: .infinity)
+                .frame(height: 200)
             }
         }
+        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .stroke(UsTwoTheme.divider, lineWidth: 1)
+        )
     }
 
-    private var profileAndPrivacySection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            UsTwoSectionHeader(eyebrow: "CÀI ĐẶT & AN TOÀN", title: "Hồ sơ & Quyền riêng tư")
-            VStack(spacing: 0) {
-                NavigationLink { ProfileHubView() } label: {
-                    hubRow(title: "Hồ sơ & Ghi chú riêng", subtitle: "Tôi, Người ấy, Hai đứa & Riêng tư", icon: "person.2.fill", tint: UsTwoTheme.accent)
-                }
-                Divider().padding(.leading, 64)
-                NavigationLink { WidgetAndNotifySettingsView() } label: {
-                    hubRow(title: "Widget & Thông báo", subtitle: "WidgetKit, Scriptable & UsTwo Notify", icon: "bell.badge.fill", tint: UsTwoTheme.honey)
-                }
-                Divider().padding(.leading, 64)
-                NavigationLink { PrivacySettingsView() } label: {
-                    hubRow(title: "Quyền riêng tư, Thiết bị & Khóa", subtitle: "Face ID, thu hồi phiên & quyền chia sẻ", icon: "lock.shield.fill", tint: UsTwoTheme.sage)
-                }
-            }
-            .usTwoCard(cornerRadius: 22, padding: 6)
+    private var loveDaysLabel: String {
+        guard let start = env.couple?.startDate,
+              let days = CoupleCalendarMath.loveDayCount(
+                  startDate: start,
+                  now: env.clock.now,
+                  timeZoneIdentifier: env.couple?.timezone ?? "Asia/Ho_Chi_Minh"
+              ) else {
+            return "Đặt ngày bắt đầu"
+        }
+        return "\(days) ngày bên nhau"
+    }
+
+    // MARK: - Typed Route Registry (All 18 Destinations R01–R18)
+
+    @ViewBuilder
+    private func destinationView(for route: UsRoute) -> some View {
+        switch route {
+        case .albumAndMemoryMap:
+            AlbumAndMemoryMapView()
+        case .journal:
+            JournalView()
+        case .letters:
+            LettersHubView()
+        case .letterDetail(let id):
+            LettersHubView()
+                .onAppear { env.focusedLetterId = id }
+        case .milestones:
+            MilestonesView()
+        case .quickInteractions:
+            QuickInteractionsView()
+        case .sharedDrawing:
+            SharedDrawingView()
+        case .duoPhoto:
+            DuoPhotoView()
+        case .savedPlaces:
+            SavedPlacesView()
+        case .dateAndSleep:
+            DateAndSleepView()
+        case .calendarAndLists:
+            CalendarAndListsView()
+        case .sharedRoom:
+            SharedRoomView()
+        case .virtualPet:
+            VirtualPetView()
+        case .loveTree:
+            LoveTreeView()
+        case .dailyQuestion:
+            DailyQuestionView()
+        case .miniGames:
+            MiniGamesHubView()
+        case .profileHub:
+            ProfileHubView()
+        case .widgetAndNotify:
+            WidgetAndNotifySettingsView()
+        case .privacySettings:
+            PrivacySettingsView()
+        case .funHub:
+            FunHubView()
+        case .settingsHub:
+            SettingsHubView()
         }
     }
+}
 
-    private func bentoTile(title: String, subtitle: String, icon: String, tint: Color) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                UsTwoIconBadge(systemName: icon, tint: tint, size: 40)
-                Spacer()
-                Image(systemName: "arrow.up.right")
-                    .font(.caption2.weight(.bold))
-                    .foregroundStyle(UsTwoTheme.textSecondary.opacity(0.6))
-            }
-            VStack(alignment: .leading, spacing: 3) {
-                Text(title)
-                    .font(.subheadline.weight(.bold))
-                    .foregroundStyle(UsTwoTheme.textPrimary)
-                    .lineLimit(1)
-                Text(subtitle)
-                    .font(.caption2)
-                    .foregroundStyle(UsTwoTheme.textSecondary)
-                    .lineLimit(2)
-                    .multilineTextAlignment(.leading)
+/// Góc vui — Editorial sub-hub linking Câu hỏi ngày (M11), Phòng chung (M12), Thú cưng, Cây, Trò chơi, Chạm đồng thời, Bảng vẽ, Ảnh đôi, Buổi hẹn & Ngủ.
+public struct FunHubView: View {
+    @Environment(AppEnvironment.self) private var env
+
+    public var body: some View {
+        ZStack {
+            UsTwoTheme.background.ignoresSafeArea()
+            ScrollView(showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 24) {
+                    if !env.viewerOverrides.hideV2World {
+                        sectionGroup(title: "Góc nhỏ của hai đứa") {
+                            NavigationLink(value: UsRoute.dailyQuestion) {
+                                UsTwoHairlineRow(
+                                    title: "Câu hỏi hôm nay",
+                                    subtitle: "Cùng mở khi cả hai đã trả lời",
+                                    systemImage: "questionmark.bubble"
+                                )
+                            }
+                            .buttonStyle(.plain)
+                            Divider().overlay(UsTwoTheme.divider)
+
+                            NavigationLink(value: UsRoute.sharedRoom) {
+                                UsTwoHairlineRow(
+                                    title: "Phòng chung",
+                                    subtitle: "Thú cưng, cây và góc nhỏ trang trí",
+                                    systemImage: "house"
+                                )
+                            }
+                            .buttonStyle(.plain)
+                            Divider().overlay(UsTwoTheme.divider)
+
+                            NavigationLink(value: UsRoute.virtualPet) {
+                                UsTwoHairlineRow(
+                                    title: "Thú cưng",
+                                    subtitle: "Cho ăn và chăm sóc cùng nhau",
+                                    systemImage: "pawprint"
+                                )
+                            }
+                            .buttonStyle(.plain)
+                            Divider().overlay(UsTwoTheme.divider)
+
+                            NavigationLink(value: UsRoute.loveTree) {
+                                UsTwoHairlineRow(
+                                    title: "Cây tình yêu",
+                                    subtitle: "Tưới cây mỗi ngày và xem xu chung",
+                                    systemImage: "leaf"
+                                )
+                            }
+                            .buttonStyle(.plain)
+                            Divider().overlay(UsTwoTheme.divider)
+
+                            NavigationLink(value: UsRoute.miniGames) {
+                                UsTwoHairlineRow(
+                                    title: "Trò chơi hai người",
+                                    subtitle: "Caro, Kéo búa bao, Vẽ đoán, Đố vui & Vòng quay",
+                                    systemImage: "gamecontroller"
+                                )
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+
+                    sectionGroup(title: "Tương tác & Hẹn hò") {
+                        NavigationLink(value: UsRoute.quickInteractions) {
+                            UsTwoHairlineRow(
+                                title: "Chạm đồng thời",
+                                subtitle: "Giữ tay cùng lúc và gửi tín hiệu nhanh",
+                                systemImage: "hand.tap"
+                            )
+                        }
+                        .buttonStyle(.plain)
+                        Divider().overlay(UsTwoTheme.divider)
+
+                        NavigationLink(value: UsRoute.sharedDrawing) {
+                            UsTwoHairlineRow(
+                                title: "Bảng vẽ chung",
+                                subtitle: "Cùng vẽ tự do và gửi thành ảnh kỷ niệm",
+                                systemImage: "pencil.and.scribble"
+                            )
+                        }
+                        .buttonStyle(.plain)
+                        Divider().overlay(UsTwoTheme.divider)
+
+                        NavigationLink(value: UsRoute.duoPhoto) {
+                            UsTwoHairlineRow(
+                                title: "Ảnh đôi mỗi ngày",
+                                subtitle: "Mỗi người một nửa khung hình",
+                                systemImage: "rectangle.split.2x1"
+                            )
+                        }
+                        .buttonStyle(.plain)
+                        Divider().overlay(UsTwoTheme.divider)
+
+                        NavigationLink(value: UsRoute.dateAndSleep) {
+                            UsTwoHairlineRow(
+                                title: "Buổi hẹn & Chế độ ngủ",
+                                subtitle: "Kế hoạch hẹn hò và lời chúc ngủ ngon",
+                                systemImage: "moon.stars"
+                            )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 20)
+                .padding(.vertical, 16)
             }
         }
-        .frame(maxWidth: .infinity, minHeight: 112, alignment: .topLeading)
-        .usTwoCard(cornerRadius: 22, padding: 14)
+        .navigationTitle("Góc vui")
+        .navigationBarTitleDisplayMode(.large)
     }
 
-    private func hubRow(title: String, subtitle: String, icon: String, tint: Color) -> some View {
-        HStack(spacing: 12) {
-            UsTwoIconBadge(systemName: icon, tint: tint, size: 40)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(UsTwoTheme.textPrimary)
-                    .multilineTextAlignment(.leading)
-                Text(subtitle)
-                    .font(.caption)
-                    .foregroundStyle(UsTwoTheme.textSecondary)
-                    .lineLimit(1)
-            }
-            Spacer(minLength: 6)
-            Image(systemName: "chevron.right")
+    private func sectionGroup<Content: View>(title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title)
                 .font(.caption.weight(.semibold))
-                .foregroundStyle(UsTwoTheme.textSecondary.opacity(0.55))
+                .foregroundStyle(UsTwoTheme.textSecondary)
+                .textCase(.uppercase)
+            VStack(spacing: 0) {
+                Divider().overlay(UsTwoTheme.divider)
+                content()
+                Divider().overlay(UsTwoTheme.divider)
+            }
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 10)
-        .frame(minHeight: 58)
-        .contentShape(Rectangle())
+    }
+}
+
+/// Cài đặt — Editorial settings hub accessed from gear icon in Hai đứa (M05 → M09 / R08 / R16–R18).
+public struct SettingsHubView: View {
+    public var body: some View {
+        ZStack {
+            UsTwoTheme.background.ignoresSafeArea()
+            ScrollView(showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 0) {
+                    Divider().overlay(UsTwoTheme.divider)
+
+                    NavigationLink(value: UsRoute.profileHub) {
+                        UsTwoHairlineRow(
+                            title: "Hồ sơ & Ghi chú riêng",
+                            subtitle: "Thông tin hai đứa và ghi chú chỉ mình bạn thấy",
+                            systemImage: "person.2"
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    Divider().overlay(UsTwoTheme.divider)
+
+                    NavigationLink(value: UsRoute.widgetAndNotify) {
+                        UsTwoHairlineRow(
+                            title: "Ảnh trên widget & Thông báo",
+                            subtitle: "Widget iPhone, Scriptable và UsTwo Notify",
+                            systemImage: "square.on.square"
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    Divider().overlay(UsTwoTheme.divider)
+
+                    NavigationLink(value: UsRoute.savedPlaces) {
+                        UsTwoHairlineRow(
+                            title: "Địa điểm quen thuộc",
+                            subtitle: "Nhà, quán quen và thông báo đến/rời",
+                            systemImage: "mappin.and.ellipse"
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    Divider().overlay(UsTwoTheme.divider)
+
+                    NavigationLink(value: UsRoute.privacySettings) {
+                        UsTwoHairlineRow(
+                            title: "Quyền riêng tư & Thiết bị",
+                            subtitle: "Khóa Face ID, trạng thái chia sẻ và phiên đăng nhập",
+                            systemImage: "lock.shield"
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    Divider().overlay(UsTwoTheme.divider)
+                }
+                .padding(.horizontal, 20)
+                .padding(.top, 12)
+            }
+        }
+        .navigationTitle("Cài đặt")
+        .navigationBarTitleDisplayMode(.large)
     }
 }

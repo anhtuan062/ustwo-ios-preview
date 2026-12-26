@@ -63,6 +63,21 @@ jobs:
       - name: Verify ZIP structure, Mach-O IOSSIMULATOR & Boot/Launch Smoke Test
         run: bash scripts/ci/verify-simulator-preview.sh "dist/preview"
 
+      - name: Run Unit Tests & UsTwoUITests on iOS Simulator
+        run: |
+          mkdir -p dist/preview-evidence
+          SIM_UDID="$(xcrun simctl list devices available 'iPhone 16' -j | python3 -c "import json,sys; devs=[d for r in json.load(sys.stdin)['devices'].values() for d in r if d.get('isAvailable') and 'iPhone' in d.get('name','')]; print(devs[0]['udid'] if devs else '')")"
+          if [ -z "$SIM_UDID" ]; then
+            SIM_UDID="$(xcrun simctl list devices available -j | python3 -c "import json,sys; devs=[d for r in json.load(sys.stdin)['devices'].values() for d in r if d.get('isAvailable') and 'iPhone' in d.get('name','')]; print(devs[0]['udid'] if devs else '')")"
+          fi
+          echo "Running xcodebuild test on Simulator UDID: $SIM_UDID"
+          xcodebuild test \
+            -project ios/UsTwo.xcodeproj \
+            -scheme UsTwoPreview \
+            -destination "platform=iOS Simulator,id=$SIM_UDID" \
+            -resultBundlePath dist/preview-evidence/UsTwoPreviewUITests.xcresult \
+            CODE_SIGNING_ALLOWED=NO
+
       - name: Write job summary
         run: |
           {

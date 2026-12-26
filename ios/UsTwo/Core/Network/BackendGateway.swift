@@ -230,10 +230,59 @@ public struct DuoSessionItem: Codable, Equatable, Sendable, Identifiable {
     public let id: UUID
     public let initiatorId: UUID
     public var promptText: String?
-    public var status: String
+    public var status: String // invited | waiting_partner | completed | cancelled | expired
+    public var seat1AuthorId: UUID?
     public var seat1MediaId: UUID?
+    public var seat2AuthorId: UUID?
     public var seat2MediaId: UUID?
     public let expiresAt: Date
+
+    public init(
+        id: UUID,
+        initiatorId: UUID,
+        promptText: String?,
+        status: String,
+        seat1AuthorId: UUID? = nil,
+        seat1MediaId: UUID?,
+        seat2AuthorId: UUID? = nil,
+        seat2MediaId: UUID?,
+        expiresAt: Date
+    ) {
+        self.id = id
+        self.initiatorId = initiatorId
+        self.promptText = promptText
+        self.status = status
+        self.seat1AuthorId = seat1AuthorId
+        self.seat1MediaId = seat1MediaId
+        self.seat2AuthorId = seat2AuthorId
+        self.seat2MediaId = seat2MediaId
+        self.expiresAt = expiresAt
+    }
+
+    public var isReadyToCompose: Bool {
+        guard let a1 = seat1AuthorId, let a2 = seat2AuthorId, a1 != a2,
+              seat1MediaId != nil, seat2MediaId != nil else { return false }
+        return status == "completed"
+    }
+}
+
+public struct TouchPresenceDTO: Codable, Equatable, Sendable {
+    public let partnerHolding: Bool
+    public let matched: Bool
+    public let updatedAt: Date?
+}
+
+public struct CoinLedgerEntryItem: Codable, Equatable, Sendable, Identifiable {
+    public let id: UUID
+    public let delta: Int
+    public let reason: String
+    public let createdAt: Date
+}
+
+public struct GameRoundRevealDTO: Codable, Equatable, Sendable {
+    public let revealed: Bool
+    public let selfPayload: [String: String]?
+    public let partnerPayload: [String: String]?
 }
 
 public struct SavedPlaceItem: Codable, Equatable, Sendable, Identifiable {
@@ -399,18 +448,22 @@ public protocol BackendGatewayProtocol: Sendable {
 
     // Media, Moments & Chat
     func reserveAndUploadMedia(coupleId: UUID, kind: String, mimeType: String, data: Data, thumbnailData: Data?, durationSeconds: Double?, isOneTime: Bool, unlockAt: Date?) async throws -> UUID
+    func fetchMediaData(mediaId: UUID) async throws -> Data
+    func openOneTimeMedia(messageId: UUID) async throws -> Data
     func finalizeMoment(coupleId: UUID, clientMomentId: String, mediaId: UUID, caption: String?, allowWidget: Bool) async throws -> (momentId: UUID, messageId: UUID)
     func fetchMoments(coupleId: UUID, limit: Int) async throws -> [MomentItem]
     func fetchMessages(coupleId: UUID, afterSeq: Int64, limit: Int) async throws -> [ChatMessageItem]
     func sendMessage(coupleId: UUID, clientMessageId: String, kind: String, body: String?, mediaId: UUID?, replyTo: UUID?, stickerKey: String?, isOneTime: Bool, disappearSeconds: Int?, scheduledFor: Date?) async throws -> ChatMessageItem
     func markMessageReceived(messageId: UUID) async throws
     func markMessageRead(messageId: UUID) async throws
+    func togglePinMessage(messageId: UUID, isPinned: Bool) async throws
     func recallMessage(messageId: UUID) async throws
     func reactToMessage(coupleId: UUID, messageId: UUID, emoji: String) async throws
     func registerPushToken(deviceSessionId: UUID, environment: String, token: String) async throws
 
     // V1.1 Interactions & Drawing
     func sendTouch(coupleId: UUID, clientEventId: String, kind: String, note: String?) async throws -> (matched: Bool, todayMissCount: Int)
+    func syncSimultaneousTouch(coupleId: UUID, holding: Bool) async throws -> TouchPresenceDTO
     func submitDrawingStroke(sessionId: UUID, stroke: DrawingStrokeItem) async throws -> Int64
     func undoDrawingStroke(strokeId: UUID) async throws
     func fetchDrawingStrokes(sessionId: UUID) async throws -> [DrawingStrokeItem]
@@ -427,12 +480,16 @@ public protocol BackendGatewayProtocol: Sendable {
     func redeemVoucher(letterId: UUID) async throws
 
     // V1.3 Activities
+    func fetchActiveDuoSession(coupleId: UUID) async throws -> DuoSessionItem?
     func createDuoSession(coupleId: UUID, prompt: String?) async throws -> DuoSessionItem
     func submitDuoPhoto(sessionId: UUID, mediaId: UUID) async throws -> DuoSessionItem
+    func cancelDuoSession(sessionId: UUID) async throws
     func fetchSavedPlaces() async throws -> [SavedPlaceItem]
     func savePlace(coupleId: UUID, place: SavedPlaceItem) async throws
+    func deleteSavedPlace(id: UUID) async throws
     func fetchCalendarEvents(coupleId: UUID) async throws -> [CalendarEventItem]
     func addCalendarEvent(coupleId: UUID, event: CalendarEventItem) async throws
+    func updateCalendarRSVP(eventId: UUID, status: String) async throws
     func fetchSharedLists(coupleId: UUID) async throws -> [SharedListItem]
     func upsertSharedListItem(coupleId: UUID, item: SharedListItem) async throws
     func fetchSharedFund(coupleId: UUID) async throws -> [SharedFundEntryItem]
@@ -440,6 +497,7 @@ public protocol BackendGatewayProtocol: Sendable {
 
     // V2.0 Together World
     func fetchCoinBalance(coupleId: UUID) async throws -> Int
+    func fetchCoinLedger(coupleId: UUID) async throws -> [CoinLedgerEntryItem]
     func awardCoins(coupleId: UUID, idempotencyKey: String, amount: Int, reason: String) async throws -> Int
     func spendCoins(coupleId: UUID, idempotencyKey: String, itemCode: String) async throws -> Int
     func fetchRoomState(coupleId: UUID) async throws -> (placements: [RoomPlacementItem], ownedCodes: Set<String>, catalog: [RoomCatalogItem])
@@ -450,4 +508,5 @@ public protocol BackendGatewayProtocol: Sendable {
     func fetchDailyQuestion(coupleId: UUID, date: Date) async throws -> DailyQuestionReveal
     func submitDailyAnswer(coupleId: UUID, questionId: Int, date: Date, answer: String) async throws -> DailyQuestionReveal
     func submitGameMove(sessionId: UUID, round: Int, moveIndex: Int, payload: [String: String]) async throws -> Bool
+    func fetchGameRoundReveal(sessionId: UUID, round: Int) async throws -> GameRoundRevealDTO
 }

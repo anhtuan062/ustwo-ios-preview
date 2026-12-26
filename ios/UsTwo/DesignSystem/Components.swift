@@ -1,5 +1,6 @@
 import SwiftUI
 
+/// Solid high-contrast primary button (#953747 white text in Light, #F1A7B2 #231417 text in Dark).
 public struct UsTwoPrimaryButton: View {
     let title: String
     let systemImage: String?
@@ -15,79 +16,28 @@ public struct UsTwoPrimaryButton: View {
 
     public var body: some View {
         Button {
-            UsTwoHaptics.light()
             action()
         } label: {
             HStack(spacing: 8) {
                 if isLoading {
                     ProgressView()
-                        .tint(.white)
+                        .tint(UsTwoTheme.onAccent)
                 } else if let systemImage {
                     Image(systemName: systemImage)
-                        .font(.subheadline.weight(.semibold))
+                        .font(.body.weight(.medium))
                 }
                 Text(title)
-                    .font(.subheadline.weight(.semibold))
+                    .font(.body.weight(.semibold))
             }
             .frame(maxWidth: .infinity, minHeight: 50)
-            .padding(.horizontal, 18)
-            .background(UsTwoTheme.accentGradient)
-            .foregroundStyle(.white)
-            .clipShape(Capsule())
-            .shadow(color: UsTwoTheme.accent.opacity(0.28), radius: 10, x: 0, y: 5)
+            .padding(.horizontal, 16)
+            .background(UsTwoTheme.accent)
+            .foregroundStyle(UsTwoTheme.onAccent)
+            .clipShape(RoundedRectangle(cornerRadius: UsTwoTheme.cornerSM, style: .continuous))
         }
         .buttonStyle(UsTwoTactileButtonStyle())
         .disabled(isLoading)
-        .opacity(isLoading ? 0.72 : 1.0)
-    }
-}
-
-public struct UsTwoIconBadge: View {
-    let systemName: String
-    let tint: Color
-    let size: CGFloat
-
-    public init(systemName: String, tint: Color = UsTwoTheme.accent, size: CGFloat = 40) {
-        self.systemName = systemName
-        self.tint = tint
-        self.size = size
-    }
-
-    public var body: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: size * 0.32, style: .continuous)
-                .fill(tint.opacity(0.15))
-            Image(systemName: systemName)
-                .font(.system(size: size * 0.44, weight: .semibold))
-                .foregroundStyle(tint)
-        }
-        .frame(width: size, height: size)
-        .accessibilityHidden(true)
-    }
-}
-
-public struct UsTwoSectionHeader: View {
-    let eyebrow: String?
-    let title: String
-
-    public init(eyebrow: String? = nil, title: String) {
-        self.eyebrow = eyebrow
-        self.title = title
-    }
-
-    public var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            if let eyebrow {
-                Text(eyebrow.uppercased())
-                    .font(UsTwoTheme.sectionEyebrow)
-                    .tracking(1.0)
-                    .foregroundStyle(UsTwoTheme.accent)
-            }
-            Text(title)
-                .font(UsTwoTheme.editorialTitle(20))
-                .foregroundStyle(UsTwoTheme.textPrimary)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .opacity(isLoading ? 0.65 : 1.0)
     }
 }
 
@@ -107,21 +57,16 @@ public struct UsTwoEmptyStateView: View {
     }
 
     public var body: some View {
-        VStack(spacing: 14) {
-            ZStack {
-                Circle()
-                    .fill(UsTwoTheme.accentSoft)
-                    .frame(width: 72, height: 72)
-                Image(systemName: icon)
-                    .font(.system(size: 30, weight: .medium))
-                    .foregroundStyle(UsTwoTheme.accent)
-            }
-            .accessibilityHidden(true)
+        VStack(spacing: 12) {
+            Image(systemName: icon)
+                .font(.system(size: 32, weight: .light))
+                .foregroundStyle(UsTwoTheme.textSecondary)
+                .accessibilityHidden(true)
 
             Text(title)
                 .font(UsTwoTheme.editorialTitle(20))
-                .multilineTextAlignment(.center)
                 .foregroundStyle(UsTwoTheme.textPrimary)
+                .multilineTextAlignment(.center)
 
             Text(subtitle)
                 .font(.subheadline)
@@ -131,8 +76,8 @@ public struct UsTwoEmptyStateView: View {
 
             if let actionTitle, let action {
                 UsTwoPrimaryButton(actionTitle, action: action)
-                    .frame(maxWidth: 220)
-                    .padding(.top, 4)
+                    .frame(maxWidth: 240)
+                    .padding(.top, 6)
             }
         }
         .padding(UsTwoTheme.spacingLG)
@@ -146,102 +91,136 @@ public struct OfflineStatusBanner: View {
     let onRetry: () -> Void
 
     public var body: some View {
-        HStack(spacing: 12) {
-            UsTwoIconBadge(systemName: "wifi.slash", tint: UsTwoTheme.statusWarning, size: 34)
+        HStack(spacing: 10) {
+            Image(systemName: "wifi.slash")
+                .font(.subheadline)
+                .foregroundStyle(UsTwoTheme.statusWarning)
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text("Đang ngoại tuyến")
                     .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(UsTwoTheme.textPrimary)
                 if let lastSyncedAt {
-                    Text("Đồng bộ cuối lúc \(lastSyncedAt.formatted(date: .omitted, time: .shortened))\(pendingCount > 0 ? " • \(pendingCount) đang chờ gửi" : "")")
+                    Text("Cập nhật cuối lúc \(lastSyncedAt.formatted(date: .omitted, time: .shortened))\(pendingCount > 0 ? " · \(pendingCount) đang chờ gửi" : "")")
                         .font(.caption)
                         .foregroundStyle(UsTwoTheme.textSecondary)
                 } else {
-                    Text("Chưa có dữ liệu đồng bộ gần đây")
+                    Text("Dữ liệu sẽ tự đồng bộ khi có mạng")
                         .font(.caption)
                         .foregroundStyle(UsTwoTheme.textSecondary)
                 }
             }
             Spacer()
-            Button("Thử lại") {
-                UsTwoHaptics.light()
-                onRetry()
-            }
-            .font(.caption.weight(.semibold))
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-            .background(UsTwoTheme.statusWarning.opacity(0.18))
-            .foregroundStyle(UsTwoTheme.statusWarning)
-            .clipShape(Capsule())
-            .frame(minHeight: UsTwoTheme.minTouchSize)
+            Button("Thử lại", action: onRetry)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(UsTwoTheme.accent)
+                .frame(minWidth: UsTwoTheme.minTouchSize, minHeight: UsTwoTheme.minTouchSize)
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
-        .background(UsTwoTheme.surface)
+        .background(UsTwoTheme.surfaceElevated)
         .clipShape(RoundedRectangle(cornerRadius: UsTwoTheme.cornerSM, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: UsTwoTheme.cornerSM, style: .continuous)
-                .stroke(UsTwoTheme.statusWarning.opacity(0.35), lineWidth: 1)
+                .stroke(UsTwoTheme.divider, lineWidth: 1)
         )
-        .shadow(color: UsTwoTheme.cardShadow, radius: 8, y: 3)
         .accessibilityElement(children: .combine)
     }
 }
 
+/// Clean circular avatar without fake online indicators (B01).
 public struct AvatarBadgeView: View {
     let initials: String
     let imageData: Data?
     let size: CGFloat
     let accent: Color
-    let showOnlineDot: Bool
 
     public init(
         initials: String,
         imageData: Data? = nil,
-        size: CGFloat = 40,
-        accent: Color = UsTwoTheme.accent,
-        showOnlineDot: Bool = false
+        size: CGFloat = 36,
+        accent: Color = UsTwoTheme.accent
     ) {
         self.initials = initials
         self.imageData = imageData
         self.size = size
         self.accent = accent
-        self.showOnlineDot = showOnlineDot
     }
 
     public var body: some View {
-        ZStack(alignment: .bottomTrailing) {
-            Group {
-                if let imageData, let uiImage = UIImage(data: imageData) {
-                    Image(uiImage: uiImage)
-                        .resizable()
-                        .scaledToFill()
-                } else {
-                    ZStack {
-                        LinearGradient(
-                            colors: [accent.opacity(0.30), accent.opacity(0.14)],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
-                        Text(initials)
-                            .font(.system(size: size * 0.40, weight: .bold, design: .serif))
-                            .foregroundStyle(accent)
-                    }
+        Group {
+            if let imageData, let uiImage = UIImage(data: imageData) {
+                Image(uiImage: uiImage)
+                    .resizable()
+                    .scaledToFill()
+            } else {
+                ZStack {
+                    Circle().fill(UsTwoTheme.surfaceElevated)
+                    Text(initials)
+                        .font(.system(size: size * 0.42, weight: .semibold, design: .serif))
+                        .foregroundStyle(accent)
                 }
             }
-            .frame(width: size, height: size)
-            .clipShape(Circle())
-            .overlay(
-                Circle()
-                    .stroke(UsTwoTheme.surface, lineWidth: max(2, size * 0.065))
-            )
-            .shadow(color: accent.opacity(0.22), radius: 6, x: 0, y: 3)
-
-            if showOnlineDot {
-                Circle()
-                    .fill(UsTwoTheme.statusOnline)
-                    .frame(width: max(9, size * 0.26), height: max(9, size * 0.26))
-                    .overlay(Circle().stroke(UsTwoTheme.surface, lineWidth: 2))
-            }
         }
+        .frame(width: size, height: size)
+        .clipShape(Circle())
+        .overlay(Circle().stroke(UsTwoTheme.background, lineWidth: 1.5))
+    }
+}
+
+/// Hairline editorial navigation row matching M05 / M09 / M12.
+public struct UsTwoHairlineRow: View {
+    let title: String
+    let subtitle: String?
+    let systemImage: String
+    let badgeText: String?
+
+    public init(title: String, subtitle: String? = nil, systemImage: String, badgeText: String? = nil) {
+        self.title = title
+        self.subtitle = subtitle
+        self.systemImage = systemImage
+        self.badgeText = badgeText
+    }
+
+    public var body: some View {
+        HStack(spacing: 14) {
+            Image(systemName: systemImage)
+                .font(.system(size: 19, weight: .regular))
+                .foregroundStyle(UsTwoTheme.textPrimary)
+                .frame(width: 26, alignment: .center)
+                .accessibilityHidden(true)
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.body)
+                    .foregroundStyle(UsTwoTheme.textPrimary)
+                if let subtitle, !subtitle.isEmpty {
+                    Text(subtitle)
+                        .font(.caption)
+                        .foregroundStyle(UsTwoTheme.textSecondary)
+                }
+            }
+
+            Spacer(minLength: 8)
+
+            if let badgeText, !badgeText.isEmpty {
+                Text(badgeText)
+                    .font(.caption.weight(.semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(UsTwoTheme.onAccent)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(UsTwoTheme.accent)
+                    .clipShape(Capsule())
+            }
+
+            Image(systemName: "chevron.right")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(UsTwoTheme.textSecondary.opacity(0.65))
+                .accessibilityHidden(true)
+        }
+        .padding(.vertical, 14)
+        .frame(minHeight: 52)
+        .contentShape(Rectangle())
     }
 }

@@ -521,6 +521,25 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
         return res.media_id
     }
 
+    public func fetchMediaData(mediaId: UUID) async throws -> Data {
+        struct MediaRow: Decodable { let storage_path: String; let thumbnail_path: String?; let is_one_time: Bool }
+        let supa = try client()
+        let rows: [MediaRow] = try await supa.from("media_assets").select("storage_path,thumbnail_path,is_one_time").eq("id", value: mediaId.uuidString).limit(1).execute().value
+        guard let row = rows.first else { throw BackendError.forbidden("Nội dung không còn khả dụng.") }
+        guard !row.is_one_time else { throw BackendError.forbidden("Nội dung chỉ xem 1 lần phải mở bằng xác nhận riêng.") }
+        let path = row.thumbnail_path ?? row.storage_path
+        return try await supa.storage.from("ustwo-media").download(path: path)
+    }
+
+    public func openOneTimeMedia(messageId: UUID) async throws -> Data {
+        struct AccessRes: Decodable { let signed_url: String }
+        let supa = try client()
+        let res: AccessRes = try await supa.functions.invoke("media-access", options: FunctionInvokeOptions(body: ["message_id": messageId.uuidString, "consume_one_time": true]))
+        guard let url = URL(string: res.signed_url) else { throw BackendError.serverError("Liên kết media không hợp lệ.") }
+        let (data, _) = try await URLSession.shared.data(from: url)
+        return data
+    }
+
     public func finalizeMoment(coupleId: UUID, clientMomentId: String, mediaId: UUID, caption: String?, allowWidget: Bool) async throws -> (momentId: UUID, messageId: UUID) {
         struct Params: Encodable { let p_couple_id: UUID; let p_client_moment_id: String; let p_media_id: UUID; let p_caption: String?; let p_allow_widget: Bool }
         struct Res: Decodable { let moment_id: UUID; let message_id: UUID }
@@ -599,6 +618,12 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
         try await supa.rpc("mark_read", params: ["p_message_id": messageId.uuidString]).execute()
     }
 
+    public func togglePinMessage(messageId: UUID, isPinned: Bool) async throws {
+        struct Update: Encodable { let is_pinned: Bool }
+        let supa = try client()
+        try await supa.from("messages").update(Update(is_pinned: isPinned)).eq("id", value: messageId.uuidString).execute()
+    }
+
     public func recallMessage(messageId: UUID) async throws {
         let supa = try client()
         try await supa.rpc("recall_message", params: ["p_message_id": messageId.uuidString]).execute()
@@ -628,6 +653,14 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
         let supa = try client()
         let res: Res = try await supa.rpc("send_touch", params: Params(p_couple_id: coupleId, p_client_event_id: clientEventId, p_kind: kind, p_note: note)).execute().value
         return (res.matched, 1)
+    }
+
+    public func syncSimultaneousTouch(coupleId: UUID, holding: Bool) async throws -> TouchPresenceDTO {
+        if holding {
+            let res = try await sendTouch(coupleId: coupleId, clientEventId: "hold-\(Int(Date().timeIntervalSince1970 / 3))", kind: "simultaneous", note: nil)
+            return TouchPresenceDTO(partnerHolding: res.matched, matched: res.matched, updatedAt: Date())
+        }
+        return TouchPresenceDTO(partnerHolding: false, matched: false, updatedAt: Date())
     }
 
     public func submitDrawingStroke(sessionId: UUID, stroke: DrawingStrokeItem) async throws -> Int64 {
@@ -747,21 +780,51 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
         try await supa.rpc("redeem_voucher", params: ["p_letter_id": letterId.uuidString]).execute()
     }
 
+    public func fetchActiveDuoSession(coupleId: UUID) async throws -> DuoSessionItem? {
+        struct Res: Decodable {
+            let id: UUID; let initiator_id: UUID; let prompt_text: String?; let status: String
+            let seat1_author_id: UUID?; let seat1_media_id: UUID?; let seat2_author_id: UUID?; let seat2_media_id: UUID?; let expires_at: Date
+        }
+        let supa = try client()
+        let rows: [Res] = (try? await supa.from("duo_sessions").select().eq("couple_id", value: coupleId.uuidString).order("created_at", ascending: false).limit(1).execute().value) ?? []
+        guard let r = rows.first, r.status != "cancelled" else { return nil }
+        return DuoSessionItem(
+            id: r.id, initiatorId: r.initiator_id, promptText: r.prompt_text, status: r.status,
+            seat1AuthorId: r.seat1_author_id, seat1MediaId: r.seat1_media_id,
+            seat2AuthorId: r.seat2_author_id, seat2MediaId: r.seat2_media_id, expiresAt: r.expires_at
+        )
+    }
+
     public func createDuoSession(coupleId: UUID, prompt: String?) async throws -> DuoSessionItem {
         struct Row: Encodable { let couple_id: UUID; let pair_version: Int; let initiator_id: UUID; let prompt_text: String? }
         struct Res: Decodable { let id: UUID; let initiator_id: UUID; let prompt_text: String?; let status: String; let seat1_media_id: UUID?; let seat2_media_id: UUID?; let expires_at: Date }
         let supa = try client()
         guard let uidStr = secureStore.getString(forKey: KeychainStore.Key.userId), let uid = UUID(uuidString: uidStr) else { throw BackendError.unauthenticated }
         let res: Res = try await supa.from("duo_sessions").insert(Row(couple_id: coupleId, pair_version: 1, initiator_id: uid, prompt_text: prompt)).select().single().execute().value
-        return DuoSessionItem(id: res.id, initiatorId: res.initiator_id, promptText: res.prompt_text, status: res.status, seat1MediaId: res.seat1_media_id, seat2MediaId: res.seat2_media_id, expiresAt: res.expires_at)
+        return DuoSessionItem(id: res.id, initiatorId: res.initiator_id, promptText: res.prompt_text, status: res.status, seat1AuthorId: nil, seat1MediaId: res.seat1_media_id, seat2AuthorId: nil, seat2MediaId: res.seat2_media_id, expiresAt: res.expires_at)
     }
 
     public func submitDuoPhoto(sessionId: UUID, mediaId: UUID) async throws -> DuoSessionItem {
         struct Params: Encodable { let p_session_id: UUID; let p_media_id: UUID }
-        struct Res: Decodable { let session_id: UUID; let status: String }
+        struct Res: Decodable {
+            let session_id: UUID; let status: String
+            let seat1_author_id: UUID?; let seat1_media_id: UUID?; let seat2_author_id: UUID?; let seat2_media_id: UUID?
+        }
         let supa = try client()
+        guard let uidStr = secureStore.getString(forKey: KeychainStore.Key.userId), let uid = UUID(uuidString: uidStr) else { throw BackendError.unauthenticated }
         let res: Res = try await supa.rpc("submit_duo_photo", params: Params(p_session_id: sessionId, p_media_id: mediaId)).execute().value
-        return DuoSessionItem(id: res.session_id, initiatorId: UUID(), promptText: nil, status: res.status, seat1MediaId: mediaId, seat2MediaId: nil, expiresAt: Date().addingTimeInterval(1800))
+        return DuoSessionItem(
+            id: res.session_id, initiatorId: uid, promptText: nil, status: res.status,
+            seat1AuthorId: res.seat1_author_id ?? uid, seat1MediaId: res.seat1_media_id ?? mediaId,
+            seat2AuthorId: res.seat2_author_id, seat2MediaId: res.seat2_media_id,
+            expiresAt: Date().addingTimeInterval(1800)
+        )
+    }
+
+    public func cancelDuoSession(sessionId: UUID) async throws {
+        struct Update: Encodable { let status: String }
+        let supa = try client()
+        try await supa.from("duo_sessions").update(Update(status: "cancelled")).eq("id", value: sessionId.uuidString).execute()
     }
 
     public func fetchSavedPlaces() async throws -> [SavedPlaceItem] {
@@ -782,6 +845,11 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
         )).execute()
     }
 
+    public func deleteSavedPlace(id: UUID) async throws {
+        let supa = try client()
+        try await supa.from("saved_places").delete().eq("id", value: id.uuidString).execute()
+    }
+
     public func fetchCalendarEvents(coupleId: UUID) async throws -> [CalendarEventItem] {
         struct Row: Decodable { let id: UUID; let title: String; let notes: String?; let place_name: String?; let starts_at: Date; let ends_at: Date; let event_kind: String; let rsvp_status: String }
         let supa = try client()
@@ -798,6 +866,12 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
             place_name: event.placeName, starts_at: event.startsAt, ends_at: event.endsAt,
             event_kind: event.eventKind, rsvp_status: event.rsvpStatus
         )).execute()
+    }
+
+    public func updateCalendarRSVP(eventId: UUID, status: String) async throws {
+        struct Update: Encodable { let rsvp_status: String }
+        let supa = try client()
+        try await supa.from("calendar_events").update(Update(rsvp_status: status)).eq("id", value: eventId.uuidString).execute()
     }
 
     public func fetchSharedLists(coupleId: UUID) async throws -> [SharedListItem] {
@@ -835,6 +909,13 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
         let supa = try client()
         let rows: [Row] = (try? await supa.from("coin_wallets").select("balance").eq("couple_id", value: coupleId.uuidString).execute().value) ?? []
         return rows.first?.balance ?? 100
+    }
+
+    public func fetchCoinLedger(coupleId: UUID) async throws -> [CoinLedgerEntryItem] {
+        struct Row: Decodable { let id: UUID; let delta: Int; let reason: String; let created_at: Date }
+        let supa = try client()
+        let rows: [Row] = (try? await supa.from("coin_ledger").select().eq("couple_id", value: coupleId.uuidString).order("created_at", ascending: false).limit(30).execute().value) ?? []
+        return rows.map { CoinLedgerEntryItem(id: $0.id, delta: $0.delta, reason: $0.reason, createdAt: $0.created_at) }
     }
 
     public func awardCoins(coupleId: UUID, idempotencyKey: String, amount: Int, reason: String) async throws -> Int {
@@ -939,5 +1020,18 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
         let supa = try client()
         let res: Res = try await supa.rpc("submit_game_move", params: Params(p_session_id: sessionId, p_round_number: round, p_move_index: moveIndex, p_move_payload: payload)).execute().value
         return res.round_revealed ?? false
+    }
+
+    public func fetchGameRoundReveal(sessionId: UUID, round: Int) async throws -> GameRoundRevealDTO {
+        struct MoveRow: Decodable { let user_id: UUID; let move_payload: [String: String] }
+        let supa = try client()
+        guard let uidStr = secureStore.getString(forKey: KeychainStore.Key.userId), let uid = UUID(uuidString: uidStr) else {
+            throw BackendError.unauthenticated
+        }
+        let rows: [MoveRow] = (try? await supa.from("game_moves").select("user_id,move_payload").eq("session_id", value: sessionId.uuidString).eq("round_number", value: round).execute().value) ?? []
+        let selfMove = rows.first(where: { $0.user_id == uid })?.move_payload
+        let partnerMove = rows.first(where: { $0.user_id != uid })?.move_payload
+        let both = (selfMove != nil && partnerMove != nil)
+        return GameRoundRevealDTO(revealed: both, selfPayload: selfMove, partnerPayload: both ? partnerMove : nil)
     }
 }

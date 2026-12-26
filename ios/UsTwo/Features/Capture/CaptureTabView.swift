@@ -1,10 +1,13 @@
 import AVFoundation
 import PhotosUI
 import SwiftUI
+import UIKit
 
-/// Tab 3: Chụp — Editorial Camera Studio (T02 / T05 / AC05 / AC06)
-/// - 4:5 framed viewfinder with frosted glass Flash/Timer controls & sculpted concentric shutter button.
-/// - Clean two-card Send Destination selector (Gửi khoảnh khắc vs Chỉ gửi trong chat) preserving AC05/AC06.
+/// Tab 3: Chụp — M02 Minimal Black Camera + M07 Editorial Review & Send (U11–U15 / B04–B05)
+/// - Pure black M02 camera viewfinder (4:5 with rule-of-thirds grid), Flash/Ảnh/Timer top bar,
+///   cancellable timer task on tab leave/background/lock/PhotosPicker, white concentric shutter.
+/// - M07 warm ivory review screen with real 90° rotate edit, underlined caption, segmented destination,
+///   allowWidget DEFAULT OFF (false), and exact outbox clientId status tracking (no false success).
 public struct CaptureTabView: View {
     @Environment(AppEnvironment.self) private var env
     @Environment(\.scenePhase) private var scenePhase
@@ -13,14 +16,18 @@ public struct CaptureTabView: View {
     @State private var capturedData: Data?
     @State private var selectedPhotoItem: PhotosPickerItem?
     @State private var caption = ""
-    @State private var selectedSticker = ""
     @State private var sendDestination: SendDestination = .moment
-    @State private var allowWidget = true
+    @State private var allowWidget = false // M07 / U13: default OFF
     @State private var isOneTime = false
     @State private var timerSeconds = 0
     @State private var countdownRemaining = 0
+    @State private var countdownTask: Task<Void, Never>?
+
     @State private var isSending = false
+    @State private var pendingClientId: String?
+    @State private var deliveryStatusText: String?
     @State private var sendError: String?
+    @State private var isQueuedOfflineNotice = false
 
     enum SendDestination: String, CaseIterable, Identifiable {
         case moment
@@ -28,471 +35,624 @@ public struct CaptureTabView: View {
         var id: String { rawValue }
     }
 
-    private let stickers = ["", "☀️", "🌷", "☕️", "✨", "🫶", "🍜"]
-
     public var body: some View {
         NavigationStack {
-            ZStack {
-                UsTwoAmbientBackground()
-                Group {
-                    if let rawData = capturedData, let uiImage = UIImage(data: rawData) {
-                        previewAndSendView(image: uiImage, rawData: rawData)
-                    } else {
-                        cameraCaptureView
-                    }
+            Group {
+                if let rawData = capturedData, let uiImage = UIImage(data: rawData) {
+                    reviewAndSendView(image: uiImage, rawData: rawData)
+                } else {
+                    cameraViewfinderView
                 }
             }
-            .navigationTitle("Chụp khoảnh khắc")
-            .navigationBarTitleDisplayMode(.inline)
+            .toolbar(.hidden, for: .navigationBar)
             .onAppear {
-                Task { await camera.checkAndStart() }
+                if capturedData == nil {
+                    Task { await camera.checkAndStart() }
+                }
             }
             .onDisappear {
+                cancelCountdown()
                 camera.stop()
             }
             .onChange(of: scenePhase) { _, phase in
                 if phase != .active {
+                    cancelCountdown()
                     camera.stop()
-                } else if env.selectedTab == .capture && capturedData == nil {
+                } else if env.selectedTab == .capture && capturedData == nil && env.appLock.isUnlocked {
                     Task { await camera.checkAndStart() }
+                }
+            }
+            .onChange(of: env.appLock.isUnlocked) { _, unlocked in
+                if !unlocked {
+                    cancelCountdown()
+                    camera.stop()
                 }
             }
             .onChange(of: selectedPhotoItem) { _, item in
                 guard let item else { return }
+                cancelCountdown()
                 Task {
                     if let data = try? await item.loadTransferable(type: Data.self) {
                         capturedData = data
+                        pendingClientId = nil
+                        sendError = nil
+                        isQueuedOfflineNotice = false
                         camera.stop()
                     }
+                    selectedPhotoItem = nil
                 }
             }
         }
     }
 
-    private var cameraCaptureView: some View {
-        VStack(spacing: 20) {
-            ZStack {
-                if camera.isAuthorized {
-                    CameraPreviewRepresentable(session: camera.session)
-                        .clipShape(RoundedRectangle(cornerRadius: 32, style: .continuous))
-                } else {
-                    studioFallbackView
-                }
+    // MARK: - M02 Pure Black Camera
 
-                // Floating top frosted controls (Flash + Timer)
-                VStack {
-                    HStack {
-                        Button {
-                            UsTwoHaptics.light()
-                            camera.flashMode = (camera.flashMode == .off) ? .on : .off
-                        } label: {
-                            Label(
-                                camera.flashMode == .on ? "Flash bật" : "Flash tắt",
-                                systemImage: camera.flashMode == .on ? "bolt.fill" : "bolt.slash"
-                            )
-                            .font(.caption.weight(.semibold))
+    private var cameraViewfinderView: some View {
+        ZStack {
+            Color.black.ignoresSafeArea()
+
+            VStack(spacing: 0) {
+                // Top camera bar (Flash · Ảnh · Timer)
+                HStack {
+                    Button {
+                        UsTwoHaptics.light()
+                        camera.flashMode = (camera.flashMode == .off) ? .on : .off
+                    } label: {
+                        Image(systemName: camera.flashMode == .on ? "bolt.fill" : "bolt.slash")
+                            .font(.system(size: 19, weight: .regular))
+                            .foregroundStyle(camera.flashMode == .on ? .yellow : .white)
+                            .frame(width: UsTwoTheme.minTouchSize, height: UsTwoTheme.minTouchSize)
+                    }
+                    .accessibilityLabel(camera.flashMode == .on ? "Tắt đèn flash" : "Bật đèn flash")
+
+                    Spacer()
+
+                    Text("Ảnh")
+                        .font(.headline.weight(.medium))
+                        .foregroundStyle(.white)
+
+                    Spacer()
+
+                    Button {
+                        UsTwoHaptics.light()
+                        if timerSeconds == 0 {
+                            timerSeconds = 3
+                        } else if timerSeconds == 3 {
+                            timerSeconds = 10
+                        } else {
+                            timerSeconds = 0
+                        }
+                    } label: {
+                        HStack(spacing: 3) {
+                            Image(systemName: "timer")
+                                .font(.system(size: 19, weight: .regular))
+                            if timerSeconds > 0 {
+                                Text("\(timerSeconds)s")
+                                    .font(.caption.weight(.semibold))
+                                    .monospacedDigit()
+                            }
+                        }
+                        .foregroundStyle(timerSeconds > 0 ? UsTwoTheme.accent : .white)
+                        .frame(minWidth: UsTwoTheme.minTouchSize, minHeight: UsTwoTheme.minTouchSize)
+                    }
+                    .accessibilityLabel(timerSeconds == 0 ? "Bật hẹn giờ chụp" : "Hẹn giờ \(timerSeconds) giây")
+                }
+                .padding(.horizontal, 16)
+                #if USTWO_PREVIEW
+                .padding(.top, env.hidePreviewChromeForCapture ? 8 : 44)
+                #else
+                .padding(.top, 8)
+                #endif
+
+                Spacer(minLength: 10)
+
+                // 4:5 Viewfinder with subtle rule-of-thirds grid
+                ZStack {
+                    if camera.isAuthorized {
+                        CameraPreviewRepresentable(session: camera.session)
+                    } else {
+                        cameraFallbackSurface
+                    }
+
+                    RuleOfThirdsGridOverlay()
+                        .allowsHitTesting(false)
+
+                    if countdownRemaining > 0 {
+                        VStack(spacing: 12) {
+                            Text("\(countdownRemaining)")
+                                .font(.system(size: 76, weight: .regular, design: .serif))
+                                .foregroundStyle(.white)
+                            Button("Hủy") {
+                                cancelCountdown()
+                            }
+                            .font(.subheadline.weight(.semibold))
                             .foregroundStyle(.white)
-                            .padding(.horizontal, 12)
+                            .padding(.horizontal, 16)
                             .padding(.vertical, 8)
-                            .background(.black.opacity(0.45))
+                            .background(.black.opacity(0.6))
                             .clipShape(Capsule())
                         }
-                        .frame(minHeight: UsTwoTheme.minTouchSize)
-
-                        Spacer()
-
-                        Button {
-                            UsTwoHaptics.light()
-                            timerSeconds = (timerSeconds == 0) ? 3 : 0
-                        } label: {
-                            Label(timerSeconds == 0 ? "Tắt hẹn giờ" : "3 giây", systemImage: "timer")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(.white)
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 8)
-                                .background(timerSeconds > 0 ? UsTwoTheme.accent : .black.opacity(0.45))
-                                .clipShape(Capsule())
-                        }
-                        .frame(minHeight: UsTwoTheme.minTouchSize)
                     }
-                    .padding(14)
+                }
+                .aspectRatio(4.0 / 5.0, contentMode: .fit)
+                .frame(maxWidth: .infinity)
+                .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+
+                Spacer(minLength: 16)
+
+                // Bottom M02 Shutter Dock: Last Photo Thumb · Concentric White Shutter · Flip
+                HStack {
+                    PhotosPicker(selection: $selectedPhotoItem, matching: .images) {
+                        lastPhotoThumb
+                            .frame(width: 48, height: 48)
+                            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .stroke(.white.opacity(0.35), lineWidth: 1)
+                            )
+                    }
+                    .frame(width: 56, height: 56)
+                    .accessibilityLabel("Chọn ảnh từ thư viện")
+
                     Spacer()
-                }
 
-                if countdownRemaining > 0 {
-                    Text("\(countdownRemaining)")
-                        .font(.system(size: 82, weight: .bold, design: .serif))
-                        .foregroundStyle(.white)
-                        .shadow(color: .black.opacity(0.45), radius: 12)
-                }
-            }
-            .frame(maxWidth: .infinity)
-            .frame(height: 440)
-            .clipShape(RoundedRectangle(cornerRadius: 32, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 32, style: .continuous)
-                    .stroke(UsTwoTheme.divider, lineWidth: 1)
-            )
-            .shadow(color: UsTwoTheme.cardShadow, radius: 18, y: 8)
-            .padding(.horizontal, 16)
-
-            // Sculpted Pro Shutter Dock
-            HStack(spacing: 32) {
-                PhotosPicker(selection: $selectedPhotoItem, matching: .images) {
-                    VStack(spacing: 5) {
-                        Image(systemName: "photo.on.rectangle.angled")
-                            .font(.title3)
-                            .foregroundStyle(UsTwoTheme.textPrimary)
-                            .frame(width: 52, height: 52)
-                            .background(UsTwoTheme.surface)
-                            .clipShape(Circle())
-                            .overlay(Circle().stroke(UsTwoTheme.divider, lineWidth: 1))
-                            .shadow(color: UsTwoTheme.cardShadow, radius: 8, y: 3)
-                        Text("Thư viện")
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(UsTwoTheme.textSecondary)
+                    Button {
+                        UsTwoHaptics.medium()
+                        triggerCaptureWithTimer()
+                    } label: {
+                        ZStack {
+                            Circle()
+                                .stroke(.white, lineWidth: 3)
+                                .frame(width: 78, height: 78)
+                            Circle()
+                                .fill(.white)
+                                .frame(width: 64, height: 64)
+                        }
                     }
-                }
-                .accessibilityLabel("Chọn ảnh từ thư viện")
+                    .buttonStyle(UsTwoTactileButtonStyle())
+                    .disabled(countdownRemaining > 0 || (!camera.isAuthorized && !isPreviewSimulatorFallbackAllowed))
+                    .opacity((camera.isAuthorized || isPreviewSimulatorFallbackAllowed) ? 1.0 : 0.4)
+                    .accessibilityLabel("Chụp ảnh")
 
-                Button {
-                    UsTwoHaptics.medium()
-                    triggerCaptureWithTimer()
-                } label: {
-                    ZStack {
-                        Circle()
-                            .stroke(UsTwoTheme.accent.opacity(0.35), lineWidth: 5)
-                            .frame(width: 82, height: 82)
-                        Circle()
-                            .fill(UsTwoTheme.accentGradient)
-                            .frame(width: 66, height: 66)
-                            .shadow(color: UsTwoTheme.accent.opacity(0.40), radius: 12, y: 5)
-                        Image(systemName: "camera.aperture")
-                            .font(.title2.weight(.medium))
+                    Spacer()
+
+                    Button {
+                        UsTwoHaptics.light()
+                        camera.flipCamera()
+                    } label: {
+                        Image(systemName: "arrow.triangle.2.circlepath")
+                            .font(.system(size: 22, weight: .regular))
                             .foregroundStyle(.white)
+                            .frame(width: 56, height: 56)
                     }
+                    .disabled(!camera.isAuthorized)
+                    .opacity(camera.isAuthorized ? 1.0 : 0.4)
+                    .accessibilityLabel("Đổi camera trước sau")
                 }
-                .buttonStyle(UsTwoTactileButtonStyle())
-                .disabled(!camera.isAuthorized || countdownRemaining > 0)
-                .opacity(camera.isAuthorized ? 1.0 : 0.45)
-                .accessibilityLabel("Chụp ảnh")
-
-                Button {
-                    UsTwoHaptics.light()
-                    camera.flipCamera()
-                } label: {
-                    VStack(spacing: 5) {
-                        Image(systemName: "arrow.triangle.2.circlepath.camera")
-                            .font(.title3)
-                            .foregroundStyle(UsTwoTheme.textPrimary)
-                            .frame(width: 52, height: 52)
-                            .background(UsTwoTheme.surface)
-                            .clipShape(Circle())
-                            .overlay(Circle().stroke(UsTwoTheme.divider, lineWidth: 1))
-                            .shadow(color: UsTwoTheme.cardShadow, radius: 8, y: 3)
-                        Text("Đổi cam")
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(UsTwoTheme.textSecondary)
-                    }
-                }
-                .buttonStyle(UsTwoTactileButtonStyle())
-                .disabled(!camera.isAuthorized)
-                .opacity(camera.isAuthorized ? 1.0 : 0.45)
-                .accessibilityLabel("Đổi camera trước sau")
+                .padding(.horizontal, 32)
+                .padding(.bottom, 22)
             }
-
-            #if USTWO_PREVIEW
-            Button {
-                UsTwoHaptics.light()
-                capturedData = PreviewAssetFactory.makeSamplePhoto(
-                    index: Int.random(in: 0..<10),
-                    title: "Khoảnh khắc mới",
-                    isLandscape: false
-                )
-            } label: {
-                Label("Chụp ảnh mẫu (Mô phỏng Preview)", systemImage: "wand.and.stars")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(UsTwoTheme.accent)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 10)
-                    .background(UsTwoTheme.accentSoft)
-                    .clipShape(Capsule())
-            }
-            .buttonStyle(UsTwoTactileButtonStyle())
-            #endif
-
-            Spacer()
         }
-        .padding(.top, 8)
+        .preferredColorScheme(.dark)
     }
 
-    private var studioFallbackView: some View {
+    private var isPreviewSimulatorFallbackAllowed: Bool {
+        #if USTWO_PREVIEW
+        return true
+        #else
+        return false
+        #endif
+    }
+
+    @ViewBuilder
+    private var lastPhotoThumb: some View {
+        if let latest = env.moments.first,
+           let data = latest.localThumbnailData ?? env.mediaCache[latest.mediaId],
+           let img = UIImage(data: data) {
+            Image(uiImage: img)
+                .resizable()
+                .scaledToFill()
+        } else {
+            ZStack {
+                Color.white.opacity(0.14)
+                Image(systemName: "photo")
+                    .font(.body)
+                    .foregroundStyle(.white.opacity(0.85))
+            }
+        }
+    }
+
+    private var cameraFallbackSurface: some View {
         ZStack {
-            LinearGradient(
-                colors: [Color(red: 0.16, green: 0.13, blue: 0.15), Color(red: 0.24, green: 0.17, blue: 0.20)],
-                startPoint: .topLeading,
-                endPoint: .bottomTrailing
-            )
+            Color(white: 0.11)
             VStack(spacing: 14) {
-                ZStack {
-                    Circle()
-                        .fill(.white.opacity(0.10))
-                        .frame(width: 78, height: 78)
-                    Image(systemName: "camera.fill")
-                        .font(.system(size: 32))
-                        .foregroundStyle(.white.opacity(0.9))
-                }
-                Text("Chưa bật máy ảnh trực tiếp")
-                    .font(UsTwoTheme.editorialTitle(20))
+                Image(systemName: "camera")
+                    .font(.system(size: 30, weight: .light))
+                    .foregroundStyle(.white.opacity(0.85))
+                Text("Chưa có quyền máy ảnh")
+                    .font(.headline)
                     .foregroundStyle(.white)
-                Text("Chọn ảnh từ Thư viện bên dưới hoặc mở Cài đặt iPhone để cấp quyền máy ảnh.")
+                Text("Bạn có thể chọn ảnh sẵn có từ thư viện hoặc bật quyền máy ảnh trong Cài đặt.")
                     .font(.caption)
-                    .foregroundStyle(.white.opacity(0.76))
+                    .foregroundStyle(.white.opacity(0.72))
                     .multilineTextAlignment(.center)
                     .padding(.horizontal, 28)
+
+                // U11: Library picker is FIRST primary action when camera denied
+                PhotosPicker(selection: $selectedPhotoItem, matching: .images) {
+                    Text("Chọn từ thư viện")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.black)
+                        .padding(.horizontal, 20)
+                        .frame(minHeight: UsTwoTheme.minTouchSize)
+                        .background(.white)
+                        .clipShape(Capsule())
+                }
+
                 Button {
                     if let url = URL(string: UIApplication.openSettingsURLString) {
                         UIApplication.shared.open(url)
                     }
                 } label: {
                     Text("Mở Cài đặt")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 9)
-                        .background(.white.opacity(0.18))
-                        .clipShape(Capsule())
+                        .font(.subheadline)
+                        .foregroundStyle(.white.opacity(0.85))
+                        .frame(minHeight: UsTwoTheme.minTouchSize)
                 }
-                .frame(minHeight: UsTwoTheme.minTouchSize)
+
+                #if USTWO_PREVIEW
+                Button {
+                    capturedData = PreviewAssetFactory.makeSamplePhoto(
+                        index: Int.random(in: 0..<10),
+                        title: "Khoảnh khắc mới",
+                        isLandscape: false
+                    )
+                } label: {
+                    Text("Dùng ảnh mẫu Preview")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.white.opacity(0.75))
+                        .underline()
+                }
+                #endif
             }
         }
     }
 
-    private func previewAndSendView(image: UIImage, rawData: Data) -> some View {
-        ScrollView(showsIndicators: false) {
-            VStack(spacing: 16) {
-                // Polaroid preview frame
-                VStack(spacing: 10) {
-                    ZStack(alignment: .topTrailing) {
-                        Image(uiImage: image)
-                            .resizable()
-                            .scaledToFill()
-                            .frame(maxWidth: .infinity)
-                            .frame(height: 320)
-                            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-                        if !selectedSticker.isEmpty {
-                            Text(selectedSticker)
-                                .font(.system(size: 46))
-                                .padding(14)
-                        }
-                    }
+    // MARK: - M07 Review & Send Screen
 
-                    TextField("Viết một dòng kỷ niệm nhỏ...", text: $caption)
-                        .font(.subheadline)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 12)
-                        .background(UsTwoTheme.surfaceElevated)
-                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                }
-                .usTwoCard(cornerRadius: 26, padding: 14)
+    private func reviewAndSendView(image: UIImage, rawData: Data) -> some View {
+        let partnerName = env.partnerDisplayLabel
 
-                // Sticker strip
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach(stickers, id: \.self) { st in
-                            Button {
-                                UsTwoHaptics.light()
-                                selectedSticker = st
-                            } label: {
-                                Text(st.isEmpty ? "Không nhãn" : st)
-                                    .font(st.isEmpty ? .caption.weight(.semibold) : .title2)
-                                    .foregroundStyle(selectedSticker == st ? UsTwoTheme.accent : UsTwoTheme.textPrimary)
-                                    .padding(.horizontal, 14)
-                                    .padding(.vertical, 8)
-                                    .background(selectedSticker == st ? UsTwoTheme.accentSoft : UsTwoTheme.surface)
-                                    .clipShape(Capsule())
-                                    .overlay(
-                                        Capsule().stroke(selectedSticker == st ? UsTwoTheme.accent : UsTwoTheme.divider, lineWidth: 1)
-                                    )
-                            }
-                            .buttonStyle(UsTwoTactileButtonStyle())
-                        }
-                    }
-                }
+        return ZStack {
+            UsTwoTheme.background.ignoresSafeArea()
 
-                // Clear two-card Destination Selector (AC05 / AC06)
-                VStack(alignment: .leading, spacing: 12) {
-                    HStack(spacing: 10) {
-                        destinationChoiceCard(
-                            title: "Gửi khoảnh khắc",
-                            subtitle: "Album & Trang chủ",
-                            icon: "sparkles",
-                            selected: sendDestination == .moment
-                        ) {
-                            UsTwoHaptics.light()
-                            sendDestination = .moment
-                        }
-                        destinationChoiceCard(
-                            title: "Chỉ trong chat",
-                            subtitle: "Riêng tư, không widget",
-                            icon: "bubble.left.fill",
-                            selected: sendDestination == .chatOnly
-                        ) {
-                            UsTwoHaptics.light()
-                            sendDestination = .chatOnly
-                        }
-                    }
-
-                    if sendDestination == .moment {
-                        Toggle("Cho phép hiện trên widget của người ấy", isOn: $allowWidget)
-                            .font(.subheadline)
-                        Text("Metadata GPS/EXIF luôn được xóa tự động trước khi tải lên.")
-                            .font(.caption)
-                            .foregroundStyle(UsTwoTheme.textSecondary)
-                    } else {
-                        Toggle("Chỉ xem 1 lần (không lưu vào album/widget)", isOn: $isOneTime)
-                            .font(.subheadline)
-                        Text("Ảnh chỉ gửi trong Trò chuyện không bao giờ đưa vào Album chung hoặc Widget.")
-                            .font(.caption)
-                            .foregroundStyle(UsTwoTheme.textSecondary)
-                    }
-                }
-                .usTwoCard(cornerRadius: 22)
-
-                if let sendError {
-                    Text(sendError)
-                        .font(.footnote)
-                        .foregroundStyle(UsTwoTheme.statusDanger)
-                }
-
-                HStack(spacing: 12) {
+            VStack(spacing: 0) {
+                // Top bar: Chụp lại | Gửi ảnh | Xoay 90° (real working edit button!)
+                HStack {
                     Button {
                         UsTwoHaptics.light()
-                        capturedData = nil
-                        sendError = nil
-                        Task { await camera.checkAndStart() }
+                        resetAfterCancelOrDiscard()
                     } label: {
                         Text("Chụp lại")
-                            .font(.subheadline.weight(.semibold))
+                            .font(.body)
                             .foregroundStyle(UsTwoTheme.textPrimary)
-                            .frame(minWidth: 96, minHeight: 50)
-                            .background(UsTwoTheme.surface)
-                            .clipShape(Capsule())
-                            .overlay(Capsule().stroke(UsTwoTheme.divider, lineWidth: 1))
+                            .frame(minHeight: UsTwoTheme.minTouchSize)
                     }
-                    .buttonStyle(UsTwoTactileButtonStyle())
+                    .disabled(isSending)
 
+                    Spacer()
+
+                    Text("Gửi ảnh")
+                        .font(.headline)
+                        .foregroundStyle(UsTwoTheme.textPrimary)
+
+                    Spacer()
+
+                    Button {
+                        UsTwoHaptics.light()
+                        if let rotated = rotateImage90Degrees(rawData) {
+                            capturedData = rotated
+                            pendingClientId = nil
+                        }
+                    } label: {
+                        Image(systemName: "rotate.right")
+                            .font(.body)
+                            .foregroundStyle(UsTwoTheme.textPrimary)
+                            .frame(width: UsTwoTheme.minTouchSize, height: UsTwoTheme.minTouchSize)
+                    }
+                    .disabled(isSending)
+                    .accessibilityLabel("Xoay ảnh 90 độ")
+                }
+                .padding(.horizontal, 16)
+                #if USTWO_PREVIEW
+                .padding(.top, env.hidePreviewChromeForCapture ? 8 : 42)
+                #else
+                .padding(.top, 8)
+                #endif
+
+                ScrollView(showsIndicators: false) {
+                    VStack(alignment: .leading, spacing: 18) {
+                        // Clean photo preview — ZERO text overlay on image
+                        Image(uiImage: image)
+                            .resizable()
+                            .scaledToFit()
+                            .frame(maxWidth: .infinity)
+                            .frame(maxHeight: 360)
+                            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                    .stroke(UsTwoTheme.divider, lineWidth: 1)
+                            )
+
+                        // Underlined caption input + pencil icon (M07)
+                        VStack(spacing: 6) {
+                            HStack(spacing: 8) {
+                                TextField("Thêm chú thích…", text: $caption)
+                                    .font(.body)
+                                    .foregroundStyle(UsTwoTheme.textPrimary)
+                                Image(systemName: "pencil")
+                                    .font(.subheadline)
+                                    .foregroundStyle(UsTwoTheme.textSecondary)
+                                    .accessibilityHidden(true)
+                            }
+                            Divider().overlay(UsTwoTheme.divider)
+                        }
+
+                        // Segmented destination selector: Khoảnh khắc | Chỉ trong chat (M07)
+                        Picker("Nơi gửi", selection: $sendDestination) {
+                            Text("Khoảnh khắc").tag(SendDestination.moment)
+                            Text("Chỉ trong chat").tag(SendDestination.chatOnly)
+                        }
+                        .pickerStyle(.segmented)
+
+                        // Destination-specific honest toggle & explanation
+                        VStack(alignment: .leading, spacing: 8) {
+                            if sendDestination == .moment {
+                                Toggle("Hiện trên widget", isOn: $allowWidget)
+                                    .font(.body)
+                                    .tint(UsTwoTheme.accent)
+
+                                Text(allowWidget
+                                     ? "\(partnerName) sẽ thấy ảnh trong chat, album và widget."
+                                     : "\(partnerName) sẽ thấy ảnh trong chat và album.")
+                                    .font(.footnote)
+                                    .foregroundStyle(UsTwoTheme.textSecondary)
+                            } else {
+                                Toggle("Chỉ xem 1 lần", isOn: $isOneTime)
+                                    .font(.body)
+                                    .tint(UsTwoTheme.accent)
+
+                                Text("Ảnh chỉ hiển thị trong Chat, không lưu vào Album hay Widget.")
+                                    .font(.footnote)
+                                    .foregroundStyle(UsTwoTheme.textSecondary)
+                            }
+                        }
+
+                        // Real delivery feedback (U15 / B04)
+                        if let deliveryStatusText {
+                            HStack(spacing: 8) {
+                                Image(systemName: isQueuedOfflineNotice ? "clock" : "checkmark.circle")
+                                    .foregroundStyle(isQueuedOfflineNotice ? UsTwoTheme.statusWarning : UsTwoTheme.sage)
+                                Text(deliveryStatusText)
+                                    .font(.footnote)
+                                    .foregroundStyle(UsTwoTheme.textPrimary)
+                            }
+                            .padding(12)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(UsTwoTheme.surfaceElevated)
+                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        }
+
+                        if let sendError {
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text("Chưa gửi được: \(sendError)")
+                                    .font(.footnote)
+                                    .foregroundStyle(UsTwoTheme.statusDanger)
+                                Button("Thử gửi lại") {
+                                    Task { await sendProcessedPhoto(rawData: rawData) }
+                                }
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(UsTwoTheme.accent)
+                            }
+                            .padding(12)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(UsTwoTheme.surfaceElevated)
+                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.top, 10)
+                    .padding(.bottom, 24)
+                }
+            }
+        }
+        .safeAreaInset(edge: .bottom) {
+            VStack(spacing: 0) {
+                Divider().overlay(UsTwoTheme.divider)
+                if isQueuedOfflineNotice {
+                    UsTwoPrimaryButton("Đã lưu chờ mạng · Quay lại", action: {
+                        finishAndNavigateAfterSend()
+                    })
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 12)
+                } else {
                     UsTwoPrimaryButton(
-                        sendDestination == .moment ? "Gửi khoảnh khắc" : "Gửi trong chat",
-                        systemImage: "paperplane.fill",
+                        "Gửi cho \(partnerName)",
                         isLoading: isSending
                     ) {
                         Task { await sendProcessedPhoto(rawData: rawData) }
                     }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 12)
                 }
             }
-            .padding(16)
+            .background(UsTwoTheme.background)
         }
     }
 
-    private func destinationChoiceCard(
-        title: String,
-        subtitle: String,
-        icon: String,
-        selected: Bool,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
-            VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    Image(systemName: icon)
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(selected ? UsTwoTheme.accent : UsTwoTheme.textSecondary)
-                    Spacer()
-                    Image(systemName: selected ? "checkmark.circle.fill" : "circle")
-                        .foregroundStyle(selected ? UsTwoTheme.accent : UsTwoTheme.textSecondary.opacity(0.4))
-                }
-                Text(title)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(UsTwoTheme.textPrimary)
-                Text(subtitle)
-                    .font(.caption2)
-                    .foregroundStyle(UsTwoTheme.textSecondary)
-            }
-            .padding(12)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(selected ? UsTwoTheme.accentSoft : UsTwoTheme.surfaceElevated)
-            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .stroke(selected ? UsTwoTheme.accent : .clear, lineWidth: 1.5)
-            )
-        }
-        .buttonStyle(UsTwoTactileButtonStyle())
-    }
+    // MARK: - Actions
 
     private func triggerCaptureWithTimer() {
-        Task {
+        cancelCountdown()
+        countdownTask = Task {
             if timerSeconds > 0 {
                 for sec in stride(from: timerSeconds, through: 1, by: -1) {
+                    if Task.isCancelled { return }
                     countdownRemaining = sec
                     try? await Task.sleep(for: .seconds(1))
                 }
+                if Task.isCancelled { return }
                 countdownRemaining = 0
             }
-            if let data = await camera.capturePhoto() {
-                capturedData = data
-                camera.stop()
+
+            if camera.isAuthorized {
+                if let data = await camera.capturePhoto(), !Task.isCancelled {
+                    capturedData = data
+                    pendingClientId = nil
+                    sendError = nil
+                    isQueuedOfflineNotice = false
+                    camera.stop()
+                }
+            } else {
+                #if USTWO_PREVIEW
+                capturedData = PreviewAssetFactory.makeSamplePhoto(
+                    index: Int.random(in: 0..<10),
+                    title: "Khoảnh khắc mới",
+                    isLandscape: false
+                )
+                pendingClientId = nil
+                sendError = nil
+                isQueuedOfflineNotice = false
+                #endif
             }
         }
+    }
+
+    private func cancelCountdown() {
+        countdownTask?.cancel()
+        countdownTask = nil
+        countdownRemaining = 0
+    }
+
+    private func resetAfterCancelOrDiscard() {
+        capturedData = nil
+        caption = ""
+        allowWidget = false
+        isOneTime = false
+        pendingClientId = nil
+        sendError = nil
+        deliveryStatusText = nil
+        isQueuedOfflineNotice = false
+        Task { await camera.checkAndStart() }
     }
 
     private func sendProcessedPhoto(rawData: Data) async {
         guard let couple = env.couple, let uid = env.activeUserId else { return }
         isSending = true
         sendError = nil
+        deliveryStatusText = "Đang gửi..."
         defer { isSending = false }
 
         guard let processed = CameraMediaProcessor.sanitizeAndCompress(imageData: rawData) else {
-            sendError = "Không thể xử lý ảnh. Vui lòng thử chọn ảnh khác."
+            deliveryStatusText = nil
+            sendError = "Không thể xử lý ảnh. Hãy thử chọn ảnh khác."
             return
         }
 
-        let finalCaption = [caption.trimmingCharacters(in: .whitespaces), selectedSticker]
-            .filter { !$0.isEmpty }
-            .joined(separator: " ")
-
+        let trimmedCaption = caption.trimmingCharacters(in: .whitespacesAndNewlines)
         let filename = "upload_\(UUID().uuidString.lowercased()).jpg"
+
         do {
             _ = try env.mediaStore.writeProtectedData(processed.fullJpegData, filename: filename)
+            let outbox: OutboxItem
             if sendDestination == .moment {
-                _ = env.syncEngine.enqueueMoment(
+                outbox = env.syncEngine.enqueueMoment(
                     coupleId: couple.id,
                     senderId: uid,
                     localMediaFilename: filename,
-                    caption: finalCaption.isEmpty ? nil : finalCaption,
-                    allowWidget: allowWidget
+                    caption: trimmedCaption.isEmpty ? nil : trimmedCaption,
+                    allowWidget: allowWidget,
+                    existingClientId: pendingClientId
                 )
             } else {
-                // Chat-only photo: NEVER sets allowWidget or enters moments/album (AC06)
-                _ = env.syncEngine.enqueueMessage(
+                outbox = env.syncEngine.enqueueMessage(
                     coupleId: couple.id,
                     senderId: uid,
                     kind: "photo",
-                    body: finalCaption.isEmpty ? nil : finalCaption,
+                    body: trimmedCaption.isEmpty ? nil : trimmedCaption,
                     localMediaFilename: filename,
-                    isOneTime: isOneTime
+                    isOneTime: isOneTime,
+                    existingClientId: pendingClientId
                 )
             }
-            await env.syncEngine.flushAllPending()
-            await env.refreshDelta()
-            UsTwoHaptics.success()
-            capturedData = nil
-            caption = ""
-            selectedSticker = ""
-            env.selectedTab = (sendDestination == .moment) ? .home : .chat
+            pendingClientId = outbox.clientId
+
+            let outcome = await env.syncEngine.flushItem(clientId: outbox.clientId, activeSenderId: uid)
+            switch outcome {
+            case .confirmed:
+                await env.refreshDelta()
+                UsTwoHaptics.success()
+                finishAndNavigateAfterSend()
+            case .queuedOffline:
+                isQueuedOfflineNotice = true
+                deliveryStatusText = "Đã lưu trên máy — sẽ tự gửi cho \(env.partnerDisplayLabel) khi có mạng."
+            case .failed(let reason):
+                deliveryStatusText = nil
+                sendError = reason
+            }
         } catch {
+            deliveryStatusText = nil
             sendError = error.localizedDescription
+        }
+    }
+
+    private func finishAndNavigateAfterSend() {
+        let dest = sendDestination
+        capturedData = nil
+        caption = ""
+        allowWidget = false
+        isOneTime = false
+        pendingClientId = nil
+        sendError = nil
+        deliveryStatusText = nil
+        isQueuedOfflineNotice = false
+        env.selectedTab = (dest == .moment) ? .home : .chat
+    }
+
+    private func rotateImage90Degrees(_ data: Data) -> Data? {
+        guard let image = UIImage(data: data) else { return nil }
+        let newSize = CGSize(width: image.size.height, height: image.size.width)
+        let renderer = UIGraphicsImageRenderer(size: newSize)
+        let rotated = renderer.image { ctx in
+            ctx.cgContext.translateBy(x: newSize.width / 2, y: newSize.height / 2)
+            ctx.cgContext.rotate(by: .pi / 2)
+            image.draw(in: CGRect(
+                x: -image.size.width / 2,
+                y: -image.size.height / 2,
+                width: image.size.width,
+                height: image.size.height
+            ))
+        }
+        return rotated.jpegData(compressionQuality: 0.90)
+    }
+}
+
+private struct RuleOfThirdsGridOverlay: View {
+    var body: some View {
+        GeometryReader { geo in
+            let w = geo.size.width
+            let h = geo.size.height
+            Path { path in
+                path.move(to: CGPoint(x: w / 3, y: 0))
+                path.addLine(to: CGPoint(x: w / 3, y: h))
+                path.move(to: CGPoint(x: 2 * w / 3, y: 0))
+                path.addLine(to: CGPoint(x: 2 * w / 3, y: h))
+                path.move(to: CGPoint(x: 0, y: h / 3))
+                path.addLine(to: CGPoint(x: w, y: h / 3))
+                path.move(to: CGPoint(x: 0, y: 2 * h / 3))
+                path.addLine(to: CGPoint(x: w, y: 2 * h / 3))
+            }
+            .stroke(Color.white.opacity(0.22), lineWidth: 0.6)
         }
     }
 }

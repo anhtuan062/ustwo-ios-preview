@@ -29,19 +29,15 @@ final class DomainAndPrivacyTests: XCTestCase {
         XCTAssertTrue(WidgetSnapshot.canDisplayMomentOnWidget(
             isMomentNotChatOnly: true, senderAllowedWidget: true, receiverEnabledWidget: true, isRecalled: false, isOneTime: false
         ))
-        // AC06: chat-only photo even when receiver enabled widget
         XCTAssertFalse(WidgetSnapshot.canDisplayMomentOnWidget(
             isMomentNotChatOnly: false, senderAllowedWidget: true, receiverEnabledWidget: true, isRecalled: false, isOneTime: false
         ))
-        // Sender did not allow widget
         XCTAssertFalse(WidgetSnapshot.canDisplayMomentOnWidget(
             isMomentNotChatOnly: true, senderAllowedWidget: false, receiverEnabledWidget: true, isRecalled: false, isOneTime: false
         ))
-        // Receiver disabled widget
         XCTAssertFalse(WidgetSnapshot.canDisplayMomentOnWidget(
             isMomentNotChatOnly: true, senderAllowedWidget: true, receiverEnabledWidget: false, isRecalled: false, isOneTime: false
         ))
-        // Recalled moment (AC08)
         XCTAssertFalse(WidgetSnapshot.canDisplayMomentOnWidget(
             isMomentNotChatOnly: true, senderAllowedWidget: true, receiverEnabledWidget: true, isRecalled: true, isOneTime: false
         ))
@@ -68,39 +64,79 @@ final class DomainAndPrivacyTests: XCTestCase {
         XCTAssertNil(store.load(now: now))
     }
 
-    // AC08: Strict deep link parsing rejects malformed or unknown routes
+    // AC08 / B06: Strict deep link parsing covers letter, daily-question, pet, moment & rejects invalid
     func testDeepLinkParserValidation() {
         let id = UUID()
         XCTAssertEqual(UsTwoDeepLink.parse(URL(string: "ustwo://moment/\(id.uuidString)")!), .moment(id: id))
+        XCTAssertEqual(UsTwoDeepLink.parse(URL(string: "ustwo://letter/\(id.uuidString)")!), .letter(id: id))
+        XCTAssertEqual(UsTwoDeepLink.parse(URL(string: "ustwo://daily-question")!), .dailyQuestion)
+        XCTAssertEqual(UsTwoDeepLink.parse(URL(string: "ustwo://pet")!), .pet)
         XCTAssertNil(UsTwoDeepLink.parse(URL(string: "ustwo://moment/not-a-uuid")!))
         XCTAssertNil(UsTwoDeepLink.parse(URL(string: "https://evil.example/moment/\(id.uuidString)")!))
         XCTAssertNil(UsTwoDeepLink.parse(URL(string: "ustwo://unknown-route")!))
     }
 
-    // AC09 / AC11: Adaptive GPS cadence, battery thresholds (<20%, <10%), approximate fuzzing & staleness distance guard
+    // B02: DuoSessionItem.isReadyToCompose strictly requires TWO distinct authors and TWO media IDs
+    func testDuoSessionRejectsSameAuthorAndIncompleteSeats() {
+        let userA = UUID()
+        let userB = UUID()
+        let exp = Date().addingTimeInterval(1800)
+
+        let sameAuthor = DuoSessionItem(
+            id: UUID(), initiatorId: userA, promptText: "Test", status: "completed",
+            seat1AuthorId: userA, seat1MediaId: UUID(),
+            seat2AuthorId: userA, seat2MediaId: UUID(),
+            expiresAt: exp
+        )
+        XCTAssertFalse(sameAuthor.isReadyToCompose, "B02: same author must NEVER be allowed to compose both halves")
+
+        let waitingPartner = DuoSessionItem(
+            id: UUID(), initiatorId: userA, promptText: "Test", status: "waiting_partner",
+            seat1AuthorId: userA, seat1MediaId: UUID(),
+            seat2AuthorId: nil, seat2MediaId: nil,
+            expiresAt: exp
+        )
+        XCTAssertFalse(waitingPartner.isReadyToCompose)
+
+        let validTwoRoles = DuoSessionItem(
+            id: UUID(), initiatorId: userA, promptText: "Test", status: "completed",
+            seat1AuthorId: userA, seat1MediaId: UUID(),
+            seat2AuthorId: userB, seat2MediaId: UUID(),
+            expiresAt: exp
+        )
+        XCTAssertTrue(validTwoRoles.isReadyToCompose)
+    }
+
+    // AC09 / AC11 / B03: Adaptive GPS cadence, fuzzing, canonical staleness & direct-directions guard
     @MainActor
-    func testLocationAdaptiveCadenceFuzzingAndStalenessGuard() {
-        // Battery < 10% throttles live mode aggressively
+    func testLocationAdaptiveCadenceFuzzingAndCanonicalFreshnessGuard() {
         XCTAssertEqual(LocationPrivacyService.recommendedIntervalSeconds(mode: .live, speedMps: 10, batteryPercent: 8, isLowPowerMode: false), 60)
         XCTAssertEqual(LocationPrivacyService.recommendedIntervalSeconds(mode: .live, speedMps: 10, batteryPercent: 80, isLowPowerMode: false), 5)
         XCTAssertEqual(LocationPrivacyService.recommendedIntervalSeconds(mode: .private, speedMps: 10, batteryPercent: 80, isLowPowerMode: false), .infinity)
 
-        // Approximate fuzzing snaps coordinates onto ~500m grid
         let fuzzed = LocationPrivacyService.fuzzCoordinate(lat: 10.776912, lng: 106.700981)
         XCTAssertEqual(fuzzed.lat, 10.775, accuracy: 0.0001)
         XCTAssertEqual(fuzzed.lng, 106.700, accuracy: 0.0001)
 
-        // Stale partner fix (>30 min old) MUST return nil distance (no fake distance, AC11)
         let now = Date()
         let own = CLLocation(coordinate: CLLocationCoordinate2D(latitude: 10.7769, longitude: 106.7009), altitude: 0, horizontalAccuracy: 15, verticalAccuracy: 15, timestamp: now)
+
         let stalePartner = PartnerLocationDTO(
             shared: true, hasFix: true, mode: .smart, precisionLevel: .precise,
             latitude: 10.7800, longitude: 106.7050, accuracyMeters: 20, speedMps: nil, headingDeg: nil,
             placeLabel: nil, measuredAt: now.addingTimeInterval(-3600), receivedAt: now, expiresAt: now.addingTimeInterval(600), liveExpiresAt: nil
         )
         XCTAssertNil(LocationPrivacyService.safeDistanceMeters(ownLocation: own, partner: stalePartner, now: now))
+        XCTAssertFalse(LocationPrivacyService.canOpenDirectDirections(partner: stalePartner, now: now))
 
-        // Fresh accurate fixes produce valid distance
+        let expiredLivePartner = PartnerLocationDTO(
+            shared: true, hasFix: true, mode: .live, precisionLevel: .precise,
+            latitude: 10.7800, longitude: 106.7050, accuracyMeters: 20, speedMps: nil, headingDeg: nil,
+            placeLabel: nil, measuredAt: now.addingTimeInterval(-60), receivedAt: now, expiresAt: now.addingTimeInterval(600), liveExpiresAt: now.addingTimeInterval(-10)
+        )
+        XCTAssertFalse(LocationPrivacyService.isPartnerFixAuthorized(expiredLivePartner, now: now))
+        XCTAssertFalse(LocationPrivacyService.canOpenDirectDirections(partner: expiredLivePartner, now: now))
+
         let freshPartner = PartnerLocationDTO(
             shared: true, hasFix: true, mode: .smart, precisionLevel: .precise,
             latitude: 10.7800, longitude: 106.7050, accuracyMeters: 20, speedMps: nil, headingDeg: nil,
@@ -109,6 +145,7 @@ final class DomainAndPrivacyTests: XCTestCase {
         let dist = LocationPrivacyService.safeDistanceMeters(ownLocation: own, partner: freshPartner, now: now)
         XCTAssertNotNil(dist)
         XCTAssertGreaterThan(dist ?? 0, 100)
+        XCTAssertTrue(LocationPrivacyService.canOpenDirectDirections(partner: freshPartner, now: now))
     }
 
     // AC08: AppLock defers deep link until unlock completes

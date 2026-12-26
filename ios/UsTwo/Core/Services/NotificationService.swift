@@ -4,19 +4,20 @@ import Observation
 import UIKit
 import UserNotifications
 
-/// Notification & APNs token coordinator (T03):
-/// - Requests permission only when user opts in (never forces at login).
-/// - Registers APNs only in Full builds with valid entitlement; degrades gracefully in Core builds.
-/// - Schedules local notifications for device-known events (wake alarm, anniversary milestone).
+/// Notification & APNs token coordinator (T03 / U41):
+/// - Returns real scheduling outcome instead of silently swallowing errors with try?.
+/// - Tracks pending wake reminder time & provides explicit cancel.
 @MainActor
 @Observable
 public final class NotificationService: NSObject {
     public private(set) var authorizationStatus: UNAuthorizationStatus = .notDetermined
     public private(set) var apnsTokenHex: String?
+    public private(set) var pendingWakeReminderDate: Date?
 
     private let config: AppConfig
     private let gateway: BackendGatewayProtocol
     private let secureStore: SecureStoreProtocol
+    private let wakeReminderId = "ustwo.wake.reminder"
 
     public init(config: AppConfig, gateway: BackendGatewayProtocol, secureStore: SecureStoreProtocol) {
         self.config = config
@@ -54,7 +55,16 @@ public final class NotificationService: NSObject {
         }
     }
 
-    public func scheduleLocalWakeReminder(at date: Date, note: String) async {
+    /// Schedules local wake reminder ONLY when notification permission is granted and add() succeeds (U41).
+    public func scheduleLocalWakeReminder(at date: Date, note: String) async -> Bool {
+        await refreshStatus()
+        if authorizationStatus == .notDetermined {
+            let granted = await requestAuthorization()
+            if !granted { return false }
+        } else if authorizationStatus != .authorized && authorizationStatus != .provisional {
+            return false
+        }
+
         let content = UNMutableNotificationContent()
         content.title = "Chào buổi sáng"
         content.body = note.isEmpty ? "Đến giờ thức dậy rồi!" : note
@@ -62,12 +72,23 @@ public final class NotificationService: NSObject {
 
         let comps = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute], from: date)
         let trigger = UNCalendarNotificationTrigger(dateMatching: comps, repeats: false)
-        let req = UNNotificationRequest(identifier: "ustwo.wake.\(Int(date.timeIntervalSince1970))", content: content, trigger: trigger)
-        try? await UNUserNotificationCenter.current().add(req)
+        let req = UNNotificationRequest(identifier: wakeReminderId, content: content, trigger: trigger)
+        do {
+            try await UNUserNotificationCenter.current().add(req)
+            pendingWakeReminderDate = date
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    public func cancelWakeReminder() {
+        UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [wakeReminderId])
+        pendingWakeReminderDate = nil
     }
 }
 
-/// Voice note recorder/player & light tactile feedback helper (AVAudioSession).
+/// Voice note recorder + real inline message audio player with progress, duration, interruption & lock cleanup (B05 / U18).
 @MainActor
 @Observable
 public final class VoiceAndHapticService: NSObject {
@@ -75,18 +96,23 @@ public final class VoiceAndHapticService: NSObject {
     public private(set) var recordedDuration: TimeInterval = 0
     public private(set) var recordedFileURL: URL?
     public private(set) var isPlaying = false
+    public private(set) var playingMessageId: UUID?
+    public private(set) var playbackProgress: Double = 0
+    public private(set) var playbackDuration: TimeInterval = 0
+    public private(set) var playbackError: String?
     public private(set) var micDenied = false
 
     private var recorder: AVAudioRecorder?
     private var player: AVAudioPlayer?
-    private var timer: Timer?
+    private var recordTimer: Timer?
+    private var playbackTimer: Timer?
 
     public func triggerSoftHaptic() {
-        let generator = UIImpactFeedbackGenerator(style: .soft)
-        generator.impactOccurred()
+        UIImpactFeedbackGenerator(style: .soft).impactOccurred()
     }
 
     public func startRecording() async -> Bool {
+        stopAllPlayback()
         let granted = await AVAudioApplication.requestRecordPermission()
         guard granted else {
             micDenied = true
@@ -110,7 +136,7 @@ public final class VoiceAndHapticService: NSObject {
             recordedFileURL = url
             recordedDuration = 0
             isRecording = true
-            timer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
+            recordTimer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
                 Task { @MainActor [weak self] in
                     self?.recordedDuration = self?.recorder?.currentTime ?? 0
                 }
@@ -122,8 +148,8 @@ public final class VoiceAndHapticService: NSObject {
     }
 
     public func stopRecording() {
-        timer?.invalidate()
-        timer = nil
+        recordTimer?.invalidate()
+        recordTimer = nil
         recorder?.stop()
         isRecording = false
     }
@@ -138,18 +164,64 @@ public final class VoiceAndHapticService: NSObject {
     }
 
     public func togglePreviewPlayback() {
-        if isPlaying {
-            player?.stop()
-            isPlaying = false
+        if isPlaying && playingMessageId == nil {
+            stopAllPlayback()
             return
         }
-        guard let url = recordedFileURL else { return }
-        do {
-            player = try AVAudioPlayer(contentsOf: url)
-            player?.play()
-            isPlaying = true
-        } catch {
-            isPlaying = false
+        guard let url = recordedFileURL, let data = try? Data(contentsOf: url) else { return }
+        playAudioData(data, messageId: nil)
+    }
+
+    public func toggleMessagePlayback(messageId: UUID, data: Data) {
+        if isPlaying && playingMessageId == messageId {
+            stopAllPlayback()
+            return
         }
+        playAudioData(data, messageId: messageId)
+    }
+
+    public func playAudioData(_ data: Data, messageId: UUID?) {
+        stopAllPlayback()
+        playbackError = nil
+        do {
+            let session = AVAudioSession.sharedInstance()
+            try? session.setCategory(.playback, mode: .default)
+            try? session.setActive(true)
+            let audioPlayer = try AVAudioPlayer(data: data)
+            audioPlayer.prepareToPlay()
+            guard audioPlayer.play() else {
+                playbackError = "Không thể phát đoạn thoại này."
+                return
+            }
+            player = audioPlayer
+            playingMessageId = messageId
+            playbackDuration = max(audioPlayer.duration, 0.5)
+            playbackProgress = 0
+            isPlaying = true
+            playbackTimer = Timer.scheduledTimer(withTimeInterval: 0.15, repeats: true) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    guard let self, let p = self.player else { return }
+                    if p.isPlaying {
+                        self.playbackDuration = max(p.duration, 0.5)
+                        self.playbackProgress = min(1.0, p.currentTime / self.playbackDuration)
+                    } else {
+                        self.stopAllPlayback()
+                    }
+                }
+            }
+        } catch {
+            playbackError = "Tệp âm thanh không hợp lệ hoặc bị gián đoạn."
+            stopAllPlayback()
+        }
+    }
+
+    public func stopAllPlayback() {
+        playbackTimer?.invalidate()
+        playbackTimer = nil
+        player?.stop()
+        player = nil
+        isPlaying = false
+        playingMessageId = nil
+        playbackProgress = 0
     }
 }

@@ -161,6 +161,17 @@ public final class PreviewBackendGateway: BackendGatewayProtocol, @unchecked Sen
         return await store.storeMediaBlob(thumbnailData ?? data)
     }
 
+    public func fetchMediaData(mediaId: UUID) async throws -> Data {
+        try await simulateNetworkChecks(isWrite: false)
+        if let data = await store.mediaBlobs[mediaId] { return data }
+        return PreviewAssetFactory.makeSamplePhoto(index: 0, title: "Ảnh mẫu", isLandscape: false)
+    }
+
+    public func openOneTimeMedia(messageId: UUID) async throws -> Data {
+        try await simulateNetworkChecks(isWrite: true)
+        return try await store.consumeOneTimeMedia(messageId: messageId)
+    }
+
     public func finalizeMoment(coupleId: UUID, clientMomentId: String, mediaId: UUID, caption: String?, allowWidget: Bool) async throws -> (momentId: UUID, messageId: UUID) {
         try await simulateNetworkChecks(isWrite: true)
         return await store.finalizePreviewMoment(clientMomentId: clientMomentId, mediaId: mediaId, caption: caption, allowWidget: allowWidget)
@@ -182,6 +193,11 @@ public final class PreviewBackendGateway: BackendGatewayProtocol, @unchecked Sen
     public func markMessageReceived(messageId: UUID) async throws {}
     public func markMessageRead(messageId: UUID) async throws {}
 
+    public func togglePinMessage(messageId: UUID, isPinned: Bool) async throws {
+        try await simulateNetworkChecks(isWrite: true)
+        await store.setMessagePinned(id: messageId, pinned: isPinned)
+    }
+
     public func recallMessage(messageId: UUID) async throws {
         try await simulateNetworkChecks(isWrite: true)
         await store.recallPreviewMessage(id: messageId)
@@ -196,6 +212,11 @@ public final class PreviewBackendGateway: BackendGatewayProtocol, @unchecked Sen
     public func sendTouch(coupleId: UUID, clientEventId: String, kind: String, note: String?) async throws -> (matched: Bool, todayMissCount: Int) {
         try await simulateNetworkChecks(isWrite: true)
         return (kind == "miss", 2)
+    }
+
+    public func syncSimultaneousTouch(coupleId: UUID, holding: Bool) async throws -> TouchPresenceDTO {
+        try await simulateNetworkChecks(isWrite: true)
+        return await store.updateSimultaneousTouch(holding: holding)
     }
 
     public func submitDrawingStroke(sessionId: UUID, stroke: DrawingStrokeItem) async throws -> Int64 {
@@ -236,28 +257,49 @@ public final class PreviewBackendGateway: BackendGatewayProtocol, @unchecked Sen
         try await store.redeemPreviewVoucher(id: letterId)
     }
 
+    public func fetchActiveDuoSession(coupleId: UUID) async throws -> DuoSessionItem? {
+        await store.fetchValidDuoSession()
+    }
+
     public func createDuoSession(coupleId: UUID, prompt: String?) async throws -> DuoSessionItem {
-        let role = await store.activeRole
-        let now = await store.clock.now
-        return DuoSessionItem(id: UUID(), initiatorId: role.userId, promptText: prompt, status: "invited", seat1MediaId: nil, seat2MediaId: nil, expiresAt: now.addingTimeInterval(1800))
+        try await simulateNetworkChecks(isWrite: true)
+        return await store.createPreviewDuoSession(prompt: prompt)
     }
 
     public func submitDuoPhoto(sessionId: UUID, mediaId: UUID) async throws -> DuoSessionItem {
-        let role = await store.activeRole
-        let now = await store.clock.now
-        return DuoSessionItem(id: sessionId, initiatorId: role.userId, promptText: nil, status: "completed", seat1MediaId: mediaId, seat2MediaId: mediaId, expiresAt: now.addingTimeInterval(1800))
+        try await simulateNetworkChecks(isWrite: true)
+        return try await store.submitPreviewDuoPhoto(sessionId: sessionId, mediaId: mediaId)
+    }
+
+    public func cancelDuoSession(sessionId: UUID) async throws {
+        await store.cancelPreviewDuoSession(sessionId: sessionId)
     }
 
     public func fetchSavedPlaces() async throws -> [SavedPlaceItem] { await store.savedPlaces }
-    public func savePlace(coupleId: UUID, place: SavedPlaceItem) async throws { await store.addSavedPlace(place) }
+    public func savePlace(coupleId: UUID, place: SavedPlaceItem) async throws {
+        try await simulateNetworkChecks(isWrite: true)
+        await store.addSavedPlace(place)
+    }
+    public func deleteSavedPlace(id: UUID) async throws {
+        try await simulateNetworkChecks(isWrite: true)
+        await store.removeSavedPlace(id: id)
+    }
     public func fetchCalendarEvents(coupleId: UUID) async throws -> [CalendarEventItem] { await store.calendarEvents }
-    public func addCalendarEvent(coupleId: UUID, event: CalendarEventItem) async throws { await store.addCalendarEvent(event) }
+    public func addCalendarEvent(coupleId: UUID, event: CalendarEventItem) async throws {
+        try await simulateNetworkChecks(isWrite: true)
+        await store.addCalendarEvent(event)
+    }
+    public func updateCalendarRSVP(eventId: UUID, status: String) async throws {
+        try await simulateNetworkChecks(isWrite: true)
+        await store.updatePreviewCalendarRSVP(eventId: eventId, status: status)
+    }
     public func fetchSharedLists(coupleId: UUID) async throws -> [SharedListItem] { await store.sharedLists }
     public func upsertSharedListItem(coupleId: UUID, item: SharedListItem) async throws { await store.upsertListItem(item) }
     public func fetchSharedFund(coupleId: UUID) async throws -> [SharedFundEntryItem] { await store.fundEntries }
     public func addFundEntry(coupleId: UUID, entry: SharedFundEntryItem) async throws { await store.addFund(entry) }
 
     public func fetchCoinBalance(coupleId: UUID) async throws -> Int { await store.coinBalance }
+    public func fetchCoinLedger(coupleId: UUID) async throws -> [CoinLedgerEntryItem] { await store.coinLedgerEntries }
     public func awardCoins(coupleId: UUID, idempotencyKey: String, amount: Int, reason: String) async throws -> Int {
         await store.awardPreviewCoins(key: idempotencyKey, amount: amount)
     }
@@ -286,7 +328,12 @@ public final class PreviewBackendGateway: BackendGatewayProtocol, @unchecked Sen
     }
 
     public func submitGameMove(sessionId: UUID, round: Int, moveIndex: Int, payload: [String: String]) async throws -> Bool {
-        await store.submitSecretGameMove(sessionId: sessionId, round: round, choice: payload["choice"] ?? "")
+        try await simulateNetworkChecks(isWrite: true)
+        return await store.submitSecretGamePayload(sessionId: sessionId, round: round, payload: payload)
+    }
+
+    public func fetchGameRoundReveal(sessionId: UUID, round: Int) async throws -> GameRoundRevealDTO {
+        await store.fetchPreviewGameRoundReveal(sessionId: sessionId, round: round)
     }
 }
 
@@ -581,12 +628,114 @@ extension PreviewWorldStore {
         return fetchDailyQuestionReveal()
     }
 
-    func submitSecretGameMove(sessionId: UUID, round: Int, choice: String) -> Bool {
+    func submitSecretGamePayload(sessionId: UUID, round: Int, payload: [String: String]) -> Bool {
         let key = "\(sessionId.uuidString):\(round)"
-        var map = secretGameChoices[key] ?? [:]
-        map[activeRole] = choice
-        secretGameChoices[key] = map
+        var map = gamePayloadsByRound[key] ?? [:]
+        map[activeRole] = payload
+        gamePayloadsByRound[key] = map
+        if let choice = payload["choice"] {
+            var cMap = secretGameChoices[key] ?? [:]
+            cMap[activeRole] = choice
+            secretGameChoices[key] = cMap
+        }
         return map.count == 2
+    }
+
+    func fetchPreviewGameRoundReveal(sessionId: UUID, round: Int) -> GameRoundRevealDTO {
+        let key = "\(sessionId.uuidString):\(round)"
+        let map = gamePayloadsByRound[key] ?? [:]
+        let selfP = map[activeRole]
+        let partnerP = map[activeRole.partner]
+        let both = (selfP != nil && partnerP != nil)
+        return GameRoundRevealDTO(revealed: both, selfPayload: selfP, partnerPayload: both ? partnerP : nil)
+    }
+
+    func consumeOneTimeMedia(messageId: UUID) throws -> Data {
+        guard !consumedOneTimeMessageIds.contains(messageId) else {
+            throw BackendError.forbidden("Nội dung xem 1 lần này đã được mở trước đó.")
+        }
+        guard let msg = messages.first(where: { $0.id == messageId }), msg.isOneTime else {
+            throw BackendError.forbidden("Không tìm thấy nội dung xem 1 lần hợp lệ.")
+        }
+        consumedOneTimeMessageIds.insert(messageId)
+        if let mid = msg.mediaId, let blob = mediaBlobs[mid] {
+            return blob
+        }
+        return PreviewAssetFactory.makeSamplePhoto(index: 3, title: "Ảnh xem 1 lần", isLandscape: false)
+    }
+
+    func setMessagePinned(id: UUID, pinned: Bool) {
+        if let idx = messages.firstIndex(where: { $0.id == id }) {
+            messages[idx].isPinned = pinned
+        }
+    }
+
+    func updateSimultaneousTouch(holding: Bool) -> TouchPresenceDTO {
+        if holding { touchHoldingRoles.insert(activeRole) } else { touchHoldingRoles.remove(activeRole) }
+        let partnerHolding = touchHoldingRoles.contains(activeRole.partner)
+        let matched = holding && partnerHolding
+        return TouchPresenceDTO(partnerHolding: partnerHolding, matched: matched, updatedAt: clock.now)
+    }
+
+    func fetchValidDuoSession() -> DuoSessionItem? {
+        guard var s = activeDuoSession else { return nil }
+        if clock.now > s.expiresAt && s.status != "completed" {
+            s.status = "expired"
+            activeDuoSession = s
+        }
+        return s.status == "cancelled" ? nil : s
+    }
+
+    func createPreviewDuoSession(prompt: String?) -> DuoSessionItem {
+        let s = DuoSessionItem(
+            id: UUID(), initiatorId: activeRole.userId, promptText: prompt,
+            status: "invited", seat1AuthorId: nil, seat1MediaId: nil,
+            seat2AuthorId: nil, seat2MediaId: nil, expiresAt: clock.now.addingTimeInterval(1800)
+        )
+        activeDuoSession = s
+        return s
+    }
+
+    func submitPreviewDuoPhoto(sessionId: UUID, mediaId: UUID) throws -> DuoSessionItem {
+        guard var s = activeDuoSession, s.id == sessionId else {
+            throw BackendError.forbidden("Phiên ảnh đôi không còn tồn tại.")
+        }
+        guard clock.now <= s.expiresAt else {
+            s.status = "expired"
+            activeDuoSession = s
+            throw BackendError.forbidden("Phiên ảnh đôi đã hết hạn.")
+        }
+        let uid = activeRole.userId
+        if s.seat1AuthorId == uid || s.seat2AuthorId == uid {
+            throw BackendError.forbidden("Bạn đã gửi ảnh phần của mình trong phiên này rồi.")
+        }
+        if s.seat1AuthorId == nil {
+            s.seat1AuthorId = uid
+            s.seat1MediaId = mediaId
+            s.status = "waiting_partner"
+        } else if s.seat2AuthorId == nil {
+            s.seat2AuthorId = uid
+            s.seat2MediaId = mediaId
+            s.status = "completed"
+        }
+        activeDuoSession = s
+        return s
+    }
+
+    func cancelPreviewDuoSession(sessionId: UUID) {
+        if activeDuoSession?.id == sessionId {
+            activeDuoSession?.status = "cancelled"
+        }
+    }
+
+    func removeSavedPlace(id: UUID) {
+        savedPlaces.removeAll { $0.id == id }
+    }
+
+    func updatePreviewCalendarRSVP(eventId: UUID, status: String) {
+        if let idx = calendarEvents.firstIndex(where: { $0.id == eventId }) {
+            calendarEvents[idx].rsvpStatus = status
+        }
     }
 }
 #endif

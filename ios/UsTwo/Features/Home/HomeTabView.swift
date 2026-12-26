@@ -1,14 +1,18 @@
 import SwiftUI
 
-/// Tab 1: Trang chủ — Warm Editorial Keepsake redesign
-/// - Editorial Couple Header with overlapping framed avatars, serif title & Love Day pill.
-/// - Magazine Polaroid Hero Carousel (Moment, Mini Map, Milestone Ring, Shared Room) + custom pill indicator.
-/// - Dual-Presence Status Card (mood, battery indicator, quick status composer).
-/// - Sculpted 4-tile Tactile Quick-Touch Dock (Nhớ, Ôm, Hôn, Thêm) with haptics & spring feedback.
+/// Tab 1: Trang chủ — Strictly aligned with M01 (01-home-camera-chat.png left) & U01–U04, B01, B06.
+/// - Header: 2 overlapping 36pt avatars (NO fake online dot!), "An & Bình", single line "313 ngày bên nhau", top-right "..." menu.
+/// - Photo first: crisp full-width rounded photo (zero text overlay on photo!). Tap photo -> full-screen viewer.
+/// - Below photo: "Bình · 8:12" + Save bookmark icon, serif caption, inline pill "Trả lời Bình…" (or "Nhắn thêm…" if own photo) bound to exact moment.id.
+/// - Single clean horizontal action row: Nhớ (heart), Ôm, Hôn, ... (Thêm).
 public struct HomeTabView: View {
     @Environment(AppEnvironment.self) private var env
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var selectedCardIndex = 0
+    @State private var selectedCardKey: String = "moment"
+    @State private var inlineReplyText = ""
+    @State private var inlineReplyMomentId: UUID?
+    @State private var inlineReplyError: String?
+    @State private var isSendingReply = false
+    @State private var fullScreenMoment: MomentItem?
     @State private var showCustomizeSheet = false
     @State private var showStatusSheet = false
     @State private var showMoreTouches = false
@@ -24,80 +28,104 @@ public struct HomeTabView: View {
         }
     }
 
-    private func cardLabel(for key: String) -> String {
+    private var activeCardKey: String {
+        if visibleCards.contains(selectedCardKey) { return selectedCardKey }
+        return visibleCards.first ?? "none"
+    }
+
+    private func cardTitle(_ key: String) -> String {
         switch key {
-        case "moment": return "Khoảnh khắc"
-        case "mini_map": return "Bản đồ"
+        case "moment": return "Ảnh mới nhất"
+        case "mini_map": return "Bản đồ thu nhỏ"
         case "memory": return "Cột mốc"
         case "room": return "Phòng chung"
-        default: return "Khoảnh khắc"
+        default: return "Ảnh mới nhất"
         }
     }
 
     public var body: some View {
         NavigationStack {
-            ZStack {
-                UsTwoAmbientBackground()
-                ScrollView(showsIndicators: false) {
-                    VStack(spacing: UsTwoTheme.spacingMD) {
-                        if !env.syncEngine.isOnline {
-                            OfflineStatusBanner(
-                                lastSyncedAt: env.syncEngine.lastSyncedAt,
-                                pendingCount: env.syncEngine.pendingOutboxCount
-                            ) {
-                                Task { await env.syncEngine.flushAllPending(); await env.refreshDelta() }
+            ScrollView(showsIndicators: false) {
+                VStack(alignment: .leading, spacing: UsTwoTheme.spacingMD) {
+                    if !env.syncEngine.isOnline {
+                        OfflineStatusBanner(
+                            lastSyncedAt: env.syncEngine.lastSyncedAt,
+                            pendingCount: env.syncEngine.pendingOutboxCount
+                        ) {
+                            Task {
+                                await env.syncEngine.flushAllPending(activeSenderId: env.activeUserId)
+                                await env.refreshDelta()
                             }
                         }
-
-                        if let banner = env.mutualMissBanner {
-                            mutualBannerView(banner)
-                        }
-
-                        headerBar
-
-                        VStack(spacing: 12) {
-                            TabView(selection: $selectedCardIndex) {
-                                ForEach(Array(visibleCards.enumerated()), id: \.offset) { idx, card in
-                                    cardView(for: card)
-                                        .tag(idx)
-                                        .padding(.horizontal, 2)
-                                }
-                            }
-                            .tabViewStyle(.page(indexDisplayMode: .never))
-                            .frame(height: 392)
-
-                            carouselIndicatorBar
-                        }
-
-                        statusStrip
-
-                        quickActionSection
                     }
-                    .padding(.horizontal, UsTwoTheme.spacingMD)
-                    .padding(.top, 6)
-                    .padding(.bottom, UsTwoTheme.spacingXL)
+
+                    if let banner = env.mutualMissBanner {
+                        HStack(spacing: 8) {
+                            Image(systemName: "heart.fill")
+                                .foregroundStyle(UsTwoTheme.accent)
+                            Text(banner)
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(UsTwoTheme.textPrimary)
+                            Spacer()
+                            Button { env.mutualMissBanner = nil } label: {
+                                Image(systemName: "xmark")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(UsTwoTheme.textSecondary)
+                            }
+                            .frame(minWidth: UsTwoTheme.minTouchSize, minHeight: UsTwoTheme.minTouchSize)
+                            .accessibilityLabel("Đóng thông báo cùng nhớ nhau")
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 6)
+                        .background(UsTwoTheme.accentSoft)
+                        .clipShape(RoundedRectangle(cornerRadius: UsTwoTheme.cornerSM, style: .continuous))
+                    }
+
+                    // Header (M01 / U01)
+                    headerBar
+
+                    // Optional active partner status line (ONLY when partner shared & unexpired — B01)
+                    if let activeStatus = env.activePartnerStatus {
+                        partnerStatusLine(activeStatus)
+                    }
+
+                    // Main card area (default Photo, or user-selected secondary card, or explicit "Chọn nội dung" if all hidden — U03)
+                    if visibleCards.isEmpty {
+                        UsTwoEmptyStateView(
+                            icon: "rectangle.stack",
+                            title: "Bạn đang ẩn tất cả mục Trang chủ",
+                            subtitle: "Chọn lại nội dung bạn muốn xem mỗi khi mở UsTwo.",
+                            actionTitle: "Chọn nội dung"
+                        ) {
+                            showCustomizeSheet = true
+                        }
+                        .usTwoCard()
+                    } else if visibleCards.count == 1 {
+                        cardView(for: visibleCards[0])
+                    } else {
+                        TabView(selection: Binding(
+                            get: { activeCardKey },
+                            set: { selectedCardKey = $0 }
+                        )) {
+                            ForEach(visibleCards, id: \.self) { card in
+                                cardView(for: card)
+                                    .tag(card)
+                            }
+                        }
+                        .tabViewStyle(.page(indexDisplayMode: .never))
+                        .frame(minHeight: 490)
+                    }
+
+                    // Single clean horizontal Quick-Touch row: Nhớ · Ôm · Hôn · Thêm (M01 / U04)
+                    quickTouchRow
                 }
+                .padding(.horizontal, UsTwoTheme.spacingMD)
+                .padding(.top, 8)
+                .padding(.bottom, UsTwoTheme.spacingLG)
             }
+            .background(UsTwoTheme.background.ignoresSafeArea())
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        UsTwoHaptics.light()
-                        showCustomizeSheet = true
-                    } label: {
-                        Image(systemName: "slider.horizontal.3")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(UsTwoTheme.textPrimary)
-                            .frame(width: 36, height: 36)
-                            .background(UsTwoTheme.surface)
-                            .clipShape(Circle())
-                            .overlay(Circle().stroke(UsTwoTheme.divider, lineWidth: 1))
-                            .shadow(color: UsTwoTheme.cardShadow, radius: 6, y: 2)
-                    }
-                    .frame(minWidth: UsTwoTheme.minTouchSize, minHeight: UsTwoTheme.minTouchSize)
-                    .accessibilityLabel("Tùy chỉnh Trang chủ")
-                }
-            }
+            .toolbar(.hidden, for: .navigationBar)
             .refreshable {
                 await env.refreshDelta()
             }
@@ -107,45 +135,20 @@ public struct HomeTabView: View {
             .sheet(isPresented: $showStatusSheet) {
                 StatusComposerSheet()
             }
-            .confirmationDialog("Thêm tương tác", isPresented: $showMoreTouches) {
-                Button("Thả tim") { Task { await env.sendQuickTouch(kind: "heart") } }
-                Button("Chọc nhẹ") { Task { await env.sendQuickTouch(kind: "poke") } }
-                Button("Xoa đầu") { Task { await env.sendQuickTouch(kind: "pat") } }
-                Button("Làm hòa") { Task { await env.sendQuickTouch(kind: "makeup") } }
-                Button("Rủ đi chơi") { Task { await env.sendQuickTouch(kind: "date_invite") } }
-                Button("Hủy", role: .cancel) {}
+            .sheet(isPresented: $showMoreTouches) {
+                MoreQuickTouchesSheet()
+            }
+            .fullScreenCover(item: $fullScreenMoment) { moment in
+                MomentFullScreenView(moment: moment)
             }
         }
     }
 
-    private func mutualBannerView(_ banner: String) -> some View {
-        HStack(spacing: 10) {
-            Image(systemName: "sparkles")
-                .font(.subheadline.weight(.bold))
-                .foregroundStyle(.white)
-            Text(banner)
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.white)
-            Spacer()
-            Button {
-                env.mutualMissBanner = nil
-            } label: {
-                Image(systemName: "xmark.circle.fill")
-                    .foregroundStyle(.white.opacity(0.85))
-            }
-            .frame(minWidth: UsTwoTheme.minTouchSize, minHeight: UsTwoTheme.minTouchSize)
-            .accessibilityLabel("Đóng thông báo")
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 8)
-        .background(UsTwoTheme.accentGradient)
-        .clipShape(RoundedRectangle(cornerRadius: UsTwoTheme.cornerSM, style: .continuous))
-        .shadow(color: UsTwoTheme.accent.opacity(0.30), radius: 10, y: 4)
-    }
+    // MARK: - M01 Header (36pt overlapping avatars, single day-count line, "..." menu)
 
     private var headerBar: some View {
-        let partnerLabel = env.viewerOverrides.partnerNickname ?? env.couple?.partnerDisplayName ?? "Người ấy"
-        let selfLabel = env.couple?.selfDisplayName ?? "Bạn"
+        let partnerLabel = env.partnerDisplayLabel
+        let selfLabel = env.selfDisplayLabel
         let days = env.couple?.startDate.flatMap {
             CoupleCalendarMath.loveDayCount(
                 startDate: $0,
@@ -155,90 +158,96 @@ public struct HomeTabView: View {
         }
 
         return HStack(spacing: 12) {
-            HStack(spacing: -12) {
-                AvatarBadgeView(initials: String(selfLabel.prefix(1)), size: 46, accent: UsTwoTheme.accent)
-                AvatarBadgeView(initials: String(partnerLabel.prefix(1)), size: 46, accent: UsTwoTheme.peach, showOnlineDot: true)
+            Button {
+                showStatusSheet = true
+            } label: {
+                HStack(spacing: -10) {
+                    AvatarBadgeView(initials: String(selfLabel.prefix(1)), size: 36, accent: UsTwoTheme.accent)
+                    AvatarBadgeView(initials: String(partnerLabel.prefix(1)), size: 36, accent: UsTwoTheme.peach)
+                }
             }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Cập nhật trạng thái của bạn")
 
-            VStack(alignment: .leading, spacing: 3) {
+            VStack(alignment: .leading, spacing: 2) {
                 Text("\(selfLabel) & \(partnerLabel)")
-                    .font(UsTwoTheme.editorialTitle(21))
+                    .font(.headline)
                     .foregroundStyle(UsTwoTheme.textPrimary)
                     .lineLimit(1)
 
                 if let days {
-                    HStack(spacing: 5) {
-                        Image(systemName: "heart.fill")
-                            .font(.caption2)
-                            .foregroundStyle(UsTwoTheme.accent)
-                        Text("Ngày thứ \(days) bên nhau")
-                            .font(.caption.weight(.semibold))
-                            .monospacedDigit()
-                            .foregroundStyle(UsTwoTheme.textSecondary)
-                    }
+                    Text("\(days) ngày bên nhau")
+                        .font(.subheadline)
+                        .monospacedDigit()
+                        .foregroundStyle(UsTwoTheme.textSecondary)
                 } else {
                     Text(env.couple?.relationshipName ?? "Hai đứa mình")
-                        .font(.caption.weight(.medium))
+                        .font(.subheadline)
                         .foregroundStyle(UsTwoTheme.textSecondary)
                 }
             }
 
-            Spacer()
+            Spacer(minLength: 8)
 
-            if let days {
-                VStack(spacing: 0) {
-                    Text("\(days)")
-                        .font(.system(.headline, design: .serif, weight: .bold))
-                        .monospacedDigit()
-                        .foregroundStyle(UsTwoTheme.accent)
-                    Text("NGÀY")
-                        .font(.system(size: 9, weight: .bold))
-                        .tracking(0.8)
-                        .foregroundStyle(UsTwoTheme.textSecondary)
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 7)
-                .background(UsTwoTheme.surface)
-                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(UsTwoTheme.divider, lineWidth: 1))
-                .shadow(color: UsTwoTheme.cardShadow, radius: 8, y: 3)
-            }
-        }
-        .padding(.top, 2)
-    }
-
-    private var carouselIndicatorBar: some View {
-        HStack(spacing: 8) {
-            ForEach(Array(visibleCards.enumerated()), id: \.offset) { idx, card in
-                let isSelected = idx == selectedCardIndex
-                Button {
-                    UsTwoHaptics.light()
-                    if reduceMotion {
-                        selectedCardIndex = idx
-                    } else {
-                        withAnimation(UsTwoTheme.tactileSpring) { selectedCardIndex = idx }
-                    }
-                } label: {
-                    HStack(spacing: 5) {
-                        Capsule()
-                            .fill(isSelected ? UsTwoTheme.accent : UsTwoTheme.textSecondary.opacity(0.28))
-                            .frame(width: isSelected ? 20 : 6, height: 6)
-                        if isSelected {
-                            Text(cardLabel(for: card))
-                                .font(.caption2.weight(.semibold))
-                                .foregroundStyle(UsTwoTheme.accent)
+            Menu {
+                if visibleCards.count > 1 {
+                    Section("Chuyển nhanh") {
+                        ForEach(visibleCards, id: \.self) { card in
+                            Button {
+                                selectedCardKey = card
+                            } label: {
+                                if activeCardKey == card {
+                                    Label(cardTitle(card), systemImage: "checkmark")
+                                } else {
+                                    Text(cardTitle(card))
+                                }
+                            }
                         }
                     }
-                    .padding(.horizontal, isSelected ? 10 : 4)
-                    .padding(.vertical, 6)
-                    .background(isSelected ? UsTwoTheme.accentSoft : .clear)
-                    .clipShape(Capsule())
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Thẻ \(cardLabel(for: card))")
+                Section {
+                    Button {
+                        showStatusSheet = true
+                    } label: {
+                        Label("Trạng thái của tôi", systemImage: "face.smiling")
+                    }
+                    Button {
+                        showCustomizeSheet = true
+                    } label: {
+                        Label("Tùy chỉnh Trang chủ", systemImage: "slider.horizontal.3")
+                    }
+                }
+            } label: {
+                Image(systemName: "ellipsis")
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(UsTwoTheme.textPrimary)
+                    .frame(width: UsTwoTheme.minTouchSize, height: UsTwoTheme.minTouchSize)
             }
+            .accessibilityLabel("Menu Trang chủ")
+            .accessibilityIdentifier("home_menu_button")
         }
     }
+
+    private func partnerStatusLine(_ status: PartnerStatusDTO) -> some View {
+        let text = (status.customText?.isEmpty == false ? status.customText! : status.preset.labelVi)
+        let batteryPart: String = {
+            guard let bat = status.batteryLevel, bat >= 0 && bat <= 100 else { return "" }
+            return " · Pin \(bat)%"
+        }()
+        return HStack(spacing: 6) {
+            Image(systemName: status.preset.symbolName)
+                .font(.caption)
+                .foregroundStyle(UsTwoTheme.textSecondary)
+            Text("\(env.partnerDisplayLabel): \(text)\(batteryPart)")
+                .font(.caption)
+                .foregroundStyle(UsTwoTheme.textSecondary)
+                .lineLimit(1)
+            Spacer()
+        }
+        .padding(.horizontal, 2)
+    }
+
+    // MARK: - Cards
 
     @ViewBuilder
     private func cardView(for card: String) -> some View {
@@ -256,531 +265,543 @@ public struct HomeTabView: View {
         }
     }
 
+    /// M01 Photo First + Below-photo Metadata + Bookmark Save + Inline Reply Field bound to exact moment.id (U02)
     private var latestMomentCard: some View {
         let moment = env.focusedMomentId.flatMap { id in env.moments.first(where: { $0.id == id }) } ?? env.moments.first
-        let partnerLabel = env.viewerOverrides.partnerNickname ?? env.couple?.partnerDisplayName ?? "Người ấy"
-        let selfLabel = env.couple?.selfDisplayName ?? "Bạn"
 
         return Group {
             if let moment {
-                let senderLabel = (moment.senderId == env.activeUserId) ? selfLabel : partnerLabel
-                Button {
-                    UsTwoHaptics.light()
-                    env.replyToMoment(moment)
-                } label: {
-                    ZStack {
-                        if let data = moment.localThumbnailData, let img = UIImage(data: data) {
-                            Image(uiImage: img)
-                                .resizable()
-                                .scaledToFill()
-                                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        } else {
-                            LinearGradient(
-                                colors: [UsTwoTheme.accent.opacity(0.25), UsTwoTheme.peach.opacity(0.20)],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            )
-                            VStack(spacing: 10) {
-                                Image(systemName: "photo.fill")
-                                    .font(.system(size: 42))
-                                    .foregroundStyle(UsTwoTheme.accent)
-                                Text(moment.caption ?? "Khoảnh khắc mới nhất")
-                                    .font(UsTwoTheme.editorialTitle(20))
-                                    .multilineTextAlignment(.center)
-                                    .padding(.horizontal)
-                            }
-                        }
+                let isOwnMoment = moment.senderId == env.activeUserId
+                let senderName = isOwnMoment ? env.selfDisplayLabel : env.partnerDisplayLabel
+                let replyPlaceholder = isOwnMoment ? "Nhắn thêm…" : "Trả lời \(env.partnerDisplayLabel)…"
+                let isSaved = env.savedMomentIds.contains(moment.id)
 
-                        // Dark bottom scrim guarantees >= 7:1 contrast for caption & CTA
-                        UsTwoTheme.photoBottomScrim
-
-                        VStack {
-                            // Top floating sender & time chip
-                            HStack {
-                                HStack(spacing: 6) {
-                                    Circle()
-                                        .fill(moment.senderId == env.activeUserId ? UsTwoTheme.accent : UsTwoTheme.peach)
-                                        .frame(width: 8, height: 8)
-                                    Text(senderLabel)
-                                        .font(.caption.weight(.semibold))
-                                        .foregroundStyle(.white)
-                                    Text("•")
-                                        .foregroundStyle(.white.opacity(0.7))
-                                    Text(moment.createdAt.formatted(date: .omitted, time: .shortened))
-                                        .font(.caption)
-                                        .monospacedDigit()
-                                        .foregroundStyle(.white.opacity(0.88))
-                                }
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 6)
-                                .background(.black.opacity(0.38))
-                                .clipShape(Capsule())
-
-                                Spacer()
-
-                                if moment.allowWidget {
-                                    Image(systemName: "sparkles")
-                                        .font(.caption.weight(.bold))
-                                        .foregroundStyle(.white)
-                                        .padding(7)
-                                        .background(.black.opacity(0.34))
-                                        .clipShape(Circle())
-                                        .accessibilityHidden(true)
-                                }
-                            }
-                            .padding(14)
-
-                            Spacer()
-
-                            // Bottom editorial caption + frosted reply CTA
-                            HStack(alignment: .bottom, spacing: 12) {
-                                VStack(alignment: .leading, spacing: 4) {
-                                    if let caption = moment.caption, !caption.isEmpty {
-                                        Text(caption)
-                                            .font(UsTwoTheme.editorialTitle(20))
-                                            .foregroundStyle(.white)
-                                            .lineLimit(2)
-                                            .multilineTextAlignment(.leading)
-                                    }
-                                    Text(moment.createdAt.formatted(date: .abbreviated, time: .shortened))
-                                        .font(.caption)
-                                        .foregroundStyle(.white.opacity(0.82))
-                                }
-                                Spacer(minLength: 8)
-                                HStack(spacing: 5) {
-                                    Image(systemName: "arrowshape.turn.up.left.fill")
-                                        .font(.caption2.weight(.bold))
-                                    Text("Trả lời")
-                                        .font(.caption.weight(.semibold))
-                                }
-                                .foregroundStyle(.white)
-                                .padding(.horizontal, 13)
-                                .padding(.vertical, 9)
-                                .background(.white.opacity(0.22))
-                                .clipShape(Capsule())
-                                .overlay(Capsule().stroke(.white.opacity(0.38), lineWidth: 1))
-                            }
-                            .padding(16)
-                        }
+                VStack(alignment: .leading, spacing: 12) {
+                    // Clean photo with ZERO text overlay; tap opens full-screen viewer (U02)
+                    Button {
+                        fullScreenMoment = moment
+                    } label: {
+                        MomentImageView(moment: moment)
+                            .frame(maxWidth: .infinity)
+                            .aspectRatio(0.88, contentMode: .fit)
+                            .clipShape(RoundedRectangle(cornerRadius: UsTwoTheme.cornerMD, style: .continuous))
                     }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .clipShape(RoundedRectangle(cornerRadius: UsTwoTheme.cornerLG, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: UsTwoTheme.cornerLG, style: .continuous)
-                            .stroke(.white.opacity(0.35), lineWidth: 1)
-                    )
-                    .shadow(color: UsTwoTheme.cardShadow, radius: 18, x: 0, y: 10)
+                    .buttonStyle(UsTwoTactileButtonStyle())
+                    .accessibilityLabel("Ảnh của \(senderName). Chạm để xem lớn.")
+
+                    // Sender · Time + Save bookmark icon (distinct from Nhớ heart!)
+                    HStack(alignment: .center) {
+                        Text("\(senderName) · \(moment.createdAt.formatted(date: .omitted, time: .shortened))")
+                            .font(.subheadline)
+                            .monospacedDigit()
+                            .foregroundStyle(UsTwoTheme.textSecondary)
+                        Spacer()
+                        Button {
+                            env.toggleSaveMoment(moment)
+                            UsTwoHaptics.light()
+                        } label: {
+                            Image(systemName: isSaved ? "bookmark.fill" : "bookmark")
+                                .font(.body)
+                                .foregroundStyle(isSaved ? UsTwoTheme.accent : UsTwoTheme.textPrimary)
+                                .frame(width: UsTwoTheme.minTouchSize, height: UsTwoTheme.minTouchSize, alignment: .trailing)
+                        }
+                        .accessibilityLabel(isSaved ? "Bỏ lưu ảnh" : "Lưu ảnh")
+                    }
+
+                    // Editorial serif caption directly below metadata (M01)
+                    if let caption = moment.caption, !caption.isEmpty {
+                        Text(caption)
+                            .font(UsTwoTheme.editorialTitle(21))
+                            .foregroundStyle(UsTwoTheme.textPrimary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+
+                    // Inline reply field directly below caption (binds original moment.id even if new moment arrives — U02/B06)
+                    HStack(spacing: 8) {
+                        TextField(replyPlaceholder, text: $inlineReplyText)
+                            .font(.body)
+                            .foregroundStyle(UsTwoTheme.textPrimary)
+                            .onChange(of: inlineReplyText) { _, text in
+                                if !text.isEmpty && inlineReplyMomentId == nil {
+                                    inlineReplyMomentId = moment.id
+                                } else if text.isEmpty {
+                                    inlineReplyMomentId = nil
+                                }
+                            }
+
+                        Button {
+                            Task { await sendInlineReply(defaultMoment: moment) }
+                        } label: {
+                            if isSendingReply {
+                                ProgressView()
+                                    .frame(width: 36, height: 36)
+                            } else {
+                                Image(systemName: "paperplane")
+                                    .font(.body)
+                                    .foregroundStyle(inlineReplyText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? UsTwoTheme.textSecondary : UsTwoTheme.accent)
+                                    .frame(width: 36, height: 36)
+                            }
+                        }
+                        .disabled(inlineReplyText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isSendingReply)
+                        .accessibilityLabel("Gửi trả lời")
+                    }
+                    .padding(.leading, 14)
+                    .padding(.trailing, 6)
+                    .frame(minHeight: 46)
+                    .background(UsTwoTheme.surfaceElevated)
+                    .clipShape(Capsule())
+
+                    if let err = inlineReplyError {
+                        Text(err)
+                            .font(.caption)
+                            .foregroundStyle(UsTwoTheme.statusDanger)
+                    }
                 }
-                .buttonStyle(UsTwoTactileButtonStyle())
-                .accessibilityLabel("Khoảnh khắc mới nhất của \(senderLabel). Chạm để trả lời trong trò chuyện.")
             } else {
                 UsTwoEmptyStateView(
-                    icon: "camera.aperture",
-                    title: "Gửi khoảnh khắc đầu tiên",
-                    subtitle: "Chụp một tấm ảnh nhỏ trong ngày để xuất hiện ngay trên Trang chủ của cả hai.",
+                    icon: "camera",
+                    title: "Gửi ảnh đầu tiên",
+                    subtitle: "Chụp một khoảnh khắc nhỏ trong ngày để hiện ngay tại đây.",
                     actionTitle: "Mở máy ảnh"
                 ) {
                     env.selectedTab = .capture
                 }
-                .frame(maxHeight: .infinity)
-                .usTwoCard(cornerRadius: UsTwoTheme.cornerLG)
+                .usTwoCard()
             }
         }
     }
 
     private var miniMapCard: some View {
-        let partnerName = env.viewerOverrides.partnerNickname ?? env.couple?.partnerDisplayName ?? "Người ấy"
-        return VStack(alignment: .leading, spacing: 16) {
+        let loc = env.locationService.partnerLocation
+        let isAuthorized = LocationPrivacyService.isPartnerFixAuthorized(loc, now: env.clock.now)
+        let isFresh = LocationPrivacyService.isPartnerFixFresh(loc, now: env.clock.now)
+
+        return VStack(alignment: .leading, spacing: 14) {
             HStack {
-                UsTwoIconBadge(systemName: "location.fill", tint: UsTwoTheme.sage, size: 42)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("BẢN ĐỒ THU NHỎ")
-                        .font(UsTwoTheme.sectionEyebrow)
-                        .tracking(1.0)
-                        .foregroundStyle(UsTwoTheme.sage)
-                    Text("Vị trí của \(partnerName)")
-                        .font(UsTwoTheme.editorialTitle(20))
-                }
+                Text("Bản đồ thu nhỏ")
+                    .font(UsTwoTheme.editorialTitle(22))
                 Spacer()
+                Button("Mở bản đồ") { env.selectedTab = .map }
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(UsTwoTheme.accent)
             }
-
-            // Styled soft radar visual preview
-            ZStack {
-                RoundedRectangle(cornerRadius: 20, style: .continuous)
-                    .fill(
-                        LinearGradient(
-                            colors: [UsTwoTheme.sage.opacity(0.14), UsTwoTheme.surfaceElevated],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
-                    )
-                Circle()
-                    .stroke(UsTwoTheme.sage.opacity(0.22), lineWidth: 1.5)
-                    .frame(width: 140, height: 140)
-                Circle()
-                    .stroke(UsTwoTheme.sage.opacity(0.35), lineWidth: 1.5)
-                    .frame(width: 84, height: 84)
-                VStack(spacing: 8) {
-                    AvatarBadgeView(initials: String(partnerName.prefix(1)), size: 44, accent: UsTwoTheme.peach, showOnlineDot: true)
-                    if let loc = env.locationService.partnerLocation, loc.shared, loc.hasFix {
-                        Text(loc.placeLabel ?? "Vị trí \(loc.precisionLevel?.titleVi.lowercased() ?? "gần đúng")")
-                            .font(.subheadline.weight(.semibold))
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 5)
-                            .background(UsTwoTheme.surface)
-                            .clipShape(Capsule())
-                            .shadow(color: UsTwoTheme.cardShadow, radius: 4, y: 2)
-                    } else {
-                        Text("Chưa chia sẻ vị trí")
-                            .font(.subheadline.weight(.medium))
-                            .foregroundStyle(UsTwoTheme.textSecondary)
-                    }
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-            HStack {
-                if let loc = env.locationService.partnerLocation, loc.shared, let measured = loc.measuredAt {
-                    Label("Cập nhật \(measured.formatted(date: .omitted, time: .shortened))", systemImage: "clock")
-                        .font(.caption)
-                        .foregroundStyle(UsTwoTheme.textSecondary)
-                } else {
-                    Text("Chủ động bật hoặc dừng bất kỳ lúc nào")
-                        .font(.caption)
+            Divider()
+            if isAuthorized, let loc {
+                Text(loc.placeLabel ?? (loc.precisionLevel == .approximate ? "Vị trí gần đúng" : "Đang chia sẻ vị trí"))
+                    .font(.headline)
+                if let measured = loc.measuredAt {
+                    Text(isFresh ? "Cập nhật lúc \(measured.formatted(date: .omitted, time: .shortened))" : "Lần cuối lúc \(measured.formatted(date: .omitted, time: .shortened))")
+                        .font(.subheadline)
                         .foregroundStyle(UsTwoTheme.textSecondary)
                 }
-                Spacer()
-                Button {
-                    UsTwoHaptics.light()
-                    env.selectedTab = .map
-                } label: {
-                    Label("Mở bản đồ", systemImage: "arrow.up.right")
-                        .font(.caption.weight(.semibold))
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 9)
-                        .background(UsTwoTheme.sage)
-                        .foregroundStyle(.white)
-                        .clipShape(Capsule())
+                if let dist = LocationPrivacyService.safeDistanceMeters(ownLocation: env.locationService.lastOwnFix, partner: loc, now: env.clock.now) {
+                    Text(dist < 1000 ? "Cách nhau khoảng \(Int(dist)) m" : String(format: "Cách nhau khoảng %.1f km", dist / 1000))
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(UsTwoTheme.accent)
                 }
-                .buttonStyle(UsTwoTactileButtonStyle())
+            } else {
+                Text("\(env.partnerDisplayLabel) chưa chia sẻ vị trí")
+                    .font(.body)
+                    .foregroundStyle(UsTwoTheme.textSecondary)
+            }
+            Spacer(minLength: 24)
+            UsTwoPrimaryButton("Mở Bản đồ") {
+                env.selectedTab = .map
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .usTwoCard(cornerRadius: UsTwoTheme.cornerLG)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .usTwoCard()
     }
 
     private var memoryHighlightCard: some View {
         let start = env.couple?.startDate
-        let days = start.flatMap {
-            CoupleCalendarMath.loveDayCount(startDate: $0, now: env.clock.now, timeZoneIdentifier: env.couple?.timezone ?? "Asia/Ho_Chi_Minh")
-        }
+        let tz = env.couple?.timezone ?? "Asia/Ho_Chi_Minh"
+        let days = start.flatMap { CoupleCalendarMath.loveDayCount(startDate: $0, now: env.clock.now, timeZoneIdentifier: tz) }
         let next = days.flatMap { CoupleCalendarMath.nextMilestone(currentDays: $0) }
-        let progress: Double = {
-            guard let days, let target = next?.targetDays, target > 0 else { return 0.25 }
-            return min(1.0, max(0.08, Double(days) / Double(target)))
-        }()
+        let nextAnniv = start.flatMap { CoupleCalendarMath.nextAnniversary(from: $0, now: env.clock.now, timeZoneIdentifier: tz) }
 
-        return VStack(alignment: .leading, spacing: 16) {
-            HStack {
-                UsTwoIconBadge(systemName: "sparkles.rectangle.stack.fill", tint: UsTwoTheme.honey, size: 42)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("KỶ NIỆM & CỘT MỐC")
-                        .font(UsTwoTheme.sectionEyebrow)
-                        .tracking(1.0)
-                        .foregroundStyle(UsTwoTheme.honey)
-                    Text("Chặng đường hai đứa")
-                        .font(UsTwoTheme.editorialTitle(20))
-                }
-                Spacer()
+        return VStack(alignment: .leading, spacing: 14) {
+            Text("Cột mốc sắp tới")
+                .font(UsTwoTheme.editorialTitle(22))
+            Divider()
+            if let next {
+                Text("Còn \(next.daysRemaining) ngày")
+                    .font(UsTwoTheme.editorialDisplay(30))
+                    .monospacedDigit()
+                Text("đến mốc \(next.targetDays) ngày bên nhau")
+                    .font(.subheadline)
+                    .foregroundStyle(UsTwoTheme.textSecondary)
+            } else if let nextAnniv {
+                Text("Kỷ niệm năm tiếp theo")
+                    .font(.headline)
+                Text(nextAnniv.formatted(date: .long, time: .omitted))
+                    .font(.subheadline)
+                    .foregroundStyle(UsTwoTheme.textSecondary)
+            } else {
+                Text("Đặt ngày bắt đầu để tự động tính mốc 100, 365, 1.000 ngày và kỷ niệm hằng năm.")
+                    .font(.subheadline)
+                    .foregroundStyle(UsTwoTheme.textSecondary)
             }
-
-            HStack(spacing: 18) {
-                ZStack {
-                    Circle()
-                        .stroke(UsTwoTheme.honey.opacity(0.18), lineWidth: 10)
-                    Circle()
-                        .trim(from: 0, to: progress)
-                        .stroke(
-                            LinearGradient(colors: [UsTwoTheme.accent, UsTwoTheme.honey], startPoint: .topLeading, endPoint: .bottomTrailing),
-                            style: StrokeStyle(lineWidth: 10, lineCap: .round)
-                        )
-                        .rotationEffect(.degrees(-90))
-                    VStack(spacing: 1) {
-                        Text("\(next?.daysRemaining ?? 0)")
-                            .font(UsTwoTheme.editorialDisplay(28))
-                            .monospacedDigit()
-                            .foregroundStyle(UsTwoTheme.textPrimary)
-                        Text("ngày nữa")
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(UsTwoTheme.textSecondary)
-                    }
-                }
-                .frame(width: 112, height: 112)
-
-                VStack(alignment: .leading, spacing: 6) {
-                    if let next {
-                        Text("Mốc \(next.targetDays) ngày")
-                            .font(UsTwoTheme.editorialTitle(20))
-                        Text("Đã lưu \(env.moments.count) khoảnh khắc cùng nhau trong album chung.")
-                            .font(.caption)
-                            .foregroundStyle(UsTwoTheme.textSecondary)
-                            .lineSpacing(2)
-                    } else {
-                        Text("Đặt ngày bắt đầu")
-                            .font(UsTwoTheme.editorialTitle(18))
-                        Text("Nhập ngày bắt đầu trong Hai đứa để tự động đếm mốc 100, 365, 1.000 ngày.")
-                            .font(.caption)
-                            .foregroundStyle(UsTwoTheme.textSecondary)
-                    }
-                }
-            }
-            .frame(maxHeight: .infinity)
-
-            UsTwoPrimaryButton("Mở Nhật ký & Album", systemImage: "book.pages.fill") {
-                env.selectedTab = .us
+            Spacer(minLength: 24)
+            UsTwoPrimaryButton("Xem Cột mốc") {
+                env.navigateToUs(.milestones)
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .usTwoCard(cornerRadius: UsTwoTheme.cornerLG)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .usTwoCard()
     }
 
     private var sharedRoomPreviewCard: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            HStack {
-                UsTwoIconBadge(systemName: "sofa.fill", tint: UsTwoTheme.plum, size: 42)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("THẾ GIỚI CHUNG")
-                        .font(UsTwoTheme.sectionEyebrow)
-                        .tracking(1.0)
-                        .foregroundStyle(UsTwoTheme.plum)
-                    Text("Góc nhỏ của hai đứa")
-                        .font(UsTwoTheme.editorialTitle(20))
-                }
-                Spacer()
-            }
-
-            HStack(spacing: 10) {
-                worldMiniPill(icon: "sofa.fill", label: "Phòng chung", tint: UsTwoTheme.plum)
-                worldMiniPill(icon: "pawprint.fill", label: "Thú cưng", tint: UsTwoTheme.peach)
-                worldMiniPill(icon: "leaf.fill", label: "Cây yêu", tint: UsTwoTheme.sage)
-            }
-            .frame(maxHeight: .infinity)
-
-            Text("Trang trí phòng, chăm thú cưng, tưới cây tình yêu và chơi các trò chơi mini cùng nhau.")
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Phòng chung")
+                .font(UsTwoTheme.editorialTitle(22))
+            Divider()
+            Text("Ghé thăm căn phòng nhỏ, chăm thú cưng và tưới cây cùng \(env.partnerDisplayLabel).")
                 .font(.subheadline)
                 .foregroundStyle(UsTwoTheme.textSecondary)
-                .lineSpacing(3)
-
-            UsTwoPrimaryButton("Vào thế giới chung", systemImage: "sparkles") {
-                env.selectedTab = .us
+            Spacer(minLength: 24)
+            UsTwoPrimaryButton("Mở Phòng chung") {
+                env.navigateToUs(.sharedRoom)
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .usTwoCard(cornerRadius: UsTwoTheme.cornerLG)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .usTwoCard()
     }
 
-    private func worldMiniPill(icon: String, label: String, tint: Color) -> some View {
-        VStack(spacing: 8) {
-            UsTwoIconBadge(systemName: icon, tint: tint, size: 44)
-            Text(label)
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(UsTwoTheme.textPrimary)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 14)
-        .background(tint.opacity(0.08))
-        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-    }
+    // MARK: - Single Clean Horizontal Quick-Touch Row (M01 / U04)
 
-    private var statusStrip: some View {
-        let partnerName = env.viewerOverrides.partnerNickname ?? env.couple?.partnerDisplayName ?? "Người ấy"
-        return HStack(spacing: 12) {
-            UsTwoIconBadge(
-                systemName: env.partnerStatus?.preset.symbolName ?? "sparkle",
-                tint: UsTwoTheme.peach,
-                size: 40
-            )
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 6) {
-                    Text(partnerName)
-                        .font(.caption.weight(.bold))
-                        .foregroundStyle(UsTwoTheme.textSecondary)
-                    if let bat = env.partnerStatus?.batteryLevel {
-                        HStack(spacing: 3) {
-                            Image(systemName: bat <= 20 ? "battery.25" : "battery.75")
-                                .font(.caption2)
-                            Text("\(bat)%")
-                                .font(.caption2.weight(.semibold))
-                                .monospacedDigit()
-                        }
-                        .foregroundStyle(bat <= 20 ? UsTwoTheme.statusDanger : UsTwoTheme.sage)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background((bat <= 20 ? UsTwoTheme.statusDanger : UsTwoTheme.sage).opacity(0.12))
-                        .clipShape(Capsule())
-                    }
-                }
-                if let ps = env.partnerStatus {
-                    HStack(spacing: 5) {
-                        if let emoji = ps.moodEmoji { Text(emoji) }
-                        Text(ps.customText?.isEmpty == false ? ps.customText! : ps.preset.labelVi)
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(UsTwoTheme.textPrimary)
-                            .lineLimit(1)
-                    }
-                } else {
-                    Text("Chưa cập nhật trạng thái")
-                        .font(.subheadline)
-                        .foregroundStyle(UsTwoTheme.textSecondary)
-                }
-            }
-            Spacer(minLength: 6)
-            Button {
-                UsTwoHaptics.light()
-                showStatusSheet = true
-            } label: {
-                Text(env.ownStatus?.preset.labelVi ?? "Trạng thái")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(UsTwoTheme.accent)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 9)
-                    .background(UsTwoTheme.accentSoft)
-                    .clipShape(Capsule())
-            }
-            .buttonStyle(UsTwoTactileButtonStyle())
-            .frame(minHeight: UsTwoTheme.minTouchSize)
-        }
-        .usTwoCard(cornerRadius: 20, padding: 14)
-    }
-
-    private var quickActionSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("CHẠM NHANH GỬI NGƯỜI ẤY")
-                .font(UsTwoTheme.sectionEyebrow)
-                .tracking(1.0)
-                .foregroundStyle(UsTwoTheme.textSecondary)
-                .padding(.leading, 4)
-
-            HStack(spacing: 10) {
-                quickTile(
-                    title: "Nhớ",
-                    icon: "heart.fill",
-                    tint: UsTwoTheme.accent,
-                    badge: env.todayMissCount > 0 ? "\(env.todayMissCount)" : nil
-                ) {
-                    UsTwoHaptics.medium()
+    private var quickTouchRow: some View {
+        VStack(spacing: 0) {
+            Divider().padding(.bottom, 8)
+            HStack(spacing: 4) {
+                quickActionItem(title: "Nhớ", icon: "heart") {
                     Task { await env.sendQuickTouch(kind: "miss") }
                 }
-                quickTile(title: "Ôm", icon: "figure.2.arms.open", tint: UsTwoTheme.peach) {
-                    UsTwoHaptics.light()
+                quickActionItem(title: "Ôm", icon: "figure.2.arms.open") {
                     Task { await env.sendQuickTouch(kind: "hug") }
                 }
-                quickTile(title: "Hôn", icon: "mouth.fill", tint: UsTwoTheme.plum) {
-                    UsTwoHaptics.light()
+                quickActionItem(title: "Hôn", icon: "mouth") {
                     Task { await env.sendQuickTouch(kind: "kiss") }
                 }
-                quickTile(title: "Thêm", icon: "sparkles", tint: UsTwoTheme.honey) {
-                    UsTwoHaptics.light()
+                Button {
                     showMoreTouches = true
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .font(.body)
+                        .foregroundStyle(UsTwoTheme.textPrimary)
+                        .frame(maxWidth: .infinity, minHeight: UsTwoTheme.minTouchSize)
                 }
+                .accessibilityLabel("Thêm tương tác")
             }
         }
     }
 
-    private func quickTile(title: String, icon: String, tint: Color, badge: String? = nil, action: @escaping () -> Void) -> some View {
+    private func quickActionItem(title: String, icon: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            VStack(spacing: 7) {
-                ZStack(alignment: .topTrailing) {
-                    Circle()
-                        .fill(tint.opacity(0.16))
-                        .frame(width: 42, height: 42)
-                        .overlay(
-                            Image(systemName: icon)
-                                .font(.system(size: 18, weight: .semibold))
-                                .foregroundStyle(tint)
-                        )
-                    if let badge {
-                        Text(badge)
-                            .font(.system(size: 10, weight: .bold))
-                            .monospacedDigit()
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 2)
-                            .background(tint)
-                            .clipShape(Capsule())
-                            .offset(x: 6, y: -4)
-                    }
-                }
+            HStack(spacing: 6) {
+                Image(systemName: icon)
+                    .font(.subheadline)
                 Text(title)
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(UsTwoTheme.textPrimary)
+                    .font(.subheadline)
             }
-            .frame(maxWidth: .infinity, minHeight: 82)
-            .background(UsTwoTheme.surface)
-            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(UsTwoTheme.divider, lineWidth: 1))
-            .shadow(color: UsTwoTheme.cardShadow, radius: 10, x: 0, y: 4)
+            .foregroundStyle(UsTwoTheme.textPrimary)
+            .frame(maxWidth: .infinity, minHeight: UsTwoTheme.minTouchSize)
         }
         .buttonStyle(UsTwoTactileButtonStyle())
     }
+
+    private func sendInlineReply(defaultMoment: MomentItem) async {
+        guard let couple = env.couple, let uid = env.activeUserId else { return }
+        let trimmed = inlineReplyText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+
+        // Preserve original moment ID the user started replying to (U02 / B06)
+        let targetMomentId = inlineReplyMomentId ?? defaultMoment.id
+        let replyTargetMsgId = env.messages.first(where: { $0.momentId == targetMomentId })?.id
+
+        isSendingReply = true
+        inlineReplyError = nil
+        defer { isSendingReply = false }
+
+        let outbox = env.syncEngine.enqueueMessage(
+            coupleId: couple.id,
+            senderId: uid,
+            kind: "text",
+            body: trimmed,
+            replyTo: replyTargetMsgId
+        )
+        let outcome = await env.syncEngine.flushItem(clientId: outbox.clientId, activeSenderId: uid)
+        switch outcome {
+        case .confirmed:
+            UsTwoHaptics.success()
+            inlineReplyText = ""
+            inlineReplyMomentId = nil
+            await env.refreshDelta()
+            env.selectedTab = .chat
+        case .queuedOffline:
+            inlineReplyText = ""
+            inlineReplyMomentId = nil
+            env.globalBannerMessage = "Đã lưu trả lời để gửi ngay khi có mạng."
+        case .failed(let msg):
+            inlineReplyError = "Chưa gửi được: \(msg)"
+        }
+    }
 }
 
-private struct StatusComposerSheet: View {
+/// Reusable authorized moment image loader.
+public struct MomentImageView: View {
+    @Environment(AppEnvironment.self) private var env
+    let moment: MomentItem
+    @State private var loadedData: Data?
+
+    public init(moment: MomentItem) {
+        self.moment = moment
+    }
+
+    public var body: some View {
+        ZStack {
+            UsTwoTheme.surfaceElevated
+            if let data = loadedData ?? moment.localThumbnailData ?? env.mediaCache[moment.mediaId],
+               let uiImage = UIImage(data: data) {
+                Image(uiImage: uiImage)
+                    .resizable()
+                    .scaledToFill()
+            } else {
+                Image(systemName: "photo")
+                    .font(.largeTitle)
+                    .foregroundStyle(UsTwoTheme.textSecondary)
+            }
+        }
+        .clipped()
+        .task(id: moment.mediaId) {
+            if loadedData == nil && moment.localThumbnailData == nil {
+                loadedData = await env.loadMediaData(mediaId: moment.mediaId)
+            }
+        }
+    }
+}
+
+/// Full-screen photo viewer separating View vs Reply vs Save to Journal (U02 / U28 / B06).
+public struct MomentFullScreenView: View {
+    @Environment(AppEnvironment.self) private var env
+    @Environment(\.dismiss) private var dismiss
+    let moment: MomentItem
+    @State private var savedToJournal = false
+
+    public init(moment: MomentItem) {
+        self.moment = moment
+    }
+
+    public var body: some View {
+        NavigationStack {
+            VStack(spacing: 0) {
+                Spacer()
+                MomentImageView(moment: moment)
+                    .aspectRatio(contentMode: .fit)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                Spacer()
+                VStack(alignment: .leading, spacing: 10) {
+                    let sender = moment.senderId == env.activeUserId ? env.selfDisplayLabel : env.partnerDisplayLabel
+                    Text("\(sender) · \(moment.createdAt.formatted(date: .abbreviated, time: .shortened))")
+                        .font(.caption)
+                        .foregroundStyle(.white.opacity(0.75))
+                    if let caption = moment.caption, !caption.isEmpty {
+                        Text(caption)
+                            .font(UsTwoTheme.editorialTitle(19))
+                            .foregroundStyle(.white)
+                    }
+                    HStack(spacing: 12) {
+                        Button {
+                            dismiss()
+                            env.replyToMoment(moment)
+                        } label: {
+                            Label("Trả lời", systemImage: "arrowshape.turn.up.left")
+                                .font(.subheadline.weight(.semibold))
+                                .frame(maxWidth: .infinity, minHeight: UsTwoTheme.minTouchSize)
+                                .background(UsTwoTheme.accent)
+                                .foregroundStyle(UsTwoTheme.onAccent)
+                                .clipShape(RoundedRectangle(cornerRadius: UsTwoTheme.cornerSM))
+                        }
+
+                        Button {
+                            Task { await saveAsJournal() }
+                        } label: {
+                            Label(savedToJournal ? "Đã lưu nhật ký" : "Lưu nhật ký", systemImage: savedToJournal ? "checkmark" : "book")
+                                .font(.subheadline.weight(.semibold))
+                                .frame(maxWidth: .infinity, minHeight: UsTwoTheme.minTouchSize)
+                                .background(.white.opacity(0.16))
+                                .foregroundStyle(.white)
+                                .clipShape(RoundedRectangle(cornerRadius: UsTwoTheme.cornerSM))
+                        }
+                        .disabled(savedToJournal)
+                    }
+                }
+                .padding(16)
+            }
+            .background(Color.black.ignoresSafeArea())
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Đóng") { dismiss() }
+                        .foregroundStyle(.white)
+                }
+            }
+        }
+    }
+
+    private func saveAsJournal() async {
+        guard let cid = env.couple?.id, let uid = env.activeUserId else { return }
+        let entry = JournalEntryItem(
+            id: UUID(), authorId: uid,
+            title: moment.caption?.isEmpty == false ? moment.caption! : "Khoảnh khắc đáng nhớ",
+            entryDate: moment.createdAt, body: moment.caption ?? "",
+            mediaId: moment.mediaId, placeName: nil, isReference: true
+        )
+        try? await env.gateway.saveJournalEntry(coupleId: cid, entry: entry)
+        savedToJournal = true
+    }
+}
+
+/// Pre-filled Status Composer + Clear option + Sleep reminder entry (U04 / U41 / R09).
+public struct StatusComposerSheet: View {
     @Environment(AppEnvironment.self) private var env
     @Environment(\.dismiss) private var dismiss
     @State private var preset: StatusPreset = .free
     @State private var customText = ""
-    @State private var moodEmoji = "😊"
     @State private var expiresHours = 2
+    @State private var errorMessage: String?
 
-    var body: some View {
+    public init() {}
+
+    public var body: some View {
         NavigationStack {
             Form {
-                Section("Trạng thái nhanh") {
+                Section("Trạng thái hiện tại của bạn") {
                     Picker("Chọn trạng thái", selection: $preset) {
                         ForEach(StatusPreset.allCases) { p in
                             Label(p.labelVi, systemImage: p.symbolName).tag(p)
                         }
                     }
                     TextField("Lời nhắn ngắn (tùy chọn)", text: $customText)
-                    TextField("Biểu tượng cảm xúc", text: $moodEmoji)
                 }
                 Section("Thời hạn hiển thị") {
                     Picker("Tự ẩn sau", selection: $expiresHours) {
                         Text("1 giờ").tag(1)
-                        Text("2 giờ (mặc định)").tag(2)
+                        Text("2 giờ").tag(2)
                         Text("4 giờ").tag(4)
                         Text("8 giờ").tag(8)
                     }
                 }
-            }
-            .navigationTitle("Trạng thái của bạn")
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Đóng") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Lưu") {
-                        Task {
-                            guard let coupleId = env.couple?.id else { return }
-                            let dto = PartnerStatusDTO(
-                                preset: preset,
-                                customText: customText.isEmpty ? nil : customText,
-                                moodEmoji: moodEmoji.isEmpty ? nil : moodEmoji,
-                                expiresAt: env.clock.now.addingTimeInterval(Double(expiresHours * 3600)),
-                                batteryLevel: env.sharingSettings.shareBattery ? Int(max(0, UIDevice.current.batteryLevel * 100)) : nil,
-                                isCharging: env.sharingSettings.shareCharging ? (UIDevice.current.batteryState == .charging) : nil,
-                                batteryMeasuredAt: env.sharingSettings.shareBattery ? env.clock.now : nil,
-                                activityLabel: nil,
-                                lastActiveAt: env.sharingSettings.shareLastActive ? env.clock.now : nil,
-                                updatedAt: env.clock.now
-                            )
-                            env.ownStatus = dto
-                            try? await env.gateway.updateOwnStatus(coupleId: coupleId, status: dto)
-                            UsTwoHaptics.success()
+                Section("Giờ ngủ & Thức dậy") {
+                    NavigationLink { DateAndSleepView(initialMode: .sleep) } label: {
+                        Label("Chúc ngủ ngon & Nhắc giờ thức", systemImage: "moon.stars")
+                    }
+                }
+                if env.ownStatus != nil {
+                    Section {
+                        Button("Xóa trạng thái hiện tại", role: .destructive) {
+                            env.ownStatus = nil
                             dismiss()
                         }
                     }
                 }
+                if let errorMessage {
+                    Section {
+                        Text(errorMessage).font(.footnote).foregroundStyle(UsTwoTheme.statusDanger)
+                    }
+                }
             }
+            .navigationTitle("Trạng thái của tôi")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Đóng") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Lưu") {
+                        Task { await saveStatus() }
+                    }
+                }
+            }
+            .onAppear {
+                if let existing = env.ownStatus {
+                    preset = existing.preset
+                    customText = existing.customText ?? ""
+                }
+            }
+        }
+    }
+
+    private func saveStatus() async {
+        guard let coupleId = env.couple?.id else { return }
+        UIDevice.current.isBatteryMonitoringEnabled = true
+        let rawBat = UIDevice.current.batteryLevel
+        let measuredBattery: Int? = (env.sharingSettings.shareBattery && rawBat >= 0) ? Int(rawBat * 100) : nil
+        let dto = PartnerStatusDTO(
+            preset: preset,
+            customText: customText.trimmingCharacters(in: .whitespaces).isEmpty ? nil : customText.trimmingCharacters(in: .whitespaces),
+            moodEmoji: nil,
+            expiresAt: env.clock.now.addingTimeInterval(Double(expiresHours * 3600)),
+            batteryLevel: measuredBattery,
+            isCharging: env.sharingSettings.shareCharging && rawBat >= 0 ? (UIDevice.current.batteryState == .charging) : nil,
+            batteryMeasuredAt: measuredBattery != nil ? env.clock.now : nil,
+            activityLabel: nil,
+            lastActiveAt: env.sharingSettings.shareLastActive ? env.clock.now : nil,
+            updatedAt: env.clock.now
+        )
+        do {
+            try await env.gateway.updateOwnStatus(coupleId: coupleId, status: dto)
+            env.ownStatus = dto
+            UsTwoHaptics.success()
+            dismiss()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+}
+
+private struct MoreQuickTouchesSheet: View {
+    @Environment(AppEnvironment.self) private var env
+    @Environment(\.dismiss) private var dismiss
+    @State private var customNote = ""
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section("Gửi ngay") {
+                    Button { sendAndClose("heart") } label: { Label("Thả tim", systemImage: "heart") }
+                    Button { sendAndClose("poke") } label: { Label("Chọc nhẹ", systemImage: "hand.point.right") }
+                    Button { sendAndClose("pat") } label: { Label("Xoa đầu", systemImage: "hand.wave") }
+                    Button { sendAndClose("makeup") } label: { Label("Làm hòa nhé", systemImage: "hands.sparkles") }
+                }
+                Section("Viết lời nhắn") {
+                    TextField("Gửi một câu ấm áp cho \(env.partnerDisplayLabel)...", text: $customNote)
+                    Button("Gửi lời nhắn") {
+                        let note = customNote.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard !note.isEmpty else { return }
+                        Task {
+                            await env.sendQuickTouch(kind: "note", note: note)
+                            dismiss()
+                        }
+                    }
+                    .disabled(customNote.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+                Section {
+                    Button {
+                        dismiss()
+                        env.navigateToUs(.quickInteractions)
+                    } label: {
+                        Label("Chạm đồng thời hai máy", systemImage: "hand.tap")
+                    }
+                }
+            }
+            .navigationTitle("Thêm tương tác")
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Đóng") { dismiss() } }
+            }
+        }
+    }
+
+    private func sendAndClose(_ kind: String) {
+        Task {
+            await env.sendQuickTouch(kind: kind)
+            dismiss()
         }
     }
 }
@@ -792,16 +813,16 @@ private struct HomeCustomizeSheet: View {
     @State private var hidden: Set<String> = []
 
     private let labels: [String: String] = [
-        "moment": "Ảnh khoảnh khắc mới nhất",
+        "moment": "Ảnh mới nhất",
         "mini_map": "Bản đồ thu nhỏ",
-        "memory": "Kỷ niệm & Cột mốc",
-        "room": "Căn phòng chung (V2.0)"
+        "memory": "Cột mốc",
+        "room": "Phòng chung"
     ]
 
     var body: some View {
         NavigationStack {
             List {
-                Section(footer: Text("Thay đổi này chỉ áp dụng trên máy của bạn, không ảnh hưởng Trang chủ của người ấy.")) {
+                Section(footer: Text("Thay đổi này chỉ áp dụng trên máy của bạn, không ảnh hưởng Trang chủ của \(env.partnerDisplayLabel).")) {
                     ForEach(order, id: \.self) { card in
                         Toggle(labels[card] ?? card, isOn: Binding(
                             get: { !hidden.contains(card) },
@@ -811,6 +832,12 @@ private struct HomeCustomizeSheet: View {
                         ))
                     }
                     .onMove { src, dst in order.move(fromOffsets: src, toOffset: dst) }
+                }
+                Section {
+                    Toggle("Ẩn thế giới ảo (Phòng, Thú cưng, Cây)", isOn: Binding(
+                        get: { env.viewerOverrides.hideV2World },
+                        set: { env.viewerOverrides.hideV2World = $0 }
+                    ))
                 }
             }
             .environment(\.editMode, .constant(.active))
@@ -824,7 +851,6 @@ private struct HomeCustomizeSheet: View {
                         if let cid = env.couple?.id {
                             Task { try? await env.gateway.saveViewerOverrides(coupleId: cid, overrides: env.viewerOverrides) }
                         }
-                        UsTwoHaptics.success()
                         dismiss()
                     }
                 }

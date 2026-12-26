@@ -22,7 +22,7 @@ public struct RootView: View {
                 }
             }
 
-            // Face ID / Passcode Lock overlay (blocks deep link navigation until unlocked, AC08)
+            // Lock overlay (Face ID or device passcode — U49 / AC08)
             if env.authRoute == .ready && !env.appLock.isUnlocked {
                 AppLockOverlayView()
             }
@@ -30,30 +30,30 @@ public struct RootView: View {
             // App Switcher privacy curtain
             if env.appLock.isPrivacyCurtainVisible {
                 ZStack {
-                    UsTwoAmbientBackground()
-                    VStack(spacing: 14) {
-                        ZStack {
-                            Circle()
-                                .fill(UsTwoTheme.accentSoft)
-                                .frame(width: 88, height: 88)
-                            Image(systemName: "heart.fill")
-                                .font(.system(size: 38))
-                                .foregroundStyle(UsTwoTheme.accentGradient)
-                        }
+                    UsTwoTheme.background.ignoresSafeArea()
+                    VStack(spacing: 10) {
+                        Image(systemName: "heart")
+                            .font(.system(size: 36, weight: .light))
+                            .foregroundStyle(UsTwoTheme.accent)
                         Text("UsTwo")
-                            .font(UsTwoTheme.editorialDisplay(30))
-                        Text("Không gian riêng tư")
-                            .font(.subheadline)
-                            .foregroundStyle(UsTwoTheme.textSecondary)
+                            .font(UsTwoTheme.editorialDisplay(28))
+                            .foregroundStyle(UsTwoTheme.textPrimary)
                     }
                 }
             }
 
             #if USTWO_PREVIEW
-            PreviewFloatingOverlay()
+            if !env.hidePreviewChromeForCapture {
+                PreviewFloatingOverlay()
+            }
             #endif
         }
         .tint(UsTwoTheme.accent)
+        .onChange(of: env.appLock.isUnlocked) { _, unlocked in
+            if !unlocked {
+                env.voiceHaptic.stopAllPlayback()
+            }
+        }
         .alert("Thông báo", isPresented: Binding(
             get: { env.globalBannerMessage != nil },
             set: { if !$0 { env.globalBannerMessage = nil } }
@@ -65,7 +65,8 @@ public struct RootView: View {
     }
 }
 
-/// Exact five-tab navigation shell required by Section 4 (no admin tabs, no dead buttons).
+/// Exact five-tab navigation shell required by Section 4 & mockups M01–M05:
+/// Trang chủ -> Bản đồ -> Chụp -> Chat -> Hai đứa
 public struct MainFiveTabView: View {
     @Environment(AppEnvironment.self) private var env
 
@@ -73,23 +74,23 @@ public struct MainFiveTabView: View {
         @Bindable var env = env
         TabView(selection: $env.selectedTab) {
             HomeTabView()
-                .tabItem { Label("Trang chủ", systemImage: "house.fill") }
+                .tabItem { Label("Trang chủ", systemImage: "house") }
                 .tag(MainTab.home)
 
             MapTabView()
-                .tabItem { Label("Bản đồ", systemImage: "map.fill") }
+                .tabItem { Label("Bản đồ", systemImage: "map") }
                 .tag(MainTab.map)
 
             CaptureTabView()
-                .tabItem { Label("Chụp", systemImage: "camera.circle.fill") }
+                .tabItem { Label("Chụp", systemImage: "camera") }
                 .tag(MainTab.capture)
 
             ChatTabView()
-                .tabItem { Label("Trò chuyện", systemImage: "bubble.left.and.bubble.right.fill") }
+                .tabItem { Label("Chat", systemImage: "bubble.left") }
                 .tag(MainTab.chat)
 
             UsTabView()
-                .tabItem { Label("Hai đứa", systemImage: "heart.text.square.fill") }
+                .tabItem { Label("Hai đứa", systemImage: "heart") }
                 .tag(MainTab.us)
         }
         .tint(UsTwoTheme.accent)
@@ -98,49 +99,52 @@ public struct MainFiveTabView: View {
 
 private struct AppLockOverlayView: View {
     @Environment(AppEnvironment.self) private var env
+    @State private var isAuthenticating = false
 
     var body: some View {
         ZStack {
-            UsTwoAmbientBackground()
-            VStack(spacing: 22) {
-                ZStack {
-                    Circle()
-                        .fill(UsTwoTheme.accentSoft)
-                        .frame(width: 96, height: 96)
-                    Image(systemName: "lock.heart.fill")
-                        .font(.system(size: 42))
-                        .foregroundStyle(UsTwoTheme.accentGradient)
-                }
+            UsTwoTheme.background.ignoresSafeArea()
+            VStack(spacing: 20) {
+                Image(systemName: "lock")
+                    .font(.system(size: 36, weight: .light))
+                    .foregroundStyle(UsTwoTheme.accent)
+                    .accessibilityHidden(true)
+
                 VStack(spacing: 6) {
                     Text("UsTwo đang được khóa")
                         .font(UsTwoTheme.editorialTitle(24))
-                    Text("Xác thực bằng Face ID hoặc mật mã iPhone để mở không gian riêng của hai bạn.")
+                        .foregroundStyle(UsTwoTheme.textPrimary)
+                    Text("Xác thực bằng Face ID hoặc mật mã iPhone để tiếp tục.")
                         .font(.subheadline)
                         .foregroundStyle(UsTwoTheme.textSecondary)
                         .multilineTextAlignment(.center)
                 }
+
                 if let err = env.appLock.lastAuthError {
                     Text(err)
                         .font(.footnote)
                         .foregroundStyle(UsTwoTheme.statusDanger)
+                        .multilineTextAlignment(.center)
                 }
-                UsTwoPrimaryButton("Mở khóa bằng Face ID", systemImage: "faceid") {
-                    Task {
-                        if await env.appLock.unlock() {
-                            env.flushPendingDeepLinkAfterUnlock()
-                        }
-                    }
+
+                UsTwoPrimaryButton("Mở khóa", systemImage: "lock.open", isLoading: isAuthenticating) {
+                    Task { await attemptUnlock() }
                 }
-                .frame(maxWidth: 260)
+                .frame(maxWidth: 240)
             }
             .padding(28)
-            .usTwoCard(cornerRadius: UsTwoTheme.cornerLG)
-            .padding(24)
         }
         .task {
-            if await env.appLock.unlock() {
-                env.flushPendingDeepLinkAfterUnlock()
-            }
+            await attemptUnlock()
+        }
+    }
+
+    private func attemptUnlock() async {
+        guard !isAuthenticating else { return }
+        isAuthenticating = true
+        defer { isAuthenticating = false }
+        if await env.appLock.unlock() {
+            env.flushPendingDeepLinkAfterUnlock()
         }
     }
 }

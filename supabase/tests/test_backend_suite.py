@@ -134,10 +134,10 @@ def test_ios_swift_sources_structural_integrity_and_no_placeholders():
         closes = stripped.count("}")
         assert opens == closes, f"Unbalanced braces in {sf.relative_to(ROOT)}: {opens} '{{' vs {closes} '}}'"
 
-    # Verify exact 5-tab navigation order (Section 4)
+    # Verify exact 5-tab navigation order (M01-M05 Redesign: tab 4 renamed "Chat")
     root_src = (ROOT / "ios" / "UsTwo" / "App" / "RootView.swift").read_text(encoding="utf-8")
     tab_labels = re.findall(r'Label\("([^"]+)",\s*systemImage:', root_src)
-    assert tab_labels == ["Trang chủ", "Bản đồ", "Chụp", "Trò chuyện", "Hai đứa"], f"Unexpected tab order: {tab_labels}"
+    assert tab_labels == ["Trang chủ", "Bản đồ", "Chụp", "Chat", "Hai đứa"], f"Unexpected tab order: {tab_labels}"
 
     # Verify WidgetSnapshot never stores secrets or raw GPS coordinates (check non-comment code)
     widget_snap_raw = (ROOT / "ios" / "Shared" / "WidgetSnapshot.swift").read_text(encoding="utf-8")
@@ -145,12 +145,52 @@ def test_ios_swift_sources_structural_integrity_and_no_placeholders():
     for forbidden in ["accessToken", "refreshToken", "latitude", "longitude", "password"]:
         assert forbidden not in widget_snap_code, f"Forbidden sensitive field '{forbidden}' in WidgetSnapshot.swift"
 
-    # Verify every feature view linked from UsTabView exists as a declared struct
+    # Verify M05 Hai đứa 5-row hub + gear Cài đặt AND all 18 feature destinations (R01-R18)
     us_tab_src = (ROOT / "ios" / "UsTwo" / "Features" / "Us" / "UsTabView.swift").read_text(encoding="utf-8")
-    linked_views = re.findall(r"NavigationLink\s*\{\s*([A-Z][A-Za-z0-9_]+)\(\)", us_tab_src)
-    assert len(linked_views) >= 15
-    for view_name in linked_views:
-        assert f"struct {view_name}:" in combined_source, f"Linked view struct missing: {view_name}"
+    for row_title in ["Album ảnh", "Nhật ký", "Thư", "Lịch chung", "Góc vui", "Cài đặt"]:
+        assert f'"{row_title}"' in us_tab_src, f"Missing M05 hub label '{row_title}' in UsTabView.swift"
+
+    required_feature_views = [
+        "AlbumAndMemoryMapView",
+        "JournalView",
+        "LettersHubView",
+        "MilestonesView",
+        "QuickInteractionsView",
+        "SharedDrawingView",
+        "DuoPhotoView",
+        "SavedPlacesView",
+        "DateAndSleepView",
+        "CalendarAndListsView",
+        "SharedRoomView",
+        "VirtualPetView",
+        "LoveTreeView",
+        "DailyQuestionView",
+        "MiniGamesHubView",
+        "ProfileHubView",
+        "WidgetAndNotifySettingsView",
+        "PrivacySettingsView",
+    ]
+    for view_name in required_feature_views:
+        assert f"{view_name}()" in us_tab_src, f"Destination route missing in UsTabView.swift: {view_name}"
+        assert f"struct {view_name}:" in combined_source, f"Feature view struct missing: {view_name}"
+
+    # Redesign root-bug regression guards (B02, B03, B07, U13, U57, U62)
+    capture_src = (ROOT / "ios" / "UsTwo" / "Features" / "Capture" / "CaptureTabView.swift").read_text(encoding="utf-8")
+    assert "allowWidget = false" in capture_src, "M07/U13 violation: allowWidget must default to false"
+
+    duo_src = (ROOT / "ios" / "UsTwo" / "Features" / "Us" / "Activities" / "DuoPhotoView.swift").read_text(encoding="utf-8")
+    assert "isReadyToCompose" in duo_src, "B02 violation: DuoPhotoView must require session.isReadyToCompose"
+
+    drawing_src = (ROOT / "ios" / "UsTwo" / "Features" / "Us" / "Interactions" / "SharedDrawingView.swift").read_text(encoding="utf-8")
+    assert "env.sharedDrawingSessionId" in drawing_src, "B07 violation: SharedDrawingView must use shared couple sessionId"
+
+    games_src = (ROOT / "ios" / "UsTwo" / "Features" / "Us" / "Together" / "MiniGamesHubView.swift").read_text(encoding="utf-8")
+    assert "struct DrawAndGuessGameView:" in games_src, "U62 violation: Vẽ và đoán must have a dedicated game view"
+
+    for feat_file in (ROOT / "ios" / "UsTwo" / "Features").rglob("*.swift"):
+        feat_text = re.sub(r"//[^\n]*", "", feat_file.read_text(encoding="utf-8"))
+        assert "10.7769" not in feat_text and "106.7009" not in feat_text, f"B03 violation: hardcoded fallback coordinate in {feat_file.name}"
+        assert "bitcoinsign" not in feat_text, f"U57/U59 violation: Bitcoin icon found in {feat_file.name}"
 
 
 def test_required_deliverable_docs_present():

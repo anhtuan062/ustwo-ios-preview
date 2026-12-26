@@ -3,11 +3,11 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <meta name="theme-color" content="#C97A7E" />
+  <meta name="theme-color" content="#FCFAF7" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="default" />
   <meta name="apple-mobile-web-app-title" content="UsTwo Notify" />
-  <title>UsTwo Notify • Thông báo riêng tư</title>
+  <title>UsTwo Notify · Báo khi có tin</title>
   <link rel="manifest" href="./manifest.webmanifest" />
   <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png" />
   <link rel="stylesheet" href="./styles.css" />
@@ -15,60 +15,71 @@
 <body>
   <main class="container">
     <header class="hero">
-      <div class="badge">UsTwo Notify</div>
-      <h1>Thông báo riêng cho hai bạn</h1>
-      <p class="subtitle">Nhận thông báo kín đáo khi đã đóng ứng dụng UsTwo trên iPhone mà không cần gói Apple Developer trả phí.</p>
+      <div class="eyebrow">UsTwo Notify</div>
+      <h1>Báo khi có tin mới</h1>
+      <p class="subtitle">Nhận thông báo kín đáo trên iPhone khi bạn đóng ứng dụng UsTwo.</p>
     </header>
 
-    <section id="env-banner" class="card warning hidden"></section>
+    <section id="env-banner" class="card notice hidden"></section>
 
-    <section id="open-bridge" class="card accent-card hidden">
+    <!-- Push-Landing Bridge Mode (focused when opened from a notification) -->
+    <section id="open-bridge" class="card bridge-card hidden">
       <h2>Có cập nhật mới từ người ấy</h2>
-      <p id="bridge-desc">Chạm nút bên dưới để mở đúng nội dung trong ứng dụng UsTwo.</p>
+      <p id="bridge-desc" class="hint">Chạm nút bên dưới để mở thẳng vào UsTwo.</p>
       <a id="open-native-btn" class="btn primary" href="ustwo://home">Mở ứng dụng UsTwo</a>
-      <p class="hint">Nếu iPhone không mở được ứng dụng, hãy kiểm tra xem SideStore đã gia hạn chữ ký 7 ngày cho UsTwo hay chưa.</p>
+      <p class="hint small">Nếu không mở được, hãy kiểm tra xem ứng dụng UsTwo đã được gia hạn 7 ngày trên SideStore chưa.</p>
+      <button id="toggle-setup-btn" class="link-btn subtle-btn hidden" type="button">Mở cài đặt thông báo</button>
     </section>
 
-    <section class="card">
-      <h2>Bước 1 • Cấu hình máy chủ HTTPS</h2>
-      <label for="api-base">URL dự án Supabase HTTPS</label>
-      <input id="api-base" type="url" placeholder="https://YOUR-PROJECT.supabase.co" autocomplete="off" />
-      <button id="save-endpoint-btn" class="btn secondary" type="button">Lưu địa chỉ máy chủ</button>
-    </section>
-
-    <section class="card">
-      <h2>Bước 2 • Liên kết với UsTwo trên iPhone này</h2>
-      <p class="hint">Liên kết này chỉ cấp quyền quản lý thông báo Web Push, không đăng xuất IPA và không đọc được nội dung chat.</p>
-      <div id="pair-status" class="status-pill">Chưa liên kết</div>
-      <div id="pair-code-box" class="code-box hidden"></div>
-      <div class="btn-row">
-        <button id="start-pair-btn" class="btn primary" type="button">Tạo mã ghép 6 ký tự</button>
-        <button id="claim-pair-btn" class="btn secondary hidden" type="button">Tôi đã duyệt trong UsTwo</button>
+    <div id="wizard-flow">
+      <div id="step-progress" class="step-progress" aria-label="Tiến độ cài đặt">
+        <span data-step="1" class="step-dot active">1. Máy chủ</span>
+        <span data-step="2" class="step-dot">2. Ghép nối</span>
+        <span data-step="3" class="step-dot">3. Bật báo tin</span>
       </div>
-      <a id="open-ustwo-pair" class="link-btn hidden" href="ustwo://home">Mở UsTwo để nhập mã duyệt →</a>
-    </section>
 
-    <section class="card">
-      <h2>Bước 3 • Bật thông báo Web Push</h2>
-      <p id="push-status" class="hint">Cần mở UsTwo Notify từ biểu tượng đã thêm vào Màn hình chính.</p>
-      <div class="btn-row">
-        <button id="enable-push-btn" class="btn primary" type="button" disabled>Bật thông báo</button>
-        <button id="test-push-btn" class="btn secondary" type="button" disabled>Gửi thông báo thử</button>
-      </div>
-      <div class="btn-row">
-        <button id="unlink-btn" class="btn danger hidden" type="button">Ngắt liên kết thiết bị này</button>
-      </div>
-    </section>
+      <section id="step-1-card" class="card">
+        <h2>Bước 1 · Máy chủ UsTwo</h2>
+        <p class="hint">Chỉ cần lưu địa chỉ HTTPS một lần trên iPhone này.</p>
+        <label for="api-base">URL dự án Supabase HTTPS</label>
+        <input id="api-base" type="url" placeholder="https://your-project.supabase.co" autocomplete="off" />
+        <button id="save-endpoint-btn" class="btn secondary" type="button">Lưu địa chỉ máy chủ</button>
+      </section>
 
-    <section class="card">
-      <h2>Hướng dẫn cài đặt nhanh trên iPhone</h2>
-      <ol class="steps">
-        <li>Mở trang này bằng <strong>Safari</strong> trên iPhone.</li>
-        <li>Chạm biểu tượng <strong>Chia sẻ</strong> → chọn <strong>Thêm vào Màn hình chính</strong>.</li>
-        <li>Đóng Safari, mở lại <strong>UsTwo Notify</strong> từ biểu tượng ngoài Màn hình chính.</li>
-        <li>Tạo mã 6 ký tự, duyệt trong <strong>UsTwo → Hai đứa → Widget &amp; Thông báo</strong>, rồi bấm <strong>Bật thông báo</strong>.</li>
-      </ol>
-    </section>
+      <section id="step-2-card" class="card">
+        <h2>Bước 2 · Ghép với ứng dụng UsTwo</h2>
+        <p class="hint">Chỉ cấp quyền nhận thông báo, không đọc tin nhắn hay đăng xuất UsTwo.</p>
+        <div id="pair-status" class="status-pill">Chưa liên kết</div>
+        <div id="pair-code-box" class="code-box hidden"></div>
+        <div class="btn-row">
+          <button id="start-pair-btn" class="btn primary" type="button">Tạo mã ghép 6 ký tự</button>
+          <button id="claim-pair-btn" class="btn secondary hidden" type="button">Tôi đã duyệt trong UsTwo</button>
+        </div>
+        <a id="open-ustwo-pair" class="link-btn hidden" href="ustwo://home">Mở UsTwo để nhập mã →</a>
+      </section>
+
+      <section id="step-3-card" class="card">
+        <h2>Bước 3 · Bật thông báo trên iPhone</h2>
+        <p id="push-status" class="hint">Mở UsTwo Notify từ biểu tượng trên Màn hình chính để bật thông báo.</p>
+        <div class="btn-row">
+          <button id="enable-push-btn" class="btn primary" type="button" disabled>Bật thông báo</button>
+          <button id="test-push-btn" class="btn secondary" type="button" disabled>Gửi thông báo thử</button>
+        </div>
+        <div class="btn-row">
+          <button id="unlink-btn" class="btn danger hidden" type="button">Ngắt liên kết thiết bị này</button>
+        </div>
+      </section>
+
+      <details class="card help-card">
+        <summary>Hướng dẫn thêm vào Màn hình chính trên iPhone</summary>
+        <ol class="steps">
+          <li>Mở trang này bằng <strong>Safari</strong> trên iPhone.</li>
+          <li>Bấm biểu tượng <strong>Chia sẻ</strong> → chọn <strong>Thêm vào Màn hình chính</strong>.</li>
+          <li>Mở <strong>UsTwo Notify</strong> từ biểu tượng vừa thêm.</li>
+          <li>Tạo mã 6 ký tự, duyệt trong <strong>UsTwo → Cài đặt → Ảnh trên widget &amp; Thông báo</strong>, rồi bấm <strong>Bật thông báo</strong>.</li>
+        </ol>
+      </details>
+    </div>
   </main>
   <script type="module" src="./app.js"></script>
 </body>

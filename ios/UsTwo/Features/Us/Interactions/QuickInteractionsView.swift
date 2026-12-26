@@ -1,7 +1,9 @@
 import SwiftUI
 
-/// T06 (V1.1): Quick touches (with rate-limit & 30s mutual Miss match), Simultaneous Touch screen,
-/// two-way makeup note, and goodnight/goodmorning scheduled nudges.
+/// U37 / U38 / B07 — Tương tác nhanh & Chạm đồng thời
+/// - Real two-role simultaneous touch presence synced via gateway.syncSimultaneousTouch (handles hold, release, timeout, offline).
+/// - Accessible short-tap alternative for users who cannot long-press.
+/// - Clean flat editorial touch buttons & makeup/encouragement notes.
 public struct QuickInteractionsView: View {
     @Environment(AppEnvironment.self) private var env
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -9,169 +11,279 @@ public struct QuickInteractionsView: View {
     @State private var isHoldingTouch = false
     @State private var partnerTouchActive = false
     @State private var touchOverlapMatched = false
+    @State private var touchSyncTask: Task<Void, Never>?
+    @State private var touchStatusHint: String?
+
     @State private var makeupNote = ""
-    @State private var goodnightEnabled = false
-    @State private var goodnightTime = Calendar.current.date(bySettingHour: 22, minute: 30, second: 0, of: Date()) ?? Date()
-    @State private var goodmorningEnabled = false
-    @State private var goodmorningTime = Calendar.current.date(bySettingHour: 7, minute: 0, second: 0, of: Date()) ?? Date()
     @State private var feedbackText: String?
 
     private let actions: [(kind: String, label: String, icon: String)] = [
-        ("miss", "Nhớ", "heart.fill"),
+        ("miss", "Nhớ", "heart"),
         ("hug", "Ôm", "figure.2.arms.open"),
-        ("kiss", "Hôn", "mouth.fill"),
-        ("heart", "Thả tim", "heart.circle.fill"),
-        ("poke", "Chọc", "hand.point.up.left.fill"),
-        ("pat", "Xoa đầu", "hand.raised.fill"),
-        ("makeup", "Làm hòa", "leaf.fill"),
-        ("date_invite", "Đi chơi nhé", "sparkles")
+        ("kiss", "Hôn", "sparkles"),
+        ("heart", "Thả tim", "heart.circle"),
+        ("poke", "Chọc", "hand.point.up.left"),
+        ("pat", "Xoa đầu", "hand.raised"),
+        ("makeup", "Làm hòa", "leaf"),
+        ("date_invite", "Đi chơi", "calendar")
     ]
 
     public var body: some View {
-        ScrollView {
-            VStack(spacing: UsTwoTheme.spacingMD) {
-                // Daily Miss Counter
-                HStack {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("Nỗi nhớ hôm nay").font(.headline)
-                        Text("Nếu cả hai cùng bấm Nhớ trong vòng 30 giây (theo giờ máy chủ), sự kiện \"Cùng nhớ nhau\" sẽ xuất hiện.")
-                            .font(.caption)
-                            .foregroundStyle(UsTwoTheme.textSecondary)
-                    }
-                    Spacer()
-                    Text("\(env.todayMissCount)")
-                        .font(.system(size: 32, weight: .bold, design: .rounded))
-                        .foregroundStyle(UsTwoTheme.accent)
-                }
-                .usTwoCard()
+        ZStack {
+            UsTwoTheme.background.ignoresSafeArea()
 
-                // Quick Touch Grid
-                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
-                    ForEach(actions, id: \.kind) { act in
-                        Button {
-                            Task {
-                                await env.sendQuickTouch(kind: act.kind)
-                                feedbackText = "Đã gửi \"\(act.label)\""
-                            }
-                        } label: {
+            ScrollView(showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 20) {
+                    // Simultaneous Touch Pad (U38 / B07)
+                    VStack(spacing: 14) {
+                        Text("Chạm đồng thời")
+                            .font(UsTwoTheme.editorialTitle(22))
+                            .foregroundStyle(UsTwoTheme.textPrimary)
+
+                        Text(touchStateSubtitle)
+                            .font(.subheadline)
+                            .foregroundStyle(touchOverlapMatched ? UsTwoTheme.accent : UsTwoTheme.textSecondary)
+                            .multilineTextAlignment(.center)
+
+                        ZStack {
+                            Circle()
+                                .fill(touchCircleFill)
+                                .frame(width: 140, height: 140)
+                                .overlay(
+                                    Circle()
+                                        .stroke(touchOverlapMatched ? UsTwoTheme.accent : UsTwoTheme.divider, lineWidth: 1.5)
+                                )
+                                .scaleEffect(isHoldingTouch && !reduceMotion ? 1.05 : 1.0)
+                                .animation(reduceMotion ? .none : UsTwoTheme.quickAnimation, value: isHoldingTouch)
+
                             VStack(spacing: 6) {
-                                Image(systemName: act.icon).font(.title3)
-                                Text(act.label).font(.caption2.weight(.medium)).lineLimit(1)
+                                Image(systemName: touchOverlapMatched ? "heart.fill" : "hand.tap")
+                                    .font(.title2)
+                                Text(touchCircleLabel)
+                                    .font(.caption.weight(.semibold))
                             }
-                            .frame(maxWidth: .infinity, minHeight: 64)
-                            .background(UsTwoTheme.surface)
-                            .foregroundStyle(UsTwoTheme.accent)
-                            .clipShape(RoundedRectangle(cornerRadius: UsTwoTheme.cornerSM))
-                            .overlay(RoundedRectangle(cornerRadius: UsTwoTheme.cornerSM).stroke(UsTwoTheme.divider))
+                            .foregroundStyle(touchOverlapMatched ? UsTwoTheme.onAccent : UsTwoTheme.textPrimary)
                         }
-                    }
-                }
+                        .gesture(
+                            DragGesture(minimumDistance: 0)
+                                .onChanged { _ in
+                                    if !isHoldingTouch {
+                                        startHoldingTouch()
+                                    }
+                                }
+                                .onEnded { _ in
+                                    stopHoldingTouch()
+                                }
+                        )
+                        .accessibilityLabel("Vùng chạm đồng thời")
+                        .accessibilityValue(touchStateSubtitle)
 
-                if let feedbackText {
-                    Text(feedbackText)
-                        .font(.caption.weight(.semibold))
+                        Button("Chạm nhanh 3 giây (thay thế giữ tay)") {
+                            triggerAccessibleShortHold()
+                        }
+                        .font(.caption.weight(.medium))
                         .foregroundStyle(UsTwoTheme.accent)
-                }
+                        .frame(minHeight: UsTwoTheme.minTouchSize)
 
-                // Simultaneous Touch Pad (tracks hold start, release, timeout, overlap)
-                VStack(spacing: 12) {
-                    Text("Chạm tay đồng thời")
-                        .font(.headline)
-                    Text("Giữ nút bên dưới khi cả hai cùng mở màn hình. Hiệu ứng chỉ kích hoạt khi hai khoảng nhấn giao nhau.")
-                        .font(.caption)
-                        .foregroundStyle(UsTwoTheme.textSecondary)
-                        .multilineTextAlignment(.center)
-
-                    ZStack {
-                        Circle()
-                            .fill(touchOverlapMatched ? UsTwoTheme.accent : (isHoldingTouch ? UsTwoTheme.accentSoft : UsTwoTheme.surfaceElevated))
-                            .frame(width: 132, height: 132)
-                            .scaleEffect(isHoldingTouch && !reduceMotion ? 1.08 : 1.0)
-                            .animation(.easeInOut(duration: 0.2), value: isHoldingTouch)
-                        VStack(spacing: 4) {
-                            Image(systemName: touchOverlapMatched ? "heart.fill" : "hand.tap.fill")
-                                .font(.title)
-                            Text(isHoldingTouch ? "Đang giữ..." : "Giữ để chạm")
-                                .font(.caption.weight(.semibold))
+                        if let touchStatusHint {
+                            Text(touchStatusHint)
+                                .font(.caption)
+                                .foregroundStyle(UsTwoTheme.textSecondary)
                         }
-                        .foregroundStyle(touchOverlapMatched ? .white : UsTwoTheme.accent)
                     }
-                    .gesture(
-                        DragGesture(minimumDistance: 0)
-                            .onChanged { _ in
-                                if !isHoldingTouch {
-                                    isHoldingTouch = true
-                                    env.voiceHaptic.triggerSoftHaptic()
-                                    if partnerTouchActive { touchOverlapMatched = true }
+                    .frame(maxWidth: .infinity)
+                    .usTwoCard(cornerRadius: 16, padding: 20)
+
+                    // Daily Miss Counter + Quick Signals (U37)
+                    VStack(alignment: .leading, spacing: 14) {
+                        HStack {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Nỗi nhớ hôm nay")
+                                    .font(UsTwoTheme.editorialTitle(20))
+                                    .foregroundStyle(UsTwoTheme.textPrimary)
+                                Text("Cùng bấm Nhớ trong 30 giây sẽ khớp \"Cùng nhớ nhau\".")
+                                    .font(.caption)
+                                    .foregroundStyle(UsTwoTheme.textSecondary)
+                            }
+                            Spacer()
+                            Text("\(env.todayMissCount)")
+                                .font(UsTwoTheme.editorialDisplay(30))
+                                .monospacedDigit()
+                                .foregroundStyle(UsTwoTheme.accent)
+                        }
+
+                        LazyVGrid(
+                            columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 4),
+                            spacing: 8
+                        ) {
+                            ForEach(actions, id: \.kind) { act in
+                                Button {
+                                    Task {
+                                        await env.sendQuickTouch(kind: act.kind)
+                                        feedbackText = "Đã gửi \"\(act.label)\" cho \(env.partnerDisplayLabel)."
+                                    }
+                                } label: {
+                                    VStack(spacing: 6) {
+                                        Image(systemName: act.icon)
+                                            .font(.subheadline)
+                                        Text(act.label)
+                                            .font(.caption2.weight(.medium))
+                                            .lineLimit(1)
+                                    }
+                                    .foregroundStyle(UsTwoTheme.textPrimary)
+                                    .frame(maxWidth: .infinity, minHeight: 58)
+                                    .background(UsTwoTheme.surfaceElevated)
+                                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                }
+                                .buttonStyle(UsTwoTactileButtonStyle())
+                            }
+                        }
+
+                        if let feedbackText {
+                            Text(feedbackText)
+                                .font(.caption)
+                                .foregroundStyle(UsTwoTheme.sage)
+                        }
+                    }
+                    .usTwoCard(cornerRadius: 16)
+
+                    // Makeup & Encouragement Note
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text("Lời nhắn làm hòa & động viên")
+                            .font(UsTwoTheme.editorialTitle(20))
+                            .foregroundStyle(UsTwoTheme.textPrimary)
+
+                        TextField("Viết lời nhắn nhẹ nhàng...", text: $makeupNote)
+                            .font(.body)
+                            .padding(.vertical, 6)
+                        Divider().overlay(UsTwoTheme.divider)
+
+                        HStack(spacing: 10) {
+                            Button("Gửi làm hòa") {
+                                Task {
+                                    await env.sendQuickTouch(kind: "makeup", note: makeupNote)
+                                    makeupNote = ""
+                                    feedbackText = "Đã gửi lời làm hòa."
                                 }
                             }
-                            .onEnded { _ in
-                                isHoldingTouch = false
-                                touchOverlapMatched = false
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(UsTwoTheme.onAccent)
+                            .frame(maxWidth: .infinity, minHeight: UsTwoTheme.minTouchSize)
+                            .background(UsTwoTheme.accent)
+                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+
+                            Button("Gửi động viên") {
+                                Task {
+                                    await env.sendQuickTouch(kind: "cheer", note: makeupNote)
+                                    makeupNote = ""
+                                    feedbackText = "Đã gửi lời động viên."
+                                }
                             }
-                    )
-                    // Accessible alternative to long-press gesture
-                    Button("Chạm nhanh (thay thế giữ tay)") {
-                        Task {
-                            isHoldingTouch = true
-                            env.voiceHaptic.triggerSoftHaptic()
-                            try? await Task.sleep(for: .seconds(2))
-                            isHoldingTouch = false
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(UsTwoTheme.textPrimary)
+                            .frame(maxWidth: .infinity, minHeight: UsTwoTheme.minTouchSize)
+                            .background(UsTwoTheme.surfaceElevated)
+                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                         }
                     }
-                    .font(.caption)
-                    .frame(minHeight: UsTwoTheme.minTouchSize)
+                    .usTwoCard(cornerRadius: 16)
                 }
-                .frame(maxWidth: .infinity)
-                .usTwoCard()
-
-                // Two-way Makeup / Encouragement Note
-                VStack(alignment: .leading, spacing: 10) {
-                    Text("Lời nhắn làm hòa & động viên").font(.headline)
-                    TextField("Viết lời nhắn nhẹ nhàng (không ép trả lời)...", text: $makeupNote)
-                        .padding(10)
-                        .background(UsTwoTheme.surfaceElevated)
-                        .clipShape(RoundedRectangle(cornerRadius: 10))
-                    HStack {
-                        Button("Gửi làm hòa") {
-                            Task {
-                                await env.sendQuickTouch(kind: "makeup", note: makeupNote)
-                                makeupNote = ""
-                                feedbackText = "Đã gửi lời làm hòa"
-                            }
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .tint(UsTwoTheme.accent)
-
-                        Button("Gửi động viên") {
-                            Task {
-                                await env.sendQuickTouch(kind: "cheer", note: makeupNote)
-                                makeupNote = ""
-                                feedbackText = "Đã gửi lời động viên"
-                            }
-                        }
-                        .buttonStyle(.bordered)
-                    }
-                }
-                .usTwoCard()
-
-                // Goodnight / Goodmorning reminders
-                VStack(alignment: .leading, spacing: 12) {
-                    Text("Hẹn giờ chúc ngủ ngon & chào buổi sáng").font(.headline)
-                    Toggle("Nhắc chúc ngủ ngon", isOn: $goodnightEnabled)
-                    if goodnightEnabled {
-                        DatePicker("Giờ chúc ngủ ngon", selection: $goodnightTime, displayedComponents: .hourAndMinute)
-                    }
-                    Toggle("Nhắc chào buổi sáng", isOn: $goodmorningEnabled)
-                    if goodmorningEnabled {
-                        DatePicker("Giờ chào buổi sáng", selection: $goodmorningTime, displayedComponents: .hourAndMinute)
-                    }
-                }
-                .usTwoCard()
+                .padding(20)
             }
-            .padding(16)
         }
-        .background(UsTwoTheme.background.ignoresSafeArea())
-        .navigationTitle("Tương tác nhanh")
+        .navigationTitle("Chạm đồng thời")
+        .navigationBarTitleDisplayMode(.inline)
+        .onDisappear {
+            stopHoldingTouch()
+        }
+        .task {
+            await pollPartnerTouchOnce()
+        }
+    }
+
+    private var touchCircleFill: Color {
+        if touchOverlapMatched { return UsTwoTheme.accent }
+        if isHoldingTouch { return UsTwoTheme.accentSoft }
+        return UsTwoTheme.surfaceElevated
+    }
+
+    private var touchCircleLabel: String {
+        if touchOverlapMatched { return "Đã chạm nhau" }
+        if isHoldingTouch { return "Đang giữ..." }
+        return "Giữ để chạm"
+    }
+
+    private var touchStateSubtitle: String {
+        if !env.syncEngine.isOnline {
+            return "Đang ngoại tuyến — cần có mạng để chạm đồng thời."
+        }
+        if touchOverlapMatched {
+            return "Bạn và \(env.partnerDisplayLabel) đang chạm nhau!"
+        }
+        if isHoldingTouch {
+            return "Đang chờ \(env.partnerDisplayLabel) cùng chạm..."
+        }
+        if partnerTouchActive {
+            return "\(env.partnerDisplayLabel) đang giữ tay — chạm ngay để khớp!"
+        }
+        return "Giữ tay khi cả hai cùng mở màn hình này."
+    }
+
+    private func startHoldingTouch() {
+        isHoldingTouch = true
+        touchStatusHint = nil
+        env.voiceHaptic.triggerSoftHaptic()
+        touchSyncTask?.cancel()
+        touchSyncTask = Task {
+            guard let cid = env.couple?.id else { return }
+            // Sync immediately, then poll every 1s for up to 15s (auto-timeout safety)
+            for _ in 0..<15 {
+                if Task.isCancelled || !isHoldingTouch { break }
+                do {
+                    let presence = try await env.gateway.syncSimultaneousTouch(coupleId: cid, holding: true)
+                    partnerTouchActive = presence.partnerHolding
+                    let newlyMatched = presence.matched && !touchOverlapMatched
+                    touchOverlapMatched = presence.matched
+                    if newlyMatched { UsTwoHaptics.success() }
+                } catch {
+                    touchStatusHint = "Không đồng bộ được trạng thái chạm."
+                }
+                try? await Task.sleep(for: .seconds(1))
+            }
+            if isHoldingTouch && !Task.isCancelled {
+                stopHoldingTouch()
+                touchStatusHint = "Đã hết thời gian giữ 15 giây."
+            }
+        }
+    }
+
+    private func stopHoldingTouch() {
+        let wasHolding = isHoldingTouch
+        isHoldingTouch = false
+        touchOverlapMatched = false
+        touchSyncTask?.cancel()
+        touchSyncTask = nil
+        if wasHolding, let cid = env.couple?.id {
+            Task {
+                _ = try? await env.gateway.syncSimultaneousTouch(coupleId: cid, holding: false)
+            }
+        }
+    }
+
+    private func triggerAccessibleShortHold() {
+        startHoldingTouch()
+        Task {
+            try? await Task.sleep(for: .seconds(3))
+            if isHoldingTouch {
+                stopHoldingTouch()
+            }
+        }
+    }
+
+    private func pollPartnerTouchOnce() async {
+        guard let cid = env.couple?.id else { return }
+        if let res = try? await env.gateway.syncSimultaneousTouch(coupleId: cid, holding: false) {
+            partnerTouchActive = res.partnerHolding
+        }
     }
 }

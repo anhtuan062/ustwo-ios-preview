@@ -1,4 +1,4 @@
-// UsTwo Notify Client — Standalone PWA pairing + VAPID PushManager.subscribe + Safe Deep Link Bridge
+// UsTwo Notify Client — Progressive Editorial PWA Wizard + VAPID PushManager + Focused Deep-Link Landing (U55)
 
 const STORAGE = {
   baseUrl: "ustwo.notify.base_url",
@@ -30,12 +30,20 @@ function isStandaloneMode() {
 let swRegistration = null;
 
 async function init() {
-  // Handle deep link bridge from notificationclick (?open=ustwo://...)
+  // Push-landing mode: when opened from a notification (?open=ustwo://...), show focused bridge only
   const params = new URLSearchParams(window.location.search);
   const openTarget = params.get("open");
   if (openTarget && openTarget.startsWith("ustwo://")) {
     $("open-bridge").classList.remove("hidden");
     $("open-native-btn").setAttribute("href", openTarget);
+    $("wizard-flow").classList.add("hidden");
+    const toggleBtn = $("toggle-setup-btn");
+    if (toggleBtn) {
+      toggleBtn.classList.remove("hidden");
+      toggleBtn.addEventListener("click", () => {
+        $("wizard-flow").classList.toggle("hidden");
+      });
+    }
   }
 
   $("api-base").value = getBaseUrl();
@@ -43,10 +51,10 @@ async function init() {
   const banner = $("env-banner");
   const hasPush = "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
   if (!isStandaloneMode()) {
-    banner.textContent = "Bạn đang mở trong trình duyệt thường. Trên iPhone, hãy bấm Chia sẻ → Thêm vào Màn hình chính rồi mở lại từ biểu tượng UsTwo Notify để bật Web Push.";
+    banner.textContent = "Trên iPhone, hãy mở bằng Safari → Chia sẻ → Thêm vào Màn hình chính, rồi mở lại từ biểu tượng UsTwo Notify.";
     banner.classList.remove("hidden");
   } else if (!hasPush) {
-    banner.textContent = "Trình duyệt/iOS này chưa hỗ trợ Web Push. Chat trong ứng dụng UsTwo vẫn hoạt động và tự đồng bộ khi mở.";
+    banner.textContent = "Trình duyệt hiện tại chưa hỗ trợ Web Push. Tin nhắn trong UsTwo vẫn tự đồng bộ khi bạn mở app.";
     banner.classList.remove("hidden");
   }
 
@@ -61,12 +69,30 @@ async function init() {
   renderState();
 }
 
+function updateStepIndicator(activeStep) {
+  const dots = document.querySelectorAll("#step-progress .step-dot");
+  dots.forEach((el) => {
+    const step = Number(el.getAttribute("data-step"));
+    el.classList.toggle("done", step < activeStep);
+    el.classList.toggle("active", step === activeStep);
+  });
+}
+
 function renderState() {
+  const base = getBaseUrl();
   const token = localStorage.getItem(STORAGE.grantToken);
   const code = localStorage.getItem(STORAGE.shortCode);
 
+  if (!base) {
+    updateStepIndicator(1);
+  } else if (!token) {
+    updateStepIndicator(2);
+  } else {
+    updateStepIndicator(3);
+  }
+
   if (token) {
-    $("pair-status").textContent = "Đã liên kết (quyền Notify riêng biệt)";
+    $("pair-status").textContent = "Đã ghép nối";
     $("pair-status").className = "status-pill ok";
     $("pair-code-box").classList.add("hidden");
     $("claim-pair-btn").classList.add("hidden");
@@ -75,9 +101,9 @@ function renderState() {
     $("test-push-btn").disabled = false;
     $("unlink-btn").classList.remove("hidden");
   } else if (code) {
-    $("pair-status").textContent = "Đang chờ bạn duyệt trong UsTwo";
+    $("pair-status").textContent = "Đang chờ duyệt trong UsTwo";
     $("pair-status").className = "status-pill pending";
-    $("pair-code-box").textContent = `Mã ghép: ${code}`;
+    $("pair-code-box").textContent = code;
     $("pair-code-box").classList.remove("hidden");
     $("claim-pair-btn").classList.remove("hidden");
     $("open-ustwo-pair").classList.remove("hidden");
@@ -99,17 +125,18 @@ function renderState() {
 $("save-endpoint-btn").addEventListener("click", () => {
   const val = $("api-base").value.trim().replace(/\/+$/, "");
   if (!val.startsWith("https://")) {
-    alert("URL máy chủ phải bắt đầu bằng https://");
+    $("push-status").textContent = "URL máy chủ phải bắt đầu bằng https://";
     return;
   }
   localStorage.setItem(STORAGE.baseUrl, val);
-  $("push-status").textContent = "Đã lưu địa chỉ máy chủ HTTPS.";
+  $("push-status").textContent = "Đã lưu địa chỉ máy chủ. Tiếp tục Bước 2 để tạo mã ghép.";
+  renderState();
 });
 
 $("start-pair-btn").addEventListener("click", async () => {
   const base = getBaseUrl();
   if (!base) {
-    alert("Vui lòng lưu URL máy chủ Supabase HTTPS ở Bước 1 trước.");
+    $("push-status").textContent = "Hãy lưu URL máy chủ ở Bước 1 trước.";
     return;
   }
   const res = await fetch(`${base}/functions/v1/widget-api/pair/start`, {
@@ -141,7 +168,7 @@ $("claim-pair-btn").addEventListener("click", async () => {
   });
   const data = await res.json().catch(() => null);
   if (res.status === 202) {
-    $("push-status").textContent = "Chưa thấy lượt duyệt. Hãy mở UsTwo → Hai đứa → Widget & Thông báo và bấm Duyệt.";
+    $("push-status").textContent = "Chưa thấy lượt duyệt. Hãy mở UsTwo → Cài đặt → Ảnh trên widget & Thông báo để duyệt mã.";
     return;
   }
   if (!res.ok || !data?.access_token) {
@@ -156,7 +183,7 @@ $("claim-pair-btn").addEventListener("click", async () => {
   localStorage.removeItem(STORAGE.shortCode);
   localStorage.removeItem(STORAGE.pairingId);
   localStorage.removeItem(STORAGE.clientSecret);
-  $("push-status").textContent = "Liên kết thành công! Bây giờ bấm 'Bật thông báo'.";
+  $("push-status").textContent = "Đã ghép nối thành công. Tiếp tục Bước 3 để bật thông báo.";
   renderState();
 });
 
@@ -166,14 +193,13 @@ $("enable-push-btn").addEventListener("click", async () => {
   if (!base || !token || !swRegistration) return;
 
   if (Notification.permission === "denied") {
-    $("push-status").textContent = "Quyền thông báo đang bị từ chối. Mở Cài đặt iPhone → Thông báo → UsTwo Notify để bật lại.";
+    $("push-status").textContent = "Quyền thông báo đang bị tắt. Mở Cài đặt iPhone → Thông báo → UsTwo Notify để bật lại.";
     return;
   }
 
-  // Must request permission directly inside user click gesture
   const perm = await Notification.requestPermission();
   if (perm !== "granted") {
-    $("push-status").textContent = "Bạn chưa cấp quyền thông báo. Bạn có thể bật lại bất kỳ lúc nào.";
+    $("push-status").textContent = "Bạn chưa bật quyền thông báo. Bạn có thể bật lại bất kỳ lúc nào.";
     return;
   }
 
@@ -202,7 +228,7 @@ $("enable-push-btn").addEventListener("click", async () => {
   });
 
   if (subRes.ok) {
-    $("push-status").textContent = "Đã đăng ký Web Push thành công! Bấm 'Gửi thông báo thử' để kiểm tra trên iPhone.";
+    $("push-status").textContent = "Đã bật thông báo thành công. Bạn có thể gửi thử một thông báo ngay.";
   } else {
     $("push-status").textContent = `Lỗi đăng ký với máy chủ (${subRes.status}).`;
   }
@@ -217,7 +243,7 @@ $("test-push-btn").addEventListener("click", async () => {
     headers: { Authorization: `Bearer ${token}` },
   });
   $("push-status").textContent = res.ok
-    ? "Đã xếp hàng thông báo thử trên máy chủ. Khóa màn hình hoặc thoát ra Màn hình chính để kiểm tra."
+    ? "Đã gửi thông báo thử. Khóa màn hình hoặc thoát ra Màn hình chính để xem."
     : `Không gửi được thông báo thử (${res.status}).`;
 });
 
@@ -239,7 +265,7 @@ $("unlink-btn").addEventListener("click", async () => {
     }).catch(() => {});
   }
   localStorage.removeItem(STORAGE.grantToken);
-  $("push-status").textContent = "Đã ngắt liên kết UsTwo Notify trên máy này.";
+  $("push-status").textContent = "Đã ngắt liên kết UsTwo Notify trên thiết bị này.";
   renderState();
 });
 

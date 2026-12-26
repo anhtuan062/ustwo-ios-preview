@@ -5,7 +5,17 @@ import SwiftUI
 import UIKit
 import WidgetKit
 
-// MARK: - Extension-Local Keychain (works WITHOUT App Groups on SideStore Full builds! Section 5.5.2)
+// MARK: - Editorial Palette Constants (Light/Dark harmonized with UsTwoTheme)
+
+private enum WidgetPalette {
+    static let canvas = Color(red: 0.988, green: 0.980, blue: 0.969)   // #FCFAF7
+    static let ink = Color(red: 0.133, green: 0.129, blue: 0.122)      // #22211F
+    static let muted = Color(red: 0.408, green: 0.388, blue: 0.376)    // #686360
+    static let accent = Color(red: 0.584, green: 0.216, blue: 0.278)   // #953747
+    static let surfaceMuted = Color(red: 0.949, green: 0.933, blue: 0.914) // #F2EEE9
+}
+
+// MARK: - Extension-Local Keychain (works WITHOUT App Groups on SideStore Full builds)
 
 private enum ExtensionKeychain {
     private static let service = "com.ustwo.widget.extension.keychain"
@@ -177,7 +187,7 @@ private enum WidgetHTTPSClient {
             return .unpaired(shortCode: code)
         }
         guard let base = baseWidgetAPIURL else {
-            return .discreetFallback(message: "Chưa cấu hình máy chủ")
+            return .discreetFallback(message: "Chạm để mở")
         }
 
         var req = URLRequest(url: base.appendingPathComponent("latest"))
@@ -189,7 +199,7 @@ private enum WidgetHTTPSClient {
 
         guard let (data, resp) = try? await makeSession().data(for: req),
               let http = resp as? HTTPURLResponse else {
-            return .discreetFallback(message: "Ngoại tuyến")
+            return .discreetFallback(message: "Chạm để mở")
         }
 
         switch http.statusCode {
@@ -197,7 +207,7 @@ private enum WidgetHTTPSClient {
             let decoder = JSONDecoder()
             decoder.dateDecodingStrategy = .iso8601
             guard let parsed = try? decoder.decode(WidgetLatestResponse.self, from: data) else {
-                return .discreetFallback(message: "Dữ liệu không hợp lệ")
+                return .discreetFallback(message: "Chạm để mở")
             }
             ExtensionKeychain.set(parsed.version, for: "last_etag")
             let img = await fetchThumbnail(base: base, path: parsed.thumbnail_path, token: accessToken)
@@ -210,7 +220,7 @@ private enum WidgetHTTPSClient {
         case 429:
             return .discreetFallback(message: "Đang chờ làm mới")
         default:
-            return .discreetFallback(message: "Chạm để mở UsTwo")
+            return .discreetFallback(message: "Chạm để mở")
         }
     }
 
@@ -245,8 +255,8 @@ struct UsTwoWidgetEntry: TimelineEntry {
 struct UsTwoSnapshotProvider: TimelineProvider {
     func placeholder(in context: Context) -> UsTwoWidgetEntry {
         UsTwoWidgetEntry(
-            date: Date(), isPaired: true, pairingCode: nil, momentId: nil, senderName: "UsTwo",
-            caption: "Khoảnh khắc của hai bạn", momentDate: nil, coupleName: "UsTwo",
+            date: Date(), isPaired: true, pairingCode: nil, momentId: nil, senderName: nil,
+            caption: nil, momentDate: nil, coupleName: "UsTwo",
             fallbackNote: "Chạm để mở", thumbnailImage: nil, localSnapshot: nil
         )
     }
@@ -271,28 +281,28 @@ struct UsTwoSnapshotProvider: TimelineProvider {
                     senderName: meta.sender_name, caption: meta.caption, momentDate: meta.created_at,
                     coupleName: meta.couple_name, fallbackNote: nil, thumbnailImage: image, localSnapshot: localSnap
                 ))
-                // Schedule discreet expiry entry automatically when cache expires (Section 5.5.2)
+                // Schedule discreet expiry entry automatically when cache expires
                 entries.append(UsTwoWidgetEntry(
                     date: meta.expires_at, isPaired: true, pairingCode: nil, momentId: nil,
-                    senderName: nil, caption: nil, momentDate: nil, coupleName: meta.couple_name,
-                    fallbackNote: "Chạm để làm mới", thumbnailImage: nil, localSnapshot: nil
+                    senderName: nil, caption: nil, momentDate: nil, coupleName: "UsTwo",
+                    fallbackNote: "Chạm để mở", thumbnailImage: nil, localSnapshot: nil
                 ))
             case .unpaired(let code):
                 entries.append(UsTwoWidgetEntry(
                     date: now, isPaired: false, pairingCode: code, momentId: nil,
-                    senderName: nil, caption: nil, momentDate: nil, coupleName: localSnap?.coupleName ?? "UsTwo",
-                    fallbackNote: "Cần kết nối với UsTwo", thumbnailImage: nil, localSnapshot: localSnap
+                    senderName: nil, caption: nil, momentDate: nil, coupleName: "UsTwo",
+                    fallbackNote: "Kết nối UsTwo", thumbnailImage: nil, localSnapshot: localSnap
                 ))
-            case .noPhoto(let name):
+            case .noPhoto:
                 entries.append(UsTwoWidgetEntry(
                     date: now, isPaired: true, pairingCode: nil, momentId: nil,
-                    senderName: nil, caption: nil, momentDate: nil, coupleName: name,
-                    fallbackNote: "Chưa có khoảnh khắc được chia sẻ", thumbnailImage: nil, localSnapshot: localSnap
+                    senderName: nil, caption: nil, momentDate: nil, coupleName: "UsTwo",
+                    fallbackNote: "Chạm để mở", thumbnailImage: nil, localSnapshot: localSnap
                 ))
             case .discreetFallback(let msg):
                 entries.append(UsTwoWidgetEntry(
                     date: now, isPaired: true, pairingCode: nil, momentId: nil,
-                    senderName: nil, caption: nil, momentDate: nil, coupleName: localSnap?.coupleName ?? "UsTwo",
+                    senderName: nil, caption: nil, momentDate: nil, coupleName: "UsTwo",
                     fallbackNote: msg, thumbnailImage: nil, localSnapshot: localSnap
                 ))
             }
@@ -303,7 +313,7 @@ struct UsTwoSnapshotProvider: TimelineProvider {
     }
 }
 
-// MARK: - 1. Main Moment Photo Widget (Small / Medium, Direct HTTPS + SideStore-ready)
+// MARK: - 1. Main Moment Photo Widget (U53 — Photo-first, Clean Pairing Card, Discreet Privacy State)
 
 struct MomentPhotoWidget: Widget {
     let kind: String = "UsTwoMomentWidget"
@@ -312,11 +322,11 @@ struct MomentPhotoWidget: Widget {
         StaticConfiguration(kind: kind, provider: UsTwoSnapshotProvider()) { entry in
             MomentWidgetView(entry: entry)
                 .containerBackground(for: .widget) {
-                    Color(red: 0.98, green: 0.965, blue: 0.945)
+                    WidgetPalette.canvas
                 }
         }
-        .configurationDisplayName("Khoảnh khắc UsTwo")
-        .description("Tự tải ảnh khoảnh khắc mới nhất qua HTTPS khi cả hai cho phép (hỗ trợ SideStore không cần App Groups).")
+        .configurationDisplayName("Ảnh UsTwo")
+        .description("Hiển thị ảnh khoảnh khắc mới nhất khi cả hai cho phép.")
         .supportedFamilies([.systemSmall, .systemMedium])
     }
 }
@@ -327,31 +337,34 @@ struct MomentWidgetView: View {
     var body: some View {
         if !entry.isPaired {
             VStack(spacing: 6) {
-                Image(systemName: "link.circle.fill")
-                    .font(.title2)
-                    .foregroundStyle(Color(red: 0.788, green: 0.478, blue: 0.494))
+                Text("UsTwo")
+                    .font(.system(size: 13, weight: .semibold, design: .serif))
+                    .foregroundStyle(WidgetPalette.accent)
                 if let code = entry.pairingCode {
-                    Text("Mã: \(code)")
-                        .font(.headline.monospaced())
-                    Text("Nhập mã trong UsTwo → Widget")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
+                    Text(code)
+                        .font(.system(size: 20, weight: .bold, design: .monospaced))
+                        .foregroundStyle(WidgetPalette.ink)
+                        .tracking(2)
+                    Text("Hết hạn sau 5 phút")
+                        .font(.system(size: 10))
+                        .foregroundStyle(WidgetPalette.muted)
                     Button(intent: RefreshUsTwoWidgetIntent()) {
-                        Text("Đã duyệt • Tải ảnh")
+                        Text("Đã duyệt")
                             .font(.caption2.weight(.semibold))
                     }
                     .buttonStyle(.borderedProminent)
-                    .tint(Color(red: 0.788, green: 0.478, blue: 0.494))
+                    .tint(WidgetPalette.accent)
                 } else {
-                    Text("Kết nối UsTwo")
-                        .font(.caption.weight(.semibold))
+                    Text("Ghép widget với UsTwo")
+                        .font(.caption2)
+                        .foregroundStyle(WidgetPalette.muted)
+                        .multilineTextAlignment(.center)
                     Button(intent: StartWidgetPairingIntent()) {
-                        Text("Lấy mã kết nối")
+                        Text("Lấy mã")
                             .font(.caption2.weight(.semibold))
                     }
                     .buttonStyle(.borderedProminent)
-                    .tint(Color(red: 0.788, green: 0.478, blue: 0.494))
+                    .tint(WidgetPalette.accent)
                 }
             }
             .widgetURL(UsTwoDeepLink.home.url)
@@ -362,50 +375,51 @@ struct MomentWidgetView: View {
                         .resizable()
                         .scaledToFill()
                 } else {
-                    Color(red: 0.94, green: 0.90, blue: 0.88)
+                    WidgetPalette.surfaceMuted
                 }
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack {
-                        if let sender = entry.senderName {
-                            Text(sender).font(.caption2.weight(.bold)).foregroundStyle(.white)
+                if entry.senderName != nil || (entry.caption?.isEmpty == false) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack {
+                            if let sender = entry.senderName {
+                                Text(sender)
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(.white)
+                            }
+                            Spacer()
+                            Button(intent: RefreshUsTwoWidgetIntent()) {
+                                Image(systemName: "arrow.clockwise")
+                                    .font(.caption2)
+                                    .foregroundStyle(.white.opacity(0.9))
+                            }
+                            .buttonStyle(.plain)
                         }
-                        Spacer()
-                        Button(intent: RefreshUsTwoWidgetIntent()) {
-                            Image(systemName: "arrow.clockwise")
+                        if let caption = entry.caption, !caption.isEmpty {
+                            Text(caption)
                                 .font(.caption2)
-                                .foregroundStyle(.white)
+                                .foregroundStyle(.white.opacity(0.95))
+                                .lineLimit(1)
                         }
-                        .buttonStyle(.plain)
                     }
-                    if let caption = entry.caption, !caption.isEmpty {
-                        Text(caption).font(.caption2).foregroundStyle(.white.opacity(0.95)).lineLimit(1)
-                    }
+                    .padding(10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color.black.opacity(0.42))
                 }
-                .padding(10)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(
-                    LinearGradient(
-                        colors: [.black.opacity(0.0), .black.opacity(0.68)],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                )
             }
             .widgetURL(UsTwoDeepLink.moment(id: momentId).url)
         } else {
+            // Strictly discreet fallback — zero personal names or captions leaked
             VStack(spacing: 6) {
-                Image(systemName: "heart.circle.fill")
-                    .font(.title2)
-                    .foregroundStyle(Color(red: 0.788, green: 0.478, blue: 0.494))
-                Text(entry.coupleName ?? "UsTwo")
-                    .font(.caption.weight(.semibold))
+                Text("UsTwo")
+                    .font(.system(size: 16, weight: .semibold, design: .serif))
+                    .foregroundStyle(WidgetPalette.accent)
                 Text(entry.fallbackNote ?? "Chạm để mở")
                     .font(.caption2)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(WidgetPalette.muted)
                     .multilineTextAlignment(.center)
                 Button(intent: RefreshUsTwoWidgetIntent()) {
-                    Label("Làm mới", systemImage: "arrow.clockwise")
+                    Image(systemName: "arrow.clockwise")
                         .font(.caption2)
+                        .foregroundStyle(WidgetPalette.muted)
                 }
                 .buttonStyle(.plain)
             }
@@ -414,51 +428,51 @@ struct MomentWidgetView: View {
     }
 }
 
-// MARK: - 2. V1.3 Supplementary Widgets (Counter/Status & Virtual Pet)
+// MARK: - 2. Counter & Status Widget (Single-Line Editorial)
 
 struct CoupleCounterAndStatusWidget: Widget {
     let kind: String = "UsTwoStatusCounterWidget"
 
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: kind, provider: UsTwoSnapshotProvider()) { entry in
+            let isDiscreet = entry.localSnapshot?.isDiscreetMode ?? true
             VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    Image(systemName: "heart.fill")
-                        .foregroundStyle(Color(red: 0.788, green: 0.478, blue: 0.494))
-                    Text(entry.coupleName ?? "UsTwo")
-                        .font(.caption.weight(.semibold))
+                Text(isDiscreet ? "UsTwo" : (entry.localSnapshot?.coupleName ?? "UsTwo"))
+                    .font(.system(size: 13, weight: .semibold, design: .serif))
+                    .foregroundStyle(WidgetPalette.accent)
+                    .lineLimit(1)
+
+                if let days = entry.localSnapshot?.loveDaysCount, !isDiscreet {
+                    Text("\(days) ngày")
+                        .font(.system(size: 24, weight: .semibold, design: .serif))
+                        .monospacedDigit()
+                        .foregroundStyle(WidgetPalette.ink)
+                } else {
+                    Text("Bên nhau")
+                        .font(.system(size: 18, weight: .semibold, design: .serif))
+                        .foregroundStyle(WidgetPalette.ink)
+                }
+
+                if !isDiscreet, let status = entry.localSnapshot?.partnerStatusText {
+                    Text(status)
+                        .font(.caption2)
+                        .foregroundStyle(WidgetPalette.muted)
                         .lineLimit(1)
                 }
-                if let days = entry.localSnapshot?.loveDaysCount {
-                    Text("\(days) ngày").font(.title2.weight(.bold))
-                } else {
-                    Text("Bên nhau").font(.headline)
-                }
-                if let status = entry.localSnapshot?.partnerStatusText {
-                    Text("\(entry.localSnapshot?.partnerMoodEmoji ?? "") \(status)")
-                        .font(.caption2).lineLimit(1)
-                }
-                HStack(spacing: 8) {
-                    if let dist = entry.localSnapshot?.approximateDistanceText {
-                        Label(dist, systemImage: "location").font(.caption2)
-                    }
-                    if let bat = entry.localSnapshot?.partnerBatteryPercent {
-                        Label("\(bat)%", systemImage: "battery.75").font(.caption2)
-                    }
-                }
-                .foregroundStyle(.secondary)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .widgetURL(UsTwoDeepLink.home.url)
             .containerBackground(for: .widget) {
-                Color(red: 0.98, green: 0.965, blue: 0.945)
+                WidgetPalette.canvas
             }
         }
-        .configurationDisplayName("Đếm ngày & Trạng thái")
-        .description("Đếm số ngày yêu, trạng thái, khoảng cách gần đúng và pin nếu được chia sẻ.")
+        .configurationDisplayName("Đếm ngày UsTwo")
+        .description("Hiển thị số ngày bên nhau và trạng thái nếu được chia sẻ.")
         .supportedFamilies([.systemSmall, .systemMedium, .accessoryRectangular])
     }
 }
+
+// MARK: - 3. Virtual Pet Widget
 
 struct VirtualPetWidget: Widget {
     let kind: String = "UsTwoPetWidget"
@@ -466,22 +480,25 @@ struct VirtualPetWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: kind, provider: UsTwoSnapshotProvider()) { entry in
             VStack(spacing: 6) {
-                Image(systemName: "pawprint.circle.fill")
-                    .font(.title)
-                    .foregroundStyle(Color(red: 0.788, green: 0.478, blue: 0.494))
-                Text(entry.localSnapshot?.petName ?? "Thú cưng UsTwo")
-                    .font(.caption.weight(.semibold))
+                Image(systemName: "pawprint")
+                    .font(.title2)
+                    .foregroundStyle(WidgetPalette.accent)
+                Text(entry.localSnapshot?.petName ?? "Mơ")
+                    .font(.system(size: 15, weight: .semibold, design: .serif))
+                    .foregroundStyle(WidgetPalette.ink)
                 if let stage = entry.localSnapshot?.petStage {
-                    Text("Giai đoạn \(stage)").font(.caption2).foregroundStyle(.secondary)
+                    Text("Giai đoạn \(stage)")
+                        .font(.caption2)
+                        .foregroundStyle(WidgetPalette.muted)
                 }
             }
             .widgetURL(UsTwoDeepLink.pet.url)
             .containerBackground(for: .widget) {
-                Color(red: 0.98, green: 0.965, blue: 0.945)
+                WidgetPalette.canvas
             }
         }
         .configurationDisplayName("Thú cưng UsTwo")
-        .description("Xem nhanh bé thú cưng chung và mở ứng dụng để chăm sóc.")
+        .description("Mở nhanh phòng chung và chăm sóc thú cưng.")
         .supportedFamilies([.systemSmall])
     }
 }
