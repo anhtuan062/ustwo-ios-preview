@@ -41,11 +41,11 @@ public struct UsTabView: View {
                         }
                         .padding(.horizontal, 18)
                         #if USTWO_PREVIEW
-                        .padding(.top, env.hidePreviewChromeForCapture ? 6 : 42)
+                        .padding(.top, env.hidePreviewChromeForCapture ? 4 : 42)
                         #else
-                        .padding(.top, 6)
+                        .padding(.top, 4)
                         #endif
-                        .padding(.bottom, 12)
+                        .padding(.bottom, 8)
 
                         // Independent couple cover photo (~60% aspect ratio, ZERO text overlay — 05-Hai-dua.png)
                         coupleCoverPhoto
@@ -59,9 +59,9 @@ public struct UsTabView: View {
                         }
 
                         // Centered couple title + thin heart + burgundy love day count -> Milestones (05-Hai-dua.png)
-                        VStack(spacing: 6) {
+                        VStack(spacing: 4) {
                             Text(coupleHeadingTitle)
-                                .font(UsTwoTheme.editorialDisplay(27))
+                                .font(UsTwoTheme.editorialDisplay(26))
                                 .foregroundStyle(UsTwoTheme.textPrimary)
                                 .multilineTextAlignment(.center)
 
@@ -79,13 +79,13 @@ public struct UsTabView: View {
                                         .font(.system(size: 11, weight: .semibold))
                                 }
                                 .foregroundStyle(UsTwoTheme.accent)
-                                .frame(minHeight: 34)
+                                .frame(minHeight: 30)
                             }
                             .buttonStyle(.plain)
                             .accessibilityHint("Mở Cột mốc ngày kỷ niệm")
                         }
-                        .padding(.top, 14)
-                        .padding(.bottom, 14)
+                        .padding(.top, 10)
+                        .padding(.bottom, 10)
 
                         // Exact 5 editorial rows with bespoke painterly artwork icons (05-Hai-dua.png)
                         VStack(spacing: 0) {
@@ -160,7 +160,7 @@ public struct UsTabView: View {
 
         return PhotosPicker(selection: $coverPickerItem, matching: .images) {
             Color.clear
-                .aspectRatio(1.64, contentMode: .fit)
+                .aspectRatio(1.78, contentMode: .fit)
                 .background(UsTwoTheme.surfaceElevated)
                 .overlay {
                     if let coverData, let uiImage = UIImage(data: coverData) {

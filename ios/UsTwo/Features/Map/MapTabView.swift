@@ -83,6 +83,7 @@ public struct MapTabView: View {
                     }
                 }
             }
+            .toolbar(.hidden, for: .navigationBar)
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 bottomPartnerSheet
             }
@@ -99,14 +100,16 @@ public struct MapTabView: View {
                         }
                 }
             }
-            .task {
+            .onAppear {
+                recenterOnVisiblePins()
+            }
+            .task(id: env.selectedTab) {
+                guard env.selectedTab == .map else { return }
                 env.locationService.checkLiveExpiryIfNeeded()
                 await seedPreviewOwnFixIfNeeded()
                 await env.locationService.refreshPartnerLocation()
-                if !hasCenteredInitially {
-                    recenterOnVisiblePins()
-                    hasCenteredInitially = true
-                }
+                recenterOnVisiblePins()
+                hasCenteredInitially = true
             }
         }
     }
@@ -526,8 +529,8 @@ public struct MapTabView: View {
         let maxLng = coords.map(\.longitude).max()!
         let center = CLLocationCoordinate2D(latitude: (minLat + maxLat) / 2, longitude: (minLng + maxLng) / 2)
         let span = MKCoordinateSpan(
-            latitudeDelta: max(0.014, (maxLat - minLat) * 2.1),
-            longitudeDelta: max(0.014, (maxLng - minLng) * 2.1)
+            latitudeDelta: max(0.018, (maxLat - minLat) * 2.5),
+            longitudeDelta: max(0.018, (maxLng - minLng) * 2.5)
         )
         cameraPosition = .region(MKCoordinateRegion(center: center, span: span))
     }

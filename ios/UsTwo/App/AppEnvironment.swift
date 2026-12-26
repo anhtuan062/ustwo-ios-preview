@@ -1,3 +1,4 @@
+import CoreLocation
 import Foundation
 import Observation
 import SwiftData
@@ -362,6 +363,24 @@ public final class AppEnvironment {
             self.sharingSettings = settings
             locationService.configure(coupleId: summary.id, settings: settings)
         }
+        #if USTWO_PREVIEW
+        if let gw = gateway as? PreviewBackendGateway {
+            let role = await gw.store.activeRole
+            if let own = await gw.store.locationByRole[role] {
+                let loc = CLLocation(
+                    coordinate: CLLocationCoordinate2D(latitude: own.lat, longitude: own.lng),
+                    altitude: 0,
+                    horizontalAccuracy: own.acc,
+                    verticalAccuracy: own.acc,
+                    timestamp: own.measuredAt
+                )
+                locationService.seedPreviewOwnFix(
+                    location: loc,
+                    liveExpiresAt: own.mode == .live ? own.liveExp : nil
+                )
+            }
+        }
+        #endif
         if let ov = try? await gateway.fetchViewerOverrides() {
             self.viewerOverrides = ov
         }

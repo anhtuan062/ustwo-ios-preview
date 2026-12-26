@@ -483,12 +483,16 @@ public struct CaptureTabView: View {
                             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                         }
 
-                        // Clean photo preview
-                        Image(uiImage: image)
-                            .resizable()
-                            .scaledToFit()
+                        // Clean edge-to-edge rounded photo preview (zero letterbox bars)
+                        Color.clear
+                            .aspectRatio(1.0, contentMode: .fit)
                             .frame(maxWidth: .infinity)
-                            .frame(maxHeight: 350)
+                            .overlay {
+                                Image(uiImage: image)
+                                    .resizable()
+                                    .scaledToFill()
+                            }
+                            .clipped()
                             .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                             .overlay(
                                 RoundedRectangle(cornerRadius: 14, style: .continuous)

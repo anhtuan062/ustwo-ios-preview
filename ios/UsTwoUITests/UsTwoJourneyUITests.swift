@@ -44,7 +44,7 @@ final class UsTwoJourneyUITests: XCTestCase {
         let mapTab = tabBar.buttons["Bản đồ"]
         XCTAssertTrue(mapTab.waitForExistence(timeout: 4))
         mapTab.tap()
-        settle(1.8)
+        settle(3.2)
         attachScreenshot(name: "V6-M04-Map-Light")
 
         // Tab 3: Chụp (03-Chup.png) & M07 SendPhoto

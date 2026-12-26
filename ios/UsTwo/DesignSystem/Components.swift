@@ -297,11 +297,11 @@ public struct UsTwoV6UsRow: View {
     }
 
     public var body: some View {
-        HStack(spacing: 16) {
-            UsTwoV6ArtworkIcon(kind: artwork, size: 54)
+        HStack(spacing: 14) {
+            UsTwoV6ArtworkIcon(kind: artwork, size: 46)
 
             Text(title)
-                .font(.system(size: 18, weight: .semibold))
+                .font(.system(size: 17.5, weight: .semibold))
                 .foregroundStyle(UsTwoTheme.textPrimary)
 
             Spacer(minLength: 8)
@@ -311,7 +311,7 @@ public struct UsTwoV6UsRow: View {
                     .font(.caption.weight(.bold))
                     .monospacedDigit()
                     .foregroundStyle(UsTwoTheme.onAccent)
-                    .frame(minWidth: 24, minHeight: 24)
+                    .frame(minWidth: 23, minHeight: 23)
                     .padding(.horizontal, badgeCount >= 10 ? 6 : 0)
                     .background(UsTwoTheme.accent)
                     .clipShape(Capsule())
@@ -322,8 +322,8 @@ public struct UsTwoV6UsRow: View {
                 .foregroundStyle(UsTwoTheme.textSecondary.opacity(0.6))
                 .accessibilityHidden(true)
         }
-        .padding(.vertical, 10)
-        .frame(minHeight: 72)
+        .padding(.vertical, 8)
+        .frame(minHeight: 60)
         .contentShape(Rectangle())
     }
 }
