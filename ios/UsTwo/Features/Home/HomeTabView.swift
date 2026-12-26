@@ -1327,7 +1327,10 @@ public struct MomentFullScreenView: View {
                 }
             }
             .task(id: moment.mediaId) {
-                let data = moment.localThumbnailData ?? env.mediaCache[moment.mediaId] ?? (await env.loadMediaData(mediaId: moment.mediaId))
+                var data = moment.localThumbnailData ?? env.mediaCache[moment.mediaId]
+                if data == nil {
+                    data = await env.loadMediaData(mediaId: moment.mediaId)
+                }
                 if let data, CameraMediaProcessor.isMP4VideoData(data) {
                     let url = FileManager.default.temporaryDirectory
                         .appendingPathComponent("ustwo_media_\(moment.mediaId.uuidString.lowercased()).mp4")
