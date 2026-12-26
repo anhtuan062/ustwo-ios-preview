@@ -49,7 +49,6 @@ targets:
     sources:
       - path: UsTwo
       - path: Shared
-      - path: Config/Assets.xcassets
     settings:
       base:
         PRODUCT_NAME: UsTwo
@@ -69,7 +68,6 @@ targets:
     sources:
       - path: UsTwo
       - path: Shared
-      - path: Config/Assets.xcassets
     settings:
       base:
         PRODUCT_NAME: UsTwo
@@ -108,7 +106,6 @@ targets:
       - path: UsTwo
       - path: Shared
       - path: UsTwoPreviewSupport
-      - path: Config/Assets.xcassets
     settings:
       base:
         PRODUCT_NAME: UsTwoPreview
