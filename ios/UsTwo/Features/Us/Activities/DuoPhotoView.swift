@@ -101,8 +101,10 @@ public struct DuoPhotoView: View {
                 }
                 .padding(20)
             }
+            .scrollDismissesKeyboard(.interactively)
         }
         .navigationBarTitleDisplayMode(.inline)
+        .usTwoKeyboardDismissToolbar(label: "Xong")
         .onChange(of: selfPhotoItem) { _, item in
             guard let item else { return }
             Task { await handlePickedPhoto(item) }

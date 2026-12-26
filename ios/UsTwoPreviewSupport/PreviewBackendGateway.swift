@@ -289,6 +289,9 @@ public final class PreviewBackendGateway: BackendGatewayProtocol, @unchecked Sen
     public func saveJournalEntry(coupleId: UUID, entry: JournalEntryItem) async throws { await store.addJournal(entry) }
     public func fetchMemoryPins(coupleId: UUID) async throws -> [MemoryPinItem] { await store.memoryPins }
     public func addMemoryPin(coupleId: UUID, pin: MemoryPinItem) async throws { await store.addPin(pin) }
+    public func updateMemoryPinMedia(pinId: UUID, mediaId: UUID?) async throws {
+        await store.updatePinMedia(pinId: pinId, mediaId: mediaId)
+    }
 
     public func fetchLetters(coupleId: UUID) async throws -> [LetterItem] {
         await store.visibleLettersForActiveRole()
@@ -372,6 +375,18 @@ public final class PreviewBackendGateway: BackendGatewayProtocol, @unchecked Sen
     public func fetchPet(coupleId: UUID) async throws -> VirtualPetState { await store.pet }
     public func updatePet(coupleId: UUID, pet: VirtualPetState) async throws { await store.setPet(pet) }
     public func fetchLoveTree(coupleId: UUID) async throws -> LoveTreeState { await store.loveTree }
+    public func waterLoveTree(coupleId: UUID, idempotencyKey: String) async throws -> (balance: Int, tree: LoveTreeState, alreadyWatered: Bool) {
+        let prev = await store.coinBalance
+        let next = await store.awardPreviewCoins(key: idempotencyKey, amount: 15)
+        let replay = (next == prev)
+        var tree = await store.loveTree
+        if !replay {
+            tree.growthPoints += 15
+            tree.level = max(1, 1 + tree.growthPoints / 100)
+            tree.isBlooming = tree.level >= 2
+        }
+        return (balance: next, tree: tree, alreadyWatered: replay)
+    }
 
     public func fetchDailyQuestion(coupleId: UUID, date: Date) async throws -> DailyQuestionReveal {
         await store.fetchDailyQuestionReveal()
@@ -381,9 +396,39 @@ public final class PreviewBackendGateway: BackendGatewayProtocol, @unchecked Sen
         await store.submitDailyAnswerForActiveRole(answer)
     }
 
+    public func getOrCreateGameSession(coupleId: UUID, gameType: String) async throws -> GameSessionDTO {
+        await store.previewGetOrCreateGameSession(gameType: gameType)
+    }
+
+    public func resetGameSession(coupleId: UUID, gameType: String) async throws -> GameSessionDTO {
+        await store.previewResetGameSession(gameType: gameType)
+    }
+
+    public func updateGameState(
+        sessionId: UUID,
+        publicState: [String: String]?,
+        nextTurnUserId: UUID?,
+        roundNumber: Int?,
+        winnerUserId: UUID?,
+        status: String?
+    ) async throws -> GameSessionDTO {
+        await store.previewUpdateGameState(
+            sessionId: sessionId,
+            publicState: publicState,
+            nextTurnUserId: nextTurnUserId,
+            roundNumber: roundNumber,
+            winnerUserId: winnerUserId,
+            status: status
+        )
+    }
+
+    public func fetchGameMoves(sessionId: UUID, round: Int?) async throws -> [GameMoveRecord] {
+        await store.previewFetchGameMoves(sessionId: sessionId, round: round)
+    }
+
     public func submitGameMove(sessionId: UUID, round: Int, moveIndex: Int, payload: [String: String]) async throws -> Bool {
         try await simulateNetworkChecks(isWrite: true)
-        return await store.submitSecretGamePayload(sessionId: sessionId, round: round, payload: payload)
+        return try await store.submitPreviewGameMove(sessionId: sessionId, round: round, moveIndex: moveIndex, payload: payload)
     }
 
     public func fetchGameRoundReveal(sessionId: UUID, round: Int) async throws -> GameRoundRevealDTO {
@@ -770,6 +815,95 @@ extension PreviewWorldStore {
     func submitDailyAnswerForActiveRole(_ answer: String) -> DailyQuestionReveal {
         dailyAnswers[activeRole] = answer
         return fetchDailyQuestionReveal()
+    }
+
+    func updatePinMedia(pinId: UUID, mediaId: UUID?) {
+        if let idx = memoryPins.firstIndex(where: { $0.id == pinId }) {
+            memoryPins[idx].mediaId = mediaId
+        }
+    }
+
+    func previewGetOrCreateGameSession(gameType: String) -> GameSessionDTO {
+        if let existing = gameSessionsByType[gameType], existing.status == "active" {
+            return existing
+        }
+        let created = GameSessionDTO(
+            id: UUID(),
+            gameType: gameType,
+            status: "active",
+            currentTurnUserId: activeRole.userId,
+            roundNumber: 1,
+            publicState: [:],
+            winnerUserId: nil,
+            createdBy: activeRole.userId
+        )
+        gameSessionsByType[gameType] = created
+        return created
+    }
+
+    func previewResetGameSession(gameType: String) -> GameSessionDTO {
+        let created = GameSessionDTO(
+            id: UUID(),
+            gameType: gameType,
+            status: "active",
+            currentTurnUserId: activeRole.userId,
+            roundNumber: 1,
+            publicState: [:],
+            winnerUserId: nil,
+            createdBy: activeRole.userId
+        )
+        gameSessionsByType[gameType] = created
+        gameMovesBySession[created.id] = []
+        return created
+    }
+
+    func previewUpdateGameState(
+        sessionId: UUID,
+        publicState: [String: String]?,
+        nextTurnUserId: UUID?,
+        roundNumber: Int?,
+        winnerUserId: UUID?,
+        status: String?
+    ) -> GameSessionDTO {
+        if let (k, var s) = gameSessionsByType.first(where: { $0.value.id == sessionId }) {
+            if let publicState { s.publicState = publicState }
+            if let nextTurnUserId { s.currentTurnUserId = nextTurnUserId }
+            if let roundNumber { s.roundNumber = roundNumber }
+            if let winnerUserId { s.winnerUserId = winnerUserId }
+            if let status { s.status = status }
+            gameSessionsByType[k] = s
+            return s
+        }
+        return GameSessionDTO(
+            id: sessionId, gameType: "caro", status: status ?? "active",
+            currentTurnUserId: nextTurnUserId, roundNumber: roundNumber ?? 1,
+            publicState: publicState ?? [:], winnerUserId: winnerUserId, createdBy: activeRole.userId
+        )
+    }
+
+    func previewFetchGameMoves(sessionId: UUID, round: Int?) -> [GameMoveRecord] {
+        let all = gameMovesBySession[sessionId] ?? []
+        guard let round else { return all }
+        return all.filter { $0.roundNumber == round }
+    }
+
+    func submitPreviewGameMove(sessionId: UUID, round: Int, moveIndex: Int, payload: [String: String]) throws -> Bool {
+        if let (k, var s) = gameSessionsByType.first(where: { $0.value.id == sessionId }), s.gameType == "caro" {
+            if let turn = s.currentTurnUserId, turn != activeRole.userId {
+                throw BackendError.forbidden("Chưa đến lượt của bạn.")
+            }
+            if let cell = payload["cell"], (gameMovesBySession[sessionId] ?? []).contains(where: { $0.roundNumber == round && $0.payload["cell"] == cell }) {
+                throw BackendError.forbidden("Ô này đã có quân.")
+            }
+            s.currentTurnUserId = activeRole.partner.userId
+            gameSessionsByType[k] = s
+        }
+        let rec = GameMoveRecord(
+            id: UUID(), playerId: activeRole.userId, roundNumber: round,
+            moveIndex: moveIndex, payload: payload, createdAt: clock.now
+        )
+        gameMovesBySession[sessionId, default: []].append(rec)
+        return submitSecretGamePayload(sessionId: sessionId, round: round, payload: payload)
     }
 
     func submitSecretGamePayload(sessionId: UUID, round: Int, payload: [String: String]) -> Bool {

@@ -465,10 +465,17 @@ public final class AppEnvironment {
 
     private func bootstrapActiveCouple(_ summary: CoupleSummary) async {
         realtime.attach(coupleId: summary.id)
-        if let settings = try? await gateway.fetchSharingSettings(coupleId: summary.id) {
+        if var settings = try? await gateway.fetchSharingSettings(coupleId: summary.id) {
+            settings.locationMode = .smart
+            settings.locationPrecision = .precise
             self.sharingSettings = settings
             locationService.configure(coupleId: summary.id, settings: settings)
+        } else {
+            locationService.configure(coupleId: summary.id, settings: .privacyDefault)
         }
+        #if !USTWO_PREVIEW
+        await locationService.ensureDefaultSharingOnMapOpen()
+        #endif
         #if USTWO_PREVIEW
         if let gw = gateway as? PreviewBackendGateway {
             let role = await gw.store.activeRole

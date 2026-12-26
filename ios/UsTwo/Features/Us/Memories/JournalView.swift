@@ -1,13 +1,12 @@
+import PhotosUI
 import SwiftUI
 import UIKit
 
 /// M10 — Nhật ký chung (U30)
-/// - Exact M10 editorial layout: serif "Nhật ký" + compose icon, subtle date label ("12 tháng 12"),
-///   optional full-bleed photo, serif title ("Quán cũ, bàn cũ"), 2-line excerpt + pin location.
-/// - Timeline vs Milestones switcher, auto-saved local draft, full reader sheet, honest sync error + retry.
+/// - Clean editorial timeline (removed legacy Milestones tab per user request), photo attachment,
+///   auto-saved local draft, full reader sheet, honest sync error + retry.
 public struct JournalView: View {
     @Environment(AppEnvironment.self) private var env
-    @State private var viewMode = 0 // 0 = Dòng thời gian, 1 = Cột mốc
     @State private var entries: [JournalEntryItem] = []
     @State private var selectedEntry: JournalEntryItem?
     @State private var showComposer = false
@@ -16,6 +15,9 @@ public struct JournalView: View {
     @State private var draftBody = ""
     @State private var draftPlace = ""
     @State private var draftDate = Date()
+    @State private var draftPhotoItem: PhotosPickerItem?
+    @State private var draftPhotoData: Data?
+    @State private var isUploadingEntry = false
     @State private var pendingRetryEntry: JournalEntryItem?
     @State private var syncError: String?
 
@@ -45,12 +47,6 @@ public struct JournalView: View {
                         }
                         .accessibilityLabel("Viết nhật ký mới")
                     }
-
-                    Picker("Chế độ", selection: $viewMode) {
-                        Text("Dòng thời gian").tag(0)
-                        Text("Cột mốc").tag(1)
-                    }
-                    .pickerStyle(.segmented)
                 }
                 .padding(.horizontal, 20)
                 .padding(.top, 4)
@@ -74,11 +70,7 @@ public struct JournalView: View {
                     .padding(.bottom, 8)
                 }
 
-                if viewMode == 1 {
-                    MilestonesView()
-                } else {
-                    timelineList
-                }
+                timelineList
             }
         }
         .navigationBarTitleDisplayMode(.inline)
@@ -185,41 +177,104 @@ public struct JournalView: View {
                     TextField("Địa điểm (tùy chọn, VD: Tây Hồ)", text: $draftPlace)
                 }
 
+                Section("Ảnh kỷ niệm (tùy chọn)") {
+                    PhotosPicker(selection: $draftPhotoItem, matching: .images) {
+                        HStack(spacing: 12) {
+                            if let data = draftPhotoData, let img = UIImage(data: data) {
+                                Image(uiImage: img)
+                                    .resizable()
+                                    .scaledToFill()
+                                    .frame(width: 56, height: 56)
+                                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            } else {
+                                Image(systemName: "photo.badge.plus")
+                                    .font(.title3)
+                                    .foregroundStyle(UsTwoTheme.accent)
+                                    .frame(width: 44, height: 44)
+                                    .background(UsTwoTheme.accentSoft)
+                                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            }
+                            Text(draftPhotoData != nil ? "Đổi ảnh đính kèm" : "Thêm ảnh từ thư viện")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(UsTwoTheme.accent)
+                        }
+                    }
+                    if draftPhotoData != nil {
+                        Button("Bỏ ảnh", role: .destructive) {
+                            draftPhotoData = nil
+                        }
+                        .font(.caption)
+                    }
+                }
+
                 Section(header: Text("Nội dung"), footer: Text("Bản nháp tự động lưu trên máy cho đến khi bạn bấm Lưu.")) {
                     TextEditor(text: $draftBody)
                         .font(UsTwoTheme.editorialBody(16))
                         .frame(minHeight: 180)
                 }
             }
+            .scrollDismissesKeyboard(.interactively)
             .navigationTitle("Viết nhật ký")
             .navigationBarTitleDisplayMode(.inline)
+            .usTwoKeyboardDismissToolbar(label: "Xong")
             .onChange(of: draftTitle) { _, _ in saveDraftLocally() }
             .onChange(of: draftBody) { _, _ in saveDraftLocally() }
             .onChange(of: draftPlace) { _, _ in saveDraftLocally() }
+            .onChange(of: draftPhotoItem) { _, item in
+                guard let item else { return }
+                Task {
+                    if let data = try? await item.loadTransferable(type: Data.self) {
+                        draftPhotoData = data
+                    }
+                    draftPhotoItem = nil
+                }
+            }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Đóng") { showComposer = false }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Lưu") {
+                    Button(isUploadingEntry ? "Đang lưu..." : "Lưu") {
                         Task { await submitNewEntry() }
                     }
                     .fontWeight(.semibold)
-                    .disabled(draftTitle.trimmingCharacters(in: .whitespaces).isEmpty)
+                    .disabled(isUploadingEntry || draftTitle.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
             }
         }
     }
 
     private func submitNewEntry() async {
-        guard let uid = env.activeUserId else { return }
+        guard let uid = env.activeUserId, let cid = env.couple?.id else { return }
+        UsTwoKeyboard.dismiss()
+        isUploadingEntry = true
+        defer { isUploadingEntry = false }
+
+        var uploadedMediaId: UUID? = nil
+        if let raw = draftPhotoData,
+           let processed = CameraMediaProcessor.sanitizeAndCompress(imageData: raw) {
+            if let mid = try? await env.gateway.reserveAndUploadMedia(
+                coupleId: cid,
+                kind: "moment",
+                mimeType: "image/jpeg",
+                data: processed.fullJpegData,
+                thumbnailData: processed.thumbnailJpegData,
+                durationSeconds: nil,
+                isOneTime: false,
+                unlockAt: nil
+            ) {
+                uploadedMediaId = mid
+                env.mediaCache[mid] = processed.fullJpegData
+            }
+        }
+
         let item = JournalEntryItem(
             id: UUID(),
             authorId: uid,
             title: draftTitle.trimmingCharacters(in: .whitespaces),
             entryDate: draftDate,
             body: draftBody.trimmingCharacters(in: .whitespacesAndNewlines),
-            mediaId: nil,
+            mediaId: uploadedMediaId,
             placeName: draftPlace.trimmingCharacters(in: .whitespaces).isEmpty ? nil : draftPlace.trimmingCharacters(in: .whitespaces),
             isReference: false
         )
@@ -228,6 +283,7 @@ public struct JournalView: View {
         draftTitle = ""
         draftBody = ""
         draftPlace = ""
+        draftPhotoData = nil
         draftDate = env.clock.now
         showComposer = false
         await persistEntry(item)

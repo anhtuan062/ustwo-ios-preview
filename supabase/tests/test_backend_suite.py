@@ -119,6 +119,18 @@ def test_storage_rls_uses_storage_safe_helpers_and_media_table_matches_ios():
     ]:
         assert token in v8_mig, f"Missing V8 migration token: {token}"
 
+    v9_mig = (MIGRATIONS_DIR / "20261227000016_v9_games_and_memory_photos.sql").read_text(encoding="utf-8")
+    for token in [
+        "public.get_or_create_game_session",
+        "public.reset_game_session",
+        "public.update_game_state",
+        "CELL_ALREADY_TAKEN",
+        "public.update_memory_pin_media",
+        "public.submit_stroke",
+        "public.water_love_tree",
+    ]:
+        assert token in v9_mig, f"Missing V9 migration token: {token}"
+
 
 def test_xcodegen_and_core_full_entitlements_separation():
     spec = yaml.safe_load((ROOT / "ios" / "project.yml").read_text(encoding="utf-8"))

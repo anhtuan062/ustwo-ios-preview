@@ -172,6 +172,12 @@ public struct SharedDrawingView: View {
         .navigationBarTitleDisplayMode(.inline)
         .task {
             await refreshStrokes()
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(2500))
+                if !Task.isCancelled && activePoints.isEmpty && !isSyncing {
+                    await refreshStrokes()
+                }
+            }
         }
     }
 

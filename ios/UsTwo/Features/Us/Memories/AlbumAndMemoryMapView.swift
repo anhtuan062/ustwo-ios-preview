@@ -1,5 +1,6 @@
 import CoreLocation
 import MapKit
+import PhotosUI
 import SwiftUI
 import UIKit
 
@@ -19,6 +20,8 @@ public struct AlbumAndMemoryMapView: View {
 
     // Memory Map state
     @State private var pins: [MemoryPinItem] = []
+    @State private var pinPhotoDataById: [UUID: Data] = [:]
+    @State private var activeDetailPin: MemoryPinItem?
     @State private var showAddPin = false
     @State private var mapFilter: String = "all" // all | visited | planned
 
@@ -123,10 +126,23 @@ public struct AlbumAndMemoryMapView: View {
         .sheet(item: $activeDetailMoment) { moment in
             AlbumMomentDetailSheet(moment: moment)
         }
+        .sheet(item: $activeDetailPin) { pin in
+            MemoryPinDetailSheet(
+                pin: pin,
+                initialPhotoData: pinPhotoDataById[pin.id]
+            ) { updatedMediaId, updatedData in
+                if let idx = pins.firstIndex(where: { $0.id == pin.id }) {
+                    pins[idx].mediaId = updatedMediaId
+                }
+                if let updatedData {
+                    pinPhotoDataById[pin.id] = updatedData
+                }
+            }
+        }
         .sheet(isPresented: $showAddPin) {
             MemoryPinPickerSheet(
                 ownCoordinate: env.locationService.lastOwnFix?.coordinate
-            ) { title, note, status, coord in
+            ) { title, note, status, coord, mediaId, localPhotoData in
                 guard let cid = env.couple?.id else { return }
                 let pin = MemoryPinItem(
                     id: UUID(),
@@ -135,16 +151,18 @@ public struct AlbumAndMemoryMapView: View {
                     status: status,
                     latitude: coord.latitude,
                     longitude: coord.longitude,
-                    visitedDate: status == "visited" ? env.clock.now : nil
+                    visitedDate: status == "visited" ? env.clock.now : nil,
+                    mediaId: mediaId
                 )
-                pins.append(pin)
+                pins.insert(pin, at: 0)
+                if let localPhotoData {
+                    pinPhotoDataById[pin.id] = localPhotoData
+                }
                 Task { try? await env.gateway.addMemoryPin(coupleId: cid, pin: pin) }
             }
         }
         .task {
-            if let cid = env.couple?.id {
-                pins = (try? await env.gateway.fetchMemoryPins(coupleId: cid)) ?? []
-            }
+            await reloadMemoryPinsAndPhotos()
         }
     }
 
@@ -269,7 +287,7 @@ public struct AlbumAndMemoryMapView: View {
         }
     }
 
-    // MARK: - Memory Map View (U29 / B03)
+    // MARK: - Memory Map View (Unified Vietnam / Google Maps + Couple Photo Pins)
 
     private var memoryMapView: some View {
         VStack(spacing: 0) {
@@ -282,6 +300,7 @@ public struct AlbumAndMemoryMapView: View {
             .padding(.horizontal, 16)
             .padding(.bottom, 10)
 
+            #if USTWO_PREVIEW
             Map {
                 ForEach(filteredPins) { pin in
                     Marker(
@@ -294,10 +313,33 @@ public struct AlbumAndMemoryMapView: View {
             }
             .mapStyle(.standard(elevation: .flat))
             .frame(maxHeight: .infinity)
+            #else
+            let payloads = filteredPins.map { pin in
+                VietnamMemoryPinsWebMapView.MemoryPinPayload(
+                    id: pin.id,
+                    lat: pin.latitude,
+                    lng: pin.longitude,
+                    title: pin.title,
+                    status: pin.status,
+                    photoBase64: pinPhotoDataById[pin.id]?.base64EncodedString()
+                )
+            }
+            VietnamMemoryPinsWebMapView(
+                googleMapsApiKey: env.googleMapsApiKey,
+                pins: payloads
+            ) { tappedId in
+                if let found = pins.first(where: { $0.id == tappedId }) {
+                    UsTwoHaptics.light()
+                    activeDetailPin = found
+                }
+            }
+            .frame(maxHeight: .infinity)
+            #endif
 
-            if pins.isEmpty {
+            // Bottom photo-card strip of pinned couple places
+            if filteredPins.isEmpty {
                 HStack {
-                    Text("Chạm nút ghim góc trên để đánh dấu nơi hai đứa từng đến hoặc muốn đi.")
+                    Text("Chạm nút ghim góc trên để đánh dấu địa điểm kèm ảnh kỷ niệm của hai đứa.")
                         .font(.caption)
                         .foregroundStyle(UsTwoTheme.textSecondary)
                     Spacer()
@@ -308,6 +350,76 @@ public struct AlbumAndMemoryMapView: View {
                 .padding(14)
                 .background(UsTwoTheme.surface)
                 .overlay(alignment: .top) { Divider().overlay(UsTwoTheme.divider) }
+            } else {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 10) {
+                        ForEach(filteredPins) { pin in
+                            Button {
+                                UsTwoHaptics.light()
+                                activeDetailPin = pin
+                            } label: {
+                                HStack(spacing: 10) {
+                                    Group {
+                                        if let data = pinPhotoDataById[pin.id], let img = UIImage(data: data) {
+                                            Image(uiImage: img)
+                                                .resizable()
+                                                .scaledToFill()
+                                        } else {
+                                            ZStack {
+                                                UsTwoTheme.accentSoft
+                                                Image(systemName: pin.status == "visited" ? "heart.fill" : "bookmark.fill")
+                                                    .font(.subheadline)
+                                                    .foregroundStyle(pin.status == "visited" ? UsTwoTheme.accent : UsTwoTheme.honey)
+                                            }
+                                        }
+                                    }
+                                    .frame(width: 48, height: 48)
+                                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(pin.title)
+                                            .font(.subheadline.weight(.semibold))
+                                            .foregroundStyle(UsTwoTheme.textPrimary)
+                                            .lineLimit(1)
+                                        Text(pin.note?.isEmpty == false ? pin.note! : (pin.status == "visited" ? "Đã cùng nhau đến" : "Dự định sẽ đi"))
+                                            .font(.caption)
+                                            .foregroundStyle(UsTwoTheme.textSecondary)
+                                            .lineLimit(1)
+                                    }
+                                    .frame(maxWidth: 140, alignment: .leading)
+                                }
+                                .padding(8)
+                                .background(UsTwoTheme.surface)
+                                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(UsTwoTheme.divider, lineWidth: 1))
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                }
+                .background(UsTwoTheme.background)
+                .overlay(alignment: .top) { Divider().overlay(UsTwoTheme.divider) }
+            }
+        }
+    }
+
+    private func reloadMemoryPinsAndPhotos() async {
+        guard let cid = env.couple?.id else { return }
+        let fetched = (try? await env.gateway.fetchMemoryPins(coupleId: cid)) ?? []
+        pins = fetched
+        for pin in fetched {
+            guard let mid = pin.mediaId, pinPhotoDataById[pin.id] == nil else { continue }
+            if let data = await env.loadMediaData(mediaId: mid) {
+                // Compress small thumbnail for snappy WebView marker rendering
+                if let img = UIImage(data: data),
+                   let processed = CameraMediaProcessor.sanitizeAndCompress(imageData: data, maxDimension: 220, quality: 0.72) {
+                    pinPhotoDataById[pin.id] = processed.thumbnailJpegData
+                    _ = img
+                } else {
+                    pinPhotoDataById[pin.id] = data
+                }
             }
         }
     }
@@ -477,12 +589,13 @@ private struct AlbumMomentDetailSheet: View {
 
     private func saveToJournal() async {
         guard let cid = env.couple?.id, let uid = env.activeUserId else { return }
+        let cleanCaption = StyledCaption.parse(moment.caption)?.text
         let entry = JournalEntryItem(
             id: UUID(),
             authorId: uid,
-            title: moment.caption ?? "Khoảnh khắc đáng nhớ",
+            title: cleanCaption ?? "Khoảnh khắc đáng nhớ",
             entryDate: moment.createdAt,
-            body: moment.caption ?? "Lưu từ Album ảnh của hai đứa.",
+            body: cleanCaption ?? "Lưu từ Album ảnh của hai đứa.",
             mediaId: moment.mediaId,
             placeName: nil,
             isReference: true
@@ -492,11 +605,174 @@ private struct AlbumMomentDetailSheet: View {
     }
 }
 
-/// Explicit coordinate picker for Memory Map — ZERO hardcoded fallback coordinates (B03 / U29).
+/// Memory Pin Detail Sheet: displays full photo of the couple at this place, allows adding/changing photo, and Google Maps directions.
+private struct MemoryPinDetailSheet: View {
+    @Environment(AppEnvironment.self) private var env
+    @Environment(\.dismiss) private var dismiss
+    let pin: MemoryPinItem
+    let initialPhotoData: Data?
+    let onPhotoUpdated: (UUID?, Data?) -> Void
+
+    @State private var fullPhotoData: Data?
+    @State private var pickerItem: PhotosPickerItem?
+    @State private var isUploading = false
+    @State private var errorMessage: String?
+
+    var body: some View {
+        NavigationStack {
+            ZStack {
+                UsTwoTheme.background.ignoresSafeArea()
+                ScrollView(showsIndicators: false) {
+                    VStack(alignment: .leading, spacing: 16) {
+                        if let data = fullPhotoData ?? initialPhotoData, let img = UIImage(data: data) {
+                            Image(uiImage: img)
+                                .resizable()
+                                .scaledToFill()
+                                .frame(maxWidth: .infinity)
+                                .frame(height: 280)
+                                .clipped()
+                                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        } else {
+                            ZStack {
+                                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                    .fill(UsTwoTheme.surfaceElevated)
+                                    .frame(height: 180)
+                                VStack(spacing: 8) {
+                                    Image(systemName: "photo.on.rectangle.angled")
+                                        .font(.title2)
+                                        .foregroundStyle(UsTwoTheme.accent)
+                                    Text("Chưa có ảnh kỷ niệm của hai đứa tại đây")
+                                        .font(.caption)
+                                        .foregroundStyle(UsTwoTheme.textSecondary)
+                                }
+                            }
+                        }
+
+                        PhotosPicker(selection: $pickerItem, matching: .images) {
+                            HStack(spacing: 8) {
+                                if isUploading {
+                                    ProgressView().tint(UsTwoTheme.accent)
+                                } else {
+                                    Image(systemName: "camera.fill")
+                                }
+                                Text(isUploading ? "Đang tải ảnh lên..." : ((fullPhotoData ?? initialPhotoData) != nil ? "Đổi ảnh kỷ niệm tại đây" : "Thêm ảnh hai đứa tại đây"))
+                                    .font(.subheadline.weight(.semibold))
+                            }
+                            .foregroundStyle(UsTwoTheme.accent)
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                            .background(UsTwoTheme.accentSoft)
+                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        }
+                        .disabled(isUploading)
+
+                        if let errorMessage {
+                            Text(errorMessage)
+                                .font(.caption)
+                                .foregroundStyle(UsTwoTheme.statusDanger)
+                        }
+
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack {
+                                Text(pin.title)
+                                    .font(UsTwoTheme.editorialTitle(24))
+                                    .foregroundStyle(UsTwoTheme.textPrimary)
+                                Spacer()
+                                Text(pin.status == "visited" ? "Đã đến" : "Dự định")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(pin.status == "visited" ? UsTwoTheme.accent : UsTwoTheme.honey)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 4)
+                                    .background(UsTwoTheme.surfaceElevated)
+                                    .clipShape(Capsule())
+                            }
+
+                            if let date = pin.visitedDate {
+                                Text("Ngày lưu: \(date.formatted(date: .abbreviated, time: .omitted))")
+                                    .font(.caption)
+                                    .foregroundStyle(UsTwoTheme.textSecondary)
+                            }
+
+                            if let note = pin.note, !note.isEmpty {
+                                Text(note)
+                                    .font(.body)
+                                    .foregroundStyle(UsTwoTheme.textPrimary)
+                                    .padding(.top, 4)
+                            }
+                        }
+
+                        UsTwoPrimaryButton("Chỉ đường (Google Maps)") {
+                            openInGoogleMaps(lat: pin.latitude, lng: pin.longitude)
+                        }
+                    }
+                    .padding(18)
+                }
+            }
+            .navigationTitle("Địa điểm kỷ niệm")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Đóng") { dismiss() }
+                }
+            }
+            .onChange(of: pickerItem) { _, item in
+                guard let item else { return }
+                Task { await uploadNewPinPhoto(item: item) }
+            }
+            .task {
+                if let mid = pin.mediaId {
+                    fullPhotoData = await env.loadMediaData(mediaId: mid)
+                }
+            }
+        }
+    }
+
+    private func uploadNewPinPhoto(item: PhotosPickerItem) async {
+        guard let coupleId = env.couple?.id else { return }
+        isUploading = true
+        errorMessage = nil
+        defer { isUploading = false; pickerItem = nil }
+        guard let raw = try? await item.loadTransferable(type: Data.self),
+              let processed = CameraMediaProcessor.sanitizeAndCompress(imageData: raw) else {
+            errorMessage = "Không đọc được ảnh này."
+            return
+        }
+        do {
+            let mediaId = try await env.gateway.reserveAndUploadMedia(
+                coupleId: coupleId,
+                kind: "moment",
+                mimeType: "image/jpeg",
+                data: processed.fullJpegData,
+                thumbnailData: processed.thumbnailJpegData,
+                durationSeconds: nil,
+                isOneTime: false,
+                unlockAt: nil
+            )
+            try await env.gateway.updateMemoryPinMedia(pinId: pin.id, mediaId: mediaId)
+            env.mediaCache[mediaId] = processed.fullJpegData
+            fullPhotoData = processed.fullJpegData
+            onPhotoUpdated(mediaId, processed.thumbnailJpegData)
+            UsTwoHaptics.success()
+        } catch {
+            errorMessage = "Chưa lưu được ảnh: \(error.localizedDescription)"
+        }
+    }
+
+    private func openInGoogleMaps(lat: Double, lng: Double) {
+        if let appURL = URL(string: "comgooglemaps://?daddr=\(lat),\(lng)&directionsmode=driving"),
+           UIApplication.shared.canOpenURL(appURL) {
+            UIApplication.shared.open(appURL)
+        } else if let webURL = URL(string: "https://www.google.com/maps/dir/?api=1&destination=\(lat),\(lng)") {
+            UIApplication.shared.open(webURL)
+        }
+    }
+}
+
+/// Explicit coordinate + couple photo picker for Memory Map — ZERO hardcoded fallback coordinates (B03 / U29).
 private struct MemoryPinPickerSheet: View {
+    @Environment(AppEnvironment.self) private var env
     @Environment(\.dismiss) private var dismiss
     let ownCoordinate: CLLocationCoordinate2D?
-    let onSave: (String, String, String, CLLocationCoordinate2D) -> Void
+    let onSave: (String, String, String, CLLocationCoordinate2D, UUID?, Data?) -> Void
 
     @State private var title = ""
     @State private var note = ""
@@ -506,6 +782,12 @@ private struct MemoryPinPickerSheet: View {
     @State private var pickedCoordinate: CLLocationCoordinate2D?
     @State private var pickedAddress: String?
     @State private var searchError: String?
+
+    // Couple photo at this place (from Library OR existing Album moment)
+    @State private var photoPickerItem: PhotosPickerItem?
+    @State private var pickedLibraryData: Data?
+    @State private var pickedExistingMomentMediaId: UUID?
+    @State private var isSaving = false
 
     var body: some View {
         NavigationStack {
@@ -518,6 +800,70 @@ private struct MemoryPinPickerSheet: View {
                         Text("Dự định sẽ đi").tag("planned")
                     }
                     .pickerStyle(.segmented)
+                }
+
+                Section("Ảnh kỷ niệm của hai đứa tại đây") {
+                    PhotosPicker(selection: $photoPickerItem, matching: .images) {
+                        HStack(spacing: 12) {
+                            if let data = pickedLibraryData, let img = UIImage(data: data) {
+                                Image(uiImage: img)
+                                    .resizable()
+                                    .scaledToFill()
+                                    .frame(width: 56, height: 56)
+                                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            } else if let mid = pickedExistingMomentMediaId, let data = env.mediaCache[mid], let img = UIImage(data: data) {
+                                Image(uiImage: img)
+                                    .resizable()
+                                    .scaledToFill()
+                                    .frame(width: 56, height: 56)
+                                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            } else {
+                                ZStack {
+                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                        .fill(UsTwoTheme.accentSoft)
+                                        .frame(width: 56, height: 56)
+                                    Image(systemName: "photo.badge.plus")
+                                        .foregroundStyle(UsTwoTheme.accent)
+                                }
+                            }
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(pickedLibraryData != nil || pickedExistingMomentMediaId != nil ? "Đổi ảnh kỷ niệm" : "Chọn ảnh từ thư viện iPhone")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(UsTwoTheme.accent)
+                                Text("Ảnh sẽ hiển thị ngay trên bản đồ địa điểm")
+                                    .font(.caption)
+                                    .foregroundStyle(UsTwoTheme.textSecondary)
+                            }
+                        }
+                    }
+
+                    if !env.moments.isEmpty {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("Hoặc chọn nhanh từ Album chung")
+                                .font(.caption)
+                                .foregroundStyle(UsTwoTheme.textSecondary)
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 8) {
+                                    ForEach(Array(env.moments.prefix(12))) { m in
+                                        let selected = pickedExistingMomentMediaId == m.mediaId && pickedLibraryData == nil
+                                        Button {
+                                            pickedLibraryData = nil
+                                            pickedExistingMomentMediaId = m.mediaId
+                                        } label: {
+                                            MomentImageView(moment: m)
+                                                .frame(width: 52, height: 52)
+                                                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                                .overlay(
+                                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                                        .stroke(selected ? UsTwoTheme.accent : Color.clear, lineWidth: 2.5)
+                                                )
+                                        }
+                                        .buttonStyle(.plain)
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
 
                 Section(header: Text("Chọn tọa độ trên bản đồ"), footer: Text("Địa điểm kỷ niệm chỉ do bạn chủ động chọn, không tự suy ra từ lịch sử vị trí.")) {
@@ -584,15 +930,56 @@ private struct MemoryPinPickerSheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Hủy") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Lưu") {
-                        guard let coord = pickedCoordinate, !title.trimmingCharacters(in: .whitespaces).isEmpty else { return }
-                        onSave(title.trimmingCharacters(in: .whitespaces), note.trimmingCharacters(in: .whitespaces), status, coord)
-                        dismiss()
+                    Button(isSaving ? "Đang lưu..." : "Lưu") {
+                        Task { await commitPin() }
                     }
-                    .disabled(pickedCoordinate == nil || title.trimmingCharacters(in: .whitespaces).isEmpty)
+                    .disabled(isSaving || pickedCoordinate == nil || title.trimmingCharacters(in: .whitespaces).isEmpty)
+                }
+            }
+            .onChange(of: photoPickerItem) { _, item in
+                guard let item else { return }
+                Task {
+                    if let data = try? await item.loadTransferable(type: Data.self) {
+                        pickedLibraryData = data
+                        pickedExistingMomentMediaId = nil
+                    }
+                    photoPickerItem = nil
                 }
             }
         }
+    }
+
+    private func commitPin() async {
+        guard let coord = pickedCoordinate else { return }
+        let trimmedTitle = title.trimmingCharacters(in: .whitespaces)
+        guard !trimmedTitle.isEmpty else { return }
+        isSaving = true
+        defer { isSaving = false }
+
+        var finalMediaId: UUID? = pickedExistingMomentMediaId
+        var thumbData: Data? = pickedExistingMomentMediaId.flatMap { env.mediaCache[$0] }
+
+        if let raw = pickedLibraryData,
+           let coupleId = env.couple?.id,
+           let processed = CameraMediaProcessor.sanitizeAndCompress(imageData: raw) {
+            if let uploadedId = try? await env.gateway.reserveAndUploadMedia(
+                coupleId: coupleId,
+                kind: "moment",
+                mimeType: "image/jpeg",
+                data: processed.fullJpegData,
+                thumbnailData: processed.thumbnailJpegData,
+                durationSeconds: nil,
+                isOneTime: false,
+                unlockAt: nil
+            ) {
+                finalMediaId = uploadedId
+                env.mediaCache[uploadedId] = processed.fullJpegData
+                thumbData = processed.thumbnailJpegData
+            }
+        }
+
+        onSave(trimmedTitle, note.trimmingCharacters(in: .whitespaces), status, coord, finalMediaId, thumbData)
+        dismiss()
     }
 
     private func performSearch() async {

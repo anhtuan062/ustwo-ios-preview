@@ -145,7 +145,11 @@ public struct LoveTreeView: View {
         guard let cid = env.couple?.id else { return }
         if let loaded = try? await env.gateway.fetchLoveTree(coupleId: cid) { tree = loaded }
         if let bal = try? await env.gateway.fetchCoinBalance(coupleId: cid) { balance = bal }
-        if let items = try? await env.gateway.fetchCoinLedger(coupleId: cid) { ledger = items }
+        if let items = try? await env.gateway.fetchCoinLedger(coupleId: cid) {
+            ledger = items
+            let cal = Calendar.current
+            wateredToday = items.contains { $0.reason == "water_love_tree" && cal.isDate($0.createdAt, inSameDayAs: env.clock.now) }
+        }
     }
 
     private func waterTreeToday() async {
@@ -157,23 +161,13 @@ public struct LoveTreeView: View {
         let dayKey = ISO8601DateFormatter().string(from: env.clock.now).prefix(10)
         let idemKey = "tree_water:\(uid.uuidString):\(dayKey)"
         do {
-            let newBal = try await env.gateway.awardCoins(
-                coupleId: cid,
-                idempotencyKey: idemKey,
-                amount: 15,
-                reason: "water_love_tree"
-            )
-            // Update local balance & tree ONLY after server confirmation (U59)
-            let awarded = newBal > balance
-            balance = newBal
+            let res = try await env.gateway.waterLoveTree(coupleId: cid, idempotencyKey: idemKey)
+            balance = res.balance
+            tree = res.tree
             wateredToday = true
-            if awarded {
-                tree.growthPoints += 15
-                tree.level = max(1, 1 + tree.growthPoints / 100)
-                statusMessage = "Đã tưới cây và nhận +15 xu chung."
-            } else {
-                statusMessage = "Hôm nay bạn đã nhận xu tưới cây rồi."
-            }
+            statusMessage = res.alreadyWatered
+                ? "Hôm nay bạn đã tưới cây và nhận xu rồi."
+                : "Đã tưới cây (+15 điểm phát triển & +15 xu chung)."
             if let items = try? await env.gateway.fetchCoinLedger(coupleId: cid) { ledger = items }
             UsTwoHaptics.success()
         } catch {

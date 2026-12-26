@@ -192,9 +192,11 @@ public struct QuickInteractionsView: View {
                 }
                 .padding(20)
             }
+            .scrollDismissesKeyboard(.interactively)
         }
         .navigationTitle("Chạm đồng thời")
         .navigationBarTitleDisplayMode(.inline)
+        .usTwoKeyboardDismissToolbar(label: "Xong")
         .onDisappear {
             stopHoldingTouch()
         }

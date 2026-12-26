@@ -179,8 +179,32 @@ public struct WidgetAndNotifySettingsView: View {
                         .foregroundStyle(UsTwoTheme.statusWarning)
                 }
 
-                guideStep(number: "1", text: "Ra Màn hình chính iPhone, nhấn giữ khoảng trống cho đến khi các ứng dụng rung lên → bấm dấu (+) góc trên bên trái.")
-                guideStep(number: "2", text: "Tìm \"UsTwo\" → chọn \"Ảnh UsTwo\" (hoặc \"Đếm ngày UsTwo\") → bấm Thêm tiện ích.")
+                guideStep(number: "1", text: "Ra Màn hình chính iPhone, nhấn giữ khoảng trống → bấm dấu (+) góc trên bên trái → tìm \"UsTwo\" và thêm Widget.")
+                guideStep(number: "2", text: "Nhấn giữ vào Widget UsTwo vừa thêm → chọn \"Sửa tiện ích\" → dán địa chỉ máy chủ bên dưới vào ô Địa chỉ máy chủ (URL).")
+
+                if let urlStr = env.config.supabaseURL?.absoluteString, !urlStr.isEmpty {
+                    Button {
+                        UIPasteboard.general.string = urlStr
+                        UsTwoHaptics.success()
+                        feedbackMessage = "Đã sao chép địa chỉ máy chủ! Giờ nhấn giữ Widget → Sửa tiện ích → Dán."
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "doc.on.doc")
+                                .font(.caption.weight(.semibold))
+                            Text("Sao chép URL máy chủ: \(env.config.supabaseURL?.host() ?? urlStr)")
+                                .font(.caption.weight(.semibold))
+                                .lineLimit(1)
+                            Spacer()
+                        }
+                        .foregroundStyle(UsTwoTheme.accent)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 9)
+                        .background(UsTwoTheme.accentSoft)
+                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                }
+
                 guideStep(number: "3", text: "Chạm nút \"Lấy mã\" ngay trên Widget để hiện mã 6 ký tự → quay lại nhập mã vào ô bên dưới → bấm Duyệt, rồi chạm \"Đã duyệt\" trên Widget là xong!")
             }
             .usTwoCard(cornerRadius: 16, padding: 14)

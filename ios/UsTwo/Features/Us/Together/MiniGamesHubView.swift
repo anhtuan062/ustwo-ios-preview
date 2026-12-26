@@ -1,9 +1,14 @@
 import SwiftUI
 
-/// U60–U67 / B07 — Trò chơi hai người (All 8 Distinct Games)
-/// 1) Cờ caro (U60), 2) Kéo búa bao (U61), 3) Vẽ và đoán — dedicated game (U62),
-/// 4) Ai hiểu ai hơn (U63), 5) Thật hay thử thách (U64), 6) Đố vui kỷ niệm Soạn/Chơi (U65),
-/// 7) Vòng quay ăn gì/đi đâu + Chốt lịch (U66), 8) Thử thách 7 / 30 ngày (U67).
+/// U60–U67 / V9 — Trò chơi hai người (All 8 Games Synced 2-Player via Supabase)
+/// 1) Cờ caro (strict 2-player turn lock + server cell guard),
+/// 2) Kéo búa bao (real server session + blind simultaneous reveal),
+/// 3) Vẽ và đoán (strict Drawer vs Guesser roles + live stroke sync),
+/// 4) Ai hiểu ai hơn (blind reveal synced between both phones),
+/// 5) Thật hay thử thách (turn-enforced synced prompt),
+/// 6) Đố vui kỷ niệm (shared authored quiz synced between both phones),
+/// 7) Vòng quay ăn gì / đi đâu (shared options + Chốt lịch chung),
+/// 8) Thử thách 7 / 30 ngày (synced couple progress).
 public struct MiniGamesHubView: View {
     @Environment(AppEnvironment.self) private var env
     @AppStorage("ustwo.last_game_key") private var lastGameKey: String = ""
@@ -26,7 +31,7 @@ public struct MiniGamesHubView: View {
                             .padding(.bottom, 8)
 
                         Divider().overlay(UsTwoTheme.divider)
-                        gameRow(key: "caro", title: "Cờ caro", subtitle: "Bàn 9×9, xác nhận nước đi & chơi lại", icon: "grid") {
+                        gameRow(key: "caro", title: "Cờ caro (XO)", subtitle: "Bàn 9×9 · Mỗi người giữ đúng lượt X / O", icon: "grid") {
                             CaroGameView()
                         }
                         Divider().overlay(UsTwoTheme.divider)
@@ -42,11 +47,11 @@ public struct MiniGamesHubView: View {
                             KnowEachOtherGameView()
                         }
                         Divider().overlay(UsTwoTheme.divider)
-                        gameRow(key: "tod", title: "Thật hay thử thách", subtitle: "Nhẹ nhàng, luôn có quyền bỏ qua không phạt", icon: "bubble.left.and.bubble.right") {
+                        gameRow(key: "tod", title: "Thật hay thử thách", subtitle: "Theo lượt 2 người, luôn có quyền bỏ qua", icon: "bubble.left.and.bubble.right") {
                             TruthOrDareGameView()
                         }
                         Divider().overlay(UsTwoTheme.divider)
-                        gameRow(key: "quiz", title: "Đố vui kỷ niệm", subtitle: "Chế độ Soạn câu đố và Chơi giấu đáp án", icon: "questionmark.circle") {
+                        gameRow(key: "quiz", title: "Đố vui kỷ niệm", subtitle: "Soạn câu đố đồng bộ cho người ấy đoán", icon: "questionmark.circle") {
                             AnniversaryQuizView()
                         }
                         Divider().overlay(UsTwoTheme.divider)
@@ -54,7 +59,7 @@ public struct MiniGamesHubView: View {
                             DecisionWheelView()
                         }
                         Divider().overlay(UsTwoTheme.divider)
-                        gameRow(key: "challenge", title: "Thử thách 7 / 30 ngày", subtitle: "Gợi ý nhỏ mỗi ngày, không tạo áp lực", icon: "checklist") {
+                        gameRow(key: "challenge", title: "Thử thách 7 / 30 ngày", subtitle: "Lưu tiến độ chung mỗi ngày, không áp lực", icon: "checklist") {
                             CoupleChallengeView()
                         }
                         Divider().overlay(UsTwoTheme.divider)
@@ -118,7 +123,7 @@ public struct MiniGamesHubView: View {
 
     private func titleForKey(_ key: String) -> String {
         switch key {
-        case "caro": return "Cờ caro"
+        case "caro": return "Cờ caro (XO)"
         case "rps": return "Kéo búa bao"
         case "draw_guess": return "Vẽ và đoán"
         case "know": return "Ai hiểu ai hơn"
@@ -130,42 +135,104 @@ public struct MiniGamesHubView: View {
     }
 }
 
-// MARK: - 1. Cờ Caro (U60 — 9x9, Confirm Tap Option, Last-Move Highlight, Draw Detection)
+// MARK: - 1. Cờ Caro (XO) — Strict 2-Player Turn Enforcement & Live Server Sync
 
 private struct CaroGameView: View {
     @Environment(AppEnvironment.self) private var env
-    @State private var board = Array(repeating: "", count: 81)
-    @State private var currentMark = "X"
-    @State private var winner: String?
-    @State private var isDraw = false
-    @State private var lastMoveIndex: Int?
+    @State private var session: GameSessionDTO?
+    @State private var moves: [GameMoveRecord] = []
     @State private var pendingCellIndex: Int?
     @State private var confirmBeforePlace = true
-    @State private var moveCount = 0
+    @State private var isLoading = true
+    @State private var isSubmitting = false
+    @State private var errorMessage: String?
 
-    private var sessionId: UUID {
-        env.couple?.id ?? UUID(uuidString: "cccccccc-0000-0000-0000-000000000001")!
+    private var board: [String] {
+        var grid = Array(repeating: "", count: 81)
+        let xPlayerId = session?.createdBy ?? env.activeUserId
+        for m in moves {
+            guard let cellStr = m.payload["cell"], let idx = Int(cellStr), idx >= 0 && idx < 81 else { continue }
+            let mark = m.payload["mark"] ?? (m.playerId == xPlayerId ? "X" : "O")
+            grid[idx] = mark
+        }
+        return grid
+    }
+
+    private var lastMoveIndex: Int? {
+        moves.last.flatMap { $0.payload["cell"].flatMap(Int.init) }
+    }
+
+    private var myMark: String {
+        let xPlayerId = session?.createdBy ?? env.activeUserId
+        return (xPlayerId == env.activeUserId) ? "X" : "O"
+    }
+
+    private var partnerMark: String {
+        myMark == "X" ? "O" : "X"
+    }
+
+    private var winnerMark: String? {
+        let current = board
+        if checkFiveInARow(board: current, mark: "X") { return "X" }
+        if checkFiveInARow(board: current, mark: "O") { return "O" }
+        return nil
+    }
+
+    private var isDraw: Bool {
+        winnerMark == nil && !board.contains("")
+    }
+
+    private var isMyTurn: Bool {
+        guard let session, let uid = env.activeUserId else { return false }
+        guard winnerMark == nil && !isDraw else { return false }
+        // If no turn recorded yet, creator goes first; otherwise strictly match currentTurnUserId!
+        let activeTurnId = session.currentTurnUserId ?? session.createdBy
+        return activeTurnId == uid
     }
 
     private var turnStatusText: String {
-        if let winner {
-            let name = winner == "X" ? env.selfDisplayLabel : env.partnerDisplayLabel
-            return "\(name) (\(winner)) thắng!"
+        if let w = winnerMark {
+            let winnerName = (w == myMark) ? env.selfDisplayLabel : env.partnerDisplayLabel
+            return "\(winnerName) (\(w)) thắng!"
         }
         if isDraw { return "Ván cờ hòa!" }
-        let name = currentMark == "X" ? env.selfDisplayLabel : env.partnerDisplayLabel
-        return "Lượt của \(name) (\(currentMark))"
+        if isLoading && session == nil { return "Đang tải bàn cờ..." }
+        if isMyTurn {
+            return "Lượt của bạn (\(myMark))"
+        }
+        return "Đang chờ \(env.partnerDisplayLabel) (\(partnerMark))..."
     }
 
     var body: some View {
+        let grid = board
+        let lastIdx = lastMoveIndex
+        let myTurn = isMyTurn
+
         ZStack {
             UsTwoTheme.background.ignoresSafeArea()
 
             ScrollView {
-                VStack(spacing: 16) {
+                VStack(spacing: 14) {
+                    // Role assignment pill (clearly shows who is X and who is O)
+                    HStack(spacing: 12) {
+                        rolePill(name: env.selfDisplayLabel, mark: myMark, active: myTurn)
+                        Text("vs")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(UsTwoTheme.textSecondary)
+                        rolePill(name: env.partnerDisplayLabel, mark: partnerMark, active: !myTurn && winnerMark == nil && !isDraw)
+                    }
+
                     Text(turnStatusText)
                         .font(UsTwoTheme.editorialTitle(22))
-                        .foregroundStyle(winner != nil ? UsTwoTheme.accent : UsTwoTheme.textPrimary)
+                        .foregroundStyle(winnerMark != nil || myTurn ? UsTwoTheme.accent : UsTwoTheme.textSecondary)
+                        .multilineTextAlignment(.center)
+
+                    if let errorMessage {
+                        Text(errorMessage)
+                            .font(.caption)
+                            .foregroundStyle(UsTwoTheme.statusDanger)
+                            .padding(.horizontal, 16)
+                    }
 
                     Toggle("Chạm 2 bước để tránh bấm nhầm ô", isOn: $confirmBeforePlace)
                         .font(.caption)
@@ -175,97 +242,171 @@ private struct CaroGameView: View {
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 3), count: 9), spacing: 3) {
                         ForEach(0..<81, id: \.self) { idx in
                             let isPending = pendingCellIndex == idx
-                            let isLast = lastMoveIndex == idx
+                            let isLast = lastIdx == idx
+                            let cellVal = grid[idx]
+                            let displayMark = cellVal.isEmpty && isPending ? myMark : cellVal
+
                             Button {
                                 handleCellTap(idx)
                             } label: {
-                                Text(board[idx].isEmpty && isPending ? currentMark : board[idx])
+                                Text(displayMark)
                                     .font(.subheadline.weight(.bold))
                                     .frame(maxWidth: .infinity, minHeight: 36)
                                     .background(isPending ? UsTwoTheme.accentSoft : UsTwoTheme.surface)
-                                    .foregroundStyle(board[idx] == "X" || (isPending && currentMark == "X") ? UsTwoTheme.accent : UsTwoTheme.sage)
+                                    .foregroundStyle(displayMark == "X" ? UsTwoTheme.accent : UsTwoTheme.sage)
                                     .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                                     .overlay(
                                         RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                            .stroke(isLast || isPending ? UsTwoTheme.accent : UsTwoTheme.divider, lineWidth: isLast || isPending ? 1.5 : 0.8)
+                                            .stroke(isLast || isPending ? UsTwoTheme.accent : UsTwoTheme.divider, lineWidth: isLast || isPending ? 1.6 : 0.8)
                                     )
                             }
-                            .disabled(winner != nil || isDraw || !board[idx].isEmpty)
+                            .disabled(!myTurn || isSubmitting || !cellVal.isEmpty)
                         }
                     }
                     .padding(.horizontal, 12)
+                    .opacity(myTurn || winnerMark != nil || isDraw ? 1.0 : 0.78)
 
-                    if let pending = pendingCellIndex {
+                    if let pending = pendingCellIndex, myTurn {
                         HStack(spacing: 12) {
                             Button("Hủy chọn") { pendingCellIndex = nil }
                                 .font(.subheadline)
                                 .foregroundStyle(UsTwoTheme.textSecondary)
                                 .frame(minHeight: UsTwoTheme.minTouchSize)
 
-                            UsTwoPrimaryButton("Đặt quân \(currentMark) tại ô này") {
-                                commitMove(pending)
+                            UsTwoPrimaryButton("Đặt quân \(myMark) tại ô này", isLoading: isSubmitting) {
+                                Task { await commitMove(pending) }
                             }
                         }
                         .padding(.horizontal, 16)
                     }
 
-                    Button("Chơi ván mới") {
-                        board = Array(repeating: "", count: 81)
-                        currentMark = "X"
-                        winner = nil
-                        isDraw = false
-                        lastMoveIndex = nil
-                        pendingCellIndex = nil
-                        moveCount = 0
+                    HStack(spacing: 20) {
+                        Button {
+                            Task { await syncFromServer() }
+                        } label: {
+                            Label("Làm mới", systemImage: "arrow.clockwise")
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(UsTwoTheme.textSecondary)
+                        }
+                        .frame(minHeight: UsTwoTheme.minTouchSize)
+
+                        Button("Chơi ván mới") {
+                            Task { await resetBoard() }
+                        }
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(UsTwoTheme.accent)
+                        .frame(minHeight: UsTwoTheme.minTouchSize)
                     }
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(UsTwoTheme.accent)
-                    .frame(minHeight: UsTwoTheme.minTouchSize)
                 }
                 .padding(.vertical, 14)
             }
         }
-        .navigationTitle("Cờ caro")
+        .navigationTitle("Cờ caro (XO)")
         .navigationBarTitleDisplayMode(.inline)
+        .task {
+            await syncFromServer()
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(2500))
+                if !Task.isCancelled && !isSubmitting {
+                    await syncFromServer()
+                }
+            }
+        }
+    }
+
+    private func rolePill(name: String, mark: String, active: Bool) -> some View {
+        HStack(spacing: 6) {
+            Text(mark)
+                .font(.caption.weight(.bold))
+                .foregroundStyle(mark == "X" ? UsTwoTheme.accent : UsTwoTheme.sage)
+            Text(name)
+                .font(.caption.weight(active ? .semibold : .regular))
+                .foregroundStyle(UsTwoTheme.textPrimary)
+                .lineLimit(1)
+        }
+        .padding(.horizontal, 11)
+        .padding(.vertical, 6)
+        .background(active ? UsTwoTheme.accentSoft : UsTwoTheme.surface)
+        .clipShape(Capsule())
+        .overlay(Capsule().stroke(active ? UsTwoTheme.accent : UsTwoTheme.divider, lineWidth: active ? 1.2 : 0.8))
     }
 
     private func handleCellTap(_ idx: Int) {
+        guard isMyTurn, board[idx].isEmpty else { return }
         if confirmBeforePlace {
             if pendingCellIndex == idx {
-                commitMove(idx)
+                Task { await commitMove(idx) }
             } else {
+                UsTwoHaptics.light()
                 pendingCellIndex = idx
             }
         } else {
-            commitMove(idx)
+            Task { await commitMove(idx) }
         }
     }
 
-    private func commitMove(_ idx: Int) {
+    private func syncFromServer() async {
+        guard let coupleId = env.couple?.id else { return }
+        do {
+            let active = try await env.gateway.getOrCreateGameSession(coupleId: coupleId, gameType: "caro")
+            let remoteMoves = try await env.gateway.fetchGameMoves(sessionId: active.id, round: 1)
+            session = active
+            moves = remoteMoves
+            if let p = pendingCellIndex, !board[p].isEmpty || !isMyTurn {
+                pendingCellIndex = nil
+            }
+            errorMessage = nil
+        } catch {
+            if session == nil {
+                errorMessage = "Chưa tải được ván cờ: \(error.localizedDescription)"
+            }
+        }
+        isLoading = false
+    }
+
+    private func commitMove(_ idx: Int) async {
+        guard let activeSession = session, isMyTurn, board[idx].isEmpty else { return }
+        isSubmitting = true
         pendingCellIndex = nil
-        board[idx] = currentMark
-        lastMoveIndex = idx
-        moveCount += 1
-        let mark = currentMark
-        Task {
-            _ = try? await env.gateway.submitGameMove(
-                sessionId: sessionId,
+        errorMessage = nil
+        defer { isSubmitting = false }
+
+        let nextMoveIndex = (moves.map(\.moveIndex).max() ?? 0) + 1
+        do {
+            _ = try await env.gateway.submitGameMove(
+                sessionId: activeSession.id,
                 round: 1,
-                moveIndex: moveCount,
-                payload: ["cell": "\(idx)", "mark": mark]
+                moveIndex: nextMoveIndex,
+                payload: ["cell": "\(idx)", "mark": myMark]
             )
-        }
-        if checkFiveInARow(mark: currentMark) {
-            winner = currentMark
-            UsTwoHaptics.success()
-        } else if !board.contains("") {
-            isDraw = true
-        } else {
-            currentMark = (currentMark == "X") ? "O" : "X"
+            UsTwoHaptics.light()
+            await syncFromServer()
+            if winnerMark != nil {
+                UsTwoHaptics.success()
+            }
+        } catch {
+            errorMessage = "Chưa đi được nước này: \(error.localizedDescription)"
+            await syncFromServer()
         }
     }
 
-    private func checkFiveInARow(mark: String) -> Bool {
+    private func resetBoard() async {
+        guard let coupleId = env.couple?.id else { return }
+        isSubmitting = true
+        pendingCellIndex = nil
+        errorMessage = nil
+        defer { isSubmitting = false }
+        do {
+            let fresh = try await env.gateway.resetGameSession(coupleId: coupleId, gameType: "caro")
+            session = fresh
+            moves = []
+            UsTwoHaptics.light()
+        } catch {
+            errorMessage = "Chưa tạo được ván mới: \(error.localizedDescription)"
+        }
+    }
+
+    private func checkFiveInARow(board: [String], mark: String) -> Bool {
         let n = 9
         let dirs = [(1, 0), (0, 1), (1, 1), (1, -1)]
         for r in 0..<n {
@@ -287,24 +428,22 @@ private struct CaroGameView: View {
     }
 }
 
-// MARK: - 2. Kéo Búa Bao (U61 — Vietnamese Labels, Real Blind Reveal via Gateway, Next Round Locked Until Revealed)
+// MARK: - 2. Kéo Búa Bao — Real Server Session & Blind Reveal
 
 private struct RockPaperScissorsGameView: View {
     @Environment(AppEnvironment.self) private var env
+    @State private var session: GameSessionDTO?
     @State private var round = 1
     @State private var myChoice: String?
     @State private var reveal: GameRoundRevealDTO?
     @State private var isSubmitting = false
+    @State private var errorMessage: String?
 
     private let choices = [
         ("scissors", "Kéo", "scissors"),
         ("rock", "Búa", "circle.hexagonpath"),
         ("paper", "Bao", "doc")
     ]
-
-    private var sessionId: UUID {
-        UUID(uuidString: "cccccccc-0000-0000-0000-000000000002")!
-    }
 
     var body: some View {
         ZStack {
@@ -319,6 +458,12 @@ private struct RockPaperScissorsGameView: View {
                     .font(.subheadline)
                     .foregroundStyle(UsTwoTheme.textSecondary)
                     .multilineTextAlignment(.center)
+
+                if let errorMessage {
+                    Text(errorMessage)
+                        .font(.caption)
+                        .foregroundStyle(UsTwoTheme.statusDanger)
+                }
 
                 HStack(spacing: 12) {
                     ForEach(choices, id: \.0) { key, label, icon in
@@ -341,7 +486,7 @@ private struct RockPaperScissorsGameView: View {
                                     .stroke(selected ? UsTwoTheme.accent : UsTwoTheme.divider, lineWidth: 1)
                             )
                         }
-                        .disabled(myChoice != nil || isSubmitting)
+                        .disabled(myChoice != nil || isSubmitting || session == nil)
                     }
                 }
 
@@ -369,7 +514,7 @@ private struct RockPaperScissorsGameView: View {
                     }
                 } else if let myChoice {
                     VStack(spacing: 10) {
-                        Text("Đã khóa \"\(labelVi(myChoice))\" · Chờ \(env.partnerDisplayLabel) chọn.")
+                        Text("Đã khóa \"\(labelVi(myChoice))\" · Đang chờ \(env.partnerDisplayLabel) chọn...")
                             .font(.subheadline.weight(.medium))
                             .foregroundStyle(UsTwoTheme.textPrimary)
                         Button("Kiểm tra kết quả") {
@@ -388,8 +533,29 @@ private struct RockPaperScissorsGameView: View {
         }
         .navigationTitle("Kéo búa bao")
         .navigationBarTitleDisplayMode(.inline)
-        .task(id: round) {
+        .task {
+            await loadSessionAndRound()
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(2500))
+                if !Task.isCancelled && reveal?.revealed != true {
+                    await refreshReveal()
+                }
+            }
+        }
+        .onChange(of: round) { _, _ in
+            Task { await refreshReveal() }
+        }
+    }
+
+    private func loadSessionAndRound() async {
+        guard let cid = env.couple?.id else { return }
+        do {
+            let s = try await env.gateway.getOrCreateGameSession(coupleId: cid, gameType: "rps")
+            session = s
+            round = max(1, s.roundNumber)
             await refreshReveal()
+        } catch {
+            errorMessage = "Chưa kết nối được ván chơi: \(error.localizedDescription)"
         }
     }
 
@@ -413,20 +579,29 @@ private struct RockPaperScissorsGameView: View {
     }
 
     private func lockChoice(_ choice: String) async {
+        guard let s = session else { return }
         isSubmitting = true
+        errorMessage = nil
         defer { isSubmitting = false }
         myChoice = choice
-        _ = try? await env.gateway.submitGameMove(
-            sessionId: sessionId,
-            round: round,
-            moveIndex: 1,
-            payload: ["choice": choice]
-        )
-        await refreshReveal()
+        do {
+            _ = try await env.gateway.submitGameMove(
+                sessionId: s.id,
+                round: round,
+                moveIndex: 1,
+                payload: ["choice": choice]
+            )
+            UsTwoHaptics.light()
+            await refreshReveal()
+        } catch {
+            myChoice = nil
+            errorMessage = "Chưa gửi được lựa chọn: \(error.localizedDescription)"
+        }
     }
 
     private func refreshReveal() async {
-        if let state = try? await env.gateway.fetchGameRoundReveal(sessionId: sessionId, round: round) {
+        guard let s = session else { return }
+        if let state = try? await env.gateway.fetchGameRoundReveal(sessionId: s.id, round: round) {
             reveal = state
             if let existing = state.selfPayload?["choice"] {
                 myChoice = existing
@@ -435,70 +610,94 @@ private struct RockPaperScissorsGameView: View {
     }
 }
 
-// MARK: - 3. Vẽ và đoán (U62 — Dedicated Game Separate from Free SharedDrawingView!)
+// MARK: - 3. Vẽ và đoán (Strict Drawer vs Guesser Role Synced via Server!)
 
 private struct DrawAndGuessGameView: View {
     @Environment(AppEnvironment.self) private var env
-    @State private var role = 0 // 0 = Người vẽ, 1 = Người đoán
-    @State private var round = 1
-    @State private var secretWordIndex = 0
-    @State private var strokes: [DrawingStrokeItem] = []
+    @State private var session: GameSessionDTO?
+    @State private var strokeMoves: [GameMoveRecord] = []
     @State private var activePoints: [NormalizedPoint] = []
     @State private var guessInput = ""
     @State private var roundResult: String?
+    @State private var isUpdating = false
 
-    private let secretWords = ["Cà phê sữa đá", "Mèo ngủ", "Hoàng hôn", "Xe đạp", "Bát phở", "Bông hoa", "Ô che mưa"]
-    private var gameDrawingSessionId: UUID {
-        UUID(uuidString: "cccccccc-0000-0000-0000-000000000003")!
+    private let secretWords = ["Cà phê sữa đá", "Mèo ngủ", "Hoàng hôn", "Xe đạp", "Bát phở", "Bông hoa", "Ô che mưa", "Bánh mì", "Biển xanh"]
+
+    private var currentRound: Int { session?.roundNumber ?? 1 }
+
+    private var isDrawer: Bool {
+        guard let session, let uid = env.activeUserId else { return true }
+        let drawerId = session.currentTurnUserId ?? session.createdBy
+        return drawerId == uid
     }
-    private var currentWord: String { secretWords[secretWordIndex % secretWords.count] }
+
+    private var currentWord: String {
+        let saved = session?.publicState["word"] ?? ""
+        return saved.isEmpty ? secretWords[(currentRound - 1) % secretWords.count] : saved
+    }
+
+    private var isSolved: Bool {
+        session?.publicState["solved"] == "true"
+    }
+
+    private var decodedStrokes: [[NormalizedPoint]] {
+        strokeMoves.compactMap { rec in
+            guard let raw = rec.payload["pts"] else { return nil }
+            let pts = raw.split(separator: ";").compactMap { pair -> NormalizedPoint? in
+                let xy = pair.split(separator: ",")
+                guard xy.count == 2, let x = Double(xy[0]), let y = Double(xy[1]) else { return nil }
+                return NormalizedPoint(x: x, y: y)
+            }
+            return pts.isEmpty ? nil : pts
+        }
+    }
 
     var body: some View {
         ZStack {
             UsTwoTheme.background.ignoresSafeArea()
 
             VStack(spacing: 12) {
-                Picker("Vai trò vòng \(round)", selection: $role) {
-                    Text("Người vẽ").tag(0)
-                    Text("Người đoán").tag(1)
-                }
-                .pickerStyle(.segmented)
-                .padding(.horizontal, 16)
-
-                if role == 0 {
-                    HStack {
+                // Role banner (strictly separated: Drawer sees word, Guesser NEVER sees word until solved!)
+                HStack {
+                    if isDrawer {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text("Từ bí mật của bạn")
-                                .font(.caption)
+                            Text("Vòng \(currentRound) · Bạn là Người vẽ")
+                                .font(.caption.weight(.semibold))
                                 .foregroundStyle(UsTwoTheme.textSecondary)
-                            Text(currentWord)
-                                .font(UsTwoTheme.editorialTitle(22))
+                            Text("Từ bí mật: \(currentWord)")
+                                .font(UsTwoTheme.editorialTitle(20))
                                 .foregroundStyle(UsTwoTheme.accent)
                         }
                         Spacer()
-                        Button("Đổi từ") {
-                            secretWordIndex = (secretWordIndex + 1) % secretWords.count
+                        if strokeMoves.isEmpty && !isSolved {
+                            Button("Đổi từ") {
+                                Task { await pickAnotherWord() }
+                            }
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(UsTwoTheme.accent)
                         }
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle(UsTwoTheme.accent)
-                    }
-                    .padding(.horizontal, 16)
-                } else {
-                    HStack {
-                        Text("Nhìn nét vẽ của \(env.partnerDisplayLabel) rồi đoán từ bí mật.")
-                            .font(.caption)
-                            .foregroundStyle(UsTwoTheme.textSecondary)
+                    } else {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Vòng \(currentRound) · Bạn là Người đoán")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(UsTwoTheme.accent)
+                            Text(isSolved ? "Đã đoán đúng: \(currentWord)" : "Nhìn nét vẽ của \(env.partnerDisplayLabel) rồi đoán từ bí mật")
+                                .font(.caption)
+                                .foregroundStyle(UsTwoTheme.textSecondary)
+                        }
                         Spacer()
-                        Button("Tải nét vẽ") {
-                            Task { await loadStrokes() }
+                        Button {
+                            Task { await syncFromServer() }
+                        } label: {
+                            Image(systemName: "arrow.clockwise")
+                                .font(.subheadline)
+                                .foregroundStyle(UsTwoTheme.accent)
                         }
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(UsTwoTheme.accent)
                     }
-                    .padding(.horizontal, 16)
                 }
+                .padding(.horizontal, 16)
 
-                // Canvas (interactive for Drawer, read-only for Guesser)
+                // Shared Canvas (Drawer draws; Guesser watches live!)
                 GeometryReader { geo in
                     ZStack {
                         RoundedRectangle(cornerRadius: 16, style: .continuous)
@@ -506,8 +705,8 @@ private struct DrawAndGuessGameView: View {
                             .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(UsTwoTheme.divider, lineWidth: 1))
 
                         Canvas { ctx, size in
-                            for stroke in strokes where stroke.undoneAt == nil {
-                                draw(points: stroke.points, in: &ctx, size: size)
+                            for pts in decodedStrokes {
+                                draw(points: pts, in: &ctx, size: size)
                             }
                             if !activePoints.isEmpty {
                                 draw(points: activePoints, in: &ctx, size: size)
@@ -516,31 +715,25 @@ private struct DrawAndGuessGameView: View {
                         .gesture(
                             DragGesture(minimumDistance: 0)
                                 .onChanged { val in
-                                    guard role == 0 else { return }
+                                    guard isDrawer && !isSolved else { return }
                                     let nx = max(0, min(1, val.location.x / max(geo.size.width, 1)))
                                     let ny = max(0, min(1, val.location.y / max(geo.size.height, 1)))
-                                    if activePoints.count < 400 {
+                                    if activePoints.count < 160 {
                                         activePoints.append(NormalizedPoint(x: nx, y: ny))
                                     }
                                 }
                                 .onEnded { _ in
-                                    guard role == 0, !activePoints.isEmpty, let uid = env.activeUserId else { return }
-                                    let st = DrawingStrokeItem(
-                                        id: UUID(), seq: Int64(strokes.count + 1),
-                                        clientStrokeId: "dg-\(UUID().uuidString.lowercased())",
-                                        authorId: uid, colorHex: "#22211F", lineWidth: 4,
-                                        points: activePoints, undoneAt: nil
-                                    )
+                                    guard isDrawer && !isSolved && !activePoints.isEmpty else { return }
+                                    let captured = activePoints
                                     activePoints = []
-                                    strokes.append(st)
-                                    Task { _ = try? await env.gateway.submitDrawingStroke(sessionId: gameDrawingSessionId, stroke: st) }
+                                    Task { await saveStroke(captured) }
                                 }
                         )
                     }
                 }
                 .padding(.horizontal, 16)
 
-                if role == 1 {
+                if !isDrawer && !isSolved {
                     HStack(spacing: 10) {
                         TextField("Nhập từ bạn đoán...", text: $guessInput)
                             .font(.body)
@@ -551,13 +744,7 @@ private struct DrawAndGuessGameView: View {
                             .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(UsTwoTheme.divider, lineWidth: 1))
 
                         Button("Đoán") {
-                            let normalizedGuess = guessInput.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-                            if normalizedGuess == currentWord.lowercased() {
-                                roundResult = "Chính xác! Từ bí mật là \"\(currentWord)\"."
-                                UsTwoHaptics.success()
-                            } else {
-                                roundResult = "Chưa đúng rồi — thử đoán lại hoặc đổi lượt nhé."
-                            }
+                            Task { await checkGuess() }
                         }
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(UsTwoTheme.onAccent)
@@ -574,29 +761,21 @@ private struct DrawAndGuessGameView: View {
                         .font(.footnote.weight(.medium))
                         .foregroundStyle(UsTwoTheme.accent)
                         .padding(.horizontal, 16)
+                } else if isSolved {
+                    Text("Chính xác! Từ bí mật là \"\(currentWord)\". Đổi vai để chơi vòng mới nhé!")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(UsTwoTheme.sage)
+                        .padding(.horizontal, 16)
                 }
 
                 HStack(spacing: 12) {
-                    if role == 0 {
-                        Button("Xóa nét vừa vẽ") {
-                            if let last = strokes.popLast() {
-                                Task { try? await env.gateway.undoDrawingStroke(strokeId: last.id) }
-                            }
-                        }
-                        .font(.subheadline)
-                        .foregroundStyle(UsTwoTheme.textSecondary)
-                    }
                     Spacer()
-                    Button("Đổi vai cho vòng \(round + 1)") {
-                        round += 1
-                        role = (role == 0) ? 1 : 0
-                        secretWordIndex = (secretWordIndex + 1) % secretWords.count
-                        strokes = []
-                        guessInput = ""
-                        roundResult = nil
+                    Button("Đổi vai cho vòng \(currentRound + 1)") {
+                        Task { await swapRolesForNextRound() }
                     }
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(UsTwoTheme.accent)
+                    .disabled(isUpdating)
                 }
                 .padding(.horizontal, 16)
                 .padding(.bottom, 12)
@@ -605,12 +784,114 @@ private struct DrawAndGuessGameView: View {
         }
         .navigationTitle("Vẽ và đoán")
         .navigationBarTitleDisplayMode(.inline)
-        .task { await loadStrokes() }
+        .usTwoKeyboardDismissToolbar(label: "Xong")
+        .task {
+            await syncFromServer()
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(2000))
+                if !Task.isCancelled && activePoints.isEmpty {
+                    await syncFromServer()
+                }
+            }
+        }
     }
 
-    private func loadStrokes() async {
-        if let remote = try? await env.gateway.fetchDrawingStrokes(sessionId: gameDrawingSessionId) {
-            strokes = remote
+    private func syncFromServer() async {
+        guard let cid = env.couple?.id else { return }
+        if let s = try? await env.gateway.getOrCreateGameSession(coupleId: cid, gameType: "draw_guess") {
+            session = s
+            if (s.publicState["word"] ?? "").isEmpty {
+                let word = secretWords[(s.roundNumber - 1) % secretWords.count]
+                if let updated = try? await env.gateway.updateGameState(
+                    sessionId: s.id,
+                    publicState: ["word": word, "solved": "false"],
+                    nextTurnUserId: nil,
+                    roundNumber: nil,
+                    winnerUserId: nil,
+                    status: nil
+                ) {
+                    session = updated
+                }
+            }
+            if let moves = try? await env.gateway.fetchGameMoves(sessionId: s.id, round: s.roundNumber) {
+                strokeMoves = moves
+            }
+        }
+    }
+
+    private func pickAnotherWord() async {
+        guard let s = session else { return }
+        let idx = (secretWords.firstIndex(of: currentWord) ?? 0) + 1
+        let nextWord = secretWords[idx % secretWords.count]
+        if let updated = try? await env.gateway.updateGameState(
+            sessionId: s.id,
+            publicState: ["word": nextWord, "solved": "false"],
+            nextTurnUserId: nil,
+            roundNumber: nil,
+            winnerUserId: nil,
+            status: nil
+        ) {
+            session = updated
+        }
+    }
+
+    private func saveStroke(_ pts: [NormalizedPoint]) async {
+        guard let s = session else { return }
+        let encoded = pts.map { String(format: "%.3f,%.3f", $0.x, $0.y) }.joined(separator: ";")
+        let nextIdx = (strokeMoves.map(\.moveIndex).max() ?? 0) + 1
+        _ = try? await env.gateway.submitGameMove(
+            sessionId: s.id,
+            round: s.roundNumber,
+            moveIndex: nextIdx,
+            payload: ["pts": encoded]
+        )
+        await syncFromServer()
+    }
+
+    private func checkGuess() async {
+        guard let s = session else { return }
+        UsTwoKeyboard.dismiss()
+        let normalizedGuess = guessInput.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !normalizedGuess.isEmpty else { return }
+        if normalizedGuess == currentWord.lowercased() {
+            roundResult = "Chính xác! Từ bí mật là \"\(currentWord)\"."
+            UsTwoHaptics.success()
+            if let updated = try? await env.gateway.updateGameState(
+                sessionId: s.id,
+                publicState: ["word": currentWord, "solved": "true"],
+                nextTurnUserId: nil,
+                roundNumber: nil,
+                winnerUserId: env.activeUserId,
+                status: nil
+            ) {
+                session = updated
+            }
+        } else {
+            roundResult = "Chưa đúng rồi — thử đoán lại nhé!"
+        }
+    }
+
+    private func swapRolesForNextRound() async {
+        guard let s = session, let couple = env.couple, let uid = env.activeUserId else { return }
+        isUpdating = true
+        defer { isUpdating = false }
+        let currentDrawer = s.currentTurnUserId ?? s.createdBy ?? uid
+        let nextDrawer = (currentDrawer == uid) ? couple.partnerId : uid
+        let nextRound = s.roundNumber + 1
+        let nextWord = secretWords[(nextRound - 1) % secretWords.count]
+        if let updated = try? await env.gateway.updateGameState(
+            sessionId: s.id,
+            publicState: ["word": nextWord, "solved": "false"],
+            nextTurnUserId: nextDrawer,
+            roundNumber: nextRound,
+            winnerUserId: nil,
+            status: nil
+        ) {
+            session = updated
+            strokeMoves = []
+            guessInput = ""
+            roundResult = nil
+            UsTwoHaptics.light()
         }
     }
 
@@ -625,21 +906,22 @@ private struct DrawAndGuessGameView: View {
     }
 }
 
-// MARK: - 4. Ai hiểu ai hơn (U63 — Side-by-side comparison after both submit)
+// MARK: - 4. Ai hiểu ai hơn — Real Server Session & Blind Reveal
 
 private struct KnowEachOtherGameView: View {
     @Environment(AppEnvironment.self) private var env
     private let prompts = [
-        "Món nước \(/* dynamic */ "")thường gọi nhất khi đi quán?",
+        "Món nước thường gọi nhất khi đi quán là gì?",
         "Đi biển hay đi núi để nghỉ cuối tuần?",
-        "Khi mệt mỏi, điều gì giúp thấy nhẹ lòng nhanh nhất?"
+        "Khi mệt mỏi, điều gì giúp thấy nhẹ lòng nhanh nhất?",
+        "Bộ phim hoặc thể loại phim thích xem cùng nhau nhất?",
+        "Nếu có 1 ngày hoàn toàn tự do, muốn đi đâu đầu tiên?"
     ]
+    @State private var session: GameSessionDTO?
     @State private var round = 1
     @State private var guess = ""
     @State private var reveal: GameRoundRevealDTO?
     @State private var submittedLocalNote: String?
-
-    private var sessionId: UUID { UUID(uuidString: "cccccccc-0000-0000-0000-000000000004")! }
 
     var body: some View {
         let prompt = prompts[(round - 1) % prompts.count]
@@ -658,22 +940,32 @@ private struct KnowEachOtherGameView: View {
                     if let reveal, reveal.revealed {
                         VStack(alignment: .leading, spacing: 12) {
                             VStack(alignment: .leading, spacing: 4) {
-                                Text("Đoán của \(env.selfDisplayLabel)")
+                                Text("Trả lời của \(env.selfDisplayLabel)")
                                     .font(.caption).foregroundStyle(UsTwoTheme.textSecondary)
                                 Text(reveal.selfPayload?["guess"] ?? guess)
                                     .font(UsTwoTheme.editorialBody(17))
                             }
                             Divider().overlay(UsTwoTheme.divider)
                             VStack(alignment: .leading, spacing: 4) {
-                                Text("Đáp án của \(env.partnerDisplayLabel)")
+                                Text("Trả lời của \(env.partnerDisplayLabel)")
                                     .font(.caption).foregroundStyle(UsTwoTheme.accent)
                                 Text(reveal.partnerPayload?["guess"] ?? "")
                                     .font(UsTwoTheme.editorialBody(17))
                             }
                         }
                         .usTwoCard(cornerRadius: 14)
+                    } else if let mine = reveal?.selfPayload?["guess"], !mine.isEmpty {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("Bạn đã trả lời: \"\(mine)\"")
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(UsTwoTheme.textPrimary)
+                            Text("Đang chờ \(env.partnerDisplayLabel) trả lời câu \(round) để cùng mở đối chiếu...")
+                                .font(.caption)
+                                .foregroundStyle(UsTwoTheme.textSecondary)
+                        }
+                        .usTwoCard(cornerRadius: 14)
                     } else {
-                        TextField("Nhập dự đoán của bạn…", text: $guess, axis: .vertical)
+                        TextField("Nhập câu trả lời của bạn…", text: $guess, axis: .vertical)
                             .font(.body)
                             .padding(.vertical, 8)
                         Divider().overlay(UsTwoTheme.divider)
@@ -681,7 +973,7 @@ private struct KnowEachOtherGameView: View {
                         UsTwoPrimaryButton("Gửi câu trả lời") {
                             Task { await submitGuess() }
                         }
-                        .disabled(guess.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        .disabled(guess.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || session == nil)
 
                         if let submittedLocalNote {
                             Text(submittedLocalNote)
@@ -703,25 +995,52 @@ private struct KnowEachOtherGameView: View {
                 }
                 .padding(20)
             }
+            .scrollDismissesKeyboard(.interactively)
         }
         .navigationTitle("Ai hiểu ai hơn")
         .navigationBarTitleDisplayMode(.inline)
-        .task(id: round) {
-            reveal = try? await env.gateway.fetchGameRoundReveal(sessionId: sessionId, round: round)
+        .usTwoKeyboardDismissToolbar(label: "Xong")
+        .task {
+            await loadSession()
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(3000))
+                if !Task.isCancelled && reveal?.revealed != true {
+                    await refreshReveal()
+                }
+            }
+        }
+        .onChange(of: round) { _, _ in
+            Task { await refreshReveal() }
         }
     }
 
+    private func loadSession() async {
+        guard let cid = env.couple?.id else { return }
+        if let s = try? await env.gateway.getOrCreateGameSession(coupleId: cid, gameType: "know_each_other") {
+            session = s
+            round = max(1, s.roundNumber)
+            await refreshReveal()
+        }
+    }
+
+    private func refreshReveal() async {
+        guard let s = session else { return }
+        reveal = try? await env.gateway.fetchGameRoundReveal(sessionId: s.id, round: round)
+    }
+
     private func submitGuess() async {
+        guard let s = session else { return }
+        UsTwoKeyboard.dismiss()
         let trimmed = guess.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         do {
-            _ = try await env.gateway.submitGameMove(sessionId: sessionId, round: round, moveIndex: 1, payload: ["guess": trimmed])
-            reveal = try await env.gateway.fetchGameRoundReveal(sessionId: sessionId, round: round)
+            _ = try await env.gateway.submitGameMove(sessionId: s.id, round: round, moveIndex: 1, payload: ["guess": trimmed])
+            await refreshReveal()
             submittedLocalNote = reveal?.revealed == true
                 ? nil
-                : "Đã gửi cho \(env.partnerDisplayLabel) — cùng mở khi cả hai trả lời."
+                : "Đã gửi — cùng mở khi \(env.partnerDisplayLabel) trả lời."
         } catch {
-            submittedLocalNote = "Đã lưu trên máy (chưa đồng bộ mạng)."
+            submittedLocalNote = "Chưa gửi được: \(error.localizedDescription)"
         }
     }
 
@@ -733,34 +1052,51 @@ private struct KnowEachOtherGameView: View {
     }
 }
 
-// MARK: - 5. Thật hay thử thách (U64 — Active Player Name, Penalty-Free Skip/Swap)
+// MARK: - 5. Thật hay thử thách (Synced 2-Player Turn Enforcement)
 
 private struct TruthOrDareGameView: View {
     @Environment(AppEnvironment.self) private var env
     private let truths = [
         "Kỷ niệm nào của hai đứa khiến bạn mỉm cười mỗi lần nhớ lại?",
         "Điều nhỏ nhất ở người ấy khiến bạn thấy ấm lòng là gì?",
-        "Nếu có một ngày hoàn toàn rảnh, bạn muốn hai đứa làm gì?"
+        "Nếu có một ngày hoàn toàn rảnh, bạn muốn hai đứa làm gì?",
+        "Lần đầu tiên bạn nhận ra mình thích người ấy là khi nào?"
     ]
     private let dares = [
         "Gửi một tin nhắn thoại khen người ấy trong 15 giây.",
         "Chụp một tấm ảnh thứ đẹp nhất trước mắt bạn lúc này.",
-        "Viết một dòng thư ngắn hẹn mở vào cuối tuần."
+        "Viết một dòng thư ngắn hẹn mở vào cuối tuần.",
+        "Gửi một bức ảnh selfie cười thật tươi ngay bây giờ."
     ]
-    @State private var isSelfTurn = true
-    @State private var currentPrompt = "Chọn Thật hoặc Thử thách để bắt đầu."
-    @State private var currentKind: String?
+    @State private var session: GameSessionDTO?
+
+    private var isMyTurn: Bool {
+        guard let s = session, let uid = env.activeUserId else { return true }
+        return (s.currentTurnUserId ?? s.createdBy) == uid
+    }
+
+    private var currentPrompt: String {
+        let saved = session?.publicState["prompt"] ?? ""
+        if !saved.isEmpty { return saved }
+        let name = isMyTurn ? env.selfDisplayLabel : env.partnerDisplayLabel
+        return "Đến lượt \(name) chọn Thật hoặc Thử thách."
+    }
+
+    private var currentKind: String? {
+        let k = session?.publicState["kind"] ?? ""
+        return k.isEmpty ? nil : k
+    }
 
     var body: some View {
-        let activeName = isSelfTurn ? env.selfDisplayLabel : env.partnerDisplayLabel
-        let nextName = isSelfTurn ? env.partnerDisplayLabel : env.selfDisplayLabel
+        let activeName = isMyTurn ? env.selfDisplayLabel : env.partnerDisplayLabel
+        let nextName = isMyTurn ? env.partnerDisplayLabel : env.selfDisplayLabel
 
         ZStack {
             UsTwoTheme.background.ignoresSafeArea()
             VStack(spacing: 22) {
-                Text("Lượt của \(activeName)")
+                Text(isMyTurn ? "Lượt của bạn (\(activeName))" : "Đang là lượt của \(activeName)")
                     .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(UsTwoTheme.accent)
+                    .foregroundStyle(isMyTurn ? UsTwoTheme.accent : UsTwoTheme.textSecondary)
 
                 Text(currentPrompt)
                     .font(UsTwoTheme.editorialTitle(22))
@@ -770,49 +1106,51 @@ private struct TruthOrDareGameView: View {
                     .frame(maxWidth: .infinity, minHeight: 130)
                     .usTwoCard(cornerRadius: 16, padding: 20)
 
-                HStack(spacing: 12) {
-                    UsTwoPrimaryButton("Thật") {
-                        currentKind = "truth"
-                        currentPrompt = truths.randomElement() ?? truths[0]
-                    }
-                    Button {
-                        currentKind = "dare"
-                        currentPrompt = dares.randomElement() ?? dares[0]
-                    } label: {
-                        Text("Thử thách")
-                            .font(.body.weight(.semibold))
-                            .foregroundStyle(UsTwoTheme.textPrimary)
-                            .frame(maxWidth: .infinity, minHeight: 50)
-                            .background(UsTwoTheme.surfaceElevated)
-                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    }
-                }
-
-                HStack(spacing: 20) {
-                    Button("Đổi câu khác") {
-                        if currentKind == "dare" {
-                            currentPrompt = dares.randomElement() ?? dares[0]
-                        } else {
-                            currentPrompt = truths.randomElement() ?? truths[0]
+                if isMyTurn {
+                    HStack(spacing: 12) {
+                        UsTwoPrimaryButton("Thật") {
+                            Task { await pickPrompt(kind: "truth", text: truths.randomElement() ?? truths[0]) }
+                        }
+                        Button {
+                            Task { await pickPrompt(kind: "dare", text: dares.randomElement() ?? dares[0]) }
+                        } label: {
+                            Text("Thử thách")
+                                .font(.body.weight(.semibold))
+                                .foregroundStyle(UsTwoTheme.textPrimary)
+                                .frame(maxWidth: .infinity, minHeight: 50)
+                                .background(UsTwoTheme.surfaceElevated)
+                                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                         }
                     }
-                    .font(.subheadline)
-                    .foregroundStyle(UsTwoTheme.textSecondary)
 
-                    Button("Bỏ qua (không phạt)") {
-                        currentPrompt = "Đã bỏ qua nhẹ nhàng. Chọn câu khác khi bạn sẵn sàng."
+                    HStack(spacing: 20) {
+                        Button("Đổi câu khác") {
+                            let next = (currentKind == "dare")
+                                ? (dares.randomElement() ?? dares[0])
+                                : (truths.randomElement() ?? truths[0])
+                            Task { await pickPrompt(kind: currentKind ?? "truth", text: next) }
+                        }
+                        .font(.subheadline)
+                        .foregroundStyle(UsTwoTheme.textSecondary)
+
+                        Button("Bỏ qua (không phạt)") {
+                            Task { await pickPrompt(kind: "", text: "Đã bỏ qua nhẹ nhàng. Chọn câu khác hoặc chuyển lượt khi sẵn sàng.") }
+                        }
+                        .font(.subheadline)
+                        .foregroundStyle(UsTwoTheme.textSecondary)
                     }
-                    .font(.subheadline)
-                    .foregroundStyle(UsTwoTheme.textSecondary)
-                }
 
-                Button("Mời \(nextName) lượt tiếp") {
-                    isSelfTurn.toggle()
-                    currentPrompt = "Đến lượt \(isSelfTurn ? env.selfDisplayLabel : env.partnerDisplayLabel) chọn Thật hoặc Thử thách."
+                    Button("Chuyển lượt cho \(nextName)") {
+                        Task { await passTurnToPartner() }
+                    }
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(UsTwoTheme.accent)
+                    .frame(minHeight: UsTwoTheme.minTouchSize)
+                } else {
+                    Text("Đang chờ \(activeName) chọn và hoàn thành lượt...")
+                        .font(.caption)
+                        .foregroundStyle(UsTwoTheme.textSecondary)
                 }
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(UsTwoTheme.accent)
-                .frame(minHeight: UsTwoTheme.minTouchSize)
 
                 Spacer()
             }
@@ -820,22 +1158,68 @@ private struct TruthOrDareGameView: View {
         }
         .navigationTitle("Thật hay thử thách")
         .navigationBarTitleDisplayMode(.inline)
+        .task {
+            await syncFromServer()
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(3000))
+                if !Task.isCancelled { await syncFromServer() }
+            }
+        }
+    }
+
+    private func syncFromServer() async {
+        guard let cid = env.couple?.id else { return }
+        if let s = try? await env.gateway.getOrCreateGameSession(coupleId: cid, gameType: "truth_or_dare") {
+            session = s
+        }
+    }
+
+    private func pickPrompt(kind: String, text: String) async {
+        guard let s = session else { return }
+        UsTwoHaptics.light()
+        if let updated = try? await env.gateway.updateGameState(
+            sessionId: s.id,
+            publicState: ["kind": kind, "prompt": text],
+            nextTurnUserId: nil,
+            roundNumber: nil,
+            winnerUserId: nil,
+            status: nil
+        ) {
+            session = updated
+        }
+    }
+
+    private func passTurnToPartner() async {
+        guard let s = session, let couple = env.couple else { return }
+        UsTwoHaptics.light()
+        if let updated = try? await env.gateway.updateGameState(
+            sessionId: s.id,
+            publicState: ["kind": "", "prompt": "Đến lượt \(env.partnerDisplayLabel) chọn Thật hoặc Thử thách."],
+            nextTurnUserId: couple.partnerId,
+            roundNumber: s.roundNumber + 1,
+            winnerUserId: nil,
+            status: nil
+        ) {
+            session = updated
+        }
     }
 }
 
-// MARK: - 6. Đố vui kỷ niệm (U65 — Separate Play Mode with Hidden Answers & Author Mode)
+// MARK: - 6. Đố vui kỷ niệm (Synced Quiz Between Both Phones)
 
 private struct AnniversaryQuizView: View {
-    struct QuizItem: Identifiable {
-        let id = UUID()
+    @Environment(AppEnvironment.self) private var env
+    struct QuizItem: Identifiable, Codable, Equatable {
+        let id: UUID
         let question: String
         let answer: String
     }
 
+    @State private var session: GameSessionDTO?
     @State private var mode = 0 // 0 = Chơi, 1 = Soạn
     @State private var items: [QuizItem] = [
-        QuizItem(question: "Quán cà phê quen của hai đứa nằm ở hồ nào?", answer: "Tây Hồ"),
-        QuizItem(question: "Bé mèo trong phòng chung tên là gì?", answer: "Mơ")
+        QuizItem(id: UUID(), question: "Quán cà phê quen của hai đứa ở đâu?", answer: "Hồ Tây"),
+        QuizItem(id: UUID(), question: "Món ăn đầu tiên hai đứa đi ăn cùng nhau là gì?", answer: "Lẩu")
     ]
     @State private var playIndex = 0
     @State private var userGuess = ""
@@ -864,6 +1248,8 @@ private struct AnniversaryQuizView: View {
         }
         .navigationTitle("Đố vui kỷ niệm")
         .navigationBarTitleDisplayMode(.inline)
+        .usTwoKeyboardDismissToolbar(label: "Xong")
+        .task { await loadFromServer() }
     }
 
     private var playView: some View {
@@ -909,6 +1295,7 @@ private struct AnniversaryQuizView: View {
                         }
                     } else {
                         UsTwoPrimaryButton("Kiểm tra đáp án") {
+                            UsTwoKeyboard.dismiss()
                             showAnswer = true
                         }
                         .disabled(userGuess.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
@@ -917,19 +1304,23 @@ private struct AnniversaryQuizView: View {
                 .padding(20)
             }
         }
+        .scrollDismissesKeyboard(.interactively)
     }
 
     private var authorView: some View {
         Form {
-            Section("Thêm câu đố kỷ niệm mới") {
+            Section("Thêm câu đố kỷ niệm mới (tự đồng bộ cho người ấy)") {
                 TextField("Câu hỏi", text: $draftQ)
                 TextField("Đáp án đúng", text: $draftA)
                 Button("Thêm vào bộ câu đố") {
-                    guard !draftQ.trimmingCharacters(in: .whitespaces).isEmpty,
-                          !draftA.trimmingCharacters(in: .whitespaces).isEmpty else { return }
-                    items.insert(QuizItem(question: draftQ.trimmingCharacters(in: .whitespaces), answer: draftA.trimmingCharacters(in: .whitespaces)), at: 0)
+                    let q = draftQ.trimmingCharacters(in: .whitespaces)
+                    let a = draftA.trimmingCharacters(in: .whitespaces)
+                    guard !q.isEmpty, !a.isEmpty else { return }
+                    items.insert(QuizItem(id: UUID(), question: q, answer: a), at: 0)
                     draftQ = ""
                     draftA = ""
+                    UsTwoKeyboard.dismiss()
+                    Task { await saveToServer() }
                 }
                 .foregroundStyle(UsTwoTheme.accent)
             }
@@ -942,17 +1333,46 @@ private struct AnniversaryQuizView: View {
                             .foregroundStyle(UsTwoTheme.textSecondary)
                     }
                 }
-                .onDelete { items.remove(atOffsets: $0) }
+                .onDelete { offsets in
+                    items.remove(atOffsets: offsets)
+                    Task { await saveToServer() }
+                }
             }
         }
         .scrollContentBackground(.hidden)
     }
+
+    private func loadFromServer() async {
+        guard let cid = env.couple?.id else { return }
+        if let s = try? await env.gateway.getOrCreateGameSession(coupleId: cid, gameType: "anniversary_quiz") {
+            session = s
+            if let raw = s.publicState["quiz_json"], let data = raw.data(using: .utf8),
+               let decoded = try? JSONDecoder().decode([QuizItem].self, from: data), !decoded.isEmpty {
+                items = decoded
+            }
+        }
+    }
+
+    private func saveToServer() async {
+        guard let s = session,
+              let data = try? JSONEncoder().encode(items),
+              let str = String(data: data, encoding: .utf8) else { return }
+        _ = try? await env.gateway.updateGameState(
+            sessionId: s.id,
+            publicState: ["quiz_json": str],
+            nextTurnUserId: nil,
+            roundNumber: nil,
+            winnerUserId: nil,
+            status: nil
+        )
+    }
 }
 
-// MARK: - 7. Vòng quay ăn gì / đi đâu (U66 — Edit Sheet, Reduce Motion, Chốt lịch creates CalendarEvent!)
+// MARK: - 7. Vòng quay ăn gì / đi đâu (Synced Options + Chốt Lịch Chung)
 
 private struct DecisionWheelView: View {
     @Environment(AppEnvironment.self) private var env
+    @State private var session: GameSessionDTO?
     @State private var options = ["Bún bò Huế", "Lẩu nướng", "Cà phê Hồ Tây", "Đi dạo công viên", "Xem phim rạp", "Sushi"]
     @State private var picked: String?
     @State private var showEditSheet = false
@@ -1018,10 +1438,11 @@ private struct DecisionWheelView: View {
                     .foregroundStyle(UsTwoTheme.accent)
             }
         }
+        .task { await loadOptions() }
         .sheet(isPresented: $showEditSheet) {
             NavigationStack {
                 Form {
-                    Section("Thêm lựa chọn") {
+                    Section("Thêm lựa chọn (đồng bộ hai máy)") {
                         HStack {
                             TextField("VD: Phở cuốn Ngũ Xã", text: $newOption)
                             Button("Thêm") {
@@ -1029,13 +1450,17 @@ private struct DecisionWheelView: View {
                                 guard !t.isEmpty else { return }
                                 options.append(t)
                                 newOption = ""
+                                Task { await saveOptions() }
                             }
                             .foregroundStyle(UsTwoTheme.accent)
                         }
                     }
                     Section("Danh sách hiện tại (\(options.count))") {
                         ForEach(options, id: \.self) { Text($0) }
-                            .onDelete { options.remove(atOffsets: $0) }
+                            .onDelete { offsets in
+                                options.remove(atOffsets: offsets)
+                                Task { await saveOptions() }
+                            }
                     }
                 }
                 .navigationTitle("Sửa lựa chọn")
@@ -1045,6 +1470,31 @@ private struct DecisionWheelView: View {
                 }
             }
         }
+    }
+
+    private func loadOptions() async {
+        guard let cid = env.couple?.id else { return }
+        if let s = try? await env.gateway.getOrCreateGameSession(coupleId: cid, gameType: "wheel") {
+            session = s
+            if let raw = s.publicState["options_json"], let data = raw.data(using: .utf8),
+               let decoded = try? JSONDecoder().decode([String].self, from: data), !decoded.isEmpty {
+                options = decoded
+            }
+        }
+    }
+
+    private func saveOptions() async {
+        guard let s = session,
+              let data = try? JSONEncoder().encode(options),
+              let str = String(data: data, encoding: .utf8) else { return }
+        _ = try? await env.gateway.updateGameState(
+            sessionId: s.id,
+            publicState: ["options_json": str],
+            nextTurnUserId: nil,
+            roundNumber: nil,
+            winnerUserId: nil,
+            status: nil
+        )
     }
 
     private func schedulePickedOption(_ title: String) async {
@@ -1065,9 +1515,11 @@ private struct DecisionWheelView: View {
     }
 }
 
-// MARK: - 8. Thử thách 7 / 30 ngày (U67 — Today First, Confirm Switch, Neutral Missed Styling)
+// MARK: - 8. Thử thách 7 / 30 ngày (Synced Durable Couple Progress)
 
 private struct CoupleChallengeView: View {
+    @Environment(AppEnvironment.self) private var env
+    @State private var session: GameSessionDTO?
     @State private var modeDays = 7
     @State private var pendingSwitchMode: Int?
     @State private var completed7: Set<Int> = []
@@ -1096,13 +1548,11 @@ private struct CoupleChallengeView: View {
             UsTwoTheme.background.ignoresSafeArea()
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 18) {
-                    // Mode switcher with confirmation when switching away from active progress
                     HStack(spacing: 10) {
                         modePill(days: 7, label: "7 ngày (\(completed7.count)/7)")
                         modePill(days: 30, label: "30 ngày (\(completed30.count)/30)")
                     }
 
-                    // Today's task highlighted calmly at top
                     VStack(alignment: .leading, spacing: 10) {
                         Text("Gợi ý hôm nay · Ngày \(todayDayNumber)/\(modeDays)")
                             .font(.caption.weight(.semibold))
@@ -1117,9 +1567,8 @@ private struct CoupleChallengeView: View {
                     }
                     .usTwoCard(cornerRadius: 16)
 
-                    // Calm full schedule (neutral styling for unchecked days — never red penalty!)
                     VStack(alignment: .leading, spacing: 0) {
-                        Text("Tiến độ · \(activeCompleted.count)/\(modeDays) ngày")
+                        Text("Tiến độ chung · \(activeCompleted.count)/\(modeDays) ngày")
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(UsTwoTheme.textSecondary)
                             .padding(.bottom, 8)
@@ -1152,6 +1601,7 @@ private struct CoupleChallengeView: View {
         }
         .navigationTitle("Thử thách \(modeDays) ngày")
         .navigationBarTitleDisplayMode(.inline)
+        .task { await loadProgress() }
         .alert(
             "Chuyển sang chế độ \(pendingSwitchMode ?? 7) ngày?",
             isPresented: Binding(
@@ -1192,10 +1642,39 @@ private struct CoupleChallengeView: View {
     }
 
     private func toggleDay(_ day: Int) {
+        UsTwoHaptics.light()
         if modeDays == 7 {
             if completed7.contains(day) { completed7.remove(day) } else { completed7.insert(day) }
         } else {
             if completed30.contains(day) { completed30.remove(day) } else { completed30.insert(day) }
         }
+        Task { await saveProgress() }
+    }
+
+    private func loadProgress() async {
+        guard let cid = env.couple?.id else { return }
+        if let s = try? await env.gateway.getOrCreateGameSession(coupleId: cid, gameType: "challenge_7") {
+            session = s
+            if let s7 = s.publicState["done_7"] {
+                completed7 = Set(s7.split(separator: ",").compactMap { Int($0) })
+            }
+            if let s30 = s.publicState["done_30"] {
+                completed30 = Set(s30.split(separator: ",").compactMap { Int($0) })
+            }
+        }
+    }
+
+    private func saveProgress() async {
+        guard let s = session else { return }
+        let d7 = completed7.sorted().map(String.init).joined(separator: ",")
+        let d30 = completed30.sorted().map(String.init).joined(separator: ",")
+        _ = try? await env.gateway.updateGameState(
+            sessionId: s.id,
+            publicState: ["done_7": d7, "done_30": d30],
+            nextTurnUserId: nil,
+            roundNumber: nil,
+            winnerUserId: nil,
+            status: nil
+        )
     }
 }

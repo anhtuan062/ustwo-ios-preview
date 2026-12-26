@@ -578,29 +578,28 @@ public struct CaptureTabView: View {
                             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                         }
 
-                        // Clean edge-to-edge rounded photo preview with centered borderless styled text (NO dark box!)
+                        // Full uncropped photo preview with bottom-center borderless styled text (NO dark box, NO cropping!)
                         let previewUIImage = filteredPreviewImage ?? image
-                        ZStack {
-                            Color.clear
-                                .aspectRatio(1.0, contentMode: .fit)
-                                .frame(maxWidth: .infinity)
-                                .overlay {
-                                    Image(uiImage: previewUIImage)
-                                        .resizable()
-                                        .scaledToFill()
-                                }
-                                .clipped()
+                        ZStack(alignment: .bottom) {
+                            Image(uiImage: previewUIImage)
+                                .resizable()
+                                .scaledToFit()
+                                .frame(maxWidth: .infinity, maxHeight: 420)
+                                .background(Color.black.opacity(0.92))
 
                             if !caption.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                                 Text(caption)
-                                    .font(captionFontStyle.swiftUIFont(size: 22))
+                                    .font(captionFontStyle.swiftUIFont(size: 21))
                                     .foregroundStyle(StyledCaption.colorFromHex(captionColorHex))
                                     .multilineTextAlignment(.center)
                                     .lineLimit(4)
-                                    .shadow(color: .black.opacity(0.70), radius: 6, x: 0, y: 2)
+                                    .shadow(color: .black.opacity(0.75), radius: 6, x: 0, y: 2)
                                     .padding(.horizontal, 20)
+                                    .padding(.bottom, 16)
                             }
                         }
+                        .frame(maxWidth: .infinity)
+                        .background(Color.black.opacity(0.92))
                         .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                         .overlay(
                             RoundedRectangle(cornerRadius: 16, style: .continuous)

@@ -15,7 +15,7 @@ private enum WidgetPalette {
     static let surfaceMuted = Color(red: 0.949, green: 0.906, blue: 0.863) // #F2E7DC (V6 sand)
 }
 
-// MARK: - Extension-Local Keychain (works WITHOUT App Groups on SideStore Full builds)
+// MARK: - Extension-Local Keychain (works WITHOUT App Groups on SideStore/iloader Full builds)
 
 private enum ExtensionKeychain {
     private static let service = "com.ustwo.widget.extension.keychain"
@@ -65,6 +65,22 @@ private enum ExtensionKeychain {
     }
 }
 
+// MARK: - iOS 17/18 Widget Configuration Intent (Long-press Widget -> Sửa tiện ích -> paste Supabase URL!)
+
+struct UsTwoWidgetConfigIntent: WidgetConfigurationIntent {
+    static var title: LocalizedStringResource = "Cấu hình máy chủ UsTwo"
+    static var description = IntentDescription("Dán địa chỉ máy chủ Supabase để Widget lấy mã ghép và đồng bộ ảnh + trạng thái.")
+
+    @Parameter(title: "Địa chỉ máy chủ (URL)", description: "VD: https://xxx.supabase.co")
+    var serverURL: String?
+
+    init() {}
+
+    init(serverURL: String?) {
+        self.serverURL = serverURL
+    }
+}
+
 // MARK: - App Intents for Interactive Widget Pairing & Manual Refresh (iOS 17+/18)
 
 struct RefreshUsTwoWidgetIntent: AppIntent {
@@ -72,7 +88,7 @@ struct RefreshUsTwoWidgetIntent: AppIntent {
     static var description = IntentDescription("Kiểm tra ghép đôi hoặc tải lại khoảnh khắc mới nhất.")
 
     func perform() async throws -> some IntentResult {
-        WidgetCenter.shared.reloadTimelines(ofKind: "UsTwoMomentWidget")
+        WidgetCenter.shared.reloadAllTimelines()
         return .result()
     }
 }
@@ -82,8 +98,8 @@ struct StartWidgetPairingIntent: AppIntent {
     static var description = IntentDescription("Tạo mã xác nhận 6 ký tự dùng một lần để duyệt trong ứng dụng UsTwo.")
 
     func perform() async throws -> some IntentResult {
-        await WidgetHTTPSClient.startPairingIfNeeded(forceNew: true)
-        WidgetCenter.shared.reloadTimelines(ofKind: "UsTwoMomentWidget")
+        _ = await WidgetHTTPSClient.startPairingIfNeeded(forceNew: true, overrideServerURL: nil)
+        WidgetCenter.shared.reloadAllTimelines()
         return .result()
     }
 }
@@ -104,35 +120,76 @@ private struct WidgetLatestResponse: Decodable {
 }
 
 private enum WidgetFetchOutcome {
-    case unpaired(shortCode: String?)
+    case needsServerURL
+    case unpaired(shortCode: String?, errorHint: String?)
     case noPhoto(coupleName: String?)
     case moment(WidgetLatestResponse, UIImage?)
     case discreetFallback(message: String)
 }
 
 private enum WidgetHTTPSClient {
-    static var baseWidgetAPIURL: URL? {
-        guard let raw = Bundle.main.infoDictionary?["USTWO_SUPABASE_URL"] as? String,
-              !raw.isEmpty, !raw.contains("YOUR-"),
-              let base = URL(string: raw) else { return nil }
-        return base.appendingPathComponent("functions/v1/widget-api")
+    static func normalizeServerURL(_ raw: String?) -> URL? {
+        guard var trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
+            return nil
+        }
+        if !trimmed.lowercased().hasPrefix("http://") && !trimmed.lowercased().hasPrefix("https://") {
+            trimmed = "https://" + trimmed
+        }
+        while trimmed.hasSuffix("/") {
+            trimmed.removeLast()
+        }
+        guard !trimmed.contains("YOUR-"),
+              let url = URL(string: trimmed),
+              let host = url.host?.lowercased(),
+              !host.isEmpty,
+              host != "127.0.0.1",
+              host != "localhost" else {
+            return nil
+        }
+        return url
+    }
+
+    static func syncConfiguredServerURL(_ overrideURL: String?) -> URL? {
+        if let valid = normalizeServerURL(overrideURL) {
+            let prev = ExtensionKeychain.get("custom_server_url")
+            if prev != valid.absoluteString {
+                ExtensionKeychain.set(valid.absoluteString, for: "custom_server_url")
+                ExtensionKeychain.delete("last_error")
+            }
+            return valid
+        }
+        if let saved = normalizeServerURL(ExtensionKeychain.get("custom_server_url")) {
+            return saved
+        }
+        if let bundled = normalizeServerURL(Bundle.main.infoDictionary?["USTWO_SUPABASE_URL"] as? String) {
+            return bundled
+        }
+        return nil
+    }
+
+    static func baseWidgetAPIURL(overrideServerURL: String? = nil) -> URL? {
+        guard let root = syncConfiguredServerURL(overrideServerURL) else { return nil }
+        return root.appendingPathComponent("functions/v1/widget-api")
     }
 
     static func makeSession() -> URLSession {
         let cfg = URLSessionConfiguration.ephemeral
-        cfg.timeoutIntervalForRequest = 8
-        cfg.timeoutIntervalForResource = 12
+        cfg.timeoutIntervalForRequest = 10
+        cfg.timeoutIntervalForResource = 15
         cfg.waitsForConnectivity = false
         return URLSession(configuration: cfg)
     }
 
-    static func startPairingIfNeeded(forceNew: Bool = false) async -> String? {
+    static func startPairingIfNeeded(forceNew: Bool = false, overrideServerURL: String?) async -> String? {
         if !forceNew, let existingCode = ExtensionKeychain.get("short_code"),
            ExtensionKeychain.get("pairing_id") != nil,
            ExtensionKeychain.get("client_secret") != nil {
             return existingCode
         }
-        guard let base = baseWidgetAPIURL else { return nil }
+        guard let base = baseWidgetAPIURL(overrideServerURL: overrideServerURL) else {
+            ExtensionKeychain.set("Nhấn giữ Widget → Sửa tiện ích → dán URL máy chủ", for: "last_error")
+            return nil
+        }
         var req = URLRequest(url: base.appendingPathComponent("pair/start"))
         req.httpMethod = "POST"
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -140,19 +197,37 @@ private enum WidgetHTTPSClient {
         req.httpBody = try? JSONSerialization.data(withJSONObject: payload)
 
         struct StartRes: Decodable { let pairing_id: String; let short_code: String; let client_secret: String }
-        guard let (data, resp) = try? await makeSession().data(for: req),
-              (resp as? HTTPURLResponse)?.statusCode == 200,
-              let parsed = try? JSONDecoder().decode(StartRes.self, from: data) else {
+        do {
+            let (data, resp) = try await makeSession().data(for: req)
+            guard let http = resp as? HTTPURLResponse else {
+                ExtensionKeychain.set("Không nhận được phản hồi từ máy chủ", for: "last_error")
+                return nil
+            }
+            guard http.statusCode == 200 else {
+                if http.statusCode == 401 || http.statusCode == 404 {
+                    ExtensionKeychain.set("Chưa deploy widget-api (--no-verify-jwt)", for: "last_error")
+                } else {
+                    ExtensionKeychain.set("Lỗi máy chủ (HTTP \(http.statusCode))", for: "last_error")
+                }
+                return nil
+            }
+            guard let parsed = try? JSONDecoder().decode(StartRes.self, from: data) else {
+                ExtensionKeychain.set("Phản hồi không hợp lệ từ widget-api", for: "last_error")
+                return nil
+            }
+            ExtensionKeychain.delete("last_error")
+            ExtensionKeychain.set(parsed.pairing_id, for: "pairing_id")
+            ExtensionKeychain.set(parsed.client_secret, for: "client_secret")
+            ExtensionKeychain.set(parsed.short_code, for: "short_code")
+            return parsed.short_code
+        } catch {
+            ExtensionKeychain.set("Không kết nối được máy chủ", for: "last_error")
             return nil
         }
-        ExtensionKeychain.set(parsed.pairing_id, for: "pairing_id")
-        ExtensionKeychain.set(parsed.client_secret, for: "client_secret")
-        ExtensionKeychain.set(parsed.short_code, for: "short_code")
-        return parsed.short_code
     }
 
-    static func tryClaimIfPending() async -> String? {
-        guard let base = baseWidgetAPIURL,
+    static func tryClaimIfPending(overrideServerURL: String?) async -> String? {
+        guard let base = baseWidgetAPIURL(overrideServerURL: overrideServerURL),
               let pairingId = ExtensionKeychain.get("pairing_id"),
               let secret = ExtensionKeychain.get("client_secret") else { return nil }
         var req = URLRequest(url: base.appendingPathComponent("pair/claim"))
@@ -168,27 +243,31 @@ private enum WidgetHTTPSClient {
             ExtensionKeychain.delete("short_code")
             ExtensionKeychain.delete("pairing_id")
             ExtensionKeychain.delete("client_secret")
+            ExtensionKeychain.delete("last_error")
             return parsed.access_token
         }
         if http.statusCode == 410 || http.statusCode == 403 {
             ExtensionKeychain.delete("short_code")
             ExtensionKeychain.delete("pairing_id")
             ExtensionKeychain.delete("client_secret")
+            ExtensionKeychain.set("Mã đã hết hạn — chạm Lấy mã lại", for: "last_error")
         }
         return nil
     }
 
-    static func fetchLatest() async -> WidgetFetchOutcome {
+    static func fetchLatest(overrideServerURL: String?) async -> WidgetFetchOutcome {
+        guard let base = baseWidgetAPIURL(overrideServerURL: overrideServerURL) else {
+            return .needsServerURL
+        }
+
         var token = ExtensionKeychain.get("grant_token")
         if token == nil {
-            token = await tryClaimIfPending()
+            token = await tryClaimIfPending(overrideServerURL: overrideServerURL)
         }
         guard let accessToken = token else {
             let code = ExtensionKeychain.get("short_code")
-            return .unpaired(shortCode: code)
-        }
-        guard let base = baseWidgetAPIURL else {
-            return .discreetFallback(message: "Chạm để mở")
+            let err = ExtensionKeychain.get("last_error")
+            return .unpaired(shortCode: code, errorHint: err)
         }
 
         var req = URLRequest(url: base.appendingPathComponent("latest"))
@@ -217,7 +296,7 @@ private enum WidgetHTTPSClient {
             return .noPhoto(coupleName: "UsTwo")
         case 401, 403:
             ExtensionKeychain.clearPairing()
-            return .unpaired(shortCode: nil)
+            return .unpaired(shortCode: nil, errorHint: nil)
         case 429:
             return .discreetFallback(message: "Đang chờ làm mới")
         default:
@@ -237,12 +316,14 @@ private enum WidgetHTTPSClient {
     }
 }
 
-// MARK: - Timeline Provider
+// MARK: - Timeline Entry & AppIntentTimelineProvider
 
 struct UsTwoWidgetEntry: TimelineEntry {
     let date: Date
+    let needsServerURL: Bool
     let isPaired: Bool
     let pairingCode: String?
+    let errorHint: String?
     let momentId: UUID?
     let senderName: String?
     let caption: String?
@@ -254,85 +335,90 @@ struct UsTwoWidgetEntry: TimelineEntry {
     let localSnapshot: WidgetSnapshot?
 }
 
-struct UsTwoSnapshotProvider: TimelineProvider {
+struct UsTwoAppIntentProvider: AppIntentTimelineProvider {
+    typealias Entry = UsTwoWidgetEntry
+    typealias Intent = UsTwoWidgetConfigIntent
+
     func placeholder(in context: Context) -> UsTwoWidgetEntry {
         UsTwoWidgetEntry(
-            date: Date(), isPaired: true, pairingCode: nil, momentId: nil, senderName: nil,
-            caption: nil, partnerStatusText: nil, momentDate: nil, coupleName: "UsTwo",
-            fallbackNote: "Chạm để mở", thumbnailImage: nil, localSnapshot: nil
+            date: Date(), needsServerURL: false, isPaired: true, pairingCode: nil, errorHint: nil,
+            momentId: nil, senderName: nil, caption: nil, partnerStatusText: nil, momentDate: nil,
+            coupleName: "UsTwo", fallbackNote: "Chạm để mở", thumbnailImage: nil, localSnapshot: nil
         )
     }
 
-    func getSnapshot(in context: Context, completion: @escaping (UsTwoWidgetEntry) -> Void) {
-        completion(placeholder(in: context))
+    func snapshot(for configuration: UsTwoWidgetConfigIntent, in context: Context) async -> UsTwoWidgetEntry {
+        placeholder(in: context)
     }
 
-    func getTimeline(in context: Context, completion: @escaping (Timeline<UsTwoWidgetEntry>) -> Void) {
-        Task {
-            let now = Date()
-            let outcome = await WidgetHTTPSClient.fetchLatest()
-            let optionalGroupStore = (Bundle.main.infoDictionary?["USTWO_APP_GROUP_ID"] as? String)
-                .map { WidgetSnapshotStore(appGroupIdentifier: $0) }
-            let localSnap = optionalGroupStore?.load(now: now)
+    func timeline(for configuration: UsTwoWidgetConfigIntent, in context: Context) async -> Timeline<UsTwoWidgetEntry> {
+        let now = Date()
+        let outcome = await WidgetHTTPSClient.fetchLatest(overrideServerURL: configuration.serverURL)
+        let optionalGroupStore = (Bundle.main.infoDictionary?["USTWO_APP_GROUP_ID"] as? String)
+            .map { WidgetSnapshotStore(appGroupIdentifier: $0) }
+        let localSnap = optionalGroupStore?.load(now: now)
 
-            var entries: [UsTwoWidgetEntry] = []
-            switch outcome {
-            case .moment(let meta, let image):
-                entries.append(UsTwoWidgetEntry(
-                    date: now, isPaired: true, pairingCode: nil, momentId: meta.moment_id,
-                    senderName: meta.sender_name, caption: meta.caption,
-                    partnerStatusText: meta.partner_status_text ?? localSnap?.partnerStatusText,
-                    momentDate: meta.created_at, coupleName: meta.couple_name,
-                    fallbackNote: nil, thumbnailImage: image, localSnapshot: localSnap
-                ))
-                // Schedule discreet expiry entry automatically when cache expires
-                entries.append(UsTwoWidgetEntry(
-                    date: meta.expires_at, isPaired: true, pairingCode: nil, momentId: nil,
-                    senderName: nil, caption: nil, partnerStatusText: nil, momentDate: nil, coupleName: "UsTwo",
-                    fallbackNote: "Chạm để mở", thumbnailImage: nil, localSnapshot: nil
-                ))
-            case .unpaired(let code):
-                entries.append(UsTwoWidgetEntry(
-                    date: now, isPaired: false, pairingCode: code, momentId: nil,
-                    senderName: nil, caption: nil, partnerStatusText: nil, momentDate: nil, coupleName: "UsTwo",
-                    fallbackNote: "Kết nối UsTwo", thumbnailImage: nil, localSnapshot: localSnap
-                ))
-            case .noPhoto:
-                entries.append(UsTwoWidgetEntry(
-                    date: now, isPaired: true, pairingCode: nil, momentId: nil,
-                    senderName: nil, caption: nil, partnerStatusText: localSnap?.partnerStatusText,
-                    momentDate: nil, coupleName: "UsTwo",
-                    fallbackNote: "Chạm để mở", thumbnailImage: nil, localSnapshot: localSnap
-                ))
-            case .discreetFallback(let msg):
-                entries.append(UsTwoWidgetEntry(
-                    date: now, isPaired: true, pairingCode: nil, momentId: nil,
-                    senderName: nil, caption: nil, partnerStatusText: localSnap?.partnerStatusText,
-                    momentDate: nil, coupleName: "UsTwo",
-                    fallbackNote: msg, thumbnailImage: nil, localSnapshot: localSnap
-                ))
-            }
-
-            let nextRefresh = Calendar.current.date(byAdding: .minute, value: 20, to: now) ?? now.addingTimeInterval(1200)
-            completion(Timeline(entries: entries, policy: .after(nextRefresh)))
+        var entries: [UsTwoWidgetEntry] = []
+        switch outcome {
+        case .needsServerURL:
+            entries.append(UsTwoWidgetEntry(
+                date: now, needsServerURL: true, isPaired: false, pairingCode: nil,
+                errorHint: "Nhấn giữ Widget → Sửa tiện ích → dán URL máy chủ",
+                momentId: nil, senderName: nil, caption: nil, partnerStatusText: nil, momentDate: nil,
+                coupleName: "UsTwo", fallbackNote: "Chưa nhập URL", thumbnailImage: nil, localSnapshot: localSnap
+            ))
+        case .moment(let meta, let image):
+            entries.append(UsTwoWidgetEntry(
+                date: now, needsServerURL: false, isPaired: true, pairingCode: nil, errorHint: nil,
+                momentId: meta.moment_id, senderName: meta.sender_name, caption: meta.caption,
+                partnerStatusText: meta.partner_status_text ?? localSnap?.partnerStatusText,
+                momentDate: meta.created_at, coupleName: meta.couple_name,
+                fallbackNote: nil, thumbnailImage: image, localSnapshot: localSnap
+            ))
+            entries.append(UsTwoWidgetEntry(
+                date: meta.expires_at, needsServerURL: false, isPaired: true, pairingCode: nil, errorHint: nil,
+                momentId: nil, senderName: nil, caption: nil, partnerStatusText: nil, momentDate: nil,
+                coupleName: "UsTwo", fallbackNote: "Chạm để mở", thumbnailImage: nil, localSnapshot: nil
+            ))
+        case .unpaired(let code, let err):
+            entries.append(UsTwoWidgetEntry(
+                date: now, needsServerURL: false, isPaired: false, pairingCode: code, errorHint: err,
+                momentId: nil, senderName: nil, caption: nil, partnerStatusText: nil, momentDate: nil,
+                coupleName: "UsTwo", fallbackNote: "Kết nối UsTwo", thumbnailImage: nil, localSnapshot: localSnap
+            ))
+        case .noPhoto:
+            entries.append(UsTwoWidgetEntry(
+                date: now, needsServerURL: false, isPaired: true, pairingCode: nil, errorHint: nil,
+                momentId: nil, senderName: nil, caption: nil, partnerStatusText: localSnap?.partnerStatusText,
+                momentDate: nil, coupleName: "UsTwo", fallbackNote: "Chạm để mở", thumbnailImage: nil, localSnapshot: localSnap
+            ))
+        case .discreetFallback(let msg):
+            entries.append(UsTwoWidgetEntry(
+                date: now, needsServerURL: false, isPaired: true, pairingCode: nil, errorHint: nil,
+                momentId: nil, senderName: nil, caption: nil, partnerStatusText: localSnap?.partnerStatusText,
+                momentDate: nil, coupleName: "UsTwo", fallbackNote: msg, thumbnailImage: nil, localSnapshot: localSnap
+            ))
         }
+
+        let nextRefresh = Calendar.current.date(byAdding: .minute, value: 20, to: now) ?? now.addingTimeInterval(1200)
+        return Timeline(entries: entries, policy: .after(nextRefresh))
     }
 }
 
-// MARK: - 1. Main Moment Photo Widget (U53 — Photo-first, Clean Pairing Card, Discreet Privacy State)
+// MARK: - 1. Main Moment Photo & Partner Status Widget
 
 struct MomentPhotoWidget: Widget {
     let kind: String = "UsTwoMomentWidget"
 
     var body: some WidgetConfiguration {
-        StaticConfiguration(kind: kind, provider: UsTwoSnapshotProvider()) { entry in
+        AppIntentConfiguration(kind: kind, intent: UsTwoWidgetConfigIntent.self, provider: UsTwoAppIntentProvider()) { entry in
             MomentWidgetView(entry: entry)
                 .containerBackground(for: .widget) {
                     WidgetPalette.canvas
                 }
         }
-        .configurationDisplayName("Ảnh UsTwo")
-        .description("Hiển thị ảnh khoảnh khắc mới nhất khi cả hai cho phép.")
+        .configurationDisplayName("Ảnh & Trạng thái UsTwo")
+        .description("Hiển thị ảnh khoảnh khắc mới nhất và trạng thái hiện tại của người ấy.")
         .supportedFamilies([.systemSmall, .systemMedium])
     }
 }
@@ -341,8 +427,21 @@ struct MomentWidgetView: View {
     let entry: UsTwoWidgetEntry
 
     var body: some View {
-        if !entry.isPaired {
+        if entry.needsServerURL {
             VStack(spacing: 6) {
+                Text("UsTwo")
+                    .font(.system(size: 14, weight: .semibold, design: .serif))
+                    .foregroundStyle(WidgetPalette.accent)
+                Text("Nhấn giữ Widget → Sửa tiện ích → dán URL máy chủ Supabase.")
+                    .font(.system(size: 11))
+                    .foregroundStyle(WidgetPalette.ink)
+                    .multilineTextAlignment(.center)
+                    .lineLimit(4)
+            }
+            .padding(4)
+            .widgetURL(UsTwoDeepLink.home.url)
+        } else if !entry.isPaired {
+            VStack(spacing: 5) {
                 Text("UsTwo")
                     .font(.system(size: 13, weight: .semibold, design: .serif))
                     .foregroundStyle(WidgetPalette.accent)
@@ -351,8 +450,8 @@ struct MomentWidgetView: View {
                         .font(.system(size: 20, weight: .bold, design: .monospaced))
                         .foregroundStyle(WidgetPalette.ink)
                         .tracking(2)
-                    Text("Hết hạn sau 5 phút")
-                        .font(.system(size: 10))
+                    Text("Nhập mã trong app · 5p")
+                        .font(.system(size: 9.5))
                         .foregroundStyle(WidgetPalette.muted)
                     Button(intent: RefreshUsTwoWidgetIntent()) {
                         Text("Đã duyệt")
@@ -361,10 +460,11 @@ struct MomentWidgetView: View {
                     .buttonStyle(.borderedProminent)
                     .tint(WidgetPalette.accent)
                 } else {
-                    Text("Ghép widget với UsTwo")
-                        .font(.caption2)
-                        .foregroundStyle(WidgetPalette.muted)
+                    Text(entry.errorHint ?? "Ghép widget với UsTwo")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(entry.errorHint != nil ? WidgetPalette.accent : WidgetPalette.muted)
                         .multilineTextAlignment(.center)
+                        .lineLimit(3)
                     Button(intent: StartWidgetPairingIntent()) {
                         Text("Lấy mã")
                             .font(.caption2.weight(.semibold))
@@ -385,7 +485,6 @@ struct MomentWidgetView: View {
                 }
 
                 VStack(spacing: 0) {
-                    // Partner live status badge at top-left
                     if let status = entry.partnerStatusText, !status.isEmpty {
                         HStack {
                             Text(status)
@@ -435,15 +534,22 @@ struct MomentWidgetView: View {
             }
             .widgetURL(UsTwoDeepLink.moment(id: momentId).url)
         } else {
-            // Strictly discreet fallback — zero personal names or captions leaked
             VStack(spacing: 6) {
                 Text("UsTwo")
                     .font(.system(size: 16, weight: .semibold, design: .serif))
                     .foregroundStyle(WidgetPalette.accent)
-                Text(entry.fallbackNote ?? "Chạm để mở")
-                    .font(.caption2)
-                    .foregroundStyle(WidgetPalette.muted)
-                    .multilineTextAlignment(.center)
+                if let status = entry.partnerStatusText, !status.isEmpty {
+                    Text(status)
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(WidgetPalette.ink)
+                        .multilineTextAlignment(.center)
+                        .lineLimit(2)
+                } else {
+                    Text(entry.fallbackNote ?? "Chạm để mở")
+                        .font(.caption2)
+                        .foregroundStyle(WidgetPalette.muted)
+                        .multilineTextAlignment(.center)
+                }
                 Button(intent: RefreshUsTwoWidgetIntent()) {
                     Image(systemName: "arrow.clockwise")
                         .font(.caption2)
@@ -456,16 +562,16 @@ struct MomentWidgetView: View {
     }
 }
 
-// MARK: - 2. Counter & Status Widget (Single-Line Editorial)
+// MARK: - 2. Counter & Status Widget
 
 struct CoupleCounterAndStatusWidget: Widget {
     let kind: String = "UsTwoStatusCounterWidget"
 
     var body: some WidgetConfiguration {
-        StaticConfiguration(kind: kind, provider: UsTwoSnapshotProvider()) { entry in
-            let isDiscreet = entry.localSnapshot?.isDiscreetMode ?? true
+        AppIntentConfiguration(kind: kind, intent: UsTwoWidgetConfigIntent.self, provider: UsTwoAppIntentProvider()) { entry in
+            let isDiscreet = entry.localSnapshot?.isDiscreetMode ?? false
             VStack(alignment: .leading, spacing: 6) {
-                Text(isDiscreet ? "UsTwo" : (entry.localSnapshot?.coupleName ?? "UsTwo"))
+                Text(entry.coupleName ?? entry.localSnapshot?.coupleName ?? "UsTwo")
                     .font(.system(size: 13, weight: .semibold, design: .serif))
                     .foregroundStyle(WidgetPalette.accent)
                     .lineLimit(1)
@@ -495,8 +601,8 @@ struct CoupleCounterAndStatusWidget: Widget {
                 WidgetPalette.canvas
             }
         }
-        .configurationDisplayName("Đếm ngày UsTwo")
-        .description("Hiển thị số ngày bên nhau và trạng thái nếu được chia sẻ.")
+        .configurationDisplayName("Đếm ngày & Trạng thái")
+        .description("Hiển thị số ngày bên nhau và trạng thái hiện tại của người ấy.")
         .supportedFamilies([.systemSmall, .systemMedium, .accessoryRectangular])
     }
 }
@@ -507,7 +613,7 @@ struct VirtualPetWidget: Widget {
     let kind: String = "UsTwoPetWidget"
 
     var body: some WidgetConfiguration {
-        StaticConfiguration(kind: kind, provider: UsTwoSnapshotProvider()) { entry in
+        AppIntentConfiguration(kind: kind, intent: UsTwoWidgetConfigIntent.self, provider: UsTwoAppIntentProvider()) { entry in
             VStack(spacing: 6) {
                 Image(systemName: "pawprint")
                     .font(.title2)

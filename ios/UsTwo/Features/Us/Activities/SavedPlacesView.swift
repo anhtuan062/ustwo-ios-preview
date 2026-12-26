@@ -18,19 +18,6 @@ public struct SavedPlacesView: View {
             UsTwoTheme.background.ignoresSafeArea()
 
             List {
-                if env.locationService.sharingMode == .private {
-                    Section {
-                        HStack(spacing: 10) {
-                            Image(systemName: "pause.circle")
-                                .foregroundStyle(UsTwoTheme.statusWarning)
-                            Text("Bạn đang tắt chia sẻ vị trí, nên mọi thông báo đến/rời địa điểm đều đang tạm dừng.")
-                                .font(.caption)
-                                .foregroundStyle(UsTwoTheme.textSecondary)
-                        }
-                    }
-                    .listRowBackground(UsTwoTheme.surfaceElevated)
-                }
-
                 if let errorMessage {
                     Section {
                         Text(errorMessage)
@@ -152,6 +139,7 @@ public struct SavedPlacesView: View {
 }
 
 private struct SavedPlaceEditorSheet: View {
+    @Environment(AppEnvironment.self) private var env
     @Environment(\.dismiss) private var dismiss
     let existing: SavedPlaceItem?
     let partnerName: String
@@ -219,6 +207,7 @@ private struct SavedPlaceEditorSheet: View {
                     }
 
                     if let coord = pickedCoord {
+                        #if USTWO_PREVIEW
                         Map(initialPosition: .region(MKCoordinateRegion(
                             center: coord,
                             span: MKCoordinateSpan(latitudeDelta: 0.008, longitudeDelta: 0.008)
@@ -232,6 +221,25 @@ private struct SavedPlaceEditorSheet: View {
                         .frame(height: 160)
                         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                         .listRowInsets(EdgeInsets(top: 8, leading: 12, bottom: 8, trailing: 12))
+                        #else
+                        VietnamMemoryPinsWebMapView(
+                            googleMapsApiKey: env.googleMapsApiKey,
+                            pins: [
+                                VietnamMemoryPinsWebMapView.MemoryPinPayload(
+                                    id: existing?.id ?? UUID(),
+                                    lat: coord.latitude,
+                                    lng: coord.longitude,
+                                    title: name.isEmpty ? "Địa điểm" : name,
+                                    status: "visited",
+                                    photoBase64: nil
+                                )
+                            ],
+                            onSelectPin: { _ in }
+                        )
+                        .frame(height: 170)
+                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .listRowInsets(EdgeInsets(top: 8, leading: 12, bottom: 8, trailing: 12))
+                        #endif
 
                         if let pickedAddress {
                             Text(pickedAddress)

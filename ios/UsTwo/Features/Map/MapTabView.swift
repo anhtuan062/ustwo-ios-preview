@@ -13,12 +13,8 @@ public struct MapTabView: View {
     @State private var cameraPosition: MapCameraPosition = .automatic
     @State private var hasCenteredInitially = false
     @State private var recenterToken = 0
-    @State private var showModeSheet = false
     @State private var showSavedPlaces = false
     @State private var isBottomCardCollapsed = false
-    @State private var selectedPrecision: LocationPrecision = .precise
-    @State private var modeSheetError: String?
-    @State private var isUpdatingMode = false
 
     public var body: some View {
         NavigationStack {
@@ -87,9 +83,6 @@ public struct MapTabView: View {
             .toolbar(.hidden, for: .navigationBar)
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 bottomPartnerSheet
-            }
-            .sheet(isPresented: $showModeSheet) {
-                locationModeControlSheet
             }
             .sheet(isPresented: $showSavedPlaces) {
                 NavigationStack {
@@ -277,27 +270,27 @@ public struct MapTabView: View {
         }
     }
 
-    // MARK: - Top Floating Status Pill (02-Ban-do.png)
+    // MARK: - Top Floating Status Pill (Only shows if permission needed; otherwise clean continuous map)
 
+    @ViewBuilder
     private var topStatusPill: some View {
         let auth = env.locationService.authorizationStatus
         let needsPermission = (auth == .notDetermined || auth == .denied || auth == .restricted)
-        let isSharing = env.locationService.sharingMode != .private && !needsPermission
-        return HStack(spacing: 10) {
-            Image(systemName: isSharing ? "location.fill" : "location")
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(isSharing ? UsTwoTheme.accent : UsTwoTheme.textSecondary)
-                .accessibilityHidden(true)
+        if needsPermission {
+            HStack(spacing: 10) {
+                Image(systemName: "location")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(UsTwoTheme.accent)
+                    .accessibilityHidden(true)
 
-            Text(needsPermission ? "Cần quyền vị trí để chia sẻ" : topPillStatusText)
-                .font(.system(size: 14, weight: .medium))
-                .foregroundStyle(UsTwoTheme.textPrimary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.85)
+                Text("Cần quyền vị trí để chia sẻ liên tục")
+                    .font(.system(size: 14, weight: .medium))
+                    .foregroundStyle(UsTwoTheme.textPrimary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
 
-            Spacer(minLength: 6)
+                Spacer(minLength: 6)
 
-            if needsPermission {
                 Rectangle()
                     .fill(UsTwoTheme.divider)
                     .frame(width: 1, height: 20)
@@ -317,29 +310,12 @@ public struct MapTabView: View {
                         .frame(minHeight: 34)
                 }
             }
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 8)
-        .background(UsTwoTheme.surface.opacity(0.97))
-        .clipShape(Capsule())
-        .shadow(color: Color.black.opacity(0.08), radius: 10, y: 3)
-        .overlay(Capsule().stroke(UsTwoTheme.divider, lineWidth: 0.7))
-    }
-
-    private var topPillStatusText: String {
-        switch env.locationService.sharingMode {
-        case .private:
-            return "Không chia sẻ vị trí"
-        case .smart:
-            return "Đang chia sẻ · Thông minh"
-        case .batterySaver:
-            return "Đang chia sẻ · Tiết kiệm pin"
-        case .live:
-            if let exp = env.locationService.liveExpiresAt {
-                let mins = max(1, Int(ceil(exp.timeIntervalSince(env.clock.now) / 60)))
-                return "Đang chia sẻ · Còn \(mins) phút"
-            }
-            return "Đang chia sẻ trực tiếp"
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
+            .background(UsTwoTheme.surface.opacity(0.97))
+            .clipShape(Capsule())
+            .shadow(color: Color.black.opacity(0.08), radius: 10, y: 3)
+            .overlay(Capsule().stroke(UsTwoTheme.divider, lineWidth: 0.7))
         }
     }
 
@@ -386,7 +362,6 @@ public struct MapTabView: View {
         let partnerName = env.partnerDisplayLabel
         let hasAuthorizedFix = LocationPrivacyService.isPartnerFixAuthorized(partner, now: now)
         let isFresh = LocationPrivacyService.isPartnerFixFresh(partner, now: now)
-        let canDirect = LocationPrivacyService.canOpenDirectDirections(partner: partner, now: now)
         let safeDist = LocationPrivacyService.safeDistanceMeters(
             ownLocation: env.locationService.lastOwnFix,
             partner: partner,
@@ -474,8 +449,14 @@ public struct MapTabView: View {
             if !isBottomCardCollapsed {
                 let auth = env.locationService.authorizationStatus
                 let needsPermission = (auth == .notDetermined || auth == .denied || auth == .restricted)
+                let partnerCoords: (Double, Double)? = {
+                    if let p = partner, let lat = p.latitude, let lng = p.longitude {
+                        return (lat, lng)
+                    }
+                    return nil
+                }()
 
-                HStack(spacing: 10) {
+                VStack(spacing: 8) {
                     if needsPermission {
                         Button {
                             UsTwoHaptics.medium()
@@ -499,40 +480,26 @@ public struct MapTabView: View {
                         .buttonStyle(UsTwoTactileButtonStyle())
                     } else {
                         Button {
-                            guard canDirect, let p = partner, let lat = p.latitude, let lng = p.longitude else { return }
                             UsTwoHaptics.light()
-                            openDirectionsInGoogleMaps(lat: lat, lng: lng)
+                            if let (lat, lng) = partnerCoords {
+                                openDirectionsInGoogleMaps(lat: lat, lng: lng)
+                            } else {
+                                Task { await env.locationService.refreshPartnerLocation() }
+                            }
                         } label: {
                             HStack(spacing: 8) {
-                                Image(systemName: "arrow.turn.up.right")
+                                Image(systemName: partnerCoords != nil ? "arrow.turn.up.right" : "arrow.clockwise")
                                     .font(.system(size: 15, weight: .semibold))
-                                Text("Chỉ đường (Google Maps)")
+                                Text(partnerCoords != nil ? "Chỉ đường (Google Maps)" : "Cập nhật vị trí của \(partnerName)")
                                     .font(.system(size: 15.5, weight: .semibold))
                             }
                             .foregroundStyle(UsTwoTheme.onAccent)
                             .frame(maxWidth: .infinity, minHeight: 46)
-                            .background(canDirect ? UsTwoTheme.accent : UsTwoTheme.textSecondary.opacity(0.35))
+                            .background(UsTwoTheme.accent)
                             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                         }
                         .buttonStyle(UsTwoTactileButtonStyle())
-                        .disabled(!canDirect)
-                        .accessibilityHint(canDirect ? "Mở Google Maps chỉ đường đến \(partnerName)" : "Cần vị trí mới và chính xác để chỉ đường")
-
-                        Button {
-                            UsTwoHaptics.light()
-                            selectedPrecision = env.locationService.precision
-                            modeSheetError = nil
-                            showModeSheet = true
-                        } label: {
-                            Image(systemName: "slider.horizontal.3")
-                                .font(.system(size: 17, weight: .medium))
-                                .foregroundStyle(UsTwoTheme.accent)
-                                .frame(width: 46, height: 46)
-                                .background(UsTwoTheme.accentSoft)
-                                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                        }
-                        .buttonStyle(UsTwoTactileButtonStyle())
-                        .accessibilityLabel("Tùy chỉnh độ chính xác vị trí")
+                        .accessibilityHint(partnerCoords != nil ? "Mở Google Maps chỉ đường đến \(partnerName)" : "Tải lại tọa độ mới nhất của \(partnerName)")
                     }
                 }
                 .padding(.horizontal, 16)
@@ -631,135 +598,6 @@ public struct MapTabView: View {
             longitudeDelta: max(0.018, (maxLng - minLng) * 2.5)
         )
         cameraPosition = .region(MKCoordinateRegion(center: center, span: span))
-    }
-
-    // MARK: - Server-Confirmed Sharing Mode Sheet (U08 / B03)
-
-    private var locationModeControlSheet: some View {
-        NavigationStack {
-            Form {
-                if let modeSheetError {
-                    Section {
-                        Text(modeSheetError)
-                            .font(.footnote)
-                            .foregroundStyle(UsTwoTheme.statusDanger)
-                    }
-                }
-
-                Section("Độ chính xác") {
-                    Picker("Độ chính xác", selection: $selectedPrecision) {
-                        ForEach(LocationPrecision.allCases, id: \.self) { p in
-                            Text(p.titleVi).tag(p)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-                    Text(selectedPrecision == .approximate
-                         ? "Làm tròn khu vực (~500m), không gửi địa chỉ chính xác."
-                         : "Gửi tọa độ GPS hiện tại để \(env.partnerDisplayLabel) có thể chỉ đường.")
-                        .font(.caption)
-                        .foregroundStyle(UsTwoTheme.textSecondary)
-                }
-
-                Section(
-                    header: Text("Chia sẻ trực tiếp (tự tắt khi hết giờ)"),
-                    footer: Text("Chỉ mình bạn có thể bật hoặc tắt. Khi hết giờ, ứng dụng tự quay về chế độ trước đó.")
-                ) {
-                    HStack(spacing: 10) {
-                        ForEach([15, 30, 60], id: \.self) { mins in
-                            Button("\(mins) phút") {
-                                Task { await applyLiveMode(minutes: mins) }
-                            }
-                            .buttonStyle(.borderedProminent)
-                            .tint(UsTwoTheme.accent)
-                            .foregroundStyle(UsTwoTheme.onAccent)
-                            .disabled(isUpdatingMode)
-                            .frame(maxWidth: .infinity, minHeight: UsTwoTheme.minTouchSize)
-                        }
-                    }
-
-                    if env.locationService.sharingMode == .live {
-                        Button("Dừng trực tiếp sớm", role: .destructive) {
-                            Task {
-                                await env.locationService.stopSharingImmediately(revertToPrevious: true)
-                                showModeSheet = false
-                            }
-                        }
-                    }
-                }
-
-                Section(
-                    header: Text("Chia sẻ liên tục"),
-                    footer: Text("Chế độ Thông minh và Tiết kiệm pin duy trì đến khi bạn tự tắt.")
-                ) {
-                    ForEach([LocationSharingMode.private, .smart, .batterySaver]) { mode in
-                        Button {
-                            Task { await applyStandardMode(mode) }
-                        } label: {
-                            HStack {
-                                VStack(alignment: .leading, spacing: 3) {
-                                    Text(mode.titleVi)
-                                        .font(.body.weight(.medium))
-                                        .foregroundStyle(UsTwoTheme.textPrimary)
-                                    Text(mode == .private ? "Không gửi vị trí" : "\(mode.subtitleVi) · Đến khi mình tắt")
-                                        .font(.caption)
-                                        .foregroundStyle(UsTwoTheme.textSecondary)
-                                }
-                                Spacer()
-                                if isUpdatingMode {
-                                    ProgressView()
-                                } else if env.locationService.sharingMode == mode {
-                                    Image(systemName: "checkmark")
-                                        .font(.subheadline.weight(.semibold))
-                                        .foregroundStyle(UsTwoTheme.accent)
-                                }
-                            }
-                        }
-                        .disabled(isUpdatingMode)
-                    }
-                }
-            }
-            .navigationTitle("Chia sẻ vị trí")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Đóng") { showModeSheet = false }
-                }
-            }
-        }
-    }
-
-    private func applyStandardMode(_ mode: LocationSharingMode) async {
-        isUpdatingMode = true
-        modeSheetError = nil
-        defer { isUpdatingMode = false }
-
-        if mode != .private && env.locationService.authorizationStatus == .notDetermined {
-            env.locationService.requestWhenInUsePermission()
-        }
-        do {
-            try await env.locationService.setMode(mode, precision: selectedPrecision)
-            UsTwoHaptics.success()
-            showModeSheet = false
-        } catch {
-            modeSheetError = "Chưa cập nhật được lên máy chủ: \(error.localizedDescription). Chế độ cũ vẫn giữ nguyên."
-        }
-    }
-
-    private func applyLiveMode(minutes: Int) async {
-        isUpdatingMode = true
-        modeSheetError = nil
-        defer { isUpdatingMode = false }
-
-        if env.locationService.authorizationStatus == .notDetermined {
-            env.locationService.requestWhenInUsePermission()
-        }
-        do {
-            try await env.locationService.startLive(durationMinutes: minutes, precision: selectedPrecision)
-            UsTwoHaptics.success()
-            showModeSheet = false
-        } catch {
-            modeSheetError = "Chưa bật được chia sẻ trực tiếp: \(error.localizedDescription)."
-        }
     }
 }
 

@@ -431,10 +431,40 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
     }
 
     public func updateOwnStatus(coupleId: UUID, status: PartnerStatusDTO) async throws {
+        // Custom Encodable so nil fields (like cleared custom_text / expires_at) explicitly encode as JSON null
+        // instead of being omitted by Swift's default encodeIfPresent (which caused deleted notes to persist on upsert!).
         struct Row: Encodable {
-            let user_id: UUID; let couple_id: UUID; let preset: String; let custom_text: String?
-            let mood_emoji: String?; let expires_at: Date?; let battery_level: Int?; let is_charging: Bool?
-            let battery_measured_at: Date?; let activity_label: String?; let last_active_at: Date?
+            let user_id: UUID
+            let couple_id: UUID
+            let preset: String
+            let custom_text: String?
+            let mood_emoji: String?
+            let expires_at: Date?
+            let battery_level: Int?
+            let is_charging: Bool?
+            let battery_measured_at: Date?
+            let activity_label: String?
+            let last_active_at: Date?
+
+            enum CodingKeys: String, CodingKey {
+                case user_id, couple_id, preset, custom_text, mood_emoji, expires_at
+                case battery_level, is_charging, battery_measured_at, activity_label, last_active_at
+            }
+
+            func encode(to encoder: Encoder) throws {
+                var c = encoder.container(keyedBy: CodingKeys.self)
+                try c.encode(user_id, forKey: .user_id)
+                try c.encode(couple_id, forKey: .couple_id)
+                try c.encode(preset, forKey: .preset)
+                try c.encode(custom_text, forKey: .custom_text)
+                try c.encode(mood_emoji, forKey: .mood_emoji)
+                try c.encode(expires_at, forKey: .expires_at)
+                try c.encode(battery_level, forKey: .battery_level)
+                try c.encode(is_charging, forKey: .is_charging)
+                try c.encode(battery_measured_at, forKey: .battery_measured_at)
+                try c.encode(activity_label, forKey: .activity_label)
+                try c.encode(last_active_at, forKey: .last_active_at)
+            }
         }
         let supa = try client()
         guard let uidStr = secureStore.getString(forKey: KeychainStore.Key.userId), let uid = UUID(uuidString: uidStr) else {
@@ -867,20 +897,38 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
     }
 
     public func fetchMemoryPins(coupleId: UUID) async throws -> [MemoryPinItem] {
-        struct Row: Decodable { let id: UUID; let title: String; let note: String?; let status: String; let latitude: Double; let longitude: Double; let visited_date: Date? }
+        struct Row: Decodable {
+            let id: UUID; let title: String; let note: String?; let status: String
+            let latitude: Double; let longitude: Double; let visited_date: Date?; let media_id: UUID?
+        }
         let supa = try client()
-        let rows: [Row] = try await supa.from("memory_pins").select().eq("couple_id", value: coupleId.uuidString).execute().value
-        return rows.map { MemoryPinItem(id: $0.id, title: $0.title, note: $0.note, status: $0.status, latitude: $0.latitude, longitude: $0.longitude, visitedDate: $0.visited_date) }
+        let rows: [Row] = try await supa.from("memory_pins").select().eq("couple_id", value: coupleId.uuidString).order("created_at", ascending: false).execute().value
+        return rows.map {
+            MemoryPinItem(
+                id: $0.id, title: $0.title, note: $0.note, status: $0.status,
+                latitude: $0.latitude, longitude: $0.longitude, visitedDate: $0.visited_date, mediaId: $0.media_id
+            )
+        }
     }
 
     public func addMemoryPin(coupleId: UUID, pin: MemoryPinItem) async throws {
-        struct Row: Encodable { let id: UUID; let couple_id: UUID; let created_by: UUID; let title: String; let note: String?; let status: String; let latitude: Double; let longitude: Double; let visited_date: Date? }
+        struct Row: Encodable {
+            let id: UUID; let couple_id: UUID; let created_by: UUID; let title: String; let note: String?
+            let status: String; let latitude: Double; let longitude: Double; let visited_date: Date?; let media_id: UUID?
+        }
         let supa = try client()
         guard let uidStr = secureStore.getString(forKey: KeychainStore.Key.userId), let uid = UUID(uuidString: uidStr) else { throw BackendError.unauthenticated }
         try await supa.from("memory_pins").upsert(Row(
             id: pin.id, couple_id: coupleId, created_by: uid, title: pin.title, note: pin.note,
-            status: pin.status, latitude: pin.latitude, longitude: pin.longitude, visited_date: pin.visitedDate
+            status: pin.status, latitude: pin.latitude, longitude: pin.longitude,
+            visited_date: pin.visitedDate, media_id: pin.mediaId
         )).execute()
+    }
+
+    public func updateMemoryPinMedia(pinId: UUID, mediaId: UUID?) async throws {
+        struct Params: Encodable { let p_pin_id: UUID; let p_media_id: UUID? }
+        let supa = try client()
+        try await supa.rpc("update_memory_pin_media", params: Params(p_pin_id: pinId, p_media_id: mediaId)).execute()
     }
 
     public func fetchLetters(coupleId: UUID) async throws -> [LetterItem] {
@@ -1146,6 +1194,26 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
         return LoveTreeState(level: r.level, growthPoints: r.growth_points, isBlooming: r.is_blooming, attachedMomentIds: r.attached_moment_ids)
     }
 
+    public func waterLoveTree(coupleId: UUID, idempotencyKey: String) async throws -> (balance: Int, tree: LoveTreeState, alreadyWatered: Bool) {
+        struct Params: Encodable { let p_couple_id: UUID; let p_idempotency_key: String }
+        struct Res: Decodable {
+            let balance: Int; let level: Int; let growth_points: Int
+            let is_blooming: Bool; let attached_moment_ids: [UUID]?; let idempotent_replay: Bool
+        }
+        let supa = try client()
+        let res: Res = try await supa.rpc(
+            "water_love_tree",
+            params: Params(p_couple_id: coupleId, p_idempotency_key: idempotencyKey)
+        ).execute().value
+        let state = LoveTreeState(
+            level: res.level,
+            growthPoints: res.growth_points,
+            isBlooming: res.is_blooming,
+            attachedMomentIds: res.attached_moment_ids ?? []
+        )
+        return (balance: res.balance, tree: state, alreadyWatered: res.idempotent_replay)
+    }
+
     public func fetchDailyQuestion(coupleId: UUID, date: Date) async throws -> DailyQuestionReveal {
         struct QRow: Decodable { let id: Int; let prompt_vi: String }
         struct RevealAns: Decodable { let user_id: UUID; let answer_text: String }
@@ -1177,6 +1245,105 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
         return try await fetchDailyQuestion(coupleId: coupleId, date: date)
     }
 
+    private struct GameSessionRPCRow: Decodable {
+        let id: UUID
+        let game_type: String
+        let status: String
+        let current_turn_user_id: UUID?
+        let round_number: Int
+        let public_state: [String: String]?
+        let winner_user_id: UUID?
+        let created_by: UUID?
+
+        var dto: GameSessionDTO {
+            GameSessionDTO(
+                id: id,
+                gameType: game_type,
+                status: status,
+                currentTurnUserId: current_turn_user_id,
+                roundNumber: round_number,
+                publicState: public_state ?? [:],
+                winnerUserId: winner_user_id,
+                createdBy: created_by
+            )
+        }
+    }
+
+    public func getOrCreateGameSession(coupleId: UUID, gameType: String) async throws -> GameSessionDTO {
+        struct Params: Encodable { let p_couple_id: UUID; let p_game_type: String }
+        let supa = try client()
+        let row: GameSessionRPCRow = try await supa.rpc(
+            "get_or_create_game_session",
+            params: Params(p_couple_id: coupleId, p_game_type: gameType)
+        ).execute().value
+        return row.dto
+    }
+
+    public func resetGameSession(coupleId: UUID, gameType: String) async throws -> GameSessionDTO {
+        struct Params: Encodable { let p_couple_id: UUID; let p_game_type: String }
+        let supa = try client()
+        let row: GameSessionRPCRow = try await supa.rpc(
+            "reset_game_session",
+            params: Params(p_couple_id: coupleId, p_game_type: gameType)
+        ).execute().value
+        return row.dto
+    }
+
+    public func updateGameState(
+        sessionId: UUID,
+        publicState: [String: String]?,
+        nextTurnUserId: UUID?,
+        roundNumber: Int?,
+        winnerUserId: UUID?,
+        status: String?
+    ) async throws -> GameSessionDTO {
+        struct Params: Encodable {
+            let p_session_id: UUID
+            let p_public_state: [String: String]?
+            let p_next_turn_user_id: UUID?
+            let p_round_number: Int?
+            let p_winner_user_id: UUID?
+            let p_status: String?
+        }
+        let supa = try client()
+        let row: GameSessionRPCRow = try await supa.rpc(
+            "update_game_state",
+            params: Params(
+                p_session_id: sessionId,
+                p_public_state: publicState,
+                p_next_turn_user_id: nextTurnUserId,
+                p_round_number: roundNumber,
+                p_winner_user_id: winnerUserId,
+                p_status: status
+            )
+        ).execute().value
+        return row.dto
+    }
+
+    public func fetchGameMoves(sessionId: UUID, round: Int?) async throws -> [GameMoveRecord] {
+        struct MoveRow: Decodable {
+            let id: UUID; let player_id: UUID; let round_number: Int; let move_index: Int
+            let move_payload: [String: String]; let created_at: Date
+        }
+        let supa = try client()
+        var query = supa.from("game_moves")
+            .select("id,player_id,round_number,move_index,move_payload,created_at")
+            .eq("session_id", value: sessionId.uuidString)
+        if let round {
+            query = query.eq("round_number", value: round)
+        }
+        let rows: [MoveRow] = try await query
+            .order("move_index", ascending: true)
+            .order("created_at", ascending: true)
+            .execute().value
+        return rows.map {
+            GameMoveRecord(
+                id: $0.id, playerId: $0.player_id, roundNumber: $0.round_number,
+                moveIndex: $0.move_index, payload: $0.move_payload, createdAt: $0.created_at
+            )
+        }
+    }
+
     public func submitGameMove(sessionId: UUID, round: Int, moveIndex: Int, payload: [String: String]) async throws -> Bool {
         struct Params: Encodable { let p_session_id: UUID; let p_round_number: Int; let p_move_index: Int; let p_move_payload: [String: String] }
         struct Res: Decodable { let round_revealed: Bool? }
@@ -1186,14 +1353,18 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
     }
 
     public func fetchGameRoundReveal(sessionId: UUID, round: Int) async throws -> GameRoundRevealDTO {
-        struct MoveRow: Decodable { let user_id: UUID; let move_payload: [String: String] }
+        struct MoveRow: Decodable { let player_id: UUID; let move_payload: [String: String] }
         let supa = try client()
         guard let uidStr = secureStore.getString(forKey: KeychainStore.Key.userId), let uid = UUID(uuidString: uidStr) else {
             throw BackendError.unauthenticated
         }
-        let rows: [MoveRow] = (try? await supa.from("game_moves").select("user_id,move_payload").eq("session_id", value: sessionId.uuidString).eq("round_number", value: round).execute().value) ?? []
-        let selfMove = rows.first(where: { $0.user_id == uid })?.move_payload
-        let partnerMove = rows.first(where: { $0.user_id != uid })?.move_payload
+        let rows: [MoveRow] = (try? await supa.from("game_moves")
+            .select("player_id,move_payload")
+            .eq("session_id", value: sessionId.uuidString)
+            .eq("round_number", value: round)
+            .execute().value) ?? []
+        let selfMove = rows.first(where: { $0.player_id == uid })?.move_payload
+        let partnerMove = rows.first(where: { $0.player_id != uid })?.move_payload
         let both = (selfMove != nil && partnerMove != nil)
         return GameRoundRevealDTO(revealed: both, selfPayload: selfMove, partnerPayload: both ? partnerMove : nil)
     }

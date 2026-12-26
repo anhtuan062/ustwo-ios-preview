@@ -76,7 +76,7 @@ public struct ProfileHubView: View {
                         }
                         .padding(.vertical, 4)
 
-                        Toggle("Đặt ngày sinh (hiện trên Lịch chung)", isOn: $hasSelfBirthday)
+                        Toggle("Đặt ngày sinh", isOn: $hasSelfBirthday)
                             .tint(UsTwoTheme.accent)
                         if hasSelfBirthday {
                             DatePicker("Ngày sinh của tôi", selection: $selfBirthday, displayedComponents: .date)

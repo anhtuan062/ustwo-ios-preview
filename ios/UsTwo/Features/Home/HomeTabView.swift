@@ -441,7 +441,7 @@ public struct HomeTabView: View {
         let styled = StyledCaption.parse(moment.caption)
 
         return ZStack {
-            MomentImageView(moment: moment) { loaded in
+            MomentImageView(moment: moment, contentMode: .fit) { loaded in
                 if loaded {
                     primaryImageLoadedMomentId = moment.id
                 } else if primaryImageLoadedMomentId == moment.id {
@@ -450,22 +450,25 @@ public struct HomeTabView: View {
             }
             .frame(width: width, height: height)
 
-            // Centered borderless text directly on photo (user-chosen font & color, crisp shadow, NO dark box!)
+            // Bottom-center borderless styled text directly on photo (NO dark box, never dead-center!)
             if let styled {
-                Text(styled.text)
-                    .font(styled.fontStyle.swiftUIFont(size: 22))
-                    .foregroundStyle(styled.color)
-                    .multilineTextAlignment(.center)
-                    .lineLimit(4)
-                    .shadow(color: .black.opacity(0.70), radius: 6, x: 0, y: 2)
-                    .padding(.horizontal, 20)
-                    .allowsHitTesting(false)
-            }
-
-            // Bottom-right persistent reaction badge pill
-            if !reactions.isEmpty {
                 VStack {
                     Spacer()
+                    Text(styled.text)
+                        .font(styled.fontStyle.swiftUIFont(size: 21))
+                        .foregroundStyle(styled.color)
+                        .multilineTextAlignment(.center)
+                        .lineLimit(4)
+                        .shadow(color: .black.opacity(0.75), radius: 6, x: 0, y: 2)
+                        .padding(.horizontal, 20)
+                        .padding(.bottom, 16)
+                }
+                .allowsHitTesting(false)
+            }
+
+            // Top-right persistent reaction badge pill (keeps bottom-center completely clear for caption)
+            if !reactions.isEmpty {
+                VStack {
                     HStack {
                         Spacer()
                         Text(reactions.joined(separator: " "))
@@ -477,6 +480,7 @@ public struct HomeTabView: View {
                             .shadow(color: .black.opacity(0.18), radius: 4, y: 2)
                     }
                     .padding(12)
+                    Spacer()
                 }
                 .allowsHitTesting(false)
             }
@@ -1118,12 +1122,14 @@ public struct HomeTabView: View {
 public struct MomentImageView: View {
     @Environment(AppEnvironment.self) private var env
     let moment: MomentItem
+    let contentMode: ContentMode
     let onLoadedChange: ((Bool) -> Void)?
     @State private var loadedData: Data?
     @State private var loadedMediaId: UUID?
 
-    public init(moment: MomentItem, onLoadedChange: ((Bool) -> Void)? = nil) {
+    public init(moment: MomentItem, contentMode: ContentMode = .fill, onLoadedChange: ((Bool) -> Void)? = nil) {
         self.moment = moment
+        self.contentMode = contentMode
         self.onLoadedChange = onLoadedChange
     }
 
@@ -1135,12 +1141,12 @@ public struct MomentImageView: View {
 
     public var body: some View {
         Color.clear
-            .background(UsTwoTheme.surfaceElevated)
+            .background(contentMode == .fit ? Color.black.opacity(0.92) : UsTwoTheme.surfaceElevated)
             .overlay {
                 if let data = activeData, let uiImage = UIImage(data: data) {
                     Image(uiImage: uiImage)
                         .resizable()
-                        .scaledToFill()
+                        .aspectRatio(contentMode: contentMode)
                 } else {
                     Image(systemName: "photo")
                         .font(.title2)

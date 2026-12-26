@@ -156,6 +156,8 @@ public actor PreviewWorldStore {
     public var dailyAnswers: [PreviewRole: String] = [:]
     public var secretGameChoices: [String: [PreviewRole: String]] = [:]
     public var gamePayloadsByRound: [String: [PreviewRole: [String: String]]] = [:]
+    public var gameSessionsByType: [String: GameSessionDTO] = [:]
+    public var gameMovesBySession: [UUID: [GameMoveRecord]] = [:]
     public var activeDuoSession: DuoSessionItem?
     public var consumedOneTimeMessageIds: Set<UUID> = []
     public var companionGrantsByRole: [PreviewRole: [CompanionGrantDTO]] = [:]

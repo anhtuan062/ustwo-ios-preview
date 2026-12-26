@@ -11,9 +11,9 @@ import UIKit
 @Observable
 public final class LocationPrivacyService: NSObject {
     public private(set) var authorizationStatus: CLAuthorizationStatus = .notDetermined
-    public private(set) var sharingMode: LocationSharingMode = .private
-    public private(set) var previousMode: LocationSharingMode = .private
-    public private(set) var precision: LocationPrecision = .approximate
+    public private(set) var sharingMode: LocationSharingMode = .smart
+    public private(set) var previousMode: LocationSharingMode = .smart
+    public private(set) var precision: LocationPrecision = .precise
     public private(set) var grantVersion: Int64 = 1
     public private(set) var liveExpiresAt: Date?
     public private(set) var lastOwnFix: CLLocation?
@@ -43,12 +43,11 @@ public final class LocationPrivacyService: NSObject {
 
     public func configure(coupleId: UUID, settings: SharingSettingsDTO) {
         self.activeCoupleId = coupleId
-        self.sharingMode = settings.locationMode
-        self.previousMode = settings.locationMode == .live ? .private : settings.locationMode
-        self.precision = settings.locationPrecision
-        if settings.locationMode == .private {
-            self.liveExpiresAt = nil
-        }
+        // Always-on precise continuous sharing per user requirement
+        self.sharingMode = .smart
+        self.previousMode = .smart
+        self.precision = .precise
+        self.liveExpiresAt = nil
         applyCoreLocationMode()
     }
 
@@ -75,7 +74,7 @@ public final class LocationPrivacyService: NSObject {
         manager.requestAlwaysAuthorization()
     }
 
-    /// Requests iOS location permission immediately and defaults sharing to ON (.smart) once authorized.
+    /// Always-on precise continuous sharing: requests iOS permission and keeps smart+precise enabled automatically.
     public func ensureDefaultSharingOnMapOpen() async {
         let status = manager.authorizationStatus
         self.authorizationStatus = status
@@ -84,14 +83,12 @@ public final class LocationPrivacyService: NSObject {
             return
         }
         if status == .authorizedWhenInUse || status == .authorizedAlways {
-            // Start GPS immediately so own pin & live weather update right away without waiting for server round-trip
-            manager.desiredAccuracy = kCLLocationAccuracyNearestTenMeters
+            self.sharingMode = .smart
+            self.precision = .precise
+            manager.desiredAccuracy = kCLLocationAccuracyBest
+            manager.distanceFilter = 20
             manager.startUpdatingLocation()
-            if sharingMode == .private {
-                try? await setMode(.smart, precision: .precise)
-            } else {
-                applyCoreLocationMode()
-            }
+            try? await setMode(.smart, precision: .precise)
         }
     }
 
@@ -196,10 +193,8 @@ public final class LocationPrivacyService: NSObject {
     }
 
     public static func canOpenDirectDirections(partner: PartnerLocationDTO?, now: Date) -> Bool {
-        guard isPartnerFixFresh(partner, now: now),
-              let p = partner,
-              let acc = p.accuracyMeters else { return false }
-        return acc <= maxDistanceAccuracyMeters
+        guard let p = partner, p.latitude != nil, p.longitude != nil else { return false }
+        return p.shared && p.hasFix
     }
 
     public static func recommendedIntervalSeconds(
@@ -210,18 +205,18 @@ public final class LocationPrivacyService: NSObject {
     ) -> TimeInterval {
         if mode == .private { return .infinity }
         if batteryPercent < 10 || isLowPowerMode {
-            return mode == .live ? 60 : 1200
+            return mode == .live ? 60 : 300
         }
         if mode == .live {
             return batteryPercent < 20 ? 15 : 5
         }
         if mode == .batterySaver {
-            return 900
+            return 300
         }
         let multiplier: Double = batteryPercent < 20 ? 2.0 : 1.0
-        if speedMps >= 5.0 { return 20 * multiplier }
-        if speedMps >= 0.8 { return 45 * multiplier }
-        return 900 * multiplier
+        if speedMps >= 3.0 { return 15 * multiplier }
+        if speedMps >= 0.5 { return 30 * multiplier }
+        return 120 * multiplier
     }
 
     public static func fuzzCoordinate(lat: Double, lng: Double) -> (lat: Double, lng: Double) {
@@ -281,8 +276,8 @@ public final class LocationPrivacyService: NSObject {
             manager.distanceFilter = 250
             manager.startMonitoringSignificantLocationChanges()
         case .smart:
-            manager.desiredAccuracy = lowPower ? kCLLocationAccuracyHundredMeters : kCLLocationAccuracyNearestTenMeters
-            manager.distanceFilter = lowPower ? 150 : 35
+            manager.desiredAccuracy = lowPower ? kCLLocationAccuracyNearestTenMeters : kCLLocationAccuracyBest
+            manager.distanceFilter = lowPower ? 50 : 20
             manager.allowsBackgroundLocationUpdates = (authorizationStatus == .authorizedAlways)
             manager.startMonitoringSignificantLocationChanges()
             manager.startUpdatingLocation()
@@ -348,13 +343,12 @@ extension LocationPrivacyService: CLLocationManagerDelegate {
         Task { @MainActor in
             self.authorizationStatus = status
             if status == .authorizedWhenInUse || status == .authorizedAlways {
-                self.manager.desiredAccuracy = kCLLocationAccuracyNearestTenMeters
+                self.sharingMode = .smart
+                self.precision = .precise
+                self.manager.desiredAccuracy = kCLLocationAccuracyBest
+                self.manager.distanceFilter = 20
                 self.manager.startUpdatingLocation()
-                if self.sharingMode == .private {
-                    try? await self.setMode(.smart, precision: .precise)
-                } else {
-                    self.applyCoreLocationMode()
-                }
+                try? await self.setMode(.smart, precision: .precise)
             } else {
                 self.applyCoreLocationMode()
             }

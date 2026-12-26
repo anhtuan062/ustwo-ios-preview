@@ -102,6 +102,7 @@ public struct CalendarAndListsView: View {
         }
         .navigationTitle("Lịch chung")
         .navigationBarTitleDisplayMode(.large)
+        .usTwoKeyboardDismissToolbar(label: "Xong")
         .toolbar {
             if tab == 0 {
                 ToolbarItem(placement: .topBarTrailing) {

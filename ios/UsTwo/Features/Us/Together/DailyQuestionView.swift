@@ -65,9 +65,11 @@ public struct DailyQuestionView: View {
                 .padding(.horizontal, 24)
                 .padding(.bottom, 32)
             }
+            .scrollDismissesKeyboard(.interactively)
         }
         .navigationTitle("Câu hỏi hôm nay")
         .navigationBarTitleDisplayMode(.inline)
+        .usTwoKeyboardDismissToolbar(label: "Xong")
         .task { await loadToday() }
     }
 

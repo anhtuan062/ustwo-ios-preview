@@ -143,8 +143,8 @@ public struct SharingSettingsDTO: Codable, Equatable, Sendable {
     public var mutedTypes: [String]
 
     public static let privacyDefault = SharingSettingsDTO(
-        locationMode: .private,
-        locationPrecision: .approximate,
+        locationMode: .smart,
+        locationPrecision: .precise,
         shareBattery: false,
         shareCharging: false,
         shareActivity: false,
@@ -306,6 +306,27 @@ public struct MemoryPinItem: Codable, Equatable, Sendable, Identifiable {
     public var latitude: Double
     public var longitude: Double
     public var visitedDate: Date?
+    public var mediaId: UUID?
+
+    public init(
+        id: UUID,
+        title: String,
+        note: String?,
+        status: String,
+        latitude: Double,
+        longitude: Double,
+        visitedDate: Date?,
+        mediaId: UUID? = nil
+    ) {
+        self.id = id
+        self.title = title
+        self.note = note
+        self.status = status
+        self.latitude = latitude
+        self.longitude = longitude
+        self.visitedDate = visitedDate
+        self.mediaId = mediaId
+    }
 }
 
 public struct LetterItem: Codable, Equatable, Sendable, Identifiable {
@@ -468,14 +489,44 @@ public struct DailyQuestionReveal: Codable, Equatable, Sendable {
     public let partnerAnswer: String?
 }
 
+public struct GameMoveRecord: Codable, Equatable, Sendable, Identifiable {
+    public let id: UUID
+    public let playerId: UUID
+    public let roundNumber: Int
+    public let moveIndex: Int
+    public let payload: [String: String]
+    public let createdAt: Date
+}
+
 public struct GameSessionDTO: Codable, Equatable, Sendable, Identifiable {
     public let id: UUID
     public let gameType: String
     public var status: String
     public var currentTurnUserId: UUID?
     public var roundNumber: Int
-    public var board: [String] // Caro 15x15 or 9x9
-    public var revealedMoves: [String: String]
+    public var publicState: [String: String]
+    public var winnerUserId: UUID?
+    public var createdBy: UUID?
+
+    public init(
+        id: UUID,
+        gameType: String,
+        status: String,
+        currentTurnUserId: UUID?,
+        roundNumber: Int,
+        publicState: [String: String] = [:],
+        winnerUserId: UUID? = nil,
+        createdBy: UUID? = nil
+    ) {
+        self.id = id
+        self.gameType = gameType
+        self.status = status
+        self.currentTurnUserId = currentTurnUserId
+        self.roundNumber = roundNumber
+        self.publicState = publicState
+        self.winnerUserId = winnerUserId
+        self.createdBy = createdBy
+    }
 }
 
 public enum BackendError: Error, LocalizedError, Equatable {
@@ -585,6 +636,7 @@ public protocol BackendGatewayProtocol: Sendable {
     func saveJournalEntry(coupleId: UUID, entry: JournalEntryItem) async throws
     func fetchMemoryPins(coupleId: UUID) async throws -> [MemoryPinItem]
     func addMemoryPin(coupleId: UUID, pin: MemoryPinItem) async throws
+    func updateMemoryPinMedia(pinId: UUID, mediaId: UUID?) async throws
     func fetchLetters(coupleId: UUID) async throws -> [LetterItem]
     func scheduleLetter(coupleId: UUID, letter: LetterItem, saveAsDraft: Bool) async throws -> UUID
     func cancelLetter(letterId: UUID) async throws
@@ -617,8 +669,13 @@ public protocol BackendGatewayProtocol: Sendable {
     func fetchPet(coupleId: UUID) async throws -> VirtualPetState
     func updatePet(coupleId: UUID, pet: VirtualPetState) async throws
     func fetchLoveTree(coupleId: UUID) async throws -> LoveTreeState
+    func waterLoveTree(coupleId: UUID, idempotencyKey: String) async throws -> (balance: Int, tree: LoveTreeState, alreadyWatered: Bool)
     func fetchDailyQuestion(coupleId: UUID, date: Date) async throws -> DailyQuestionReveal
     func submitDailyAnswer(coupleId: UUID, questionId: Int, date: Date, answer: String) async throws -> DailyQuestionReveal
+    func getOrCreateGameSession(coupleId: UUID, gameType: String) async throws -> GameSessionDTO
+    func resetGameSession(coupleId: UUID, gameType: String) async throws -> GameSessionDTO
+    func updateGameState(sessionId: UUID, publicState: [String: String]?, nextTurnUserId: UUID?, roundNumber: Int?, winnerUserId: UUID?, status: String?) async throws -> GameSessionDTO
+    func fetchGameMoves(sessionId: UUID, round: Int?) async throws -> [GameMoveRecord]
     func submitGameMove(sessionId: UUID, round: Int, moveIndex: Int, payload: [String: String]) async throws -> Bool
     func fetchGameRoundReveal(sessionId: UUID, round: Int) async throws -> GameRoundRevealDTO
 }
