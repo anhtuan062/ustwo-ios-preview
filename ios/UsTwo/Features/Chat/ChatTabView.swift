@@ -1001,10 +1001,13 @@ private struct ChatMediaThumbnailView: View {
                 Button {
                     onTap(data)
                 } label: {
-                    Image(uiImage: uiImage)
-                        .resizable()
-                        .scaledToFill()
-                        .frame(maxWidth: 220, maxHeight: 240)
+                    Color.clear
+                        .frame(width: 210, height: 220)
+                        .overlay {
+                            Image(uiImage: uiImage)
+                                .resizable()
+                                .scaledToFill()
+                        }
                         .clipped()
                 }
                 .buttonStyle(.plain)

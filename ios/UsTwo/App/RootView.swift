@@ -43,11 +43,10 @@ public struct RootView: View {
             }
 
             #if USTWO_PREVIEW
-            if !env.hidePreviewChromeForCapture {
-                PreviewFloatingOverlay()
-            }
+            PreviewFloatingOverlay()
             #endif
         }
+        .preferredColorScheme(env.forceDarkMode ? .dark : nil)
         .tint(UsTwoTheme.accent)
         .onChange(of: env.appLock.isUnlocked) { _, unlocked in
             if !unlocked {

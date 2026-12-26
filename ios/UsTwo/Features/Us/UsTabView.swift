@@ -121,17 +121,16 @@ public struct UsTabView: View {
     private var coupleCoverPhoto: some View {
         let coverData = env.moments.first.flatMap { $0.localThumbnailData ?? env.mediaCache[$0.mediaId] }
 
-        return Group {
-            if let coverData, let uiImage = UIImage(data: coverData) {
-                Image(uiImage: uiImage)
-                    .resizable()
-                    .scaledToFill()
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 200)
-                    .clipped()
-            } else {
-                ZStack {
-                    UsTwoTheme.surfaceElevated
+        return Color.clear
+            .frame(maxWidth: .infinity)
+            .frame(height: 200)
+            .background(UsTwoTheme.surfaceElevated)
+            .overlay {
+                if let coverData, let uiImage = UIImage(data: coverData) {
+                    Image(uiImage: uiImage)
+                        .resizable()
+                        .scaledToFill()
+                } else {
                     VStack(spacing: 8) {
                         Image(systemName: "photo")
                             .font(.title2)
@@ -141,15 +140,13 @@ public struct UsTabView: View {
                             .foregroundStyle(UsTwoTheme.textSecondary)
                     }
                 }
-                .frame(maxWidth: .infinity)
-                .frame(height: 200)
             }
-        }
-        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .stroke(UsTwoTheme.divider, lineWidth: 1)
-        )
+            .clipped()
+            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .stroke(UsTwoTheme.divider, lineWidth: 1)
+            )
     }
 
     private var loveDaysLabel: String {

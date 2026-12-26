@@ -261,11 +261,14 @@ public struct LettersHubView: View {
                 ScrollView(showsIndicators: false) {
                     VStack(alignment: .leading, spacing: 18) {
                         if let photoData = latestAuthorizedPhoto, let img = UIImage(data: photoData), !letter.isOneTime {
-                            Image(uiImage: img)
-                                .resizable()
-                                .scaledToFill()
+                            Color.clear
                                 .frame(maxWidth: .infinity)
                                 .frame(height: 180)
+                                .overlay {
+                                    Image(uiImage: img)
+                                        .resizable()
+                                        .scaledToFill()
+                                }
                                 .clipped()
                                 .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                         }

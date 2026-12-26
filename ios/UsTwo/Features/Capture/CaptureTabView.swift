@@ -148,8 +148,10 @@ public struct CaptureTabView: View {
 
                 // 4:5 Viewfinder with subtle rule-of-thirds grid
                 ZStack {
-                    if camera.isAuthorized {
+                    if camera.isAuthorized && camera.isCameraHardwareAvailable {
                         CameraPreviewRepresentable(session: camera.session)
+                    } else if isPreviewSimulatorFallbackAllowed {
+                        previewSimulatedViewfinder
                     } else {
                         cameraFallbackSurface
                     }
@@ -210,8 +212,8 @@ public struct CaptureTabView: View {
                         }
                     }
                     .buttonStyle(UsTwoTactileButtonStyle())
-                    .disabled(countdownRemaining > 0 || (!camera.isAuthorized && !isPreviewSimulatorFallbackAllowed))
-                    .opacity((camera.isAuthorized || isPreviewSimulatorFallbackAllowed) ? 1.0 : 0.4)
+                    .disabled(countdownRemaining > 0 || (!(camera.isAuthorized && camera.isCameraHardwareAvailable) && !isPreviewSimulatorFallbackAllowed))
+                    .opacity(((camera.isAuthorized && camera.isCameraHardwareAvailable) || isPreviewSimulatorFallbackAllowed) ? 1.0 : 0.4)
                     .accessibilityLabel("Chụp ảnh")
 
                     Spacer()
@@ -225,8 +227,8 @@ public struct CaptureTabView: View {
                             .foregroundStyle(.white)
                             .frame(width: 56, height: 56)
                     }
-                    .disabled(!camera.isAuthorized)
-                    .opacity(camera.isAuthorized ? 1.0 : 0.4)
+                    .disabled(!(camera.isAuthorized && camera.isCameraHardwareAvailable))
+                    .opacity((camera.isAuthorized && camera.isCameraHardwareAvailable) ? 1.0 : 0.4)
                     .accessibilityLabel("Đổi camera trước sau")
                 }
                 .padding(.horizontal, 32)
@@ -244,22 +246,38 @@ public struct CaptureTabView: View {
         #endif
     }
 
-    @ViewBuilder
     private var lastPhotoThumb: some View {
-        if let latest = env.moments.first,
-           let data = latest.localThumbnailData ?? env.mediaCache[latest.mediaId],
-           let img = UIImage(data: data) {
-            Image(uiImage: img)
-                .resizable()
-                .scaledToFill()
-        } else {
-            ZStack {
-                Color.white.opacity(0.14)
-                Image(systemName: "photo")
-                    .font(.body)
-                    .foregroundStyle(.white.opacity(0.85))
+        Color.clear
+            .background(Color.white.opacity(0.14))
+            .overlay {
+                if let latest = env.moments.first,
+                   let data = latest.localThumbnailData ?? env.mediaCache[latest.mediaId],
+                   let img = UIImage(data: data) {
+                    Image(uiImage: img)
+                        .resizable()
+                        .scaledToFill()
+                } else {
+                    Image(systemName: "photo")
+                        .font(.body)
+                        .foregroundStyle(.white.opacity(0.85))
+                }
             }
-        }
+            .clipped()
+    }
+
+    private var previewSimulatedViewfinder: some View {
+        Color(white: 0.08)
+            .overlay {
+                if let previewMoment = env.moments.dropFirst().first ?? env.moments.first,
+                   let data = previewMoment.localThumbnailData ?? env.mediaCache[previewMoment.mediaId],
+                   let img = UIImage(data: data) {
+                    Image(uiImage: img)
+                        .resizable()
+                        .scaledToFill()
+                        .opacity(0.72)
+                }
+            }
+            .clipped()
     }
 
     private var cameraFallbackSurface: some View {
@@ -505,18 +523,17 @@ public struct CaptureTabView: View {
                 countdownRemaining = 0
             }
 
-            if camera.isAuthorized {
-                if let data = await camera.capturePhoto(), !Task.isCancelled {
-                    capturedData = data
-                    pendingClientId = nil
-                    sendError = nil
-                    isQueuedOfflineNotice = false
-                    camera.stop()
-                }
+            if camera.isAuthorized && camera.isCameraHardwareAvailable,
+               let data = await camera.capturePhoto(), !Task.isCancelled {
+                capturedData = data
+                pendingClientId = nil
+                sendError = nil
+                isQueuedOfflineNotice = false
+                camera.stop()
             } else {
                 #if USTWO_PREVIEW
                 capturedData = PreviewAssetFactory.makeSamplePhoto(
-                    index: Int.random(in: 0..<10),
+                    index: 2,
                     title: "Khoảnh khắc mới",
                     isLandscape: false
                 )

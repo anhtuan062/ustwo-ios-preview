@@ -231,29 +231,27 @@ public struct DuoPhotoView: View {
 
     private func slotCard(title: String, submitted: Bool, imageData: Data?) -> some View {
         VStack(spacing: 8) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(UsTwoTheme.surfaceElevated)
-                    .aspectRatio(3.0 / 4.0, contentMode: .fit)
-
-                if let imageData, let img = UIImage(data: imageData) {
-                    Image(uiImage: img)
-                        .resizable()
-                        .scaledToFill()
-                        .aspectRatio(3.0 / 4.0, contentMode: .fit)
-                        .clipped()
-                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                } else {
-                    VStack(spacing: 6) {
-                        Image(systemName: submitted ? "checkmark.circle" : "clock")
-                            .font(.title3)
-                            .foregroundStyle(submitted ? UsTwoTheme.sage : UsTwoTheme.textSecondary)
-                        Text(submitted ? "Đã gửi" : "Đang chờ")
-                            .font(.caption)
-                            .foregroundStyle(UsTwoTheme.textSecondary)
+            Color.clear
+                .aspectRatio(3.0 / 4.0, contentMode: .fit)
+                .background(UsTwoTheme.surfaceElevated)
+                .overlay {
+                    if let imageData, let img = UIImage(data: imageData) {
+                        Image(uiImage: img)
+                            .resizable()
+                            .scaledToFill()
+                    } else {
+                        VStack(spacing: 6) {
+                            Image(systemName: submitted ? "checkmark.circle" : "clock")
+                                .font(.title3)
+                                .foregroundStyle(submitted ? UsTwoTheme.sage : UsTwoTheme.textSecondary)
+                            Text(submitted ? "Đã gửi" : "Đang chờ")
+                                .font(.caption)
+                                .foregroundStyle(UsTwoTheme.textSecondary)
+                        }
                     }
                 }
-            }
+                .clipped()
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
 
             Text(title)
                 .font(.caption.weight(.medium))

@@ -104,6 +104,7 @@ public enum CameraMediaProcessor {
 public final class LiveCameraController: NSObject, ObservableObject {
     public let session = AVCaptureSession()
     @Published public var isAuthorized = false
+    @Published public var isCameraHardwareAvailable = false
     @Published public var isUsingFrontCamera = false
     @Published public var flashMode: AVCaptureDevice.FlashMode = .off
     @Published public var captureError: String?
@@ -113,6 +114,19 @@ public final class LiveCameraController: NSObject, ObservableObject {
     private var captureContinuation: CheckedContinuation<Data?, Never>?
 
     public func checkAndStart() async {
+        #if targetEnvironment(simulator)
+        isCameraHardwareAvailable = false
+        isAuthorized = false
+        return
+        #else
+        let hasHardware = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back) != nil
+            || AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .front) != nil
+        isCameraHardwareAvailable = hasHardware
+        guard hasHardware else {
+            isAuthorized = false
+            return
+        }
+
         let status = AVCaptureDevice.authorizationStatus(for: .video)
         switch status {
         case .authorized:
@@ -125,6 +139,7 @@ public final class LiveCameraController: NSObject, ObservableObject {
         default:
             isAuthorized = false
         }
+        #endif
     }
 
     public func stop() {
@@ -136,12 +151,18 @@ public final class LiveCameraController: NSObject, ObservableObject {
     }
 
     public func flipCamera() {
+        guard isCameraHardwareAvailable else { return }
         isUsingFrontCamera.toggle()
         configureAndRun()
     }
 
     public func capturePhoto() async -> Data? {
-        guard isAuthorized else { return nil }
+        guard isAuthorized,
+              isCameraHardwareAvailable,
+              session.isRunning,
+              photoOutput.connection(with: .video) != nil else {
+            return nil
+        }
         return await withCheckedContinuation { cont in
             self.captureContinuation = cont
             let settings = AVCapturePhotoSettings()

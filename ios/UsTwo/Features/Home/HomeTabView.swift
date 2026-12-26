@@ -120,7 +120,11 @@ public struct HomeTabView: View {
                     quickTouchRow
                 }
                 .padding(.horizontal, UsTwoTheme.spacingMD)
+                #if USTWO_PREVIEW
+                .padding(.top, env.hidePreviewChromeForCapture ? 8 : 44)
+                #else
                 .padding(.top, 8)
+                #endif
                 .padding(.bottom, UsTwoTheme.spacingLG)
             }
             .background(UsTwoTheme.background.ignoresSafeArea())
@@ -281,9 +285,11 @@ public struct HomeTabView: View {
                     Button {
                         fullScreenMoment = moment
                     } label: {
-                        MomentImageView(moment: moment)
-                            .frame(maxWidth: .infinity)
+                        Color.clear
                             .aspectRatio(0.88, contentMode: .fit)
+                            .overlay {
+                                MomentImageView(moment: moment)
+                            }
                             .clipShape(RoundedRectangle(cornerRadius: UsTwoTheme.cornerMD, style: .continuous))
                     }
                     .buttonStyle(UsTwoTactileButtonStyle())
@@ -559,25 +565,26 @@ public struct MomentImageView: View {
     }
 
     public var body: some View {
-        ZStack {
-            UsTwoTheme.surfaceElevated
-            if let data = loadedData ?? moment.localThumbnailData ?? env.mediaCache[moment.mediaId],
-               let uiImage = UIImage(data: data) {
-                Image(uiImage: uiImage)
-                    .resizable()
-                    .scaledToFill()
-            } else {
-                Image(systemName: "photo")
-                    .font(.largeTitle)
-                    .foregroundStyle(UsTwoTheme.textSecondary)
+        Color.clear
+            .background(UsTwoTheme.surfaceElevated)
+            .overlay {
+                if let data = loadedData ?? moment.localThumbnailData ?? env.mediaCache[moment.mediaId],
+                   let uiImage = UIImage(data: data) {
+                    Image(uiImage: uiImage)
+                        .resizable()
+                        .scaledToFill()
+                } else {
+                    Image(systemName: "photo")
+                        .font(.largeTitle)
+                        .foregroundStyle(UsTwoTheme.textSecondary)
+                }
             }
-        }
-        .clipped()
-        .task(id: moment.mediaId) {
-            if loadedData == nil && moment.localThumbnailData == nil {
-                loadedData = await env.loadMediaData(mediaId: moment.mediaId)
+            .clipped()
+            .task(id: moment.mediaId) {
+                if loadedData == nil && moment.localThumbnailData == nil {
+                    loadedData = await env.loadMediaData(mediaId: moment.mediaId)
+                }
             }
-        }
     }
 }
 

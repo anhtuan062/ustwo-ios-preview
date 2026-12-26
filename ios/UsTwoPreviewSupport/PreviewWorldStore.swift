@@ -141,14 +141,6 @@ public enum PreviewAssetFactory {
             hill2.close()
             t.hill2.setFill()
             hill2.fill()
-
-            // Subtle architectural top-left emblem mark
-            let tag = "USTWO • #\(index + 1)"
-            let attrs: [NSAttributedString.Key: Any] = [
-                .font: UIFont.systemFont(ofSize: 13, weight: .semibold),
-                .foregroundColor: UIColor.white.withAlphaComponent(0.45)
-            ]
-            tag.draw(at: CGPoint(x: 24, y: 24), withAttributes: attrs)
         }
         return img.jpegData(compressionQuality: 0.86) ?? Data()
     }
@@ -402,8 +394,9 @@ public actor PreviewWorldStore {
         }
         journal = seededJournal
 
-        // Seed 3 letters in 3 different states: Draft (An only), Future Locked (An -> Bình, +2h), Unlocked Voucher (Bình -> An)
+        // Seed 4 letters covering all states: Draft (An only), Future Locked (An -> Bình, +2h), Unread Love Letter (Bình -> An), Voucher (Bình -> An)
         letters = [
+            LetterItem(id: UUID(), senderId: PreviewRole.binh.userId, recipientId: PreviewRole.an.userId, letterType: "love_letter", status: "delivered", title: "Cảm ơn anh vì những buổi chiều thật yên", openWhenPrompt: nil, body: "Anh An ơi,\n\nCó những ngày bận rộn đến quên cả giờ ăn, nhưng chỉ cần thấy một tấm ảnh nhỏ anh gửi hay dòng tin nhắn hỏi han ngắn gọn là lòng em lại dịu xuống ngay.\n\nCảm ơn anh vì luôn kiên nhẫn, luôn nhớ em thích trà đào ít đường và luôn chờ em trước cổng mỗi chiều mưa. Mình cứ đi thật chậm và thật bền bên nhau như thế này nhé.", unlockAt: nil, displayTimezone: timezone, requireBiometric: false, isOneTime: false, openedAt: nil, voucherRedeemedAt: nil, createdAt: base.addingTimeInterval(-14400)),
             LetterItem(id: UUID(), senderId: PreviewRole.an.userId, recipientId: PreviewRole.binh.userId, letterType: "love_letter", status: "draft", title: "Nháp thư kỷ niệm 1 năm (chỉ An thấy)", openWhenPrompt: nil, body: "Bản nháp riêng của An, Bình không bao giờ thấy trước khi gửi.", unlockAt: nil, displayTimezone: timezone, requireBiometric: false, isOneTime: false, openedAt: nil, voucherRedeemedAt: nil, createdAt: base.addingTimeInterval(-3600)),
             LetterItem(id: UUID(), senderId: PreviewRole.an.userId, recipientId: PreviewRole.binh.userId, letterType: "time_capsule", status: "scheduled", title: "Hộp thời gian mở sau 2 giờ nữa", openWhenPrompt: nil, body: "Chúc mừng em đã vượt qua tuần thi thật xuất sắc! Tua thời gian +2 giờ trong Bảng điều khiển để mở thử.", unlockAt: base.addingTimeInterval(7200), displayTimezone: timezone, requireBiometric: false, isOneTime: false, openedAt: nil, voucherRedeemedAt: nil, createdAt: base.addingTimeInterval(-1800)),
             LetterItem(id: UUID(), senderId: PreviewRole.binh.userId, recipientId: PreviewRole.an.userId, letterType: "voucher", status: "delivered", title: "Phiếu mời 1 chầu trà sữa full topping", openWhenPrompt: nil, body: "Đổi 1 lần duy nhất bất cứ khi nào anh thấy mệt!", unlockAt: nil, displayTimezone: timezone, requireBiometric: false, isOneTime: false, openedAt: nil, voucherRedeemedAt: nil, createdAt: base.addingTimeInterval(-86400))

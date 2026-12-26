@@ -88,6 +88,7 @@ public struct MapTabView: View {
             .task {
                 env.locationService.checkLiveExpiryIfNeeded()
                 await env.locationService.refreshPartnerLocation()
+                recenterOnVisiblePins()
             }
         }
     }

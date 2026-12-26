@@ -91,8 +91,9 @@ public final class AppEnvironment {
     // Authorized in-memory media thumbnail cache (wiped on lock/logout/role switch; never holds one-time items!)
     public var mediaCache: [UUID: Data] = [:]
 
-    // Preview clean-screenshot mode (no floating pill)
+    // Preview clean-screenshot mode & Dark Mode QA override
     public var hidePreviewChromeForCapture: Bool = false
+    public var forceDarkMode: Bool = false
 
     public init(
         config: AppConfig = .fromBundle(),
@@ -114,6 +115,16 @@ public final class AppEnvironment {
         self.locationService = LocationPrivacyService(gateway: resolvedGateway, syncEngine: self.syncEngine, clock: clock)
         self.notificationService = NotificationService(config: config, gateway: resolvedGateway, secureStore: secureStore)
         self.voiceHaptic = VoiceAndHapticService()
+
+        #if USTWO_PREVIEW
+        let args = ProcessInfo.processInfo.arguments
+        if args.contains("--clean-screenshots") {
+            self.hidePreviewChromeForCapture = true
+        }
+        if args.contains("--dark-mode") {
+            self.forceDarkMode = true
+        }
+        #endif
 
         if !config.isConfigured && gateway == nil {
             self.authRoute = .unconfigured

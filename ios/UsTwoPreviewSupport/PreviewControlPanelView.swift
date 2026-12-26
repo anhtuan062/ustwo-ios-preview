@@ -9,7 +9,6 @@ public struct PreviewFloatingOverlay: View {
     @State private var showControlPanel = false
     @State private var showCompanionSim = false
     @State private var currentRole: PreviewRole = .an
-    @State private var forceDarkMode = false
 
     public init() {}
 
@@ -52,11 +51,9 @@ public struct PreviewFloatingOverlay: View {
             }
             Spacer()
         }
-        .preferredColorScheme(forceDarkMode ? .dark : nil)
         .sheet(isPresented: $showControlPanel) {
             PreviewControlPanelSheet(
                 currentRole: $currentRole,
-                forceDarkMode: $forceDarkMode,
                 onOpenCompanionSim: {
                     showControlPanel = false
                     showCompanionSim = true
@@ -78,7 +75,6 @@ private struct PreviewControlPanelSheet: View {
     @Environment(AppEnvironment.self) private var env
     @Environment(\.dismiss) private var dismiss
     @Binding var currentRole: PreviewRole
-    @Binding var forceDarkMode: Bool
     let onOpenCompanionSim: () -> Void
 
     @State private var autoReply = false
@@ -101,11 +97,13 @@ private struct PreviewControlPanelSheet: View {
                         Task { await switchRole(to: newRole) }
                     }
 
-                    Toggle("Chế độ tối (Dark Mode)", isOn: $forceDarkMode)
+                    Toggle("Chế độ tối (Dark Mode)", isOn: $bindableEnv.forceDarkMode)
                         .tint(UsTwoTheme.accent)
+                        .accessibilityIdentifier("preview_dark_mode_toggle")
 
                     Toggle("Ẩn nút Bản thử (chụp ảnh sạch)", isOn: $bindableEnv.hidePreviewChromeForCapture)
                         .tint(UsTwoTheme.accent)
+                        .accessibilityIdentifier("preview_hide_chrome_toggle")
                 }
 
                 // Section 2: Network & Error Simulation

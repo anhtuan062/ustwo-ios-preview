@@ -78,15 +78,16 @@ jobs:
           ')"
           echo "Running xcodebuild test on Simulator UDID: $SIM_UDID"
           rm -rf dist/preview-evidence/UsTwoPreviewUITests.xcresult
+          TEST_EXIT=0
           xcodebuild test \
             -project ios/UsTwo.xcodeproj \
             -scheme UsTwoPreview \
             -derivedDataPath ios/DerivedData-Preview \
             -destination "platform=iOS Simulator,id=$SIM_UDID" \
             -resultBundlePath dist/preview-evidence/UsTwoPreviewUITests.xcresult \
-            CODE_SIGNING_ALLOWED=NO
+            CODE_SIGNING_ALLOWED=NO || TEST_EXIT=$?
 
-          # Extract named PNG attachments from .xcresult using Xcode 16 xcresulttool
+          # Always extract named PNG attachments from .xcresult using Xcode 16 xcresulttool
           RAW_DIR="dist/preview-evidence/raw-attachments"
           mkdir -p "$RAW_DIR"
           xcrun xcresulttool export attachments \
@@ -113,6 +114,7 @@ jobs:
           print("Extracted screenshots:", sorted(p.name for p in out.glob("*.png")))
           '
           rm -rf "$RAW_DIR"
+          exit "$TEST_EXIT"
 
       - name: Write job summary
         run: |
