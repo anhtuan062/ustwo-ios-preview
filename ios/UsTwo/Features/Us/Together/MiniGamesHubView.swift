@@ -365,7 +365,7 @@ private struct RockPaperScissorsGameView: View {
                     UsTwoPrimaryButton("Vòng tiếp theo") {
                         round += 1
                         myChoice = nil
-                        reveal = nil
+                        self.reveal = nil
                     }
                 } else if let myChoice {
                     VStack(spacing: 10) {
