@@ -532,9 +532,13 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
     }
 
     public func openOneTimeMedia(messageId: UUID) async throws -> Data {
+        struct Body: Encodable { let message_id: String; let consume_one_time: Bool }
         struct AccessRes: Decodable { let signed_url: String }
         let supa = try client()
-        let res: AccessRes = try await supa.functions.invoke("media-access", options: FunctionInvokeOptions(body: ["message_id": messageId.uuidString, "consume_one_time": true]))
+        let res: AccessRes = try await supa.functions.invoke(
+            "media-access",
+            options: FunctionInvokeOptions(body: Body(message_id: messageId.uuidString, consume_one_time: true))
+        )
         guard let url = URL(string: res.signed_url) else { throw BackendError.serverError("Liên kết media không hợp lệ.") }
         let (data, _) = try await URLSession.shared.data(from: url)
         return data
