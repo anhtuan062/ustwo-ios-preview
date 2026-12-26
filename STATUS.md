@@ -1,38 +1,39 @@
 # UsTwo — Trạng thái triển khai và bằng chứng kiểm chứng (`STATUS.md`)
 
-- **Cập nhật lần cuối:** 2026-12-26 (Windows 11 host + GitHub Actions private repo `anhtuan062/vocab-mini-poc`, nhánh `ustwo/ios-build`)
-- **Trạng thái mã nguồn hiện tại:** Đã hoàn tất 100% đợt tái thiết kế UI/UX biên tập & sửa tận gốc `B01–B07`, `U01–U67`, `R01–R18`, `M01–M12` (xem chi tiết tại `docs/ui-redesign/FINAL.md`, `docs/ui-redesign/PROGRESS.md`, `docs/ui-redesign/VISUAL-QA.md`, `docs/ui-redesign/FEATURE-PARITY.md` và `docs/ui-redesign/UsTwo-Tracking.csv`).
-- **Lưu ý về gói cũ trong `dist/`:** Các gói hiện lưu trong `dist/` được build từ commit `c393387` (trước đợt tái thiết kế UI/UX). Cần rebuild `UsTwo-Simulator.app.zip`, `UsTwo-Core-unsigned.ipa`, `UsTwo-Full-unsigned.ipa` và `UsTwo-Companions.zip` từ commit mới nhất trên `ustwo/ios-build` ngay khi hạn mức phút GitHub Actions đặt lại.
+- **Cập nhật lần cuối:** 2026-12-26 (Windows 11 host + GitHub Actions `anhtuan062/ustwo-ios-preview` zero-secret mirror, nhánh cục bộ `ustwo/ios-build`)
+- **Trạng thái mã nguồn hiện tại:** Đã hoàn tất triển khai đầy đủ **UsTwo V6** (5 tab theo `UsTwo-V6/mockups/01–05`, toàn bộ `U01–U67`, `R01–R18`, 8 trò chơi, 5 icon màu nước riêng cho Tab 5, bộ ảnh đời thường Hà Nội cô lập cho Preview, migration `20261227000011_v6_seen_touch_and_avatars.sql`, sửa toàn bộ lỗi hợp đồng Mục 7). Xem hồ sơ đầy đủ tại `docs/ui-v6/FINAL.md`, `docs/ui-v6/VISUAL-QA.md`, `docs/ui-v6/PROGRESS.md`, `docs/ui-v6/FEATURE-PARITY.md` và `docs/ui-v6/UsTwo-V6-Tracking.csv`.
 
 ---
 
-## 1. Bảng tổng hợp kết quả kiểm chứng thực tế
+## 1. Bảng tổng hợp kết quả kiểm chứng thực tế (UsTwo V6)
 
 | Hạng mục | Trạng thái | Bằng chứng thực tế |
 |---|---|---|
 | Quét bí mật (`scripts/secret-scan.py`) | **PASS** | 0 bí mật, không chứa `.p8`, `.p12`, `.mobileprovision`, Team ID thật hay VAPID private key |
-| Unit test Edge Functions & Web Push (`node --test supabase/tests/test_functions.mjs`) | **PASS** | **10/10 PASS** (MIME magic-byte, giới hạn 25 MiB/thời lượng, quiet hours, PII redaction, APNs, Web Push SSRF, HY08, HY10 single-channel, HY11 404/410/429) |
-| Kiểm tra schema, RLS tĩnh, XcodeGen, cấu trúc 50 tệp Swift & regression guards (`B02/B03/B07/U13/U57/U62`, 5 tab `Chat`, đủ 18 route `R01–R18`) (`pytest`) | **PASS** | **9/9 PASS** trên Windows local (`1 SKIPPED` live Docker Postgres vì Docker Desktop đang tắt) |
-| Live PostgreSQL 15: 10 migrations + kiểm thử RLS & RPC (`AC01–AC18`) | **PASS (backend không đổi schema)** | GitHub Actions [Run 51834678875](https://github.com/anhtuan062/vocab-mini-poc/actions/runs/51834678875) & [Run 51832638584](https://github.com/anhtuan062/vocab-mini-poc/actions/runs/51832638584) — toàn bộ 10/10 `pytest` **PASS** |
-| Biên dịch macOS-15 (Xcode 16.4), smoke test Simulator & **4/4 `UsTwoJourneyUITests` + 15 ảnh thật (`M01–M12`, Dark Mode, Dynamic Type)** cho bản **Redesign mới** | **PASS** | Repo công khai không chứa bí mật `anhtuan062/ustwo-ios-preview` — [Run #51912747009](https://github.com/anhtuan062/ustwo-ios-preview/actions/runs/51912747009): biên dịch thành công, smoke test mở app 0 crash, **4/4 XCUITests PASS**, tải đủ 15 ảnh PNG chuẩn iOS (`1206×2622`) tại `dist/preview-redesign/51912747009/UsTwo-Appetize-Evidence-51912747009/screenshots/`. |
-| Gói **`UsTwo-Simulator.app.zip` bản Redesign mới nhất** (Appetize Windows) | **PASS** | `dist/preview-redesign/51912747009/UsTwo-Appetize-51912747009/UsTwo-Simulator.app.zip` (SHA-256 đối chiếu khớp 100%: `9e856765836c60d2b016dc89f7bc96432fcb30e2150964b55613051e390863e2`). |
-| Rebuild `UsTwo-Core-unsigned.ipa`, `UsTwo-Full-unsigned.ipa` & `UsTwo-Companions.zip` cho bản **Redesign mới** | **BLOCKED (chờ chạy workflow IPA)** | Có thể chạy workflow `ios-unsigned-ipa.yml` trên `anhtuan062/ustwo-ios-preview` (miễn phí `macos-15`) hoặc chạy `./scripts/Build-UsTwo.ps1 -Variant both` khi hạn mức private repo đặt lại. |
-| Gói cũ tiền-redesign đã build & đối chiếu SHA-256 (`c393387`) | **PASS (bản nền cũ)** | `dist/preview/51834678710/UsTwo-Simulator.app.zip`, `dist/51834678853/.../UsTwo-Core-unsigned.ipa`, `UsTwo-Companions.zip` (vẫn giữ nguyên, không dùng làm bằng chứng cho UI mới). |
-| Upload & thao tác trên **Appetize** (`PV01–PV14`) cho bản Redesign | **NOT RUN** | Chờ gói `UsTwo-Simulator.app.zip` bản mới sau khi rebuild CI. |
-| Cài đặt SideStore & kiểm thử 2 iPhone thật (`SIGN A/B`, `INSTALL A/B`, `ONLINE A↔B`, `HY01–HY12`) | **NOT RUN** | Cần 2 thiết bị iPhone thật + Supabase project online + Cloudflare Pages theo `docs/WINDOWS-SIDESTORE.md` và `docs/DEVICE-CHECKLIST.md`. |
+| Unit test Edge Functions & Web Push (`node --test supabase/tests/test_functions.mjs`) | **PASS** | **10/10 PASS** |
+| Kiểm tra schema, RLS tĩnh (gồm migration V6 `000011`), XcodeGen, cô lập `PreviewAssets.xcassets`, không còn `quickTouchRow` trên Home (`pytest`) | **PASS** | **9/9 PASS** (`1 SKIPPED` live Docker Postgres vì Docker Desktop đang tắt) |
+| Biên dịch `macos-15` (Xcode 16.4, `iphonesimulator18.5`), smoke test, **10/10 `UsTwoTests`** & **4/4 `UsTwoJourneyUITests` (16 ảnh thật V6)** | **PASS** | [Run #51929812010](https://github.com/anhtuan062/ustwo-ios-preview/actions/runs/51929812010) (commit `48192b0` / snapshot `9ac4e44`): 0 lỗi, 10/10 Unit Tests PASS, 4/4 XCUITests PASS (`V6-01/02/03`, `M01–M12`, `R05`, Dark Mode, Dynamic Type). Ảnh thật tại `dist/preview-v6/51929812010/evidence/screenshots/`. |
+| Gói **`UsTwo-Simulator.app.zip` bản V6** (chạy thử trên Appetize Windows) | **PASS** | `dist/preview-v6/51929812010/appetize/UsTwo-Simulator.app.zip` (9.09 MB; SHA-256 khớp: `b8ae30b999771d3361cd6324ff06d217ed95902028383168055bcea7f22230ca`) |
+| Gói **`UsTwo-Core-unsigned.ipa`, `UsTwo-Full-unsigned.ipa` & `UsTwo-Companions.zip` bản V6** | **PASS** | [Run #51929815230](https://github.com/anhtuan062/ustwo-ios-preview/actions/runs/51929815230): cả 3 job PASS, đã tải về `dist/v6-ipa/51929815230/` và khớp SHA-256 100% (`Core` 5.00 MB, `Full` 5.13 MB, `Companions` 23 KB; không rò rỉ tài nguyên Preview). |
+| Live PostgreSQL 15 cho migration mới `000011` (`moment_views`, `touch_presence`) | **BLOCKED (Docker cục bộ tắt)** | 10 migration nền đã PASS trên live PG ở [Run #51834678875](https://github.com/anhtuan062/vocab-mini-poc/actions/runs/51834678875); migration `000011` đã qua kiểm tra tĩnh RLS & `SECURITY DEFINER`, cần chạy `pytest` với Docker Postgres đang bật hoặc `supabase db push`. |
+| Upload & thao tác thủ công trên **Appetize** (`PV01–PV14`) cho bản V6 | **NOT RUN** | Gói `UsTwo-Simulator.app.zip` bản V6 đã sẵn sàng để tải lên Appetize. |
+| Cài đặt SideStore & kiểm thử 2 iPhone thật (`iPhone XS iOS 18.7.3`, Face ID, GPS thật, APNs/Web Push, VoiceOver) | **NOT RUN** | Cần 2 thiết bị iPhone thật + Supabase project online + Cloudflare Pages theo `docs/WINDOWS-SIDESTORE.md` và `docs/DEVICE-CHECKLIST.md`. |
 
 ---
 
-## 2. Gói nền trước tái thiết kế hiện còn trong `dist/` (commit `c393387`)
+## 2. Gói bản V6 mới nhất đã tải về và xác thực SHA-256 trên Windows
 
-1. `C:\APP\dist\preview\51834678710\UsTwo-Simulator.app.zip` (SHA-256: `06824c19e1d97c8bf15d2c00b63a535917509cd45901870e52ecafd52c9fcb6b`)
-2. `C:\APP\dist\51834678853\UsTwo-core-unsigned-51834678853\UsTwo-Core-unsigned.ipa` (SHA-256: `3a84534ea43d4bf5ca2b316b703cbea75017711bd949019bdef588c3f9ce3821`)
-3. `C:\APP\dist\51834678853\UsTwo-Companions-51834678853\UsTwo-Companions.zip` (SHA-256: `d6d85257bfb0f44c40cf3381bcee8c181a9aa231e354dff6d2c0c81f78dc0a8c`)
-
----
-
-## 3. Bước tiếp theo sau khi mở lại hạn mức GitHub Actions
-
-1. Chạy `./scripts/Build-Preview.ps1` trên nhánh `ustwo/ios-build` để biên dịch bản Redesign mới cho Appetize, tự động chạy `UsTwoJourneyUITests` và tải bộ ảnh `M01–M12`.
-2. Chạy `./scripts/Build-UsTwo.ps1 -Variant both` để xuất bản `UsTwo-Core-unsigned.ipa`, `UsTwo-Full-unsigned.ipa` và `UsTwo-Companions.zip` mới nhất.
-3. Nghiệm thu trên Appetize và 2 iPhone thật theo `docs/APPETIZE-WINDOWS.md`, `docs/WINDOWS-SIDESTORE.md` và `docs/DEVICE-CHECKLIST.md`.
+1. **Appetize Simulator Preview V6:**
+   - `C:\APP\dist\preview-v6\51929812010\appetize\UsTwo-Simulator.app.zip`
+   - SHA-256: `b8ae30b999771d3361cd6324ff06d217ed95902028383168055bcea7f22230ca`
+2. **Core Unsigned IPA V6 (SideStore Apple ID miễn phí):**
+   - `C:\APP\dist\v6-ipa\51929815230\UsTwo-core-unsigned-51929815230\UsTwo-Core-unsigned.ipa`
+   - SHA-256: `dc55a167bd334019819a461b41bc3d9cfb2bda8f410a9aaa4ee7c8d28ce2acf3`
+3. **Full Unsigned IPA V6 (kèm WidgetKit):**
+   - `C:\APP\dist\v6-ipa\51929815230\UsTwo-full-unsigned-51929815230\UsTwo-Full-unsigned.ipa`
+   - SHA-256: `b17af484446436490abe138d0421350bba1f7e15d199abc4ea90f529bb61e1c1`
+4. **Companions V6 (Scriptable + UsTwo Notify PWA):**
+   - `C:\APP\dist\v6-ipa\51929815230\UsTwo-Companions-51929815230\UsTwo-Companions.zip`
+   - SHA-256: `e597b659c68b7d421eabbaaba983d4f4dbbaf62a09c5bf9e115b73b6ea53e1d7`
+5. **16 ảnh chụp iOS Simulator thật V6:**
+   - `C:\APP\dist\preview-v6\51929812010\evidence\screenshots\`
