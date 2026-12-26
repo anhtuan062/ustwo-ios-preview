@@ -54,7 +54,14 @@ public struct PrivacySettingsView: View {
                 }
                 .onChange(of: env.viewerOverrides.hideV2World) { _, _ in
                     if let cid = env.couple?.id {
-                        Task { try? await env.gateway.saveViewerOverrides(coupleId: cid, overrides: env.viewerOverrides) }
+                        Task {
+                            do {
+                                try await env.gateway.saveViewerOverrides(coupleId: cid, overrides: env.viewerOverrides)
+                                syncError = nil
+                            } catch {
+                                syncError = "Chưa lưu tùy chọn hiển thị: \(error.localizedDescription)"
+                            }
+                        }
                     }
                 }
 

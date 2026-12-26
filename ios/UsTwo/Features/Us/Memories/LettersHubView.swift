@@ -19,6 +19,7 @@ public struct LettersHubView: View {
     @State private var infoMessage: String?
 
     // Composer fields
+    @State private var editingDraftId: UUID?
     @State private var letterType = "love_letter"
     @State private var title = ""
     @State private var openWhenPrompt = ""
@@ -108,8 +109,14 @@ public struct LettersHubView: View {
                                     if item.senderId == env.activeUserId && (item.status == "draft" || item.status == "scheduled") {
                                         Button("Hủy trước hạn", role: .destructive) {
                                             Task {
-                                                try? await env.gateway.cancelLetter(letterId: item.id)
-                                                await reload()
+                                                do {
+                                                    try await env.gateway.cancelLetter(letterId: item.id)
+                                                    infoMessage = "Đã hủy lá thư trước hạn."
+                                                    errorMessage = nil
+                                                    await reload()
+                                                } catch {
+                                                    errorMessage = "Chưa hủy được thư: \(error.localizedDescription)"
+                                                }
                                             }
                                         }
                                     }
@@ -486,6 +493,7 @@ public struct LettersHubView: View {
     // MARK: - Actions
 
     private func openFreshComposer(replyTitle: String = "") {
+        editingDraftId = nil
         letterType = "love_letter"
         title = replyTitle
         openWhenPrompt = ""
@@ -498,6 +506,7 @@ public struct LettersHubView: View {
     }
 
     private func editDraft(_ draft: LetterItem) {
+        editingDraftId = draft.id
         letterType = draft.letterType
         title = draft.title
         openWhenPrompt = draft.openWhenPrompt ?? ""
@@ -554,6 +563,10 @@ public struct LettersHubView: View {
         )
         do {
             _ = try await env.gateway.scheduleLetter(coupleId: couple.id, letter: draft, saveAsDraft: asDraft)
+            if let oldDraftId = editingDraftId {
+                try? await env.gateway.cancelLetter(letterId: oldDraftId)
+                editingDraftId = nil
+            }
             showComposer = false
             infoMessage = asDraft ? "Đã lưu bản nháp." : (scheduleFuture ? "Đã hẹn giờ gửi thư." : "Đã gửi thư cho \(env.partnerDisplayLabel).")
             await reload()

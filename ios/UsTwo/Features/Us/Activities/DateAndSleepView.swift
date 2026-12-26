@@ -25,6 +25,7 @@ public struct DateAndSleepView: View {
     @State private var wakeTime = Calendar.current.date(bySettingHour: 7, minute: 0, second: 0, of: Date().addingTimeInterval(86400)) ?? Date()
     @State private var wakePermissionDenied = false
     @State private var statusBanner: String?
+    @State private var errorBanner: String?
 
     public init(initialMode: Mode = .date) {
         _selectedMode = State(initialValue: initialMode)
@@ -51,6 +52,11 @@ public struct DateAndSleepView: View {
                             sleepSection
                         }
 
+                        if let errorBanner {
+                            Text(errorBanner)
+                                .font(.footnote)
+                                .foregroundStyle(UsTwoTheme.statusDanger)
+                        }
                         if let statusBanner {
                             Text(statusBanner)
                                 .font(.footnote)
@@ -60,10 +66,12 @@ public struct DateAndSleepView: View {
                     .padding(.horizontal, 20)
                     .padding(.bottom, 28)
                 }
+                .scrollDismissesKeyboard(.interactively)
             }
         }
         .navigationTitle(selectedMode == .date ? "Buổi hẹn" : "Chế độ ngủ")
         .navigationBarTitleDisplayMode(.large)
+        .usTwoKeyboardDismissToolbar(label: "Xong")
     }
 
     // MARK: - U40 Mutual Date Mode
@@ -233,9 +241,15 @@ public struct DateAndSleepView: View {
             placeName: nil,
             isReference: false
         )
-        try? await env.gateway.saveJournalEntry(coupleId: cid, entry: entry)
-        finishedDateNote = nil
-        statusBanner = "Đã lưu buổi hẹn vào Nhật ký chung."
+        do {
+            try await env.gateway.saveJournalEntry(coupleId: cid, entry: entry)
+            finishedDateNote = nil
+            errorBanner = nil
+            statusBanner = "Đã lưu buổi hẹn vào Nhật ký chung."
+            UsTwoHaptics.success()
+        } catch {
+            errorBanner = "Chưa lưu được buổi hẹn vào Nhật ký: \(error.localizedDescription)"
+        }
     }
 
     private func startSleepingAndScheduleWake() async {

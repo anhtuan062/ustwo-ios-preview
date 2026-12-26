@@ -1436,11 +1436,23 @@ public struct ChatTabView: View {
 
     private func sendTextMessage() async {
         guard let couple = env.couple, let uid = env.activeUserId else { return }
-        let text = draftText.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return }
+        let rawText = draftText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !rawText.isEmpty else { return }
         draftText = ""
-        let replyId = env.replyingToMessage?.id
+        let replyMsg = env.replyingToMessage
         env.replyingToMessage = nil
+
+        // Synthetic moment references ("moment-ref:...") have no row in public.messages -> avoid FK violation
+        let isSyntheticMomentRef = replyMsg?.clientMessageId.hasPrefix("moment-ref:") == true
+        let replyId: UUID? = isSyntheticMomentRef ? nil : replyMsg?.id
+        let text: String = {
+            guard isSyntheticMomentRef, let ref = replyMsg else { return rawText }
+            let cleanTitle = StyledCaption.parse(ref.body)?.text ?? ref.body ?? "Khoảnh khắc"
+            if cleanTitle != "Khoảnh khắc" && !cleanTitle.isEmpty {
+                return "Trả lời khoảnh khắc \"\(cleanTitle)\": \(rawText)"
+            }
+            return "Trả lời khoảnh khắc: \(rawText)"
+        }()
 
         let outbox = env.syncEngine.enqueueMessage(
             coupleId: couple.id,
@@ -1464,10 +1476,11 @@ public struct ChatTabView: View {
         scheduledDate = nil
 
         let outcome = await env.syncEngine.flushItem(clientId: outbox.clientId, activeSenderId: uid)
-        if case .failed = outcome {
+        if case .failed(let reason) = outcome {
             var updated = optimistic
             updated.deliveryState = .failed
             env.mergeMessages([updated])
+            oneTimeError = "Chưa gửi được tin nhắn: \(reason)"
         } else {
             await env.refreshDelta()
         }
@@ -1475,9 +1488,14 @@ public struct ChatTabView: View {
 
     private func sendSticker(key: String) async {
         guard let couple = env.couple, let uid = env.activeUserId else { return }
+        oneTimeError = nil
         let outbox = env.syncEngine.enqueueMessage(coupleId: couple.id, senderId: uid, kind: "sticker", body: nil, stickerKey: key)
-        _ = await env.syncEngine.flushItem(clientId: outbox.clientId, activeSenderId: uid)
-        await env.refreshDelta()
+        let outcome = await env.syncEngine.flushItem(clientId: outbox.clientId, activeSenderId: uid)
+        if case .failed(let reason) = outcome {
+            oneTimeError = "Chưa gửi được nhãn dán: \(reason)"
+        } else {
+            await env.refreshDelta()
+        }
     }
 
     private var chatPhotoComposerSheet: some View {
@@ -1540,10 +1558,12 @@ public struct ChatTabView: View {
               let rawData = pendingPhotoData,
               let processed = CameraMediaProcessor.sanitizeAndCompress(imageData: rawData) else { return }
         isSendingPhoto = true
+        oneTimeError = nil
         defer { isSendingPhoto = false }
 
         let trimmed = pendingPhotoCaption.trimmingCharacters(in: .whitespacesAndNewlines)
-        let replyId = env.replyingToMessage?.id
+        let replyMsg = env.replyingToMessage
+        let replyId: UUID? = (replyMsg?.clientMessageId.hasPrefix("moment-ref:") == true) ? nil : replyMsg?.id
         let name = "chat_\(UUID().uuidString.lowercased()).jpg"
         _ = try? env.mediaStore.writeProtectedData(processed.fullJpegData, filename: name)
         let outbox = env.syncEngine.enqueueMessage(
@@ -1560,20 +1580,29 @@ public struct ChatTabView: View {
         pendingPhotoCaption = ""
         draftText = ""
         env.replyingToMessage = nil
-        _ = await env.syncEngine.flushItem(clientId: outbox.clientId, activeSenderId: uid)
-        await env.refreshDelta()
+        let outcome = await env.syncEngine.flushItem(clientId: outbox.clientId, activeSenderId: uid)
+        if case .failed(let reason) = outcome {
+            oneTimeError = "Chưa gửi được ảnh: \(reason)"
+        } else {
+            await env.refreshDelta()
+        }
     }
 
     private func sendVoiceNote() async {
         guard let couple = env.couple, let uid = env.activeUserId,
               let url = env.voiceHaptic.recordedFileURL,
               let data = try? Data(contentsOf: url) else { return }
+        oneTimeError = nil
         let name = "voice_\(UUID().uuidString.lowercased()).m4a"
         _ = try? env.mediaStore.writeProtectedData(data, filename: name)
         env.voiceHaptic.cancelRecording()
         let outbox = env.syncEngine.enqueueMessage(coupleId: couple.id, senderId: uid, kind: "voice", body: nil, localMediaFilename: name)
-        _ = await env.syncEngine.flushItem(clientId: outbox.clientId, activeSenderId: uid)
-        await env.refreshDelta()
+        let outcome = await env.syncEngine.flushItem(clientId: outbox.clientId, activeSenderId: uid)
+        if case .failed(let reason) = outcome {
+            oneTimeError = "Chưa gửi được tin nhắn thoại: \(reason)"
+        } else {
+            await env.refreshDelta()
+        }
     }
 
     private func recall(_ msg: ChatMessageItem) async {

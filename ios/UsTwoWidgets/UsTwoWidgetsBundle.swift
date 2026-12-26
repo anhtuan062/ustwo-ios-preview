@@ -107,22 +107,23 @@ struct StartWidgetPairingIntent: AppIntent {
 // MARK: - Direct HTTPS Client for WidgetKit (NO App Groups or APNs required)
 
 private struct WidgetLatestResponse: Decodable {
-    let moment_id: UUID
+    let moment_id: UUID?
     let version: String
-    let sender_name: String
+    let sender_name: String?
     let caption: String?
     let partner_status_text: String?
-    let created_at: Date
+    let love_days_count: Int?
+    let created_at: Date?
     let expires_at: Date
-    let thumbnail_path: String
-    let deep_link: String
+    let thumbnail_path: String?
+    let deep_link: String?
     let couple_name: String?
 }
 
 private enum WidgetFetchOutcome {
     case needsServerURL
     case unpaired(shortCode: String?, errorHint: String?)
-    case noPhoto(coupleName: String?)
+    case noPhoto(coupleName: String?, loveDaysCount: Int?, partnerStatusText: String?)
     case moment(WidgetLatestResponse, UIImage?)
     case discreetFallback(message: String)
 }
@@ -287,10 +288,17 @@ private enum WidgetHTTPSClient {
                 return .discreetFallback(message: "Chạm để mở")
             }
             ExtensionKeychain.set(parsed.version, for: "last_etag")
-            let img = await fetchThumbnail(base: base, path: parsed.thumbnail_path, token: accessToken)
-            return .moment(parsed, img)
+            if let thumbPath = parsed.thumbnail_path, parsed.moment_id != nil {
+                let img = await fetchThumbnail(base: base, path: thumbPath, token: accessToken)
+                return .moment(parsed, img)
+            }
+            return .noPhoto(
+                coupleName: parsed.couple_name,
+                loveDaysCount: parsed.love_days_count,
+                partnerStatusText: parsed.partner_status_text
+            )
         case 204:
-            return .noPhoto(coupleName: "UsTwo")
+            return .noPhoto(coupleName: "UsTwo", loveDaysCount: nil, partnerStatusText: nil)
         case 401, 403:
             ExtensionKeychain.clearPairing()
             return .unpaired(shortCode: nil, errorHint: nil)
@@ -325,6 +333,7 @@ struct UsTwoWidgetEntry: TimelineEntry {
     let senderName: String?
     let caption: String?
     let partnerStatusText: String?
+    let loveDaysCount: Int?
     let momentDate: Date?
     let coupleName: String?
     let fallbackNote: String?
@@ -339,7 +348,7 @@ struct UsTwoAppIntentProvider: AppIntentTimelineProvider {
     func placeholder(in context: Context) -> UsTwoWidgetEntry {
         UsTwoWidgetEntry(
             date: Date(), needsServerURL: false, isPaired: true, pairingCode: nil, errorHint: nil,
-            momentId: nil, senderName: nil, caption: nil, partnerStatusText: nil, momentDate: nil,
+            momentId: nil, senderName: nil, caption: nil, partnerStatusText: nil, loveDaysCount: nil, momentDate: nil,
             coupleName: "UsTwo", fallbackNote: "Chạm để mở", thumbnailImage: nil, localSnapshot: nil
         )
     }
@@ -361,7 +370,7 @@ struct UsTwoAppIntentProvider: AppIntentTimelineProvider {
             entries.append(UsTwoWidgetEntry(
                 date: now, needsServerURL: true, isPaired: false, pairingCode: nil,
                 errorHint: "Nhấn giữ Widget → Sửa tiện ích → dán URL máy chủ",
-                momentId: nil, senderName: nil, caption: nil, partnerStatusText: nil, momentDate: nil,
+                momentId: nil, senderName: nil, caption: nil, partnerStatusText: nil, loveDaysCount: nil, momentDate: nil,
                 coupleName: "UsTwo", fallbackNote: "Chưa nhập URL", thumbnailImage: nil, localSnapshot: localSnap
             ))
         case .moment(let meta, let image):
@@ -369,30 +378,35 @@ struct UsTwoAppIntentProvider: AppIntentTimelineProvider {
                 date: now, needsServerURL: false, isPaired: true, pairingCode: nil, errorHint: nil,
                 momentId: meta.moment_id, senderName: meta.sender_name, caption: meta.caption,
                 partnerStatusText: meta.partner_status_text ?? localSnap?.partnerStatusText,
+                loveDaysCount: meta.love_days_count ?? localSnap?.loveDaysCount,
                 momentDate: meta.created_at, coupleName: meta.couple_name,
                 fallbackNote: nil, thumbnailImage: image, localSnapshot: localSnap
             ))
             entries.append(UsTwoWidgetEntry(
                 date: meta.expires_at, needsServerURL: false, isPaired: true, pairingCode: nil, errorHint: nil,
-                momentId: nil, senderName: nil, caption: nil, partnerStatusText: nil, momentDate: nil,
-                coupleName: "UsTwo", fallbackNote: "Chạm để mở", thumbnailImage: nil, localSnapshot: nil
+                momentId: nil, senderName: nil, caption: nil, partnerStatusText: nil,
+                loveDaysCount: meta.love_days_count ?? localSnap?.loveDaysCount, momentDate: nil,
+                coupleName: meta.couple_name ?? "UsTwo", fallbackNote: "Chạm để mở", thumbnailImage: nil, localSnapshot: nil
             ))
         case .unpaired(let code, let err):
             entries.append(UsTwoWidgetEntry(
                 date: now, needsServerURL: false, isPaired: false, pairingCode: code, errorHint: err,
-                momentId: nil, senderName: nil, caption: nil, partnerStatusText: nil, momentDate: nil,
+                momentId: nil, senderName: nil, caption: nil, partnerStatusText: nil, loveDaysCount: nil, momentDate: nil,
                 coupleName: "UsTwo", fallbackNote: "Kết nối UsTwo", thumbnailImage: nil, localSnapshot: localSnap
             ))
-        case .noPhoto:
+        case .noPhoto(let coupleName, let loveDays, let statusText):
             entries.append(UsTwoWidgetEntry(
                 date: now, needsServerURL: false, isPaired: true, pairingCode: nil, errorHint: nil,
-                momentId: nil, senderName: nil, caption: nil, partnerStatusText: localSnap?.partnerStatusText,
-                momentDate: nil, coupleName: "UsTwo", fallbackNote: "Chạm để mở", thumbnailImage: nil, localSnapshot: localSnap
+                momentId: nil, senderName: nil, caption: nil,
+                partnerStatusText: statusText ?? localSnap?.partnerStatusText,
+                loveDaysCount: loveDays ?? localSnap?.loveDaysCount,
+                momentDate: nil, coupleName: coupleName ?? "UsTwo", fallbackNote: "Chạm để mở", thumbnailImage: nil, localSnapshot: localSnap
             ))
         case .discreetFallback(let msg):
             entries.append(UsTwoWidgetEntry(
                 date: now, needsServerURL: false, isPaired: true, pairingCode: nil, errorHint: nil,
                 momentId: nil, senderName: nil, caption: nil, partnerStatusText: localSnap?.partnerStatusText,
+                loveDaysCount: localSnap?.loveDaysCount,
                 momentDate: nil, coupleName: "UsTwo", fallbackNote: msg, thumbnailImage: nil, localSnapshot: localSnap
             ))
         }
@@ -573,7 +587,7 @@ struct CoupleCounterAndStatusWidget: Widget {
                     .foregroundStyle(WidgetPalette.accent)
                     .lineLimit(1)
 
-                if let days = entry.localSnapshot?.loveDaysCount, !isDiscreet {
+                if let days = (entry.loveDaysCount ?? entry.localSnapshot?.loveDaysCount), !isDiscreet {
                     Text("\(days) ngày")
                         .font(.system(size: 24, weight: .semibold, design: .serif))
                         .monospacedDigit()

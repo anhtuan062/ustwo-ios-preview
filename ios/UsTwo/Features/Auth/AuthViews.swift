@@ -403,14 +403,15 @@ public struct LoginView: View {
 
     private func requestPasswordReset() async {
         errorMessage = nil
-        let trimmedEmail = email.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedEmail.isEmpty else {
-            errorMessage = "Nhập email ở trên để nhận liên kết đặt lại mật khẩu."
+        let rawInput = email.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !rawInput.isEmpty else {
+            errorMessage = "Nhập tài khoản hoặc email ở trên để nhận liên kết đặt lại mật khẩu."
             return
         }
+        let normalizedEmail = rawInput.contains("@") ? rawInput : "\(rawInput.lowercased())@ustwo.app"
         do {
-            try await env.gateway.sendPasswordReset(email: trimmedEmail)
-            resetStatusMessage = "Đã gửi liên kết đặt lại mật khẩu tới \(trimmedEmail)."
+            try await env.gateway.sendPasswordReset(email: normalizedEmail)
+            resetStatusMessage = "Đã gửi liên kết đặt lại mật khẩu tới \(normalizedEmail)."
         } catch {
             errorMessage = error.localizedDescription
         }

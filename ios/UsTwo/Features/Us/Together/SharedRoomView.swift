@@ -14,11 +14,10 @@ public struct SharedRoomView: View {
     @State private var petSleeping = true
     @State private var placements: [RoomPlacementItem] = [
         RoomPlacementItem(itemCode: "sofa_cream", x: 0.40, y: 0.67),
-        RoomPlacementItem(itemCode: "plant_monstera", x: 0.80, y: 0.63),
         RoomPlacementItem(itemCode: "frame_wall", x: 0.80, y: 0.34)
     ]
     @State private var savedPlacementsSnapshot: [RoomPlacementItem] = []
-    @State private var ownedCodes: Set<String> = ["bed_linen", "sofa_cream", "table_oak", "frame_wall", "plant_monstera"]
+    @State private var ownedCodes: Set<String> = ["bed_linen", "sofa_cream", "table_oak", "frame_wall"]
     @State private var catalog: [RoomCatalogItem] = []
 
     @State private var isEditingRoom = false

@@ -518,6 +518,7 @@ private struct AlbumMomentDetailSheet: View {
     let moment: MomentItem
     @State private var imageData: Data?
     @State private var savedToJournalBanner = false
+    @State private var saveError: String?
 
     var body: some View {
         NavigationStack {
@@ -558,6 +559,12 @@ private struct AlbumMomentDetailSheet: View {
                             Text(styled.text)
                                 .font(UsTwoTheme.editorialBody(18))
                                 .foregroundStyle(UsTwoTheme.textPrimary)
+                        }
+
+                        if let saveError {
+                            Text(saveError)
+                                .font(.caption)
+                                .foregroundStyle(UsTwoTheme.statusDanger)
                         }
 
                         if savedToJournalBanner {
@@ -623,8 +630,14 @@ private struct AlbumMomentDetailSheet: View {
             placeName: nil,
             isReference: true
         )
-        try? await env.gateway.saveJournalEntry(coupleId: cid, entry: entry)
-        savedToJournalBanner = true
+        do {
+            try await env.gateway.saveJournalEntry(coupleId: cid, entry: entry)
+            saveError = nil
+            savedToJournalBanner = true
+            UsTwoHaptics.success()
+        } catch {
+            saveError = "Chưa lưu được vào Nhật ký: \(error.localizedDescription)"
+        }
     }
 }
 
@@ -762,7 +775,7 @@ private struct MemoryPinDetailSheet: View {
         do {
             let mediaId = try await env.gateway.reserveAndUploadMedia(
                 coupleId: coupleId,
-                kind: "moment",
+                kind: "photo",
                 mimeType: "image/jpeg",
                 data: processed.fullJpegData,
                 thumbnailData: processed.thumbnailJpegData,
@@ -811,6 +824,7 @@ private struct MemoryPinPickerSheet: View {
     @State private var pickedLibraryData: Data?
     @State private var pickedExistingMomentMediaId: UUID?
     @State private var isSaving = false
+    @State private var saveError: String?
 
     var body: some View {
         NavigationStack {
@@ -913,6 +927,9 @@ private struct MemoryPinPickerSheet: View {
                     if let searchError {
                         Text(searchError).font(.caption).foregroundStyle(UsTwoTheme.statusDanger)
                     }
+                    if let saveError {
+                        Text(saveError).font(.caption).foregroundStyle(UsTwoTheme.statusDanger)
+                    }
 
                     ForEach(searchResults, id: \.self) { item in
                         Button {
@@ -985,19 +1002,24 @@ private struct MemoryPinPickerSheet: View {
         if let raw = pickedLibraryData,
            let coupleId = env.couple?.id,
            let processed = CameraMediaProcessor.sanitizeAndCompress(imageData: raw) {
-            if let uploadedId = try? await env.gateway.reserveAndUploadMedia(
-                coupleId: coupleId,
-                kind: "moment",
-                mimeType: "image/jpeg",
-                data: processed.fullJpegData,
-                thumbnailData: processed.thumbnailJpegData,
-                durationSeconds: nil,
-                isOneTime: false,
-                unlockAt: nil
-            ) {
+            do {
+                let uploadedId = try await env.gateway.reserveAndUploadMedia(
+                    coupleId: coupleId,
+                    kind: "photo",
+                    mimeType: "image/jpeg",
+                    data: processed.fullJpegData,
+                    thumbnailData: processed.thumbnailJpegData,
+                    durationSeconds: nil,
+                    isOneTime: false,
+                    unlockAt: nil
+                )
                 finalMediaId = uploadedId
                 env.mediaCache[uploadedId] = processed.fullJpegData
                 thumbData = processed.thumbnailJpegData
+                saveError = nil
+            } catch {
+                saveError = "Chưa tải được ảnh lên máy chủ: \(error.localizedDescription)"
+                return
             }
         }
 

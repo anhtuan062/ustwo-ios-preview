@@ -46,17 +46,34 @@ function formatPartnerStatusText(row: { preset?: string | null; custom_text?: st
   if (row.expires_at && new Date(row.expires_at).getTime() <= Date.now()) return null;
   const custom = (row.custom_text ?? "").trim();
   const presetLabels: Record<string, string> = {
-    free: "Đang rảnh",
+    studying: "Đang học",
     busy: "Đang bận",
+    heading_home: "Đang về",
+    free: "Đang rảnh",
+    sleeping: "Đang ngủ",
     commuting: "Đang đi đường",
     eating: "Đang ăn",
     missing_you: "Đang nhớ bạn",
     resting: "Đang nghỉ ngơi",
   };
-  const presetText = row.preset ? presetLabels[row.preset] ?? null : null;
+  const presetText = row.preset && row.preset !== "custom" ? (presetLabels[row.preset] ?? null) : null;
   if (presetText && custom) return `${presetText} · ${custom}`;
   if (presetText) return presetText;
   return custom || null;
+}
+
+function computeLoveDaysCount(startDateIso: string | null | undefined, tz: string | null | undefined): number | null {
+  if (!startDateIso) return null;
+  const start = new Date(startDateIso);
+  if (Number.isNaN(start.getTime())) return null;
+  const zone = tz || "Asia/Ho_Chi_Minh";
+  const fmt = new Intl.DateTimeFormat("en-CA", { timeZone: zone, year: "numeric", month: "2-digit", day: "2-digit" });
+  const startYmd = fmt.format(start);
+  const nowYmd = fmt.format(new Date());
+  const startUtc = Date.parse(`${startYmd}T00:00:00Z`);
+  const nowUtc = Date.parse(`${nowYmd}T00:00:00Z`);
+  if (Number.isNaN(startUtc) || Number.isNaN(nowUtc) || nowUtc < startUtc) return null;
+  return Math.floor((nowUtc - startUtc) / 86400000) + 1;
 }
 
 const CORS_HEADERS = {
@@ -252,11 +269,8 @@ Deno.serve(async (req: Request) => {
       .limit(1);
 
     const latest = moments?.[0];
-    if (!latest) {
-      return new Response(null, { status: 204, headers: { ...CORS_HEADERS, "Cache-Control": "no-store" } });
-    }
 
-    // Fetch partner's active status so iPhone Widget shows live status alongside photo
+    // Fetch partner's active status & love days count so Widgets work even before first photo (no App Groups needed!)
     const { data: partnerStatusRow } = await admin
       .from("statuses")
       .select("preset, custom_text, expires_at, updated_at")
@@ -267,9 +281,34 @@ Deno.serve(async (req: Request) => {
       .maybeSingle();
 
     const partnerStatusText = formatPartnerStatusText(partnerStatusRow);
+    const loveDaysCount = computeLoveDaysCount(grant.couples.start_date, grant.couples.timezone);
     const statusStamp = partnerStatusRow?.updated_at ?? "none";
 
-    const etag = `"v${grant.pair_version}-${latest.id}-${statusStamp}"`;
+    if (!latest) {
+      if (!partnerStatusText && loveDaysCount === null) {
+        return new Response(null, { status: 204, headers: { ...CORS_HEADERS, "Cache-Control": "no-store" } });
+      }
+      const noPhotoEtag = `"v${grant.pair_version}-nophoto-${statusStamp}-${loveDaysCount ?? 0}"`;
+      const expiresAt = new Date(Date.now() + 6 * 3600 * 1000).toISOString();
+      return Response.json({
+        moment_id: null,
+        version: noPhotoEtag,
+        sender_name: null,
+        caption: null,
+        partner_status_text: partnerStatusText,
+        love_days_count: loveDaysCount,
+        created_at: null,
+        expires_at: expiresAt,
+        thumbnail_path: null,
+        deep_link: "ustwo://home",
+        couple_name: grant.couples.relationship_name,
+      }, {
+        status: 200,
+        headers: { ...CORS_HEADERS, ETag: noPhotoEtag, "Cache-Control": "private, max-age=60" },
+      });
+    }
+
+    const etag = `"v${grant.pair_version}-${latest.id}-${statusStamp}-${loveDaysCount ?? 0}"`;
     if (req.headers.get("If-None-Match") === etag) {
       return new Response(null, { status: 304, headers: { ...CORS_HEADERS, ETag: etag } });
     }
@@ -283,6 +322,7 @@ Deno.serve(async (req: Request) => {
       sender_name: senderProfile?.display_name ?? "Người ấy",
       caption: grant.allow_caption ? stripStyledCaptionPrefix(latest.caption) : null,
       partner_status_text: partnerStatusText,
+      love_days_count: loveDaysCount,
       created_at: latest.created_at,
       expires_at: expiresAt,
       thumbnail_path: `/thumb/${latest.id}`,

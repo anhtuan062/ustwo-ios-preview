@@ -395,9 +395,18 @@ public struct TouchPresenceDTO: Codable, Equatable, Sendable {
 
 public struct CoinLedgerEntryItem: Codable, Equatable, Sendable, Identifiable {
     public let id: UUID
+    public let actorId: UUID?
     public let delta: Int
     public let reason: String
     public let createdAt: Date
+
+    public init(id: UUID, actorId: UUID? = nil, delta: Int, reason: String, createdAt: Date) {
+        self.id = id
+        self.actorId = actorId
+        self.delta = delta
+        self.reason = reason
+        self.createdAt = createdAt
+    }
 }
 
 public struct GameRoundRevealDTO: Codable, Equatable, Sendable {

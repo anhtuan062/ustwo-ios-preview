@@ -349,6 +349,7 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
             let p_share_last_active: Bool
             let p_share_read_receipts: Bool
             let p_allow_widget_photos: Bool
+            let p_notify_preview: Bool
         }
         struct Res: Decodable { let grant_version: Int64 }
         let mode = settings.locationMode == .live ? "smart" : settings.locationMode.rawValue
@@ -363,7 +364,8 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
                 p_share_activity: settings.shareActivity,
                 p_share_last_active: settings.shareLastActive,
                 p_share_read_receipts: settings.shareReadReceipts,
-                p_allow_widget_photos: settings.allowWidgetPhotos
+                p_allow_widget_photos: settings.allowWidgetPhotos,
+                p_notify_preview: settings.notifyPreview
             )).execute().value
             return res.grant_version
         } catch {
@@ -1146,17 +1148,29 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
     public func submitDuoPhoto(sessionId: UUID, mediaId: UUID) async throws -> DuoSessionItem {
         struct Params: Encodable { let p_session_id: UUID; let p_media_id: UUID }
         struct Res: Decodable {
-            let session_id: UUID; let status: String
-            let seat1_author_id: UUID?; let seat1_media_id: UUID?; let seat2_author_id: UUID?; let seat2_media_id: UUID?
+            let session_id: UUID
+            let initiator_id: UUID?
+            let prompt_text: String?
+            let status: String
+            let seat1_author_id: UUID?
+            let seat1_media_id: UUID?
+            let seat2_author_id: UUID?
+            let seat2_media_id: UUID?
+            let expires_at: Date?
         }
         let supa = try client()
         guard let uidStr = secureStore.getString(forKey: KeychainStore.Key.userId), let uid = UUID(uuidString: uidStr) else { throw BackendError.unauthenticated }
         let res: Res = try await supa.rpc("submit_duo_photo", params: Params(p_session_id: sessionId, p_media_id: mediaId)).execute().value
         return DuoSessionItem(
-            id: res.session_id, initiatorId: uid, promptText: nil, status: res.status,
-            seat1AuthorId: res.seat1_author_id ?? uid, seat1MediaId: res.seat1_media_id ?? mediaId,
-            seat2AuthorId: res.seat2_author_id, seat2MediaId: res.seat2_media_id,
-            expiresAt: Date().addingTimeInterval(1800)
+            id: res.session_id,
+            initiatorId: res.initiator_id ?? uid,
+            promptText: res.prompt_text,
+            status: res.status,
+            seat1AuthorId: res.seat1_author_id,
+            seat1MediaId: res.seat1_media_id,
+            seat2AuthorId: res.seat2_author_id,
+            seat2MediaId: res.seat2_media_id,
+            expiresAt: res.expires_at ?? Date().addingTimeInterval(1800)
         )
     }
 
@@ -1251,10 +1265,10 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
     }
 
     public func fetchCoinLedger(coupleId: UUID) async throws -> [CoinLedgerEntryItem] {
-        struct Row: Decodable { let id: UUID; let delta: Int; let reason: String; let created_at: Date }
+        struct Row: Decodable { let id: UUID; let actor_id: UUID?; let delta: Int; let reason: String; let created_at: Date }
         let supa = try client()
-        let rows: [Row] = (try? await supa.from("coin_ledger").select().eq("couple_id", value: coupleId.uuidString).order("created_at", ascending: false).limit(30).execute().value) ?? []
-        return rows.map { CoinLedgerEntryItem(id: $0.id, delta: $0.delta, reason: $0.reason, createdAt: $0.created_at) }
+        let rows: [Row] = (try? await supa.from("coin_ledger").select("id,actor_id,delta,reason,created_at").eq("couple_id", value: coupleId.uuidString).order("created_at", ascending: false).limit(30).execute().value) ?? []
+        return rows.map { CoinLedgerEntryItem(id: $0.id, actorId: $0.actor_id, delta: $0.delta, reason: $0.reason, createdAt: $0.created_at) }
     }
 
     public func awardCoins(coupleId: UUID, idempotencyKey: String, amount: Int, reason: String) async throws -> Int {
@@ -1305,7 +1319,28 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
     }
 
     public func updatePet(coupleId: UUID, pet: VirtualPetState) async throws {
-        struct Row: Encodable { let couple_id: UUID; let species: String; let name: String; let stage: Int; let xp: Int; let happiness: Int; let fullness: Int; let cleanliness: Int; let is_sleeping: Bool; let equipped_outfit: String? }
+        struct Row: Encodable {
+            let couple_id: UUID; let species: String; let name: String; let stage: Int; let xp: Int
+            let happiness: Int; let fullness: Int; let cleanliness: Int; let is_sleeping: Bool; let equipped_outfit: String?
+
+            enum CodingKeys: String, CodingKey {
+                case couple_id, species, name, stage, xp, happiness, fullness, cleanliness, is_sleeping, equipped_outfit
+            }
+
+            func encode(to encoder: Encoder) throws {
+                var c = encoder.container(keyedBy: CodingKeys.self)
+                try c.encode(couple_id, forKey: .couple_id)
+                try c.encode(species, forKey: .species)
+                try c.encode(name, forKey: .name)
+                try c.encode(stage, forKey: .stage)
+                try c.encode(xp, forKey: .xp)
+                try c.encode(happiness, forKey: .happiness)
+                try c.encode(fullness, forKey: .fullness)
+                try c.encode(cleanliness, forKey: .cleanliness)
+                try c.encode(is_sleeping, forKey: .is_sleeping)
+                try c.encode(equipped_outfit, forKey: .equipped_outfit)
+            }
+        }
         let supa = try client()
         try await supa.from("pets").upsert(Row(
             couple_id: coupleId, species: pet.species, name: pet.name, stage: pet.stage, xp: pet.xp,

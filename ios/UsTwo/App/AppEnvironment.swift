@@ -189,6 +189,7 @@ public final class AppEnvironment {
         try secureStore.setString(validated.url.absoluteString, forKey: KeychainStore.Key.customSupabaseURL)
         try secureStore.setString(validated.key, forKey: KeychainStore.Key.customSupabasePublishableKey)
         self.config = baseConfig.applyingRuntimeOverride(from: secureStore)
+        self.notificationService.updateConfig(self.config)
 
         if authRoute == .unconfigured {
             authRoute = .login
@@ -203,6 +204,7 @@ public final class AppEnvironment {
         secureStore.delete(forKey: KeychainStore.Key.customSupabaseURL)
         secureStore.delete(forKey: KeychainStore.Key.customSupabasePublishableKey)
         self.config = baseConfig
+        self.notificationService.updateConfig(self.config)
         if !self.config.isConfigured {
             authRoute = .unconfigured
         } else {
@@ -943,10 +945,11 @@ public final class AppEnvironment {
         if let linkedMsg = messages.first(where: { $0.momentId == moment.id }) {
             replyingToMessage = linkedMsg
         } else {
+            let cleanCaption = StyledCaption.parse(moment.caption)?.text
             replyingToMessage = ChatMessageItem(
-                id: moment.id, seq: 0, clientMessageId: "ref-\(moment.id.uuidString)",
+                id: moment.id, seq: 0, clientMessageId: "moment-ref:\(moment.id.uuidString)",
                 coupleId: moment.coupleId, senderId: moment.senderId, kind: "moment",
-                body: moment.caption ?? "Khoảnh khắc", mediaId: moment.mediaId, momentId: moment.id,
+                body: cleanCaption?.isEmpty == false ? cleanCaption : "Khoảnh khắc", mediaId: moment.mediaId, momentId: moment.id,
                 replyToMessageId: nil, stickerKey: nil, isPinned: false, isFavorite: false,
                 isOneTime: false, disappearAfterSeconds: nil, expiresAt: nil, scheduledFor: nil,
                 editedAt: nil, recalledAt: nil, reactions: [:], deliveryState: .sent, createdAt: moment.createdAt

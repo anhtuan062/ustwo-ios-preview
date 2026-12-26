@@ -40,6 +40,7 @@ public struct CalendarAndListsView: View {
     @State private var hideLocationInRecap = true
     @State private var exportedRecapImage: UIImage?
     @State private var bannerMessage: String?
+    @State private var errorBanner: String?
 
     enum RecapRange: String, CaseIterable, Identifiable {
         case week = "Tuần này"
@@ -79,6 +80,19 @@ public struct CalendarAndListsView: View {
                 .pickerStyle(.segmented)
                 .padding(.horizontal, 16)
                 .padding(.vertical, 10)
+
+                if let errorBanner {
+                    HStack {
+                        Text(errorBanner)
+                            .font(.caption)
+                            .foregroundStyle(UsTwoTheme.statusDanger)
+                        Spacer()
+                        Button("Đóng") { self.errorBanner = nil }
+                            .font(.caption.weight(.semibold))
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 6)
+                }
 
                 if let bannerMessage {
                     HStack {
@@ -440,8 +454,10 @@ public struct CalendarAndListsView: View {
                         .tint(UsTwoTheme.accent)
                 }
             }
+            .scrollDismissesKeyboard(.interactively)
             .navigationTitle("Ghi chú ngày")
             .navigationBarTitleDisplayMode(.inline)
+            .usTwoKeyboardDismissToolbar(label: "Xong")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Hủy") { showAddEventSheet = false } }
                 ToolbarItem(placement: .confirmationAction) {
@@ -463,7 +479,15 @@ public struct CalendarAndListsView: View {
                         selectedDate = newEventDate
                         displayedMonth = newEventDate
                         showAddEventSheet = false
-                        Task { try? await env.gateway.addCalendarEvent(coupleId: cid, event: ev) }
+                        errorBanner = nil
+                        Task {
+                            do {
+                                try await env.gateway.addCalendarEvent(coupleId: cid, event: ev)
+                            } catch {
+                                events.removeAll { $0.id == ev.id }
+                                errorBanner = "Chưa lưu được sự kiện lên lịch: \(error.localizedDescription)"
+                            }
+                        }
                     }
                     .disabled(newEventTitle.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
@@ -839,13 +863,24 @@ public struct CalendarAndListsView: View {
 
     private func toggleListItem(_ target: SharedListItem) {
         guard let idx = listItems.firstIndex(where: { $0.id == target.id }) else { return }
+        let previous = listItems[idx]
         listItems[idx].isCompleted.toggle()
         let updated = listItems[idx]
         if updated.isCompleted {
             lastCompletedUndoItem = updated
         }
+        errorBanner = nil
         if let cid = env.couple?.id {
-            Task { try? await env.gateway.upsertSharedListItem(coupleId: cid, item: updated) }
+            Task {
+                do {
+                    try await env.gateway.upsertSharedListItem(coupleId: cid, item: updated)
+                } catch {
+                    if let curIdx = listItems.firstIndex(where: { $0.id == previous.id }) {
+                        listItems[curIdx] = previous
+                    }
+                    errorBanner = "Chưa cập nhật được mục danh sách: \(error.localizedDescription)"
+                }
+            }
         }
     }
 
@@ -855,7 +890,15 @@ public struct CalendarAndListsView: View {
         let item = SharedListItem(id: UUID(), category: newListCategory, title: title, note: nil, isCompleted: false)
         listItems.insert(item, at: 0)
         newListTitle = ""
-        Task { try? await env.gateway.upsertSharedListItem(coupleId: cid, item: item) }
+        errorBanner = nil
+        Task {
+            do {
+                try await env.gateway.upsertSharedListItem(coupleId: cid, item: item)
+            } catch {
+                listItems.removeAll { $0.id == item.id }
+                errorBanner = "Chưa thêm được vào danh sách: \(error.localizedDescription)"
+            }
+        }
     }
 
     private func updateRSVP(event: CalendarEventItem, status: String) async {

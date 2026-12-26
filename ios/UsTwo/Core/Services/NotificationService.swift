@@ -14,7 +14,7 @@ public final class NotificationService: NSObject {
     public private(set) var apnsTokenHex: String?
     public private(set) var pendingWakeReminderDate: Date?
 
-    private let config: AppConfig
+    private var config: AppConfig
     private let gateway: BackendGatewayProtocol
     private let secureStore: SecureStoreProtocol
     private let wakeReminderId = "ustwo.wake.reminder"
@@ -25,6 +25,10 @@ public final class NotificationService: NSObject {
         self.secureStore = secureStore
         super.init()
         Task { await refreshStatus() }
+    }
+
+    public func updateConfig(_ newConfig: AppConfig) {
+        self.config = newConfig
     }
 
     public func refreshStatus() async {
@@ -138,7 +142,12 @@ public final class VoiceAndHapticService: NSObject {
             isRecording = true
             recordTimer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
                 Task { @MainActor [weak self] in
-                    self?.recordedDuration = self?.recorder?.currentTime ?? 0
+                    guard let self, let rec = self.recorder else { return }
+                    if rec.isRecording {
+                        self.recordedDuration = rec.currentTime
+                    } else if self.isRecording {
+                        self.stopRecording()
+                    }
                 }
             }
             return true

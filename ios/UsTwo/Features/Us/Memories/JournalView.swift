@@ -253,18 +253,22 @@ public struct JournalView: View {
         var uploadedMediaId: UUID? = nil
         if let raw = draftPhotoData,
            let processed = CameraMediaProcessor.sanitizeAndCompress(imageData: raw) {
-            if let mid = try? await env.gateway.reserveAndUploadMedia(
-                coupleId: cid,
-                kind: "moment",
-                mimeType: "image/jpeg",
-                data: processed.fullJpegData,
-                thumbnailData: processed.thumbnailJpegData,
-                durationSeconds: nil,
-                isOneTime: false,
-                unlockAt: nil
-            ) {
+            do {
+                let mid = try await env.gateway.reserveAndUploadMedia(
+                    coupleId: cid,
+                    kind: "photo",
+                    mimeType: "image/jpeg",
+                    data: processed.fullJpegData,
+                    thumbnailData: processed.thumbnailJpegData,
+                    durationSeconds: nil,
+                    isOneTime: false,
+                    unlockAt: nil
+                )
                 uploadedMediaId = mid
                 env.mediaCache[mid] = processed.fullJpegData
+            } catch {
+                syncError = "Chưa tải được ảnh đính kèm: \(error.localizedDescription)"
+                return
             }
         }
 

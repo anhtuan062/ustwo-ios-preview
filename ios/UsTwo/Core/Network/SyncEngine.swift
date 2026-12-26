@@ -34,6 +34,8 @@ public final class SyncEngine {
     // In-memory fallback queue when modelContext is nil (e.g., Preview or unit test host)
     private var memoryItems: [OutboxItem] = []
     private var memoryRevocations: [PendingLocationRevocation] = []
+    private var pendingFollowUpFlush = false
+    private var pendingFollowUpSenderId: UUID?
 
     public init(
         gateway: BackendGatewayProtocol,
@@ -45,7 +47,20 @@ public final class SyncEngine {
         self.mediaStore = mediaStore
         self.clock = clock
         self.modelContext = modelContext
+        resetInterruptedSendingItems()
         startPathMonitoring()
+    }
+
+    /// Recovers any outbox items left in "sending" state if the app was killed mid-upload.
+    private func resetInterruptedSendingItems() {
+        let items = fetchOutboxItems()
+        var touched = false
+        for item in items where item.state == "sending" {
+            item.state = "pending"
+            touched = true
+        }
+        if touched { saveContext() }
+        refreshCounts()
     }
 
     public func setSimulatedOnline(_ online: Bool) {
@@ -155,12 +170,24 @@ public final class SyncEngine {
     }
 
     public func flushItem(clientId: String, activeSenderId: UUID? = nil) async -> OutboxDeliveryOutcome {
+        // Wait cleanly if a concurrent flush is already in flight so rapid back-to-back sends never report false queuedOffline
+        var waits = 0
+        while isSyncing && waits < 60 {
+            pendingFollowUpFlush = true
+            if let activeSenderId { pendingFollowUpSenderId = activeSenderId }
+            try? await Task.sleep(for: .milliseconds(100))
+            waits += 1
+        }
         await flushAllPending(activeSenderId: activeSenderId)
         return itemOutcomes[clientId] ?? (isOnline ? .confirmed : .queuedOffline)
     }
 
     public func flushAllPending(activeSenderId: UUID? = nil) async {
-        guard !isSyncing else { return }
+        if isSyncing {
+            pendingFollowUpFlush = true
+            if let activeSenderId { pendingFollowUpSenderId = activeSenderId }
+            return
+        }
         if !isOnline {
             for item in fetchOutboxItems() {
                 itemOutcomes[item.clientId] = .queuedOffline
@@ -174,6 +201,14 @@ public final class SyncEngine {
         defer {
             isSyncing = false
             refreshCounts()
+            if pendingFollowUpFlush {
+                let nextSender = pendingFollowUpSenderId ?? activeSenderId
+                pendingFollowUpFlush = false
+                pendingFollowUpSenderId = nil
+                Task { @MainActor [weak self] in
+                    await self?.flushAllPending(activeSenderId: nextSender)
+                }
+            }
         }
 
         // PRIORITY 1: Flush offline location revocations BEFORE any message/moment send (AC10 / B03)
@@ -204,12 +239,16 @@ public final class SyncEngine {
                 var uploadedMediaId: UUID?
                 if let filename = item.localMediaFilename,
                    let data = mediaStore.readData(filename: filename) {
+                    let isVoice = item.messageKind == "voice"
+                    let compactThumb: Data? = isVoice
+                        ? nil
+                        : (CameraMediaProcessor.sanitizeAndCompress(imageData: data, maxDimension: 420, quality: 0.72)?.thumbnailJpegData ?? data)
                     uploadedMediaId = try await gateway.reserveAndUploadMedia(
                         coupleId: item.coupleId,
-                        kind: item.messageKind == "voice" ? "voice" : "photo",
-                        mimeType: item.messageKind == "voice" ? "audio/m4a" : "image/jpeg",
+                        kind: isVoice ? "voice" : "photo",
+                        mimeType: isVoice ? "audio/m4a" : "image/jpeg",
                         data: data,
-                        thumbnailData: item.messageKind == "voice" ? nil : data,
+                        thumbnailData: compactThumb,
                         durationSeconds: nil,
                         isOneTime: item.isOneTime,
                         unlockAt: item.scheduledFor
@@ -239,7 +278,7 @@ public final class SyncEngine {
                     )
                 }
 
-                if let filename = item.localMediaFilename, item.isOneTime {
+                if let filename = item.localMediaFilename {
                     mediaStore.remove(filename: filename)
                 }
                 let cid = item.clientId

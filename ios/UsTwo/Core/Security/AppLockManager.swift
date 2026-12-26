@@ -23,6 +23,17 @@ public final class AppLockManager {
     }
 
     public func setLockEnabled(_ enabled: Bool) {
+        if enabled {
+            let context = LAContext()
+            var authError: NSError?
+            guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &authError) else {
+                isLockEnabled = false
+                isUnlocked = true
+                lastAuthError = "iPhone chưa bật Face ID hoặc mật mã màn hình nên không thể bật khóa ứng dụng."
+                return
+            }
+        }
+        lastAuthError = nil
         isLockEnabled = enabled
         try? store.setString(enabled ? "true" : "false", forKey: KeychainStore.Key.appLockEnabled)
         if !enabled {

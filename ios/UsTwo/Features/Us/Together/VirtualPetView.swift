@@ -11,6 +11,9 @@ public struct VirtualPetView: View {
         happiness: 85, fullness: 75, cleanliness: 85, isSleeping: true, equippedOutfit: nil
     )
     @State private var showEditSheet = false
+    @State private var draftName = ""
+    @State private var draftSpecies = "cat"
+    @State private var draftOutfit: String?
     @State private var feedbackText: String?
     @State private var errorText: String?
 
@@ -109,8 +112,13 @@ public struct VirtualPetView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
-                Button("Sửa") { showEditSheet = true }
-                    .foregroundStyle(UsTwoTheme.accent)
+                Button("Sửa") {
+                    draftName = pet.name
+                    draftSpecies = pet.species
+                    draftOutfit = pet.equippedOutfit
+                    showEditSheet = true
+                }
+                .foregroundStyle(UsTwoTheme.accent)
             }
         }
         .sheet(isPresented: $showEditSheet) { editPetSheet }
@@ -163,28 +171,37 @@ public struct VirtualPetView: View {
         NavigationStack {
             Form {
                 Section("Tên & Loài") {
-                    TextField("Tên thú cưng", text: $pet.name)
-                    Picker("Loài", selection: $pet.species) {
+                    TextField("Tên thú cưng", text: $draftName)
+                    Picker("Loài", selection: $draftSpecies) {
                         ForEach(speciesOptions, id: \.0) { key, label in Text(label).tag(key) }
                     }
                     .pickerStyle(.segmented)
                 }
                 Section("Trang phục") {
-                    Picker("Phụ kiện", selection: $pet.equippedOutfit) {
+                    Picker("Phụ kiện", selection: $draftOutfit) {
                         ForEach(outfits, id: \.1) { key, label in Text(label).tag(key) }
                     }
                 }
             }
+            .scrollDismissesKeyboard(.interactively)
             .navigationTitle("Tùy chỉnh thú cưng")
             .navigationBarTitleDisplayMode(.inline)
+            .usTwoKeyboardDismissToolbar(label: "Xong")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Đóng") { showEditSheet = false } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Lưu") {
+                        let cleanedName = draftName.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard !cleanedName.isEmpty else { return }
+                        let previous = pet
+                        pet.name = String(cleanedName.prefix(40))
+                        pet.species = draftSpecies
+                        pet.equippedOutfit = draftOutfit
                         showEditSheet = false
-                        Task { await persistPet(previous: pet, successMsg: "Đã cập nhật \(pet.name).") }
+                        Task { await persistPet(previous: previous, successMsg: "Đã cập nhật \(pet.name).") }
                     }
                     .fontWeight(.semibold)
+                    .disabled(draftName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             }
         }

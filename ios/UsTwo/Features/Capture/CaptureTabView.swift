@@ -634,7 +634,7 @@ public struct CaptureTabView: View {
                         // Underlined caption input
                         VStack(spacing: 6) {
                             HStack(spacing: 8) {
-                                TextField("Viết lời nhắn hiển thị giữa ảnh…", text: $caption)
+                                TextField("Viết lời nhắn hiển thị phía dưới ảnh…", text: $caption)
                                     .font(.body)
                                     .foregroundStyle(UsTwoTheme.textPrimary)
                                     .focused($isCaptionFocused)

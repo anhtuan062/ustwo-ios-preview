@@ -217,7 +217,12 @@ public struct SharedDrawingView: View {
         activePoints = []
         mergeStrokes([stroke])
         Task {
-            _ = try? await env.gateway.submitDrawingStroke(sessionId: sessionId, stroke: stroke)
+            do {
+                _ = try await env.gateway.submitDrawingStroke(sessionId: sessionId, stroke: stroke)
+                await refreshStrokes()
+            } catch {
+                statusMessage = "Chưa đồng bộ được nét vẽ: \(error.localizedDescription)"
+            }
         }
     }
 
@@ -236,7 +241,14 @@ public struct SharedDrawingView: View {
         }
         let target = strokes[idx]
         strokes[idx].undoneAt = env.clock.now
-        try? await env.gateway.undoDrawingStroke(strokeId: target.id)
+        do {
+            try await env.gateway.undoDrawingStroke(strokeId: target.id)
+        } catch {
+            if let revertIdx = strokes.firstIndex(where: { $0.clientStrokeId == target.clientStrokeId }) {
+                strokes[revertIdx].undoneAt = nil
+            }
+            statusMessage = "Chưa hoàn tác được nét vẽ: \(error.localizedDescription)"
+        }
     }
 
     private func saveDrawingToAlbum() async {

@@ -141,14 +141,30 @@ public struct LoveTreeView: View {
         }
     }
 
+    private var coupleCalendar: Calendar {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(identifier: env.couple?.timezone ?? "Asia/Ho_Chi_Minh") ?? .current
+        return cal
+    }
+
+    private func localDayKey(for date: Date) -> String {
+        let comps = coupleCalendar.dateComponents([.year, .month, .day], from: date)
+        return String(format: "%04d-%02d-%02d", comps.year ?? 2026, comps.month ?? 1, comps.day ?? 1)
+    }
+
     private func loadState() async {
         guard let cid = env.couple?.id else { return }
         if let loaded = try? await env.gateway.fetchLoveTree(coupleId: cid) { tree = loaded }
         if let bal = try? await env.gateway.fetchCoinBalance(coupleId: cid) { balance = bal }
         if let items = try? await env.gateway.fetchCoinLedger(coupleId: cid) {
             ledger = items
-            let cal = Calendar.current
-            wateredToday = items.contains { $0.reason == "water_love_tree" && cal.isDate($0.createdAt, inSameDayAs: env.clock.now) }
+            let cal = coupleCalendar
+            let uid = env.activeUserId
+            wateredToday = items.contains { entry in
+                entry.reason == "water_love_tree"
+                    && cal.isDate(entry.createdAt, inSameDayAs: env.clock.now)
+                    && (entry.actorId == nil || entry.actorId == uid)
+            }
         }
     }
 
@@ -158,7 +174,7 @@ public struct LoveTreeView: View {
         errorMessage = nil
         defer { isWatering = false }
 
-        let dayKey = ISO8601DateFormatter().string(from: env.clock.now).prefix(10)
+        let dayKey = localDayKey(for: env.clock.now)
         let idemKey = "tree_water:\(uid.uuidString):\(dayKey)"
         do {
             let res = try await env.gateway.waterLoveTree(coupleId: cid, idempotencyKey: idemKey)
