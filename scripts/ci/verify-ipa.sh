@@ -47,6 +47,12 @@ EXEC_PATH="${APP_DIR}/${EXEC_NAME}"
 
 test -x "${EXEC_PATH}"
 echo "Bundle ID: ${BUNDLE_ID} | Executable: ${EXEC_NAME} | MinimumOS: ${MIN_OS}"
+for required_key in NSCameraUsageDescription NSMicrophoneUsageDescription NSLocationWhenInUseUsageDescription CFBundleURLTypes UILaunchScreen USTWO_SUPABASE_URL; do
+  /usr/libexec/PlistBuddy -c "Print :${required_key}" "${APP_DIR}/Info.plist" >/dev/null || {
+    echo "FAIL: Thiếu khóa bắt buộc ${required_key} trong Info.plist!" >&2
+    exit 1
+  }
+done
 
 echo "=== [3/5] Verify Mach-O arm64 AND iOS platform (not Simulator) ==="
 verify_ios_macho() {

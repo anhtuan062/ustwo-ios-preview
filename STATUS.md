@@ -1,8 +1,8 @@
 # UsTwo — Trạng thái triển khai và bằng chứng kiểm chứng (`STATUS.md`)
 
 - **Cập nhật lần cuối:** 2026-12-26 (Windows 11 host + GitHub Actions private repo `anhtuan062/vocab-mini-poc`, nhánh `ustwo/ios-build`)
-- **Commit mới nhất trên `ustwo/ios-build`:** `fe2dac9` (đã khắc phục `Info.plist` cho `UsTwoWidgets.appex` + `UILaunchScreen` + nhúng `Assets.xcassets` trong `ios/project.yml`)
-- **Commit của các gói đã build & tải về `dist/`:** `c393387`
+- **Commit mới nhất trên `ustwo/ios-build`:** `2ba7289` (đã sửa `INFOPLIST_FILE` cho `UsTwo-Info.plist` + `UsTwoWidgets-Info.plist` + bỏ đường dẫn trùng `Config/Assets.xcassets`, và cứng hóa kiểm tra khóa `Info.plist` trong `verify-ipa.sh`)
+- **Commit của các gói đã build & tải về `dist/`:** `c393387` (lưu ý: cần rebuild cả `Core` và `Full` từ `2ba7289`+ sau khi mở khóa phút GitHub Actions để `Info.plist` có đủ `NSCameraUsageDescription`, `CFBundleURLTypes`, `UILaunchScreen`, `USTWO_SUPABASE_URL` và `NSExtensionPointIdentifier`)
 
 ---
 
