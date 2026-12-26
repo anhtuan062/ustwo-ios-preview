@@ -208,7 +208,7 @@ public struct DuoPhotoView: View {
                 #if USTWO_PREVIEW
                 Button("Dùng ảnh mẫu phần của \(env.selfDisplayLabel) (Preview)") {
                     let sample = PreviewAssetFactory.makeSamplePhoto(
-                        index: env.activeUserId == PreviewFixtures.userAId ? 2 : 5,
+                        index: env.activeUserId == PreviewRole.an.userId ? 2 : 5,
                         title: "Ảnh đôi của \(env.selfDisplayLabel)",
                         isLandscape: false
                     )
