@@ -244,7 +244,7 @@ public actor PreviewWorldStore {
         ]
 
         statusByRole = [
-            .an: PartnerStatusDTO(preset: .commuting, customText: "Đang trên đường qua quán", moodEmoji: nil, expiresAt: base.addingTimeInterval(7200), batteryLevel: 76, isCharging: false, batteryMeasuredAt: base.addingTimeInterval(-180), activityLabel: "Đi bộ", lastActiveAt: base, updatedAt: base),
+            .an: PartnerStatusDTO(preset: .headingHome, customText: "Đang trên đường qua quán", moodEmoji: nil, expiresAt: base.addingTimeInterval(7200), batteryLevel: 76, isCharging: false, batteryMeasuredAt: base.addingTimeInterval(-180), activityLabel: "Đi bộ", lastActiveAt: base, updatedAt: base),
             .binh: PartnerStatusDTO(preset: .free, customText: "Đang ở quán cà phê", moodEmoji: nil, expiresAt: base.addingTimeInterval(7200), batteryLevel: 64, isCharging: true, batteryMeasuredAt: base.addingTimeInterval(-120), activityLabel: "Ngồi yên", lastActiveAt: base.addingTimeInterval(-120), updatedAt: base.addingTimeInterval(-120))
         ]
 

@@ -116,17 +116,17 @@ public struct MapTabView: View {
         if let gw = env.gateway as? PreviewBackendGateway {
             let role = await gw.store.activeRole
             if let own = await gw.store.locationByRole[role] {
-                env.locationService.lastOwnFix = CLLocation(
+                let loc = CLLocation(
                     coordinate: CLLocationCoordinate2D(latitude: own.lat, longitude: own.lng),
                     altitude: 0,
                     horizontalAccuracy: own.acc,
                     verticalAccuracy: own.acc,
                     timestamp: own.measuredAt
                 )
-                if own.mode == .live, let exp = own.liveExp, exp > env.clock.now {
-                    env.locationService.sharingMode = .live
-                    env.locationService.liveExpiresAt = exp
-                }
+                env.locationService.seedPreviewOwnFix(
+                    location: loc,
+                    liveExpiresAt: own.mode == .live ? own.liveExp : nil
+                )
             }
         }
         #endif

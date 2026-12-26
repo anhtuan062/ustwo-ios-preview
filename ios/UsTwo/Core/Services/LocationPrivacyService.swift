@@ -57,6 +57,16 @@ public final class LocationPrivacyService: NSObject {
         partnerFetchError = nil
     }
 
+    #if USTWO_PREVIEW
+    public func seedPreviewOwnFix(location: CLLocation, liveExpiresAt: Date?) {
+        self.lastOwnFix = location
+        if let exp = liveExpiresAt, exp > clock.now {
+            self.sharingMode = .live
+            self.liveExpiresAt = exp
+        }
+    }
+    #endif
+
     public func requestWhenInUsePermission() {
         manager.requestWhenInUseAuthorization()
     }
