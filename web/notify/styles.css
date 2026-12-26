@@ -1,22 +1,32 @@
 :root {
-  --bg: #FAF6F1;
-  --surface: #FFFDFB;
-  --accent: #C97A7E;
-  --accent-soft: rgba(201, 122, 126, 0.14);
-  --text: #2A2424;
-  --muted: #6E6262;
-  --border: rgba(42, 36, 36, 0.1);
+  --bg: #FBF7F2;
+  --surface: #FFFEFC;
+  --surface-elevated: #F4EEE7;
+  --accent: #C45B6B;
+  --accent-deep: #A84154;
+  --accent-soft: rgba(196, 91, 107, 0.13);
+  --sage: #46916E;
+  --honey: #C98B2A;
+  --text: #231C1E;
+  --muted: #6A5D60;
+  --border: rgba(64, 41, 46, 0.09);
+  --shadow: 0 10px 28px rgba(107, 61, 69, 0.09);
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #1C1819;
-    --surface: #292425;
-    --accent: #DB8D91;
-    --accent-soft: rgba(219, 141, 145, 0.18);
-    --text: #F7F2EE;
-    --muted: #B6A8A8;
-    --border: rgba(255, 255, 255, 0.12);
+    --bg: #151114;
+    --surface: #231E22;
+    --surface-elevated: #312A2F;
+    --accent: #EC7E8D;
+    --accent-deep: #D05D6F;
+    --accent-soft: rgba(236, 126, 141, 0.16);
+    --sage: #73C9A0;
+    --honey: #F1C065;
+    --text: #F8F3F0;
+    --muted: #B6A7AA;
+    --border: rgba(255, 255, 255, 0.11);
+    --shadow: 0 12px 30px rgba(0, 0, 0, 0.42);
   }
 }
 
@@ -24,92 +34,131 @@
 body {
   margin: 0;
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
-  background: var(--bg);
+  background:
+    radial-gradient(circle at 92% 8%, rgba(196, 91, 107, 0.12), transparent 44%),
+    radial-gradient(circle at 8% 92%, rgba(216, 121, 81, 0.10), transparent 42%),
+    var(--bg);
   color: var(--text);
   line-height: 1.5;
+  min-height: 100dvh;
 }
 .container {
   max-width: 520px;
   margin: 0 auto;
-  padding: calc(16px + env(safe-area-inset-top)) 16px calc(32px + env(safe-area-inset-bottom));
+  padding: calc(20px + env(safe-area-inset-top)) 16px calc(36px + env(safe-area-inset-bottom));
 }
-.hero { margin-bottom: 16px; }
+.hero { margin-bottom: 18px; }
 .badge {
   display: inline-block;
-  padding: 4px 10px;
+  padding: 5px 12px;
   border-radius: 999px;
   background: var(--accent-soft);
   color: var(--accent);
-  font-weight: 600;
-  font-size: 13px;
+  font-weight: 700;
+  font-size: 11px;
+  letter-spacing: 0.8px;
+  text-transform: uppercase;
 }
-h1 { font-size: 24px; margin: 8px 0 6px; }
-h2 { font-size: 17px; margin: 0 0 10px; }
+h1 {
+  font-family: "New York", Georgia, "Times New Roman", serif;
+  font-size: 28px;
+  font-weight: 700;
+  margin: 10px 0 6px;
+  letter-spacing: -0.01em;
+}
+h2 {
+  font-family: "New York", Georgia, "Times New Roman", serif;
+  font-size: 19px;
+  font-weight: 600;
+  margin: 0 0 10px;
+}
 .subtitle, .hint { color: var(--muted); font-size: 14px; margin: 6px 0 12px; }
 .card {
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: 18px;
-  padding: 16px;
+  border-radius: 22px;
+  padding: 18px;
   margin-bottom: 14px;
+  box-shadow: var(--shadow);
 }
-.card.warning { background: rgba(230, 145, 56, 0.16); border-color: rgba(230, 145, 56, 0.4); }
-.card.accent-card { border-color: var(--accent); }
-label { display: block; font-size: 13px; font-weight: 600; margin-bottom: 6px; }
+.card.warning { background: rgba(201, 139, 42, 0.14); border-color: rgba(201, 139, 42, 0.36); }
+.card.accent-card { border-color: rgba(196, 91, 107, 0.38); }
+label {
+  display: block;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.5px;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin-bottom: 6px;
+}
 input {
   width: 100%;
-  min-height: 44px;
-  padding: 10px 12px;
-  border-radius: 12px;
+  min-height: 46px;
+  padding: 11px 14px;
+  border-radius: 14px;
   border: 1px solid var(--border);
-  background: var(--bg);
+  background: var(--surface-elevated);
   color: var(--text);
   font-size: 16px;
-  margin-bottom: 10px;
+  margin-bottom: 12px;
+}
+input:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
 }
 .btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-height: 44px;
-  padding: 10px 16px;
-  border-radius: 12px;
+  min-height: 48px;
+  padding: 11px 18px;
+  border-radius: 999px;
   border: none;
   font-size: 15px;
   font-weight: 600;
   text-decoration: none;
   cursor: pointer;
   flex: 1;
+  transition: transform 0.14s ease, opacity 0.14s ease;
 }
-.btn.primary { background: var(--accent); color: #fff; }
+.btn:active:not(:disabled) { transform: scale(0.97); opacity: 0.9; }
+@media (prefers-reduced-motion: reduce) {
+  .btn, .btn:active:not(:disabled) { transition: none; transform: none; }
+}
+.btn.primary {
+  background: linear-gradient(135deg, var(--accent), var(--accent-deep));
+  color: #fff;
+  box-shadow: 0 8px 18px rgba(196, 91, 107, 0.28);
+}
 .btn.secondary { background: var(--accent-soft); color: var(--accent); }
-.btn.danger { background: rgba(220, 53, 69, 0.14); color: #d9414e; }
+.btn.danger { background: rgba(214, 66, 76, 0.14); color: #d6424c; }
 .btn:disabled { opacity: 0.45; cursor: not-allowed; }
 .btn-row { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 8px; }
 .link-btn { display: inline-block; margin-top: 10px; color: var(--accent); font-weight: 600; text-decoration: none; }
 .status-pill {
   display: inline-block;
-  padding: 4px 12px;
+  padding: 5px 12px;
   border-radius: 999px;
-  font-size: 13px;
-  font-weight: 600;
-  background: var(--bg);
+  font-size: 12px;
+  font-weight: 700;
+  background: var(--surface-elevated);
   margin-bottom: 10px;
 }
-.status-pill.ok { background: rgba(52, 199, 89, 0.18); color: #248a3d; }
-.status-pill.pending { background: rgba(255, 149, 0, 0.18); color: #b25e00; }
+.status-pill.ok { background: rgba(70, 145, 110, 0.16); color: var(--sage); }
+.status-pill.pending { background: rgba(201, 139, 42, 0.18); color: var(--honey); }
 .code-box {
   font-family: ui-monospace, SFMono-Regular, monospace;
-  font-size: 22px;
+  font-size: 24px;
   font-weight: 700;
-  letter-spacing: 3px;
+  letter-spacing: 4px;
   text-align: center;
-  padding: 12px;
-  border-radius: 12px;
+  padding: 14px;
+  border-radius: 16px;
   background: var(--accent-soft);
   color: var(--accent);
-  margin-bottom: 10px;
+  margin-bottom: 12px;
 }
 .steps { padding-left: 20px; margin: 0; font-size: 14px; }
-.steps li { margin-bottom: 6px; }
+.steps li { margin-bottom: 8px; }
 .hidden { display: none !important; }

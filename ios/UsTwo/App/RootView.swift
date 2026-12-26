@@ -29,23 +29,31 @@ public struct RootView: View {
 
             // App Switcher privacy curtain
             if env.appLock.isPrivacyCurtainVisible {
-                UsTwoTheme.background
-                    .ignoresSafeArea()
-                    .overlay(
-                        VStack(spacing: 10) {
-                            Image(systemName: "heart.circle.fill")
-                                .font(.system(size: 48))
-                                .foregroundStyle(UsTwoTheme.accent)
-                            Text("UsTwo")
-                                .font(.title2.weight(.semibold))
+                ZStack {
+                    UsTwoAmbientBackground()
+                    VStack(spacing: 14) {
+                        ZStack {
+                            Circle()
+                                .fill(UsTwoTheme.accentSoft)
+                                .frame(width: 88, height: 88)
+                            Image(systemName: "heart.fill")
+                                .font(.system(size: 38))
+                                .foregroundStyle(UsTwoTheme.accentGradient)
                         }
-                    )
+                        Text("UsTwo")
+                            .font(UsTwoTheme.editorialDisplay(30))
+                        Text("Không gian riêng tư")
+                            .font(.subheadline)
+                            .foregroundStyle(UsTwoTheme.textSecondary)
+                    }
+                }
             }
 
             #if USTWO_PREVIEW
             PreviewFloatingOverlay()
             #endif
         }
+        .tint(UsTwoTheme.accent)
         .alert("Thông báo", isPresented: Binding(
             get: { env.globalBannerMessage != nil },
             set: { if !$0 { env.globalBannerMessage = nil } }
@@ -84,6 +92,7 @@ public struct MainFiveTabView: View {
                 .tabItem { Label("Hai đứa", systemImage: "heart.text.square.fill") }
                 .tag(MainTab.us)
         }
+        .tint(UsTwoTheme.accent)
     }
 }
 
@@ -92,23 +101,30 @@ private struct AppLockOverlayView: View {
 
     var body: some View {
         ZStack {
-            UsTwoTheme.background.ignoresSafeArea()
-            VStack(spacing: 20) {
-                Image(systemName: "lock.heart.fill")
-                    .font(.system(size: 52))
-                    .foregroundStyle(UsTwoTheme.accent)
-                Text("UsTwo đang được khóa")
-                    .font(.title3.weight(.semibold))
-                Text("Xác thực bằng Face ID hoặc mật mã iPhone để tiếp tục.")
-                    .font(.subheadline)
-                    .foregroundStyle(UsTwoTheme.textSecondary)
-                    .multilineTextAlignment(.center)
+            UsTwoAmbientBackground()
+            VStack(spacing: 22) {
+                ZStack {
+                    Circle()
+                        .fill(UsTwoTheme.accentSoft)
+                        .frame(width: 96, height: 96)
+                    Image(systemName: "lock.heart.fill")
+                        .font(.system(size: 42))
+                        .foregroundStyle(UsTwoTheme.accentGradient)
+                }
+                VStack(spacing: 6) {
+                    Text("UsTwo đang được khóa")
+                        .font(UsTwoTheme.editorialTitle(24))
+                    Text("Xác thực bằng Face ID hoặc mật mã iPhone để mở không gian riêng của hai bạn.")
+                        .font(.subheadline)
+                        .foregroundStyle(UsTwoTheme.textSecondary)
+                        .multilineTextAlignment(.center)
+                }
                 if let err = env.appLock.lastAuthError {
                     Text(err)
                         .font(.footnote)
                         .foregroundStyle(UsTwoTheme.statusDanger)
                 }
-                UsTwoPrimaryButton("Mở khóa", systemImage: "faceid") {
+                UsTwoPrimaryButton("Mở khóa bằng Face ID", systemImage: "faceid") {
                     Task {
                         if await env.appLock.unlock() {
                             env.flushPendingDeepLinkAfterUnlock()
@@ -117,7 +133,9 @@ private struct AppLockOverlayView: View {
                 }
                 .frame(maxWidth: 260)
             }
-            .padding(32)
+            .padding(28)
+            .usTwoCard(cornerRadius: UsTwoTheme.cornerLG)
+            .padding(24)
         }
         .task {
             if await env.appLock.unlock() {

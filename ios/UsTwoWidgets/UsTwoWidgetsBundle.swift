@@ -381,9 +381,15 @@ struct MomentWidgetView: View {
                         Text(caption).font(.caption2).foregroundStyle(.white.opacity(0.95)).lineLimit(1)
                     }
                 }
-                .padding(8)
+                .padding(10)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color.black.opacity(0.38))
+                .background(
+                    LinearGradient(
+                        colors: [.black.opacity(0.0), .black.opacity(0.68)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                )
             }
             .widgetURL(UsTwoDeepLink.moment(id: momentId).url)
         } else {

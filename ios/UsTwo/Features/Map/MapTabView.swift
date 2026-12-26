@@ -2,12 +2,9 @@ import CoreLocation
 import MapKit
 import SwiftUI
 
-/// Tab 2: Bản đồ (T04 / AC04 / AC09 / AC10 / AC11)
-/// - Shows 2 avatars only when authorized & fresh.
-/// - Always shows clear sharing indicator & prominent one-tap "Dừng chia sẻ" button on map.
-/// - Supports Private / Smart / Battery Saver / Live (15/30/60m with countdown & early stop).
-/// - Partner can only INVITE live sharing, never force-enable.
-/// - Opens Apple Maps on explicit user action for directions.
+/// Tab 2: Bản đồ — Elevated Couple Radar UI (T04 / AC04 / AC09 / AC10 / AC11)
+/// - Pulsing halo avatar pins, frosted glass live indicator pill with prominent one-tap "Dừng ngay".
+/// - Floating rounded bottom presence sheet with distance pill, freshness timestamp, Apple Maps CTA & mode controls.
 public struct MapTabView: View {
     @Environment(AppEnvironment.self) private var env
     @State private var cameraPosition: MapCameraPosition = .automatic
@@ -19,8 +16,13 @@ public struct MapTabView: View {
             ZStack(alignment: .top) {
                 Map(position: $cameraPosition) {
                     if let own = env.locationService.lastOwnFix {
-                        Annotation(env.couple?.selfDisplayName ?? "Bạn", coordinate: own.coordinate) {
-                            AvatarBadgeView(initials: String((env.couple?.selfDisplayName ?? "B").prefix(1)), size: 36, accent: UsTwoTheme.accent)
+                        let ownName = env.couple?.selfDisplayName ?? "Bạn"
+                        Annotation(ownName, coordinate: own.coordinate) {
+                            mapPinView(
+                                initials: String(ownName.prefix(1)),
+                                accent: UsTwoTheme.accent,
+                                isLive: env.locationService.sharingMode == .live
+                            )
                         }
                     }
                     if let partner = env.locationService.partnerLocation,
@@ -28,46 +30,66 @@ public struct MapTabView: View {
                        let lat = partner.latitude, let lng = partner.longitude {
                         let partnerName = env.viewerOverrides.partnerNickname ?? env.couple?.partnerDisplayName ?? "Người ấy"
                         Annotation(partnerName, coordinate: CLLocationCoordinate2D(latitude: lat, longitude: lng)) {
-                            AvatarBadgeView(initials: String(partnerName.prefix(1)), size: 36, accent: .orange)
+                            mapPinView(
+                                initials: String(partnerName.prefix(1)),
+                                accent: UsTwoTheme.peach,
+                                isLive: partner.mode == .live
+                            )
                         }
                     }
                 }
                 .mapStyle(.standard(elevation: .flat))
                 .ignoresSafeArea(edges: .top)
 
-                // Prominent sharing indicator + one-tap Stop button right on the map
+                // Floating Frosted Top Status Pill + Safety Stop Button
                 VStack(spacing: 8) {
-                    HStack {
+                    HStack(spacing: 10) {
                         Circle()
                             .fill(env.locationService.sharingMode == .private ? Color.gray : UsTwoTheme.statusOnline)
                             .frame(width: 10, height: 10)
+                            .overlay(
+                                Circle()
+                                    .stroke((env.locationService.sharingMode == .private ? Color.gray : UsTwoTheme.statusOnline).opacity(0.35), lineWidth: 4)
+                            )
                         Text(sharingIndicatorText)
                             .font(.caption.weight(.semibold))
-                        Spacer()
+                            .foregroundStyle(UsTwoTheme.textPrimary)
+                            .lineLimit(1)
+                        Spacer(minLength: 4)
                         if env.locationService.sharingMode != .private {
-                            Button("Dừng ngay") {
+                            Button {
+                                UsTwoHaptics.medium()
                                 Task { await env.locationService.stopSharingImmediately(revertToPrevious: false) }
+                            } label: {
+                                Text("Dừng ngay")
+                                    .font(.caption.weight(.bold))
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 7)
+                                    .background(UsTwoTheme.statusDanger)
+                                    .foregroundStyle(.white)
+                                    .clipShape(Capsule())
                             }
-                            .font(.caption.weight(.bold))
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 6)
-                            .background(UsTwoTheme.statusDanger)
-                            .foregroundStyle(.white)
-                            .clipShape(Capsule())
+                            .buttonStyle(UsTwoTactileButtonStyle())
                         }
                     }
                     .padding(.horizontal, 14)
                     .padding(.vertical, 10)
                     .background(.ultraThinMaterial)
                     .clipShape(Capsule())
+                    .overlay(Capsule().stroke(.white.opacity(0.35), lineWidth: 1))
+                    .shadow(color: .black.opacity(0.12), radius: 12, y: 4)
 
                     if env.locationService.pendingOfflineStopSync {
-                        Text("Đã dừng trên máy — sẽ đồng bộ lệnh thu hồi ngay khi có mạng.")
-                            .font(.caption)
-                            .padding(8)
-                            .background(UsTwoTheme.statusWarning.opacity(0.9))
-                            .foregroundStyle(.white)
-                            .clipShape(RoundedRectangle(cornerRadius: 10))
+                        HStack(spacing: 8) {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                            Text("Đã dừng trên máy — sẽ đồng bộ lệnh thu hồi ngay khi có mạng.")
+                                .font(.caption.weight(.medium))
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 9)
+                        .background(UsTwoTheme.statusWarning)
+                        .foregroundStyle(.white)
+                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                     }
                 }
                 .padding(.horizontal, 16)
@@ -86,27 +108,50 @@ public struct MapTabView: View {
         }
     }
 
+    private func mapPinView(initials: String, accent: Color, isLive: Bool) -> some View {
+        ZStack {
+            if isLive {
+                Circle()
+                    .fill(accent.opacity(0.22))
+                    .frame(width: 60, height: 60)
+            }
+            Circle()
+                .fill(accent.opacity(0.15))
+                .frame(width: 48, height: 48)
+            AvatarBadgeView(initials: initials, size: 38, accent: accent, showOnlineDot: isLive)
+        }
+    }
+
     private var sharingIndicatorText: String {
         switch env.locationService.sharingMode {
         case .private:
-            return "Đang ở chế độ Riêng tư (không chia sẻ)"
+            return "Chế độ Riêng tư (không chia sẻ)"
         case .smart:
-            return "Đang chia sẻ Thông minh (\(env.locationService.precision.titleVi))"
+            return "Thông minh • \(env.locationService.precision.titleVi)"
         case .batterySaver:
-            return "Đang chia sẻ Tiết kiệm pin"
+            return "Tiết kiệm pin"
         case .live:
             if let exp = env.locationService.liveExpiresAt {
-                return "Trực tiếp • tự tắt lúc \(exp.formatted(date: .omitted, time: .shortened))"
+                return "Trực tiếp • tắt lúc \(exp.formatted(date: .omitted, time: .shortened))"
             }
             return "Đang chia sẻ Trực tiếp"
         }
     }
 
     private var bottomInfoSheet: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        let partnerName = env.viewerOverrides.partnerNickname ?? env.couple?.partnerDisplayName ?? "Người ấy"
+        return VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Spacer()
+                Capsule()
+                    .fill(UsTwoTheme.textSecondary.opacity(0.28))
+                    .frame(width: 38, height: 4)
+                Spacer()
+            }
+
             if env.locationService.authorizationStatus == .denied || env.locationService.authorizationStatus == .restricted {
-                HStack {
-                    Image(systemName: "location.slash.fill").foregroundStyle(UsTwoTheme.statusWarning)
+                HStack(spacing: 10) {
+                    UsTwoIconBadge(systemName: "location.slash.fill", tint: UsTwoTheme.statusWarning, size: 32)
                     Text("Chưa cấp quyền Vị trí trên iPhone. Chat vẫn hoạt động bình thường.")
                         .font(.caption)
                     Spacer()
@@ -117,28 +162,44 @@ public struct MapTabView: View {
                     }
                     .font(.caption.weight(.bold))
                 }
+                .padding(10)
+                .background(UsTwoTheme.statusWarning.opacity(0.12))
+                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
             }
 
-            HStack {
-                VStack(alignment: .leading, spacing: 4) {
-                    let partnerName = env.viewerOverrides.partnerNickname ?? env.couple?.partnerDisplayName ?? "Người ấy"
-                    Text(partnerName).font(.headline)
+            HStack(spacing: 12) {
+                AvatarBadgeView(
+                    initials: String(partnerName.prefix(1)),
+                    size: 46,
+                    accent: UsTwoTheme.peach,
+                    showOnlineDot: env.locationService.partnerLocation?.shared == true
+                )
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(partnerName)
+                        .font(UsTwoTheme.editorialTitle(19))
                     if let p = env.locationService.partnerLocation, p.shared, p.hasFix {
                         Text(p.placeLabel ?? (p.precisionLevel == .approximate ? "Vị trí gần đúng" : "Vị trí chính xác"))
-                            .font(.subheadline)
-                        if let measured = p.measuredAt {
-                            Text("Vị trí gần nhất lúc \(measured.formatted(date: .omitted, time: .shortened))")
-                                .font(.caption)
-                                .foregroundStyle(UsTwoTheme.textSecondary)
-                        }
-                        if let dist = LocationPrivacyService.safeDistanceMeters(
-                            ownLocation: env.locationService.lastOwnFix,
-                            partner: p,
-                            now: env.clock.now
-                        ) {
-                            Text(dist < 1000 ? "Cách nhau khoảng \(Int(dist)) m" : String(format: "Cách nhau khoảng %.1f km", dist / 1000))
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(UsTwoTheme.accent)
+                            .font(.subheadline.weight(.medium))
+                        HStack(spacing: 8) {
+                            if let dist = LocationPrivacyService.safeDistanceMeters(
+                                ownLocation: env.locationService.lastOwnFix,
+                                partner: p,
+                                now: env.clock.now
+                            ) {
+                                Text(dist < 1000 ? "\(Int(dist)) m" : String(format: "%.1f km", dist / 1000))
+                                    .font(.caption2.weight(.bold))
+                                    .monospacedDigit()
+                                    .foregroundStyle(UsTwoTheme.accent)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 3)
+                                    .background(UsTwoTheme.accentSoft)
+                                    .clipShape(Capsule())
+                            }
+                            if let measured = p.measuredAt {
+                                Text("Lúc \(measured.formatted(date: .omitted, time: .shortened))")
+                                    .font(.caption)
+                                    .foregroundStyle(UsTwoTheme.textSecondary)
+                            }
                         }
                     } else {
                         Text("Chưa chia sẻ vị trí")
@@ -149,15 +210,20 @@ public struct MapTabView: View {
                 Spacer()
                 if let p = env.locationService.partnerLocation, p.shared, p.hasFix, let lat = p.latitude, let lng = p.longitude {
                     Button {
+                        UsTwoHaptics.light()
                         let item = MKMapItem(placemark: MKPlacemark(coordinate: CLLocationCoordinate2D(latitude: lat, longitude: lng)))
-                        item.name = env.viewerOverrides.partnerNickname ?? env.couple?.partnerDisplayName
+                        item.name = partnerName
                         item.openInMaps(launchOptions: [MKLaunchOptionsDirectionsModeKey: MKLaunchOptionsDirectionsModeDefault])
                     } label: {
-                        Label("Chỉ đường", systemImage: "arrow.triangle.turn.up.right.diamond.fill")
-                            .font(.caption.weight(.semibold))
+                        Image(systemName: "arrow.triangle.turn.up.right.diamond.fill")
+                            .font(.headline)
+                            .foregroundStyle(UsTwoTheme.sage)
+                            .frame(width: UsTwoTheme.minTouchSize, height: UsTwoTheme.minTouchSize)
+                            .background(UsTwoTheme.sage.opacity(0.14))
+                            .clipShape(Circle())
                     }
-                    .buttonStyle(.bordered)
-                    .frame(minHeight: UsTwoTheme.minTouchSize)
+                    .buttonStyle(UsTwoTactileButtonStyle())
+                    .accessibilityLabel("Chỉ đường bằng Apple Maps")
                 }
             }
 
@@ -167,20 +233,30 @@ public struct MapTabView: View {
                     showModeSheet = true
                 }
                 Button {
+                    UsTwoHaptics.light()
                     Task { await env.locationService.refreshPartnerLocation() }
                 } label: {
                     Image(systemName: "arrow.clockwise")
-                        .frame(width: UsTwoTheme.minTouchSize, height: UsTwoTheme.minTouchSize)
+                        .font(.headline)
+                        .foregroundStyle(UsTwoTheme.textPrimary)
+                        .frame(width: 50, height: 50)
                         .background(UsTwoTheme.surfaceElevated)
-                        .clipShape(RoundedRectangle(cornerRadius: UsTwoTheme.cornerSM))
+                        .clipShape(Circle())
                 }
+                .buttonStyle(UsTwoTactileButtonStyle())
                 .accessibilityLabel("Làm mới vị trí")
             }
         }
-        .padding(16)
+        .padding(.horizontal, 18)
+        .padding(.top, 10)
+        .padding(.bottom, 16)
         .background(UsTwoTheme.surface)
         .clipShape(RoundedRectangle(cornerRadius: UsTwoTheme.cornerLG, style: .continuous))
-        .shadow(color: .black.opacity(0.08), radius: 10, y: -2)
+        .overlay(
+            RoundedRectangle(cornerRadius: UsTwoTheme.cornerLG, style: .continuous)
+                .stroke(UsTwoTheme.divider, lineWidth: 1)
+        )
+        .shadow(color: UsTwoTheme.cardShadow, radius: 18, x: 0, y: -4)
         .padding(.horizontal, 12)
         .padding(.bottom, 6)
     }
@@ -205,11 +281,12 @@ public struct MapTabView: View {
                                     env.locationService.requestWhenInUsePermission()
                                 }
                                 try? await env.locationService.setMode(mode, precision: selectedPrecision)
+                                UsTwoHaptics.success()
                                 showModeSheet = false
                             }
                         } label: {
                             HStack {
-                                VStack(alignment: .leading) {
+                                VStack(alignment: .leading, spacing: 2) {
                                     Text(mode.titleVi).font(.headline).foregroundStyle(UsTwoTheme.textPrimary)
                                     Text(mode.subtitleVi).font(.caption).foregroundStyle(UsTwoTheme.textSecondary)
                                 }
@@ -231,6 +308,7 @@ public struct MapTabView: View {
                                         env.locationService.requestWhenInUsePermission()
                                     }
                                     try? await env.locationService.startLive(durationMinutes: mins, precision: selectedPrecision)
+                                    UsTwoHaptics.success()
                                     showModeSheet = false
                                 }
                             }

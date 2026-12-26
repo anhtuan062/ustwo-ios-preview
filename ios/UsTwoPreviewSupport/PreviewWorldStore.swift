@@ -33,36 +33,124 @@ public enum PreviewScenario: String, CaseIterable, Identifiable, Sendable {
     public var id: String { rawValue }
 }
 
-/// Pure on-device generator for 10 distinct sample photos & 3 short synthetic WAV/M4A tones (zero external assets/URLs).
+/// Pure on-device generator for 10 rich editorial illustrated sample photos (sunset, dawn, sea, night bokeh, hills)
+/// — zero external downloads, zero clipped raw text, designed to shine inside the Polaroid Hero Card.
 public enum PreviewAssetFactory {
     public static func makeSamplePhoto(index: Int, title: String, isLandscape: Bool = false) -> Data {
-        let size = isLandscape ? CGSize(width: 640, height: 420) : CGSize(width: 480, height: 640)
-        let palettes: [(UIColor, UIColor)] = [
-            (UIColor(red: 0.96, green: 0.85, blue: 0.82, alpha: 1), UIColor(red: 0.78, green: 0.45, blue: 0.48, alpha: 1)),
-            (UIColor(red: 0.86, green: 0.92, blue: 0.96, alpha: 1), UIColor(red: 0.31, green: 0.52, blue: 0.68, alpha: 1)),
-            (UIColor(red: 0.94, green: 0.91, blue: 0.80, alpha: 1), UIColor(red: 0.72, green: 0.56, blue: 0.28, alpha: 1)),
-            (UIColor(red: 0.85, green: 0.93, blue: 0.86, alpha: 1), UIColor(red: 0.34, green: 0.58, blue: 0.40, alpha: 1)),
-            (UIColor(red: 0.93, green: 0.87, blue: 0.95, alpha: 1), UIColor(red: 0.56, green: 0.38, blue: 0.65, alpha: 1))
+        let size = isLandscape ? CGSize(width: 720, height: 480) : CGSize(width: 600, height: 760)
+        let themes: [(top: UIColor, mid: UIColor, bottom: UIColor, sun: UIColor, hill1: UIColor, hill2: UIColor)] = [
+            // 0: Warm Morning Latte Sunset
+            (UIColor(red: 0.96, green: 0.78, blue: 0.72, alpha: 1),
+             UIColor(red: 0.91, green: 0.62, blue: 0.58, alpha: 1),
+             UIColor(red: 0.52, green: 0.31, blue: 0.38, alpha: 1),
+             UIColor(red: 1.00, green: 0.92, blue: 0.76, alpha: 1),
+             UIColor(red: 0.62, green: 0.36, blue: 0.42, alpha: 0.85),
+             UIColor(red: 0.36, green: 0.21, blue: 0.28, alpha: 0.92)),
+            // 1: Saigon Twilight River
+            (UIColor(red: 0.24, green: 0.34, blue: 0.54, alpha: 1),
+             UIColor(red: 0.56, green: 0.46, blue: 0.64, alpha: 1),
+             UIColor(red: 0.91, green: 0.67, blue: 0.56, alpha: 1),
+             UIColor(red: 1.00, green: 0.86, blue: 0.68, alpha: 1),
+             UIColor(red: 0.22, green: 0.26, blue: 0.42, alpha: 0.85),
+             UIColor(red: 0.14, green: 0.17, blue: 0.30, alpha: 0.95)),
+            // 2: Golden Hour Dalat Pine Hills
+            (UIColor(red: 0.95, green: 0.87, blue: 0.69, alpha: 1),
+             UIColor(red: 0.88, green: 0.68, blue: 0.48, alpha: 1),
+             UIColor(red: 0.44, green: 0.49, blue: 0.38, alpha: 1),
+             UIColor(red: 1.00, green: 0.95, blue: 0.82, alpha: 1),
+             UIColor(red: 0.38, green: 0.48, blue: 0.36, alpha: 0.85),
+             UIColor(red: 0.23, green: 0.32, blue: 0.25, alpha: 0.94)),
+            // 3: Coastal Mist & Sea
+            (UIColor(red: 0.74, green: 0.87, blue: 0.92, alpha: 1),
+             UIColor(red: 0.45, green: 0.69, blue: 0.78, alpha: 1),
+             UIColor(red: 0.20, green: 0.40, blue: 0.52, alpha: 1),
+             UIColor(red: 0.98, green: 0.97, blue: 0.90, alpha: 1),
+             UIColor(red: 0.24, green: 0.47, blue: 0.58, alpha: 0.82),
+             UIColor(red: 0.14, green: 0.30, blue: 0.41, alpha: 0.92)),
+            // 4: Velvet Rose Evening
+            (UIColor(red: 0.31, green: 0.20, blue: 0.38, alpha: 1),
+             UIColor(red: 0.66, green: 0.35, blue: 0.50, alpha: 1),
+             UIColor(red: 0.90, green: 0.62, blue: 0.58, alpha: 1),
+             UIColor(red: 1.00, green: 0.88, blue: 0.80, alpha: 1),
+             UIColor(red: 0.35, green: 0.20, blue: 0.34, alpha: 0.88),
+             UIColor(red: 0.20, green: 0.12, blue: 0.22, alpha: 0.95))
         ]
-        let pal = palettes[index % palettes.count]
+        let t = themes[index % themes.count]
         let renderer = UIGraphicsImageRenderer(size: size)
         let img = renderer.image { ctx in
-            pal.0.setFill()
-            ctx.fill(CGRect(origin: .zero, size: size))
-            pal.1.withAlphaComponent(0.28).setFill()
-            ctx.cgContext.fillEllipse(in: CGRect(x: size.width * 0.12, y: size.height * 0.14, width: size.width * 0.76, height: size.width * 0.76))
-            let titleAttrs: [NSAttributedString.Key: Any] = [
-                .font: UIFont.systemFont(ofSize: 28, weight: .bold),
-                .foregroundColor: pal.1
+            let cg = ctx.cgContext
+            let space = CGColorSpaceCreateDeviceRGB()
+
+            // 1) Multi-stop atmospheric sky gradient
+            if let grad = CGGradient(
+                colorsSpace: space,
+                colors: [t.top.cgColor, t.mid.cgColor, t.bottom.cgColor] as CFArray,
+                locations: [0.0, 0.52, 1.0]
+            ) {
+                cg.drawLinearGradient(
+                    grad,
+                    start: CGPoint(x: size.width * 0.2, y: 0),
+                    end: CGPoint(x: size.width * 0.8, y: size.height),
+                    options: []
+                )
+            }
+
+            // 2) Luminous sun / moon orb with soft concentric halo
+            let orbX = size.width * (index % 2 == 0 ? 0.64 : 0.36)
+            let orbY = size.height * 0.30
+            let orbR = min(size.width, size.height) * 0.16
+            t.sun.withAlphaComponent(0.18).setFill()
+            cg.fillEllipse(in: CGRect(x: orbX - orbR * 1.9, y: orbY - orbR * 1.9, width: orbR * 3.8, height: orbR * 3.8))
+            t.sun.withAlphaComponent(0.32).setFill()
+            cg.fillEllipse(in: CGRect(x: orbX - orbR * 1.35, y: orbY - orbR * 1.35, width: orbR * 2.7, height: orbR * 2.7))
+            t.sun.withAlphaComponent(0.95).setFill()
+            cg.fillEllipse(in: CGRect(x: orbX - orbR, y: orbY - orbR, width: orbR * 2, height: orbR * 2))
+
+            // 3) Soft artistic bokeh orbs
+            for b in 0..<6 {
+                let bx = size.width * CGFloat(((index * 37 + b * 23) % 86) + 7) / 100.0
+                let by = size.height * CGFloat(((index * 19 + b * 29) % 45) + 8) / 100.0
+                let br = CGFloat(10 + (b % 3) * 8)
+                UIColor.white.withAlphaComponent(0.14).setFill()
+                cg.fillEllipse(in: CGRect(x: bx - br, y: by - br, width: br * 2, height: br * 2))
+            }
+
+            // 4) Layered organic rolling hills / horizon silhouette
+            let hill1 = UIBezierPath()
+            hill1.move(to: CGPoint(x: 0, y: size.height * 0.64))
+            hill1.addCurve(
+                to: CGPoint(x: size.width, y: size.height * 0.58),
+                controlPoint1: CGPoint(x: size.width * 0.32, y: size.height * 0.48),
+                controlPoint2: CGPoint(x: size.width * 0.68, y: size.height * 0.72)
+            )
+            hill1.addLine(to: CGPoint(x: size.width, y: size.height))
+            hill1.addLine(to: CGPoint(x: 0, y: size.height))
+            hill1.close()
+            t.hill1.setFill()
+            hill1.fill()
+
+            let hill2 = UIBezierPath()
+            hill2.move(to: CGPoint(x: 0, y: size.height * 0.76))
+            hill2.addCurve(
+                to: CGPoint(x: size.width, y: size.height * 0.72),
+                controlPoint1: CGPoint(x: size.width * 0.28, y: size.height * 0.86),
+                controlPoint2: CGPoint(x: size.width * 0.66, y: size.height * 0.60)
+            )
+            hill2.addLine(to: CGPoint(x: size.width, y: size.height))
+            hill2.addLine(to: CGPoint(x: 0, y: size.height))
+            hill2.close()
+            t.hill2.setFill()
+            hill2.fill()
+
+            // Subtle architectural top-left emblem mark
+            let tag = "USTWO • #\(index + 1)"
+            let attrs: [NSAttributedString.Key: Any] = [
+                .font: UIFont.systemFont(ofSize: 13, weight: .semibold),
+                .foregroundColor: UIColor.white.withAlphaComponent(0.45)
             ]
-            let subAttrs: [NSAttributedString.Key: Any] = [
-                .font: UIFont.systemFont(ofSize: 18, weight: .medium),
-                .foregroundColor: UIColor.darkGray
-            ]
-            title.draw(at: CGPoint(x: 28, y: size.height - 108), withAttributes: titleAttrs)
-            "Ảnh mẫu #\(index + 1) • UsTwo Preview".draw(at: CGPoint(x: 28, y: size.height - 64), withAttributes: subAttrs)
+            tag.draw(at: CGPoint(x: 24, y: 24), withAttributes: attrs)
         }
-        return img.jpegData(compressionQuality: 0.82) ?? Data()
+        return img.jpegData(compressionQuality: 0.86) ?? Data()
     }
 }
 

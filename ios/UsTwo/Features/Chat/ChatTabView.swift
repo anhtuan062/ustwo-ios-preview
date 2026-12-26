@@ -1,10 +1,9 @@
 import PhotosUI
 import SwiftUI
 
-/// Tab 4: Trò chuyện (T02 / T05 / AC04 / AC06 / AC07 / AC08 / AC19)
-/// - Opens directly into the single 1-1 conversation (no friend list or groups).
-/// - Text, emoji, photo (chat-only), voice message (record/replay/cancel), stickers, reply, reactions, recall, pin, search, scheduled/disappearing/one-time options.
-/// - Safe for Vietnamese keyboard & 375x812pt iPhone XS viewport (AC19).
+/// Tab 4: Trò chuyện — Intimate Tactile Messaging redesign (T02 / T05 / AC04 / AC06 / AC07 / AC08 / AC19)
+/// - Asymmetric gradient self bubbles & warm ivory partner bubbles with quoted reply bar & floating reactions.
+/// - Rich inline Moment cards, stylized voice waveform pills, frosted floating pill composer dock.
 public struct ChatTabView: View {
     @Environment(AppEnvironment.self) private var env
     @State private var draftText = ""
@@ -38,69 +37,103 @@ public struct ChatTabView: View {
 
     public var body: some View {
         NavigationStack {
-            VStack(spacing: 0) {
-                if !env.syncEngine.isOnline {
-                    OfflineStatusBanner(
-                        lastSyncedAt: env.syncEngine.lastSyncedAt,
-                        pendingCount: env.syncEngine.pendingOutboxCount
-                    ) {
-                        Task { await env.syncEngine.flushAllPending(); await env.refreshDelta() }
-                    }
-                    .padding(.horizontal, 12)
-                    .padding(.top, 6)
-                }
-
-                if showSearch {
-                    TextField("Tìm tin nhắn...", text: $searchText)
-                        .padding(10)
-                        .background(UsTwoTheme.surface)
-                        .clipShape(RoundedRectangle(cornerRadius: 10))
+            ZStack {
+                UsTwoAmbientBackground()
+                VStack(spacing: 0) {
+                    if !env.syncEngine.isOnline {
+                        OfflineStatusBanner(
+                            lastSyncedAt: env.syncEngine.lastSyncedAt,
+                            pendingCount: env.syncEngine.pendingOutboxCount
+                        ) {
+                            Task { await env.syncEngine.flushAllPending(); await env.refreshDelta() }
+                        }
                         .padding(.horizontal, 12)
-                        .padding(.vertical, 6)
-                }
+                        .padding(.top, 6)
+                    }
 
-                ScrollViewReader { proxy in
-                    ScrollView {
-                        LazyVStack(spacing: 10) {
-                            if displayedMessages.isEmpty {
-                                UsTwoEmptyStateView(
-                                    icon: "bubble.left.and.heart.fill",
-                                    title: "Bắt đầu cuộc trò chuyện",
-                                    subtitle: "Nhắn gì đó thật ấm áp cho người ấy. Tin nhắn văn bản luôn hoạt động kể cả khi bạn tắt GPS hay micro."
-                                )
-                                .padding(.top, 40)
-                            } else {
-                                ForEach(displayedMessages) { msg in
-                                    messageBubble(msg)
-                                        .id(msg.id)
+                    if showSearch {
+                        HStack(spacing: 8) {
+                            Image(systemName: "magnifyingglass")
+                                .foregroundStyle(UsTwoTheme.textSecondary)
+                            TextField("Tìm trong cuộc trò chuyện...", text: $searchText)
+                                .font(.subheadline)
+                            if !searchText.isEmpty {
+                                Button { searchText = "" } label: {
+                                    Image(systemName: "xmark.circle.fill")
+                                        .foregroundStyle(UsTwoTheme.textSecondary)
                                 }
                             }
                         }
-                        .padding(.horizontal, 12)
+                        .padding(.horizontal, 14)
                         .padding(.vertical, 10)
+                        .background(UsTwoTheme.surface)
+                        .clipShape(Capsule())
+                        .overlay(Capsule().stroke(UsTwoTheme.divider, lineWidth: 1))
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
                     }
-                    .onChange(of: displayedMessages.count) { _, _ in
-                        if let last = displayedMessages.last {
-                            withAnimation { proxy.scrollTo(last.id, anchor: .bottom) }
+
+                    ScrollViewReader { proxy in
+                        ScrollView(showsIndicators: false) {
+                            LazyVStack(spacing: 12) {
+                                if displayedMessages.isEmpty {
+                                    UsTwoEmptyStateView(
+                                        icon: "bubble.left.and.heart.fill",
+                                        title: "Bắt đầu cuộc trò chuyện",
+                                        subtitle: "Nhắn điều gì đó thật ấm áp cho người ấy. Tin nhắn văn bản luôn hoạt động kể cả khi bạn tắt GPS hay micro."
+                                    )
+                                    .padding(.top, 44)
+                                } else {
+                                    ForEach(displayedMessages) { msg in
+                                        messageBubble(msg)
+                                            .id(msg.id)
+                                    }
+                                }
+                            }
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 12)
+                        }
+                        .onChange(of: displayedMessages.count) { _, _ in
+                            if let last = displayedMessages.last {
+                                withAnimation(UsTwoTheme.gentleSpring) { proxy.scrollTo(last.id, anchor: .bottom) }
+                            }
+                        }
+                    }
+
+                    composerArea
+                }
+            }
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .principal) {
+                    let partnerName = env.viewerOverrides.partnerNickname ?? env.couple?.partnerDisplayName ?? "Trò chuyện"
+                    HStack(spacing: 8) {
+                        AvatarBadgeView(initials: String(partnerName.prefix(1)), size: 30, accent: UsTwoTheme.peach, showOnlineDot: true)
+                        VStack(alignment: .leading, spacing: 0) {
+                            Text(partnerName)
+                                .font(.subheadline.weight(.bold))
+                            Text(env.partnerStatus?.preset.labelVi ?? "Không gian 1-1")
+                                .font(.caption2)
+                                .foregroundStyle(UsTwoTheme.textSecondary)
                         }
                     }
                 }
-
-                Divider()
-                composerArea
-            }
-            .background(UsTwoTheme.background.ignoresSafeArea())
-            .navigationTitle(env.viewerOverrides.partnerNickname ?? env.couple?.partnerDisplayName ?? "Trò chuyện")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
                 ToolbarItemGroup(placement: .topBarTrailing) {
-                    Button { pinnedOnly.toggle() } label: {
+                    Button {
+                        UsTwoHaptics.light()
+                        pinnedOnly.toggle()
+                    } label: {
                         Image(systemName: pinnedOnly ? "pin.fill" : "pin")
+                            .foregroundStyle(pinnedOnly ? UsTwoTheme.accent : UsTwoTheme.textPrimary)
                     }
                     .accessibilityLabel("Lọc tin đã ghim")
 
-                    Button { showSearch.toggle() } label: {
+                    Button {
+                        UsTwoHaptics.light()
+                        withAnimation(UsTwoTheme.tactileSpring) { showSearch.toggle() }
+                    } label: {
                         Image(systemName: "magnifyingglass")
+                            .foregroundStyle(showSearch ? UsTwoTheme.accent : UsTwoTheme.textPrimary)
                     }
                     .accessibilityLabel("Tìm kiếm tin nhắn")
                 }
@@ -114,7 +147,6 @@ public struct ChatTabView: View {
             }
             .task {
                 await env.refreshDelta()
-                // Mark latest partner message as read ONLY when user opens chat
                 if let lastPartner = env.messages.last(where: { $0.senderId != env.activeUserId }) {
                     try? await env.gateway.markMessageRead(messageId: lastPartner.id)
                 }
@@ -124,77 +156,148 @@ public struct ChatTabView: View {
 
     private func messageBubble(_ msg: ChatMessageItem) -> some View {
         let isSelf = msg.senderId == env.activeUserId
+        let bubbleShape = UnevenRoundedRectangle(
+            topLeadingRadius: 20,
+            bottomLeadingRadius: isSelf ? 20 : 6,
+            bottomTrailingRadius: isSelf ? 6 : 20,
+            topTrailingRadius: 20,
+            style: .continuous
+        )
 
-        return HStack {
+        return HStack(alignment: .bottom, spacing: 8) {
             if isSelf { Spacer(minLength: 48) }
+
             VStack(alignment: isSelf ? .trailing : .leading, spacing: 4) {
                 if let replyId = msg.replyToMessageId,
                    let target = env.messages.first(where: { $0.id == replyId }) {
-                    Text("Trả lời: \(target.recalledAt != nil ? "Tin nhắn đã thu hồi" : (target.body ?? "Ảnh/Khoảnh khắc"))")
-                        .font(.caption2)
-                        .foregroundStyle(UsTwoTheme.textSecondary)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
-                        .background(UsTwoTheme.surfaceElevated)
-                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                    HStack(spacing: 6) {
+                        RoundedRectangle(cornerRadius: 2)
+                            .fill(UsTwoTheme.accent)
+                            .frame(width: 3, height: 18)
+                        Text(target.recalledAt != nil ? "Tin nhắn đã thu hồi" : (target.body ?? "Ảnh/Khoảnh khắc"))
+                            .font(.caption2)
+                            .foregroundStyle(UsTwoTheme.textSecondary)
+                            .lineLimit(1)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(UsTwoTheme.surfaceElevated)
+                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                 }
 
-                Group {
-                    if msg.recalledAt != nil {
-                        Text("Tin nhắn đã được thu hồi")
-                            .italic()
-                            .foregroundStyle(UsTwoTheme.textSecondary)
-                    } else if msg.isOneTime {
-                        Label("Nội dung chỉ xem 1 lần", systemImage: "1.circle.fill")
-                    } else if msg.kind == "sticker", let key = msg.stickerKey {
-                        Text(builtInStickers.first(where: { $0.0 == key })?.1 ?? key)
-                            .font(.title3)
-                    } else if msg.kind == "voice" {
-                        Label("Tin nhắn thoại", systemImage: "waveform")
-                    } else if msg.kind == "moment" {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Label("Khoảnh khắc", systemImage: "camera.aperture")
-                                .font(.caption.weight(.semibold))
-                            if let b = msg.body, !b.isEmpty { Text(b) }
+                ZStack(alignment: isSelf ? .bottomLeading : .bottomTrailing) {
+                    bubbleContent(for: msg, isSelf: isSelf)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+                        .background {
+                            if isSelf {
+                                bubbleShape.fill(UsTwoTheme.accentGradient)
+                            } else {
+                                bubbleShape.fill(UsTwoTheme.surface)
+                            }
                         }
-                    } else {
-                        Text(msg.body ?? (msg.kind == "photo" ? "📷 Ảnh trong chat" : ""))
-                    }
-                }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 10)
-                .background(isSelf ? UsTwoTheme.accent : UsTwoTheme.surface)
-                .foregroundStyle(isSelf ? .white : UsTwoTheme.textPrimary)
-                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                .contextMenu {
-                    Button { env.replyingToMessage = msg } label: { Label("Trả lời", systemImage: "arrowshape.turn.up.left") }
-                    Button { Task { await react(msg, emoji: "❤️") } } label: { Label("Thả tim ❤️", systemImage: "heart") }
-                    Button { Task { await react(msg, emoji: "🥰") } } label: { Label("Yêu thích 🥰", systemImage: "face.smiling") }
-                    if isSelf && msg.recalledAt == nil {
-                        Button(role: .destructive) {
-                            Task { await recall(msg) }
-                        } label: {
-                            Label("Thu hồi tin nhắn", systemImage: "arrow.uturn.backward")
+                        .foregroundStyle(isSelf ? .white : UsTwoTheme.textPrimary)
+                        .overlay {
+                            if !isSelf {
+                                bubbleShape.stroke(UsTwoTheme.divider, lineWidth: 1)
+                            }
                         }
-                    }
+                        .shadow(
+                            color: isSelf ? UsTwoTheme.accent.opacity(0.20) : UsTwoTheme.cardShadow,
+                            radius: 8,
+                            x: 0,
+                            y: 3
+                        )
+                        .contextMenu {
+                            Button { env.replyingToMessage = msg } label: { Label("Trả lời", systemImage: "arrowshape.turn.up.left") }
+                            Button { Task { await react(msg, emoji: "❤️") } } label: { Label("Thả tim ❤️", systemImage: "heart") }
+                            Button { Task { await react(msg, emoji: "🥰") } } label: { Label("Yêu thích 🥰", systemImage: "face.smiling") }
+                            if isSelf && msg.recalledAt == nil {
+                                Button(role: .destructive) {
+                                    Task { await recall(msg) }
+                                } label: {
+                                    Label("Thu hồi tin nhắn", systemImage: "arrow.uturn.backward")
+                                }
+                            }
+                        }
                 }
 
                 HStack(spacing: 6) {
+                    if msg.isPinned {
+                        Image(systemName: "pin.fill")
+                            .font(.system(size: 9))
+                            .foregroundStyle(UsTwoTheme.accent)
+                    }
                     Text(msg.createdAt.formatted(date: .omitted, time: .shortened))
                         .font(.caption2)
+                        .monospacedDigit()
                         .foregroundStyle(UsTwoTheme.textSecondary)
                     if isSelf {
                         Text(deliveryLabel(msg.deliveryState))
-                            .font(.caption2)
+                            .font(.caption2.weight(.medium))
                             .foregroundStyle(msg.deliveryState == .failed ? UsTwoTheme.statusDanger : UsTwoTheme.textSecondary)
                     }
                     if !msg.reactions.isEmpty {
                         Text(msg.reactions.values.joined())
                             .font(.caption2)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(UsTwoTheme.surface)
+                            .clipShape(Capsule())
+                            .overlay(Capsule().stroke(UsTwoTheme.divider, lineWidth: 1))
                     }
                 }
             }
+
             if !isSelf { Spacer(minLength: 48) }
+        }
+    }
+
+    @ViewBuilder
+    private func bubbleContent(for msg: ChatMessageItem, isSelf: Bool) -> some View {
+        if msg.recalledAt != nil {
+            Text("Tin nhắn đã được thu hồi")
+                .font(.subheadline)
+                .italic()
+                .foregroundStyle(isSelf ? .white.opacity(0.75) : UsTwoTheme.textSecondary)
+        } else if msg.isOneTime {
+            Label("Nội dung chỉ xem 1 lần", systemImage: "1.circle.fill")
+                .font(.subheadline.weight(.medium))
+        } else if msg.kind == "sticker", let key = msg.stickerKey {
+            Text(builtInStickers.first(where: { $0.0 == key })?.1 ?? key)
+                .font(.title3)
+        } else if msg.kind == "voice" {
+            HStack(spacing: 8) {
+                Image(systemName: "play.circle.fill")
+                    .font(.title3)
+                HStack(spacing: 3) {
+                    ForEach([8, 14, 20, 12, 18, 10, 16, 8], id: \.self) { h in
+                        Capsule()
+                            .fill(isSelf ? .white.opacity(0.85) : UsTwoTheme.accent)
+                            .frame(width: 3, height: CGFloat(h))
+                    }
+                }
+                Text("Thoại")
+                    .font(.caption.weight(.semibold))
+            }
+        } else if msg.kind == "moment" {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 5) {
+                    Image(systemName: "camera.aperture")
+                        .font(.caption2.weight(.bold))
+                    Text("KHOẢNH KHẮC")
+                        .font(.system(size: 10, weight: .bold))
+                        .tracking(0.8)
+                }
+                .opacity(0.85)
+                if let b = msg.body, !b.isEmpty {
+                    Text(b).font(.subheadline.weight(.medium))
+                }
+            }
+        } else {
+            Text(msg.body ?? (msg.kind == "photo" ? "Ảnh riêng trong trò chuyện" : ""))
+                .font(.body)
+                .lineSpacing(2)
         }
     }
 
@@ -212,106 +315,170 @@ public struct ChatTabView: View {
     private var composerArea: some View {
         VStack(spacing: 8) {
             if let reply = env.replyingToMessage {
-                HStack {
-                    Text("Đang trả lời: \(reply.body ?? "Khoảnh khắc")")
-                        .font(.caption)
+                HStack(spacing: 8) {
+                    RoundedRectangle(cornerRadius: 2)
+                        .fill(UsTwoTheme.accent)
+                        .frame(width: 3, height: 22)
+                    Text("Trả lời: \(reply.body ?? "Khoảnh khắc")")
+                        .font(.caption.weight(.medium))
                         .lineLimit(1)
                     Spacer()
                     Button { env.replyingToMessage = nil } label: {
                         Image(systemName: "xmark.circle.fill")
+                            .foregroundStyle(UsTwoTheme.textSecondary)
                     }
+                    .frame(minWidth: 32, minHeight: 32)
                 }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .background(UsTwoTheme.surface)
+                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                 .padding(.horizontal, 12)
-                .padding(.top, 6)
             }
 
             if showStickerPicker {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
                         ForEach(builtInStickers, id: \.0) { key, label in
-                            Button(label) {
+                            Button {
+                                UsTwoHaptics.light()
                                 Task { await sendSticker(key: key) }
                                 showStickerPicker = false
+                            } label: {
+                                Text(label)
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(UsTwoTheme.textPrimary)
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 9)
+                                    .background(UsTwoTheme.surface)
+                                    .clipShape(Capsule())
+                                    .overlay(Capsule().stroke(UsTwoTheme.divider, lineWidth: 1))
                             }
-                            .buttonStyle(.bordered)
+                            .buttonStyle(UsTwoTactileButtonStyle())
                         }
                     }
-                    .padding(.horizontal, 12)
+                    .padding(.horizontal, 14)
                 }
             }
 
             if env.voiceHaptic.isRecording || env.voiceHaptic.recordedFileURL != nil {
                 HStack(spacing: 12) {
-                    Image(systemName: env.voiceHaptic.isRecording ? "mic.fill" : "waveform")
-                        .foregroundStyle(UsTwoTheme.statusDanger)
+                    Circle()
+                        .fill(UsTwoTheme.statusDanger)
+                        .frame(width: 10, height: 10)
                     Text(String(format: "%.1fs", env.voiceHaptic.recordedDuration))
-                        .font(.subheadline.monospacedDigit())
+                        .font(.subheadline.weight(.semibold).monospacedDigit())
                     Spacer()
                     if env.voiceHaptic.isRecording {
                         Button("Dừng") { env.voiceHaptic.stopRecording() }
+                            .font(.caption.weight(.bold))
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 7)
+                            .background(UsTwoTheme.statusDanger.opacity(0.14))
+                            .foregroundStyle(UsTwoTheme.statusDanger)
+                            .clipShape(Capsule())
                     } else {
                         Button(env.voiceHaptic.isPlaying ? "Tạm dừng" : "Nghe lại") {
                             env.voiceHaptic.togglePreviewPlayback()
                         }
+                        .font(.caption.weight(.semibold))
                         Button("Gửi thoại") { Task { await sendVoiceNote() } }
-                            .fontWeight(.semibold)
+                            .font(.caption.weight(.bold))
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 7)
+                            .background(UsTwoTheme.accent)
+                            .foregroundStyle(.white)
+                            .clipShape(Capsule())
                     }
                     Button("Hủy", role: .destructive) { env.voiceHaptic.cancelRecording() }
+                        .font(.caption.weight(.semibold))
                 }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                .background(UsTwoTheme.surface)
+                .clipShape(Capsule())
+                .overlay(Capsule().stroke(UsTwoTheme.statusDanger.opacity(0.3), lineWidth: 1))
                 .padding(.horizontal, 12)
-                .padding(.vertical, 6)
-                .background(UsTwoTheme.surfaceElevated)
             }
 
-            HStack(spacing: 8) {
+            // Floating Frosted Capsule Composer
+            HStack(spacing: 6) {
                 PhotosPicker(selection: $selectedPhoto, matching: .images) {
-                    Image(systemName: "photo")
+                    Image(systemName: "photo.fill")
+                        .font(.subheadline)
+                        .foregroundStyle(UsTwoTheme.textSecondary)
                         .frame(width: 36, height: UsTwoTheme.minTouchSize)
                 }
                 .accessibilityLabel("Gửi ảnh chỉ trong chat")
 
-                Button { showStickerPicker.toggle() } label: {
+                Button {
+                    UsTwoHaptics.light()
+                    withAnimation(UsTwoTheme.tactileSpring) { showStickerPicker.toggle() }
+                } label: {
                     Image(systemName: "face.smiling")
+                        .font(.subheadline)
+                        .foregroundStyle(showStickerPicker ? UsTwoTheme.accent : UsTwoTheme.textSecondary)
                         .frame(width: 34, height: UsTwoTheme.minTouchSize)
                 }
                 .accessibilityLabel("Sticker")
 
-                Button { showComposerOptions = true } label: {
-                    Image(systemName: (disappearSeconds != nil || scheduledDate != nil || isOneTimeMode) ? "timer.circle.fill" : "plus.circle")
+                Button {
+                    UsTwoHaptics.light()
+                    showComposerOptions = true
+                } label: {
+                    Image(systemName: (disappearSeconds != nil || scheduledDate != nil || isOneTimeMode) ? "timer.circle.fill" : "plus.circle.fill")
+                        .font(.subheadline)
+                        .foregroundStyle((disappearSeconds != nil || scheduledDate != nil || isOneTimeMode) ? UsTwoTheme.accent : UsTwoTheme.textSecondary)
                         .frame(width: 34, height: UsTwoTheme.minTouchSize)
                 }
                 .accessibilityLabel("Tùy chọn hẹn giờ và tự hủy")
 
                 TextField("Nhắn cho người ấy...", text: $draftText, axis: .vertical)
+                    .font(.subheadline)
                     .lineLimit(1...4)
-                    .padding(.horizontal, 12)
                     .padding(.vertical, 8)
-                    .background(UsTwoTheme.surface)
-                    .clipShape(RoundedRectangle(cornerRadius: 20))
 
                 if draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     Button {
+                        UsTwoHaptics.medium()
                         Task { _ = await env.voiceHaptic.startRecording() }
                     } label: {
                         Image(systemName: "mic.fill")
-                            .frame(width: UsTwoTheme.minTouchSize, height: UsTwoTheme.minTouchSize)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(UsTwoTheme.accent)
+                            .frame(width: 38, height: 38)
+                            .background(UsTwoTheme.accentSoft)
+                            .clipShape(Circle())
                     }
+                    .frame(minWidth: UsTwoTheme.minTouchSize, minHeight: UsTwoTheme.minTouchSize)
                     .accessibilityLabel("Ghi tin nhắn thoại")
                 } else {
                     Button {
+                        UsTwoHaptics.light()
                         Task { await sendTextMessage() }
                     } label: {
-                        Image(systemName: "arrow.up.circle.fill")
-                            .font(.system(size: 32))
-                            .foregroundStyle(UsTwoTheme.accent)
-                            .frame(width: UsTwoTheme.minTouchSize, height: UsTwoTheme.minTouchSize)
+                        Image(systemName: "arrow.up")
+                            .font(.subheadline.weight(.bold))
+                            .foregroundStyle(.white)
+                            .frame(width: 38, height: 38)
+                            .background(UsTwoTheme.accentGradient)
+                            .clipShape(Circle())
+                            .shadow(color: UsTwoTheme.accent.opacity(0.32), radius: 6, y: 2)
                     }
+                    .buttonStyle(UsTwoTactileButtonStyle())
+                    .frame(minWidth: UsTwoTheme.minTouchSize, minHeight: UsTwoTheme.minTouchSize)
                     .accessibilityLabel("Gửi tin nhắn")
                 }
             }
             .padding(.horizontal, 10)
-            .padding(.vertical, 8)
-            .background(UsTwoTheme.background)
+            .padding(.vertical, 4)
+            .background(UsTwoTheme.surface)
+            .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 28, style: .continuous).stroke(UsTwoTheme.divider, lineWidth: 1))
+            .shadow(color: UsTwoTheme.cardShadow, radius: 12, y: 4)
+            .padding(.horizontal, 12)
+            .padding(.bottom, 8)
+            .padding(.top, 4)
         }
     }
 
@@ -366,7 +533,6 @@ public struct ChatTabView: View {
             disappearSeconds: disappearSeconds,
             scheduledFor: scheduledDate
         )
-        // Optimistic local bubble merged cleanly with server response via clientMessageId (AC07)
         let optimistic = ChatMessageItem(
             id: UUID(), seq: env.lastSeq + 1, clientMessageId: outbox.clientId, coupleId: couple.id,
             senderId: uid, kind: "text", body: text, mediaId: nil, momentId: nil,
