@@ -23,18 +23,22 @@ final class UsTwoJourneyUITests: XCTestCase {
         XCTAssertFalse(app.buttons["Nhớ"].exists, "V6-01 violation: QuickTouch 'Nhớ' must NOT appear on Home.")
 
         // V6-02: Wait >1.0s so 08:20 iced coffee photo qualifies as seen -> leaving exact "2 ảnh chưa xem" (08:12 & 08:16)!
-        settle(1.6)
         let unseenBtn = app.buttons["home_unseen_button"]
-        XCTAssertTrue(unseenBtn.waitForExistence(timeout: 5), "V6-02: '2 ảnh chưa xem' button must appear after 08:20 is seen.")
+        XCTAssertTrue(unseenBtn.waitForExistence(timeout: 5), "V6-02: Unseen button must appear on launch.")
+        let twoUnreadPred = NSPredicate(format: "label CONTAINS '2 ảnh chưa xem'")
+        let twoUnreadExp = XCTNSPredicateExpectation(predicate: twoUnreadPred, object: unseenBtn)
+        XCTAssertEqual(XCTWaiter.wait(for: [twoUnreadExp], timeout: 4.5), .completed, "V6-02: Header must decrement to '2 ảnh chưa xem' once 08:20 qualifies (>=1s).")
         attachScreenshot(name: "V6-M01-Home-2Unread-Light-An")
 
-        // V6-03: Tap "2 ảnh chưa xem" -> jumps to oldest unseen (08:12), wait 1.5s -> decrements to 1, tap -> 08:16 -> disappears!
+        // V6-03: Tap "2 ảnh chưa xem" -> jumps to oldest unseen (08:12), waits >=1s -> decrements to 1, tap -> 08:16 -> disappears!
         unseenBtn.tap()
-        settle(1.6)
-        XCTAssertTrue(unseenBtn.exists, "V6-03: 1 unseen moment (08:16) should remain after viewing 08:12.")
+        let oneUnreadPred = NSPredicate(format: "label CONTAINS '1 ảnh chưa xem'")
+        let oneUnreadExp = XCTNSPredicateExpectation(predicate: oneUnreadPred, object: unseenBtn)
+        XCTAssertEqual(XCTWaiter.wait(for: [oneUnreadExp], timeout: 4.5), .completed, "V6-03: 1 unseen moment (08:16) should remain after viewing 08:12 >=1s.")
         unseenBtn.tap()
-        settle(1.6)
-        XCTAssertFalse(unseenBtn.exists, "V6-03: Unseen indicator must hide once all unseen photos have been viewed >=1s.")
+        let zeroUnreadPred = NSPredicate(format: "exists == false")
+        let zeroUnreadExp = XCTNSPredicateExpectation(predicate: zeroUnreadPred, object: unseenBtn)
+        XCTAssertEqual(XCTWaiter.wait(for: [zeroUnreadExp], timeout: 4.5), .completed, "V6-03: Unseen indicator must hide once all unseen photos have been viewed >=1s.")
 
         // Tab 2: Bản đồ (02-Ban-do.png)
         let mapTab = tabBar.buttons["Bản đồ"]

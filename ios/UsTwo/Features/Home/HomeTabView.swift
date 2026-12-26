@@ -159,7 +159,11 @@ public struct HomeTabView: View {
             }
             .onChange(of: env.selectedHomeMomentId) { _, newId in
                 showCaptionExpanded = false
-                if primaryImageLoadedMomentId != newId {
+                if let newId,
+                   let match = env.partnerMoments.first(where: { $0.id == newId }),
+                   (match.localThumbnailData != nil || env.mediaCache[match.mediaId] != nil) {
+                    primaryImageLoadedMomentId = newId
+                } else if primaryImageLoadedMomentId != newId {
                     primaryImageLoadedMomentId = nil
                 }
                 visibilityGate.reset()
@@ -213,9 +217,10 @@ public struct HomeTabView: View {
                     selectMoment(latest.id)
                 } label: {
                     Text("Về hôm nay")
-                        .font(.caption.weight(.semibold))
+                        .font(.system(size: 12, weight: .semibold))
+                        .lineLimit(1)
                         .foregroundStyle(UsTwoTheme.accent)
-                        .padding(.horizontal, 9)
+                        .padding(.horizontal, 8)
                         .padding(.vertical, 5)
                         .background(UsTwoTheme.accentSoft)
                         .clipShape(Capsule())
@@ -223,7 +228,7 @@ public struct HomeTabView: View {
                 .accessibilityLabel("Quay về ảnh mới nhất hôm nay")
             }
 
-            Spacer(minLength: 6)
+            Spacer(minLength: 4)
 
             // "2 ảnh chưa xem ›" — hidden when 0 (V6 Section 4.1)
             if activeCardKey == "moment", env.unseenPartnerMomentCount > 0 {
@@ -239,6 +244,8 @@ public struct HomeTabView: View {
                         Text("\(env.unseenPartnerMomentCount) ảnh chưa xem")
                             .font(.system(size: 14, weight: .semibold))
                             .monospacedDigit()
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
                         Image(systemName: "chevron.right")
                             .font(.system(size: 11, weight: .bold))
                     }
@@ -247,7 +254,7 @@ public struct HomeTabView: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("home_unseen_button")
-                .accessibilityLabel("Xem \(env.unseenPartnerMomentCount) ảnh chưa xem")
+                .accessibilityLabel("\(env.unseenPartnerMomentCount) ảnh chưa xem")
             }
 
             Menu {
@@ -327,7 +334,7 @@ public struct HomeTabView: View {
                         }
 
                         // 1. Hero Partner Photo (aligned edge-to-edge with thumbnail strip, ZERO text overlay)
-                        heroPhotoCard(moment: moment, width: availableW, height: heroHeight, viewportHeight: outerGeo.size.height)
+                        heroPhotoCard(moment: moment, width: availableW, height: heroHeight, viewportFrame: outerGeo.frame(in: .global))
 
                         // 2. Author Row: Real Avatar + "Bình · 08:20" + Unexpired Status + Bookmark
                         authorRow(for: moment)
@@ -412,7 +419,7 @@ public struct HomeTabView: View {
         }
     }
 
-    private func heroPhotoCard(moment: MomentItem, width: CGFloat, height: CGFloat, viewportHeight: CGFloat) -> some View {
+    private func heroPhotoCard(moment: MomentItem, width: CGFloat, height: CGFloat, viewportFrame: CGRect) -> some View {
         MomentImageView(moment: moment) { loaded in
             if loaded {
                 primaryImageLoadedMomentId = moment.id
@@ -427,10 +434,10 @@ public struct HomeTabView: View {
             GeometryReader { geo in
                 Color.clear
                     .onAppear {
-                        updateVisibleFraction(frame: geo.frame(in: .global), viewportHeight: viewportHeight)
+                        updateVisibleFraction(frame: geo.frame(in: .global), viewportFrame: viewportFrame)
                     }
                     .onChange(of: geo.frame(in: .global).minY) { _, _ in
-                        updateVisibleFraction(frame: geo.frame(in: .global), viewportHeight: viewportHeight)
+                        updateVisibleFraction(frame: geo.frame(in: .global), viewportFrame: viewportFrame)
                     }
             }
         )
@@ -860,13 +867,13 @@ public struct HomeTabView: View {
 
     // MARK: - Seen Qualification Loop (1.0s Continuous >=60% Visibility — V6-02 / V6-03 / V6-04)
 
-    private func updateVisibleFraction(frame: CGRect, viewportHeight: CGFloat) {
-        guard frame.height > 1, viewportHeight > 1 else {
+    private func updateVisibleFraction(frame: CGRect, viewportFrame: CGRect) {
+        guard frame.height > 1, viewportFrame.height > 1 else {
             primaryVisibleFraction = 0
             return
         }
-        let visibleTop = max(frame.minY, 0)
-        let visibleBottom = min(frame.maxY, viewportHeight)
+        let visibleTop = max(frame.minY, viewportFrame.minY)
+        let visibleBottom = min(frame.maxY, viewportFrame.maxY)
         let visibleH = max(0, visibleBottom - visibleTop)
         primaryVisibleFraction = min(1.0, visibleH / frame.height)
     }

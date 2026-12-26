@@ -76,32 +76,47 @@ public struct MainFiveTabView: View {
         let isCameraTab = env.selectedTab == .capture
         TabView(selection: $env.selectedTab) {
             HomeTabView()
-                .tabItem { Label("Trang chủ", systemImage: "house") }
+                .tabItem {
+                    Label("Trang chủ", systemImage: "house")
+                        .environment(\.symbolVariants, env.selectedTab == .home ? .fill : .none)
+                }
                 .tag(MainTab.home)
                 .toolbarBackground(UsTwoTheme.background, for: .tabBar)
                 .toolbarBackground(.visible, for: .tabBar)
 
             MapTabView()
-                .tabItem { Label("Bản đồ", systemImage: "mappin") }
+                .tabItem {
+                    Label("Bản đồ", systemImage: "mappin")
+                        .environment(\.symbolVariants, .none)
+                }
                 .tag(MainTab.map)
                 .toolbarBackground(UsTwoTheme.background, for: .tabBar)
                 .toolbarBackground(.visible, for: .tabBar)
 
             CaptureTabView()
-                .tabItem { Label("Chụp", systemImage: "camera") }
+                .tabItem {
+                    Label("Chụp", systemImage: "camera")
+                        .environment(\.symbolVariants, env.selectedTab == .capture ? .fill : .none)
+                }
                 .tag(MainTab.capture)
                 .toolbarBackground(Color.black, for: .tabBar)
                 .toolbarBackground(.visible, for: .tabBar)
                 .toolbarColorScheme(.dark, for: .tabBar)
 
             ChatTabView()
-                .tabItem { Label("Chat", systemImage: "bubble.left") }
+                .tabItem {
+                    Label("Chat", systemImage: "bubble.left")
+                        .environment(\.symbolVariants, env.selectedTab == .chat ? .fill : .none)
+                }
                 .tag(MainTab.chat)
                 .toolbarBackground(UsTwoTheme.background, for: .tabBar)
                 .toolbarBackground(.visible, for: .tabBar)
 
             UsTabView()
-                .tabItem { Label("Hai đứa", systemImage: "person.2") }
+                .tabItem {
+                    Label("Hai đứa", systemImage: "person.2")
+                        .environment(\.symbolVariants, env.selectedTab == .us ? .fill : .none)
+                }
                 .tag(MainTab.us)
                 .toolbarBackground(UsTwoTheme.background, for: .tabBar)
                 .toolbarBackground(.visible, for: .tabBar)

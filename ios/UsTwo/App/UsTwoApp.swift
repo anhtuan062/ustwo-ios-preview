@@ -31,6 +31,7 @@ struct UsTwoApp: App {
         let memKeys = InMemorySecureStore()
         try? memKeys.setString(PreviewRole.an.userId.uuidString, forKey: KeychainStore.Key.userId)
         try? memKeys.setString("preview-token", forKey: KeychainStore.Key.accessToken)
+        let previewDefaults = UserDefaults(suiteName: "ustwo.preview.\(UUID().uuidString)") ?? .standard
         let environment = AppEnvironment(
             config: AppConfig(
                 supabaseURL: nil, supabasePublishableKey: "", buildFlavor: .core,
@@ -40,7 +41,8 @@ struct UsTwoApp: App {
             clock: previewStore.clock,
             secureStore: memKeys,
             gateway: previewGateway,
-            modelContext: container.mainContext
+            modelContext: container.mainContext,
+            seenStore: MomentSeenStore(defaults: previewDefaults)
         )
         _env = State(initialValue: environment)
         #else

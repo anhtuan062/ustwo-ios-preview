@@ -458,9 +458,23 @@ public final class AppEnvironment {
             self.hasMorePartnerMoments = true
         }
 
+        // Reconcile any locally-seen moments that server hasn't acknowledged yet (offline-to-online catch-up!)
+        let pendingLocalSeenIds = page.items
+            .filter { $0.recalledAt == nil && $0.isSeenByViewer != true && seenMomentIds.contains($0.id) }
+            .map(\.id)
+        if !pendingLocalSeenIds.isEmpty {
+            let cid = couple.id
+            Task {
+                for pendingId in pendingLocalSeenIds {
+                    try? await self.gateway.markMomentSeen(coupleId: cid, momentId: pendingId)
+                }
+            }
+        }
+
         // Compute honest unseen count combining server total & local optimistic marks
+        let adjustedServerUnseen = max(0, page.unseenTotalCount - pendingLocalSeenIds.count)
         let localUnseenInLoaded = merged.filter { !seenMomentIds.contains($0.id) }.count
-        self.unseenPartnerMomentCount = max(page.unseenTotalCount, localUnseenInLoaded)
+        self.unseenPartnerMomentCount = max(adjustedServerUnseen, localUnseenInLoaded)
 
         // Preserve user's current selection if valid; never yank them away while reading older photo or typing!
         if let currentId = selectedHomeMomentId, merged.contains(where: { $0.id == currentId }) {
