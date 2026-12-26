@@ -82,6 +82,30 @@ public enum LocationPrecision: String, Codable, CaseIterable, Sendable {
 public enum CoupleCalendarMath {
     public static let milestones: [Int] = [100, 200, 365, 500, 1000]
 
+    public static let defaultCounterLabel: String = "ngày quen nhau"
+
+    public static let suggestedCounterLabels: [String] = [
+        "ngày quen nhau",
+        "ngày bên nhau",
+        "ngày yêu nhau",
+        "ngày thương nhau",
+        "ngày chung nhà",
+        "ngày đồng hành"
+    ]
+
+    public static func normalizedCounterLabel(_ raw: String?) -> String {
+        let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return trimmed.isEmpty ? defaultCounterLabel : String(trimmed.prefix(40))
+    }
+
+    public static func anniversaryTitle(for counterLabel: String?) -> String {
+        let label = normalizedCounterLabel(counterLabel)
+        if label.lowercased().hasPrefix("kỷ niệm") {
+            return label
+        }
+        return "Kỷ niệm \(label)"
+    }
+
     /// Start date counts as Day 1 in the couple's chosen timezone (default Asia/Ho_Chi_Minh).
     public static func loveDayCount(startDate: Date, now: Date, timeZoneIdentifier: String) -> Int? {
         var calendar = Calendar(identifier: .gregorian)

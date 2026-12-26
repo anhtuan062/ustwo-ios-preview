@@ -26,6 +26,8 @@ public final class LocationPrivacyService: NSObject {
     private let syncEngine: SyncEngine
     private let clock: ClockProtocol
     private var activeCoupleId: UUID?
+    private var baseSharingSettings: SharingSettingsDTO = .privacyDefault
+    private var hasSyncedServerGrant: Bool = false
     private var lastPublishedAt: Date?
 
     public static let maxFreshAgeSeconds: TimeInterval = 30 * 60
@@ -43,6 +45,8 @@ public final class LocationPrivacyService: NSObject {
 
     public func configure(coupleId: UUID, settings: SharingSettingsDTO) {
         self.activeCoupleId = coupleId
+        self.baseSharingSettings = settings
+        self.hasSyncedServerGrant = false
         // Always-on precise continuous sharing per user requirement
         self.sharingMode = .smart
         self.previousMode = .smart
@@ -88,7 +92,19 @@ public final class LocationPrivacyService: NSObject {
             manager.desiredAccuracy = kCLLocationAccuracyBest
             manager.distanceFilter = 20
             manager.startUpdatingLocation()
-            try? await setMode(.smart, precision: .precise)
+            if lastOwnFix == nil {
+                if let cached = manager.location, clock.now.timeIntervalSince(cached.timestamp) <= 5 * 60 {
+                    lastOwnFix = cached
+                } else {
+                    manager.requestLocation()
+                }
+            }
+            if !hasSyncedServerGrant {
+                try? await setMode(.smart, precision: .precise)
+            } else if let fix = lastOwnFix, (lastPublishedAt == nil || clock.now.timeIntervalSince(lastPublishedAt!) >= 20) {
+                lastPublishedAt = nil
+                handleIncomingLocation(fix)
+            }
         }
     }
 
@@ -99,17 +115,23 @@ public final class LocationPrivacyService: NSObject {
             await stopSharingImmediately(revertToPrevious: false)
             return
         }
-        var dto = SharingSettingsDTO.privacyDefault
+        var dto = baseSharingSettings
         dto.locationMode = mode
         dto.locationPrecision = precision
         let version = try await gateway.updateSharingSettings(coupleId: coupleId, settings: dto)
+        self.baseSharingSettings = dto
         self.grantVersion = version
+        self.hasSyncedServerGrant = true
         self.sharingMode = mode
         self.previousMode = mode
         self.precision = precision
         self.liveExpiresAt = nil
         self.pendingOfflineStopSync = false
+        self.lastPublishedAt = nil
         applyCoreLocationMode()
+        if let fix = lastOwnFix {
+            handleIncomingLocation(fix)
+        }
     }
 
     /// Live sharing strictly supports 15/30/60 minutes and requires server confirmation (B03 / U08).
@@ -360,5 +382,9 @@ extension LocationPrivacyService: CLLocationManagerDelegate {
         Task { @MainActor in
             self.handleIncomingLocation(latest)
         }
+    }
+
+    nonisolated public func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
+        // Required by CoreLocation when calling requestLocation(); transient fix errors recover on next update
     }
 }

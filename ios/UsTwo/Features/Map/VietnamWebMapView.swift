@@ -241,14 +241,16 @@ public struct VietnamWebMapView: UIViewRepresentable {
 
             let ownMarker = null, partnerMarker = null, partnerCircle = null, didInitialCenter = false;
 
-            function makePinIcon(p) {
+            function makePinIcon(p, shiftPx, isPartner) {
               const inner = p.avatar
                 ? `<img src="data:image/jpeg;base64,${p.avatar}" />`
                 : `${(p.initials || '?').slice(0, 1)}`;
               const safeLabel = (p.label || '').replace(/</g, '&lt;');
+              const ringColor = isPartner ? '#8B1125' : '#FFFFFF';
+              const shiftStyle = shiftPx ? `margin-left:${shiftPx}px;` : '';
               return L.divIcon({
                 className: '',
-                html: `<div class="pin-wrap"><div class="pin-avatar">${inner}</div><div class="pin-tip"></div><div class="pin-label">${safeLabel}</div></div>`,
+                html: `<div class="pin-wrap" style="${shiftStyle}"><div class="pin-avatar" style="border-color:${ringColor};">${inner}</div><div class="pin-tip" style="border-top-color:${ringColor};"></div><div class="pin-label">${safeLabel}</div></div>`,
                 iconSize: [0, 0]
               });
             }
@@ -258,13 +260,24 @@ public struct VietnamWebMapView: UIViewRepresentable {
               if (partnerMarker) { map.removeLayer(partnerMarker); partnerMarker = null; }
               if (partnerCircle) { map.removeLayer(partnerCircle); partnerCircle = null; }
               const pts = [];
+              let overlapShift = 0;
+              if (state.own && state.partner) {
+                const distM = map.distance([state.own.lat, state.own.lng], [state.partner.lat, state.partner.lng]);
+                if (distM < 35) { overlapShift = 28; }
+              }
               if (state.own) {
                 pts.push([state.own.lat, state.own.lng]);
-                ownMarker = L.marker([state.own.lat, state.own.lng], { icon: makePinIcon(state.own) }).addTo(map);
+                ownMarker = L.marker([state.own.lat, state.own.lng], {
+                  icon: makePinIcon(state.own, -overlapShift, false),
+                  zIndexOffset: 200
+                }).addTo(map);
               }
               if (state.partner) {
                 pts.push([state.partner.lat, state.partner.lng]);
-                partnerMarker = L.marker([state.partner.lat, state.partner.lng], { icon: makePinIcon(state.partner) }).addTo(map);
+                partnerMarker = L.marker([state.partner.lat, state.partner.lng], {
+                  icon: makePinIcon(state.partner, overlapShift, true),
+                  zIndexOffset: 500
+                }).addTo(map);
                 if (state.partner.radius) {
                   partnerCircle = L.circle([state.partner.lat, state.partner.lng], {
                     radius: state.partner.radius,

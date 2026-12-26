@@ -189,10 +189,10 @@ def test_ios_swift_sources_structural_integrity_and_no_placeholders():
         closes = stripped.count("}")
         assert opens == closes, f"Unbalanced braces in {sf.relative_to(ROOT)}: {opens} '{{' vs {closes} '}}'"
 
-    # Verify exact 5-tab navigation order (M01-M05 Redesign: tab 4 renamed "Chat")
+    # Verify exact 5-tab navigation order (V10: Hôm nay -> Bản đồ -> Khoảnh khắc -> Chat -> Hai đứa)
     root_src = (ROOT / "ios" / "UsTwo" / "App" / "RootView.swift").read_text(encoding="utf-8")
     tab_labels = re.findall(r'Label\("([^"]+)",\s*systemImage:', root_src)
-    assert tab_labels == ["Trang chủ", "Bản đồ", "Chụp", "Chat", "Hai đứa"], f"Unexpected tab order: {tab_labels}"
+    assert tab_labels == ["Hôm nay", "Bản đồ", "Khoảnh khắc", "Chat", "Hai đứa"], f"Unexpected tab order: {tab_labels}"
 
     # Verify WidgetSnapshot never stores secrets or raw GPS coordinates (check non-comment code)
     widget_snap_raw = (ROOT / "ios" / "Shared" / "WidgetSnapshot.swift").read_text(encoding="utf-8")

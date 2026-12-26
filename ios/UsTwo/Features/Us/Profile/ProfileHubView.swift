@@ -4,7 +4,7 @@ import UIKit
 
 /// U50 / V8 — Hồ sơ tinh gọn: Ảnh đại diện, Ngày sinh, Thông tin hai đứa & Ghi chú riêng.
 /// - Loại bỏ hoàn toàn phần Cách gọi riêng và Thông tin chia sẻ rườm rà.
-/// - Đồng nhất nhãn "Ngày bắt đầu yêu" để tránh nhầm lẫn.
+/// - Nhãn bộ đếm ngày tùy chỉnh (mặc định "ngày quen nhau") đồng bộ khắp app & Widget.
 public struct ProfileHubView: View {
     @Environment(AppEnvironment.self) private var env
     @State private var privateNotes: [PrivateNoteItem] = []
@@ -19,6 +19,7 @@ public struct ProfileHubView: View {
 
     // Couple edit state
     @State private var coupleName = ""
+    @State private var dayCounterLabel = CoupleCalendarMath.defaultCounterLabel
     @State private var hasStartDate = false
     @State private var startDate = Date()
     @State private var timezone = "Asia/Ho_Chi_Minh"
@@ -97,14 +98,38 @@ public struct ProfileHubView: View {
                         }
                     }
 
-                    // 2. Hai đứa (Đồng nhất nhãn "Ngày bắt đầu yêu")
+                    // 2. Hai đứa (Nhãn bộ đếm tùy chỉnh, mặc định "ngày quen nhau")
                     Section("Hai đứa") {
-                        TextField("Tên cặp đôi (VD: An & Bình)", text: $coupleName)
+                        TextField("Tên hiển thị (VD: An & Bình)", text: $coupleName)
 
-                        Toggle("Đặt ngày bắt đầu yêu", isOn: $hasStartDate)
+                        TextField("Nhãn bộ đếm (VD: ngày quen nhau)", text: $dayCounterLabel)
+
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 8) {
+                                ForEach(CoupleCalendarMath.suggestedCounterLabels, id: \.self) { suggestion in
+                                    let selected = dayCounterLabel.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == suggestion.lowercased()
+                                    Button {
+                                        UsTwoHaptics.light()
+                                        dayCounterLabel = suggestion
+                                    } label: {
+                                        Text(suggestion)
+                                            .font(.caption.weight(.semibold))
+                                            .foregroundStyle(selected ? UsTwoTheme.onAccent : UsTwoTheme.textPrimary)
+                                            .padding(.horizontal, 10)
+                                            .padding(.vertical, 5)
+                                            .background(selected ? UsTwoTheme.accent : UsTwoTheme.surfaceElevated)
+                                            .clipShape(Capsule())
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                            .padding(.vertical, 2)
+                        }
+
+                        Toggle("Đặt ngày bắt đầu", isOn: $hasStartDate)
                             .tint(UsTwoTheme.accent)
                         if hasStartDate {
-                            DatePicker("Ngày bắt đầu yêu", selection: $startDate, displayedComponents: .date)
+                            DatePicker("Ngày bắt đầu", selection: $startDate, displayedComponents: .date)
                         }
 
                         Button("Lưu thông tin hai đứa") {
@@ -116,7 +141,7 @@ public struct ProfileHubView: View {
                             HStack(spacing: 10) {
                                 Image(systemName: "photo.on.rectangle")
                                     .foregroundStyle(UsTwoTheme.accent)
-                                Text(isUploadingMedia ? "Đang cập nhật ảnh bìa..." : "Đổi ảnh bìa tab Hai đứa")
+                                Text(isUploadingMedia ? "Đang cập nhật ảnh bìa..." : "Đổi ảnh bìa (hiển thị ở Hôm nay)")
                                     .foregroundStyle(UsTwoTheme.textPrimary)
                             }
                         }
@@ -201,6 +226,7 @@ public struct ProfileHubView: View {
         guard let couple = env.couple else { return }
         errorBanner = nil
         coupleName = couple.relationshipName
+        dayCounterLabel = couple.dayCounterLabel
         hasStartDate = couple.startDate != nil
         startDate = couple.startDate ?? env.clock.now
         hasSelfBirthday = couple.selfBirthday != nil
@@ -233,11 +259,20 @@ public struct ProfileHubView: View {
         let chosenDate = hasStartDate ? startDate : nil
         let trimmed = coupleName.trimmingCharacters(in: .whitespacesAndNewlines)
         let finalName = trimmed.isEmpty ? "\(env.selfDisplayLabel) & \(env.partnerDisplayLabel)" : trimmed
+        let resolvedLabel = CoupleCalendarMath.normalizedCounterLabel(dayCounterLabel)
         do {
-            try await env.gateway.updateCoupleInfo(coupleId: cid, name: finalName, startDate: chosenDate, timezone: timezone)
+            try await env.gateway.updateCoupleInfo(
+                coupleId: cid,
+                name: finalName,
+                startDate: chosenDate,
+                timezone: timezone,
+                dayCounterLabel: resolvedLabel
+            )
             env.couple?.relationshipName = finalName
             env.couple?.startDate = chosenDate
+            env.couple?.dayCounterLabel = resolvedLabel
             env.couple?.timezone = timezone
+            dayCounterLabel = resolvedLabel
             env.updateWidgetSnapshot()
             statusBanner = "Đã lưu thông tin hai đứa."
             errorBanner = nil

@@ -46,6 +46,12 @@ async function init() {
     }
   }
 
+  // Auto-fill Supabase server URL when opened from UsTwo iOS app (?api=https://...)
+  const apiParam = params.get("api");
+  if (apiParam && apiParam.startsWith("https://") && !getBaseUrl()) {
+    localStorage.setItem(STORAGE.baseUrl, apiParam.replace(/\/+$/, ""));
+  }
+
   $("api-base").value = getBaseUrl();
 
   const banner = $("env-banner");

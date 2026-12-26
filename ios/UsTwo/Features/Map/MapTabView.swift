@@ -111,6 +111,13 @@ public struct MapTabView: View {
                 guard env.selectedTab == .map else { return }
                 env.locationService.checkLiveExpiryIfNeeded()
                 await seedPreviewOwnFixIfNeeded()
+                // Eagerly ensure both self & partner avatar photos are cached so pins render real avatars immediately
+                if let selfAvatarId = env.couple?.selfAvatarMediaId {
+                    _ = await env.loadMediaData(mediaId: selfAvatarId)
+                }
+                if let partnerAvatarId = env.resolvedPartnerAvatarMediaId {
+                    _ = await env.loadMediaData(mediaId: partnerAvatarId)
+                }
                 #if !USTWO_PREVIEW
                 await env.locationService.ensureDefaultSharingOnMapOpen()
                 #endif
@@ -195,7 +202,7 @@ public struct MapTabView: View {
                 lng: $0.coordinate.longitude,
                 label: "Bạn",
                 initials: String(ownName.prefix(1)),
-                avatarBase64: env.resolvedSelfAvatarData?.base64EncodedString(),
+                avatarBase64: Self.compactAvatarBase64(from: env.resolvedSelfAvatarData),
                 accuracyRadiusMeters: nil
             )
         }
@@ -206,7 +213,7 @@ public struct MapTabView: View {
                 lng: lng,
                 label: partnerName,
                 initials: String(partnerName.prefix(1)),
-                avatarBase64: env.resolvedPartnerAvatarData?.base64EncodedString(),
+                avatarBase64: Self.compactAvatarBase64(from: env.resolvedPartnerAvatarData),
                 accuracyRadiusMeters: p.precisionLevel == .approximate ? max(320, p.accuracyMeters ?? 400) : nil
             )
         }()
@@ -219,6 +226,19 @@ public struct MapTabView: View {
         )
         .ignoresSafeArea(edges: .top)
         #endif
+    }
+
+    private static func compactAvatarBase64(from data: Data?) -> String? {
+        guard let data, let img = UIImage(data: data) else { return nil }
+        let target: CGFloat = 96
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: target, height: target))
+        let scaled = renderer.image { _ in
+            let ratio = max(target / max(img.size.width, 1), target / max(img.size.height, 1))
+            let drawW = img.size.width * ratio
+            let drawH = img.size.height * ratio
+            img.draw(in: CGRect(x: (target - drawW) / 2, y: (target - drawH) / 2, width: drawW, height: drawH))
+        }
+        return scaled.jpegData(compressionQuality: 0.78)?.base64EncodedString()
     }
 
     private func vietnamIslandTag(_ title: String) -> some View {

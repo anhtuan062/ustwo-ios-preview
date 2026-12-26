@@ -1,6 +1,23 @@
+import AVKit
 import PhotosUI
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
+
+private struct ChatPickedVideoTransferable: Transferable {
+    let url: URL
+    static var transferRepresentation: some TransferRepresentation {
+        FileRepresentation(contentType: .movie) { movie in
+            SentTransferredFile(movie.url)
+        } importing: { received in
+            let copyURL = FileManager.default.temporaryDirectory
+                .appendingPathComponent("ustwo_chat_pick_\(UUID().uuidString.lowercased()).mov")
+            try? FileManager.default.removeItem(at: copyURL)
+            try FileManager.default.copyItem(at: received.file, to: copyURL)
+            return Self(url: copyURL)
+        }
+    }
+}
 
 /// Tab 4: Chat — UsTwo V6 1-1 Messaging (mockups/04-Chat.png & Section 5.3, U16–U20, V6-13, V6-15)
 /// - Fixed top header: real partner avatar, serif name, unexpired status, search & "..." menu (zero Back button, zero fake online dot).
@@ -25,8 +42,15 @@ public struct ChatTabView: View {
     @State private var showChatInfoSheet = false
     @State private var selectedPhoto: PhotosPickerItem?
     @State private var pendingPhotoData: Data?
+    @State private var pendingVideoURL: URL?
+    @State private var pendingVideoData: Data?
     @State private var pendingPhotoCaption = ""
     @State private var isSendingPhoto = false
+    @State private var isProcessingChatVideo = false
+
+    @State private var expandedTimestampMessageId: UUID?
+    @State private var showExpandedComposerActions = false
+    @State private var doubleTapHeartMessageId: UUID?
 
     @State private var disappearSeconds: Int? = nil
     @State private var scheduledDate: Date? = nil
@@ -171,7 +195,7 @@ public struct ChatTabView: View {
                                     }
 
                                     Color.clear
-                                        .frame(height: 1)
+                                        .frame(height: 2)
                                         .id("chat_bottom_anchor")
                                         .onAppear {
                                             isNearBottom = true
@@ -181,9 +205,10 @@ public struct ChatTabView: View {
                                             isNearBottom = false
                                         }
                                 }
-                                .padding(.horizontal, 14)
+                                .padding(.horizontal, 12)
                                 .padding(.vertical, 8)
                             }
+                            .defaultScrollAnchor(.bottom)
                             .scrollDismissesKeyboard(.interactively)
                             .contentShape(Rectangle())
                             .onTapGesture {
@@ -192,13 +217,45 @@ public struct ChatTabView: View {
                                 }
                             }
                             .onAppear {
-                                if let focused = env.focusedMessageId, displayedMessages.contains(where: { $0.id == focused }) {
-                                    proxy.scrollTo(focused, anchor: .center)
-                                    env.focusedMessageId = nil
-                                    hasScrolledInitially = true
-                                } else if !hasScrolledInitially && !displayedMessages.isEmpty {
-                                    proxy.scrollTo("chat_bottom_anchor", anchor: .bottom)
-                                    hasScrolledInitially = true
+                                Task { @MainActor in
+                                    try? await Task.sleep(for: .milliseconds(60))
+                                    if let focused = env.focusedMessageId, displayedMessages.contains(where: { $0.id == focused }) {
+                                        proxy.scrollTo(focused, anchor: .center)
+                                        env.focusedMessageId = nil
+                                        hasScrolledInitially = true
+                                    } else if !displayedMessages.isEmpty {
+                                        proxy.scrollTo("chat_bottom_anchor", anchor: .bottom)
+                                        isNearBottom = true
+                                        hasUnreadBelow = false
+                                        hasScrolledInitially = true
+                                    }
+                                }
+                            }
+                            .onChange(of: env.selectedTab) { _, tab in
+                                guard tab == .chat else { return }
+                                Task { @MainActor in
+                                    try? await Task.sleep(for: .milliseconds(60))
+                                    if let focused = env.focusedMessageId, displayedMessages.contains(where: { $0.id == focused }) {
+                                        jumpAndHighlight(focused, proxy: proxy)
+                                        env.focusedMessageId = nil
+                                    } else if !displayedMessages.isEmpty {
+                                        proxy.scrollTo("chat_bottom_anchor", anchor: .bottom)
+                                        isNearBottom = true
+                                        hasUnreadBelow = false
+                                    }
+                                }
+                            }
+                            .onChange(of: isComposerFocused) { _, focused in
+                                if focused {
+                                    showExpandedComposerActions = false
+                                    if isNearBottom && !displayedMessages.isEmpty {
+                                        Task { @MainActor in
+                                            try? await Task.sleep(for: .milliseconds(160))
+                                            withAnimation(UsTwoTheme.quickAnimation) {
+                                                proxy.scrollTo("chat_bottom_anchor", anchor: .bottom)
+                                            }
+                                        }
+                                    }
                                 }
                             }
                             .onChange(of: env.focusedMessageId) { _, targetId in
@@ -223,36 +280,55 @@ public struct ChatTabView: View {
                                     highlightedMessageId = nil
                                 }
                             }
-                            .onChange(of: displayedMessages.count) { oldCount, newCount in
-                                guard newCount > oldCount, let last = displayedMessages.last else { return }
+                            .onChange(of: displayedMessages.last?.id) { _, newLastId in
+                                guard newLastId != nil, let last = displayedMessages.last else { return }
                                 if !hasScrolledInitially || isNearBottom || last.senderId == env.activeUserId {
-                                    withAnimation(UsTwoTheme.quickAnimation) {
-                                        proxy.scrollTo("chat_bottom_anchor", anchor: .bottom)
+                                    Task { @MainActor in
+                                        try? await Task.sleep(for: .milliseconds(40))
+                                        withAnimation(UsTwoTheme.quickAnimation) {
+                                            proxy.scrollTo("chat_bottom_anchor", anchor: .bottom)
+                                        }
+                                        isNearBottom = true
+                                        hasScrolledInitially = true
+                                        hasUnreadBelow = false
                                     }
-                                    hasScrolledInitially = true
-                                    hasUnreadBelow = false
                                 } else {
                                     hasUnreadBelow = true
                                 }
                                 Task { await markLatestPartnerMessageReadIfPermitted() }
                             }
-                            .overlay(alignment: .bottom) {
-                                if hasUnreadBelow {
+                            .overlay(alignment: .bottomTrailing) {
+                                if !isNearBottom || hasUnreadBelow {
                                     Button {
+                                        UsTwoHaptics.light()
                                         withAnimation(UsTwoTheme.quickAnimation) {
                                             proxy.scrollTo("chat_bottom_anchor", anchor: .bottom)
                                         }
+                                        isNearBottom = true
                                         hasUnreadBelow = false
                                     } label: {
-                                        Label("Tin mới", systemImage: "arrow.down")
-                                            .font(.caption.weight(.semibold))
-                                            .foregroundStyle(UsTwoTheme.onAccent)
-                                            .padding(.horizontal, 14)
-                                            .padding(.vertical, 8)
-                                            .background(UsTwoTheme.accent)
-                                            .clipShape(Capsule())
+                                        HStack(spacing: 5) {
+                                            if hasUnreadBelow {
+                                                Text("Tin mới")
+                                                    .font(.caption.weight(.semibold))
+                                            }
+                                            Image(systemName: "arrow.down")
+                                                .font(.system(size: 13, weight: .bold))
+                                        }
+                                        .foregroundStyle(hasUnreadBelow ? UsTwoTheme.onAccent : UsTwoTheme.textPrimary)
+                                        .padding(.horizontal, hasUnreadBelow ? 13 : 11)
+                                        .padding(.vertical, 9)
+                                        .background(hasUnreadBelow ? UsTwoTheme.accent : UsTwoTheme.surface)
+                                        .clipShape(Capsule())
+                                        .overlay(
+                                            Capsule().stroke(hasUnreadBelow ? Color.clear : UsTwoTheme.divider, lineWidth: 1)
+                                        )
+                                        .shadow(color: .black.opacity(0.14), radius: 8, y: 3)
                                     }
+                                    .padding(.trailing, 14)
                                     .padding(.bottom, 10)
+                                    .transition(.scale(scale: 0.85).combined(with: .opacity))
+                                    .accessibilityLabel("Cuộn xuống tin nhắn mới nhất")
                                 }
                             }
                         }
@@ -274,8 +350,16 @@ public struct ChatTabView: View {
                 Task { await prepareSelectedChatPhoto(item: item) }
             }
             .sheet(isPresented: Binding(
-                get: { pendingPhotoData != nil },
-                set: { if !$0 { pendingPhotoData = nil; pendingPhotoCaption = "" } }
+                get: { pendingPhotoData != nil || pendingVideoURL != nil },
+                set: {
+                    if !$0 {
+                        if let u = pendingVideoURL { try? FileManager.default.removeItem(at: u) }
+                        pendingPhotoData = nil
+                        pendingVideoURL = nil
+                        pendingVideoData = nil
+                        pendingPhotoCaption = ""
+                    }
+                }
             )) {
                 chatPhotoComposerSheet
             }
@@ -300,9 +384,15 @@ public struct ChatTabView: View {
                 get: { fullScreenImageData != nil },
                 set: { if !$0 { fullScreenImageData = nil } }
             )) {
-                if let data = fullScreenImageData, let img = UIImage(data: data) {
-                    simplePhotoLightbox(image: img, isOneTime: false) {
-                        fullScreenImageData = nil
+                if let data = fullScreenImageData {
+                    if CameraMediaProcessor.isMP4VideoData(data) {
+                        ChatFullScreenVideoView(mp4Data: data) {
+                            fullScreenImageData = nil
+                        }
+                    } else if let img = UIImage(data: data) {
+                        simplePhotoLightbox(image: img, isOneTime: false) {
+                            fullScreenImageData = nil
+                        }
                     }
                 }
             }
@@ -590,65 +680,150 @@ public struct ChatTabView: View {
         let replyTarget: ChatMessageItem? = msg.replyToMessageId.flatMap { rid in
             env.messages.first(where: { $0.id == rid })
         }
+        let showPin = !isRecalled && msg.isPinned
+        let showReactions = !isRecalled && !msg.reactions.isEmpty
+        let showDelivery = isSelf && (isLastOutgoing || msg.deliveryState == .failed)
+        let showExpandedTime = expandedTimestampMessageId == msg.id
 
-        return SwipeToReplyRow(isEnabled: !isRecalled, onTriggerReply: {
+        return SwipeToReplyRow(isEnabled: !isRecalled, isSelf: isSelf, onTriggerReply: {
             env.replyingToMessage = msg
             isComposerFocused = true
         }) {
-            HStack(alignment: .bottom, spacing: 8) {
-                if isSelf { Spacer(minLength: 48) }
+            HStack(alignment: .bottom, spacing: 7) {
+                if isSelf {
+                    Spacer(minLength: 48)
+                } else {
+                    // Meta Messenger / Instagram DM partner mini-avatar on the last incoming bubble of a group
+                    if isLastInGroup {
+                        AvatarBadgeView(
+                            initials: String(env.partnerDisplayLabel.prefix(1)),
+                            imageData: env.resolvedPartnerAvatarData,
+                            size: 26,
+                            accent: UsTwoTheme.accent,
+                            borderColor: UsTwoTheme.divider,
+                            borderWidth: 0.8
+                        )
+                        .padding(.bottom, showReactions ? 10 : 2)
+                    } else {
+                        Color.clear.frame(width: 26, height: 1)
+                    }
+                }
 
-                VStack(alignment: isSelf ? .trailing : .leading, spacing: 4) {
-                    Group {
-                        if let target = replyTarget {
-                            VStack(alignment: .leading, spacing: 0) {
-                                Button {
-                                    onTapQuote(target.id)
-                                } label: {
-                                    attachedQuoteHeader(target: target)
+                VStack(alignment: isSelf ? .trailing : .leading, spacing: 3) {
+                    ZStack(alignment: isSelf ? .bottomLeading : .bottomTrailing) {
+                        Group {
+                            if let target = replyTarget {
+                                VStack(alignment: .leading, spacing: 0) {
+                                    Button {
+                                        onTapQuote(target.id)
+                                    } label: {
+                                        attachedQuoteHeader(target: target)
+                                    }
+                                    .buttonStyle(.plain)
+
+                                    bubbleInnerContent(msg, isSelf: isSelf)
+                                        .padding(.horizontal, 14)
+                                        .padding(.vertical, 10)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .background(isSelf ? UsTwoTheme.accent : UsTwoTheme.bubbleIncoming)
+                                        .foregroundStyle(isSelf ? UsTwoTheme.onAccent : UsTwoTheme.textPrimary)
                                 }
-                                .buttonStyle(.plain)
-
-                                bubbleInnerContent(msg, isSelf: isSelf)
-                                    .padding(.horizontal, 14)
-                                    .padding(.vertical, 10)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .background(isSelf ? UsTwoTheme.accent : UsTwoTheme.bubbleIncoming)
-                                    .foregroundStyle(isSelf ? UsTwoTheme.onAccent : UsTwoTheme.textPrimary)
-                            }
-                            .frame(maxWidth: 252, alignment: .leading)
-                            .clipShape(
-                                UnevenRoundedRectangle(
-                                    topLeadingRadius: 16,
-                                    bottomLeadingRadius: isSelf ? 18 : (isLastInGroup ? 4 : 18),
-                                    bottomTrailingRadius: isSelf ? (isLastInGroup ? 4 : 18) : 18,
-                                    topTrailingRadius: 16,
-                                    style: .continuous
+                                .frame(maxWidth: 252, alignment: .leading)
+                                .clipShape(
+                                    UnevenRoundedRectangle(
+                                        topLeadingRadius: 16,
+                                        bottomLeadingRadius: isSelf ? 18 : (isLastInGroup ? 4 : 18),
+                                        bottomTrailingRadius: isSelf ? (isLastInGroup ? 4 : 18) : 18,
+                                        topTrailingRadius: 16,
+                                        style: .continuous
+                                    )
                                 )
-                            )
-                        } else {
-                            bubbleContainer(msg, isSelf: isSelf, isLastInGroup: isLastInGroup)
+                            } else {
+                                bubbleContainer(msg, isSelf: isSelf, isLastInGroup: isLastInGroup)
+                            }
+                        }
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                                .stroke(UsTwoTheme.accent, lineWidth: isHighlighted ? 2.5 : 0)
+                        )
+                        .overlay {
+                            if doubleTapHeartMessageId == msg.id {
+                                Text("❤️")
+                                    .font(.system(size: 36))
+                                    .shadow(color: .black.opacity(0.25), radius: 6, y: 2)
+                                    .transition(.scale(scale: 0.4).combined(with: .opacity))
+                                    .allowsHitTesting(false)
+                            }
+                        }
+                        .onTapGesture(count: 2) {
+                            guard !isRecalled else { return }
+                            UsTwoHaptics.light()
+                            withAnimation(.spring(response: 0.25, dampingFraction: 0.65)) {
+                                doubleTapHeartMessageId = msg.id
+                            }
+                            Task {
+                                await react(msg, emoji: "❤️")
+                                try? await Task.sleep(for: .milliseconds(650))
+                                if doubleTapHeartMessageId == msg.id {
+                                    withAnimation(.easeOut(duration: 0.2)) {
+                                        doubleTapHeartMessageId = nil
+                                    }
+                                }
+                            }
+                        }
+                        .onTapGesture(count: 1) {
+                            if isComposerFocused {
+                                dismissChatKeyboard()
+                            } else {
+                                withAnimation(.easeInOut(duration: 0.16)) {
+                                    expandedTimestampMessageId = (expandedTimestampMessageId == msg.id) ? nil : msg.id
+                                }
+                            }
+                        }
+                        .onLongPressGesture(minimumDuration: 0.30) {
+                            guard !isRecalled else { return }
+                            UsTwoHaptics.medium()
+                            dismissChatKeyboard()
+                            withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
+                                actionOverlayMessage = msg
+                            }
+                        }
+
+                        // Meta-style overlapping reaction pill tucked neatly on bottom corner of bubble
+                        if showReactions {
+                            let emojis = Array(msg.reactions.values)
+                            HStack(spacing: 2) {
+                                Text(emojis.joined(separator: ""))
+                                    .font(.system(size: 13))
+                                if emojis.count > 1 {
+                                    Text("\(emojis.count)")
+                                        .font(.system(size: 11, weight: .semibold))
+                                        .foregroundStyle(UsTwoTheme.textSecondary)
+                                }
+                            }
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 3)
+                            .background(UsTwoTheme.surface)
+                            .clipShape(Capsule())
+                            .overlay(Capsule().stroke(UsTwoTheme.background, lineWidth: 2))
+                            .shadow(color: .black.opacity(0.08), radius: 3, y: 1)
+                            .offset(x: isSelf ? -6 : 6, y: 11)
+                            .allowsHitTesting(false)
                         }
                     }
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 18, style: .continuous)
-                            .stroke(UsTwoTheme.accent, lineWidth: isHighlighted ? 2.5 : 0)
-                    )
-                    .onLongPressGesture(minimumDuration: 0.32) {
-                        guard !isRecalled else { return }
-                        UsTwoHaptics.medium()
-                        dismissChatKeyboard()
-                        withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
-                            actionOverlayMessage = msg
-                        }
+                    .padding(.bottom, showReactions ? 10 : 0)
+
+                    if showExpandedTime {
+                        Text(msg.createdAt.formatted(date: .omitted, time: .shortened))
+                            .font(.system(size: 11))
+                            .monospacedDigit()
+                            .foregroundStyle(UsTwoTheme.textSecondary)
+                            .padding(.horizontal, 4)
+                            .transition(.opacity)
                     }
 
-                    // Reactions / Pin (NEVER shown on recalled messages!) / Honest delivery status on last outgoing
-                    let showPin = !isRecalled && msg.isPinned
-                    let showReactions = !isRecalled && !msg.reactions.isEmpty
-                    let showDelivery = isSelf && (isLastOutgoing || msg.deliveryState == .failed)
-
-                    if showPin || showReactions || showDelivery {
+                    // Pin badge & Meta-style Delivery / Mini-Avatar Read Receipt on last outgoing
+                    if showPin || showDelivery {
                         HStack(spacing: 6) {
                             if showPin {
                                 Label("Đã ghim", systemImage: "pin.fill")
@@ -658,15 +833,6 @@ public struct ChatTabView: View {
                                     .padding(.vertical, 2)
                                     .background(UsTwoTheme.accentSoft)
                                     .clipShape(Capsule())
-                            }
-                            if showReactions {
-                                Text(msg.reactions.values.joined(separator: " "))
-                                    .font(.caption)
-                                    .padding(.horizontal, 8)
-                                    .padding(.vertical, 2)
-                                    .background(UsTwoTheme.surface)
-                                    .clipShape(Capsule())
-                                    .overlay(Capsule().stroke(UsTwoTheme.divider, lineWidth: 1))
                             }
                             if showDelivery {
                                 if msg.deliveryState == .failed {
@@ -678,16 +844,29 @@ public struct ChatTabView: View {
                                     }
                                     .font(.caption2.weight(.semibold))
                                     .foregroundStyle(UsTwoTheme.statusDanger)
+                                } else if msg.deliveryState == .read && env.sharingSettings.shareReadReceipts {
+                                    HStack(spacing: 4) {
+                                        AvatarBadgeView(
+                                            initials: String(env.partnerDisplayLabel.prefix(1)),
+                                            imageData: env.resolvedPartnerAvatarData,
+                                            size: 15,
+                                            accent: UsTwoTheme.accent
+                                        )
+                                        Text("Đã xem")
+                                            .font(.system(size: 11.5))
+                                            .foregroundStyle(UsTwoTheme.textSecondary)
+                                    }
                                 } else {
                                     let label = deliveryLabel(msg.deliveryState)
                                     if !label.isEmpty {
                                         Text(label)
-                                            .font(.system(size: 12))
+                                            .font(.system(size: 11.5))
                                             .foregroundStyle(UsTwoTheme.textSecondary)
                                     }
                                 }
                             }
                         }
+                        .padding(.top, 1)
                     }
                 }
 
@@ -855,10 +1034,11 @@ public struct ChatTabView: View {
 
     @ViewBuilder
     private func bubbleContainer(_ msg: ChatMessageItem, isSelf: Bool, isLastInGroup: Bool) -> some View {
-        let isPhotoCard = (msg.kind == "photo" || msg.kind == "moment") && msg.recalledAt == nil && !msg.isOneTime
+        let isPhotoCard = (msg.kind == "photo" || msg.kind == "moment" || msg.kind == "video") && msg.recalledAt == nil && !msg.isOneTime
+        let isPureEmojiText = msg.kind == "text" && msg.recalledAt == nil && !msg.isOneTime && isPureShortEmoji(msg.body)
 
         if isPhotoCard, let mediaId = msg.mediaId {
-            // Photo and caption separated cleanly so long-pressing or tapping text NEVER hijacks into lightbox!
+            // Photo/Video and caption separated cleanly so long-pressing or tapping text NEVER hijacks into lightbox!
             VStack(alignment: .leading, spacing: 0) {
                 ChatMediaThumbnailView(mediaId: mediaId, width: 256, height: 228) { data in
                     fullScreenImageData = data
@@ -879,6 +1059,12 @@ public struct ChatTabView: View {
             }
             .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
             .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        } else if isPureEmojiText, let body = msg.body {
+            // Meta Messenger / Instagram DM expressive jumbo emoji (borderless)
+            Text(body.trimmingCharacters(in: .whitespacesAndNewlines))
+                .font(.system(size: 40))
+                .padding(.horizontal, 4)
+                .padding(.vertical, 2)
         } else {
             bubbleInnerContent(msg, isSelf: isSelf)
                 .padding(.horizontal, 14)
@@ -894,6 +1080,16 @@ public struct ChatTabView: View {
                         style: .continuous
                     )
                 )
+        }
+    }
+
+    private func isPureShortEmoji(_ text: String?) -> Bool {
+        guard let trimmed = text?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !trimmed.isEmpty, trimmed.count <= 3 else { return false }
+        return trimmed.allSatisfy { char in
+            char.unicodeScalars.contains { scalar in
+                scalar.properties.isEmojiPresentation || (scalar.properties.isEmoji && scalar.value > 0x238C)
+            }
         }
     }
 
@@ -1081,37 +1277,89 @@ public struct ChatTabView: View {
                 .padding(.vertical, 8)
             }
 
-            // V6 Composer Row (04-Chat.png): Outlined (+) circle | White pill "Tin nhắn" + smiley | Burgundy circular Mic/Send
-            HStack(alignment: .bottom, spacing: 10) {
-                Button {
-                    UsTwoHaptics.light()
-                    dismissChatKeyboard()
-                    showPlusSheet = true
-                } label: {
-                    Image(systemName: "plus")
-                        .font(.system(size: 18, weight: .regular))
-                        .foregroundStyle(UsTwoTheme.textPrimary)
-                        .frame(width: 32, height: 32)
-                        .overlay(Circle().stroke(UsTwoTheme.textPrimary.opacity(0.65), lineWidth: 1.3))
-                        .frame(width: 36, height: UsTwoTheme.minTouchSize)
-                }
-                .accessibilityLabel("Thêm tùy chọn gửi")
+            // Meta Messenger / Instagram DM Composer Row (collapsible left tools + Mic inside pill + Quick Heart / Send)
+            let isTyping = !draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            let collapseTools = (isTyping || isComposerFocused) && !showExpandedComposerActions
 
-                PhotosPicker(selection: $selectedPhoto, matching: .images) {
-                    Image(systemName: "photo")
-                        .font(.system(size: 19, weight: .regular))
-                        .foregroundStyle(UsTwoTheme.textPrimary.opacity(0.85))
-                        .frame(width: 34, height: UsTwoTheme.minTouchSize)
-                }
-                .accessibilityLabel("Chọn ảnh kèm lời nhắn")
+            HStack(alignment: .bottom, spacing: 8) {
+                if collapseTools {
+                    Button {
+                        UsTwoHaptics.light()
+                        withAnimation(UsTwoTheme.quickAnimation) {
+                            showExpandedComposerActions = true
+                        }
+                    } label: {
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 17, weight: .semibold))
+                            .foregroundStyle(UsTwoTheme.accent)
+                            .frame(width: 34, height: UsTwoTheme.minTouchSize)
+                    }
+                    .accessibilityLabel("Mở rộng công cụ gửi")
+                } else {
+                    Button {
+                        UsTwoHaptics.light()
+                        dismissChatKeyboard()
+                        showPlusSheet = true
+                    } label: {
+                        Image(systemName: "plus.circle.fill")
+                            .font(.system(size: 26))
+                            .foregroundStyle(UsTwoTheme.accent)
+                            .frame(width: 32, height: UsTwoTheme.minTouchSize)
+                    }
+                    .accessibilityLabel("Thêm tùy chọn gửi")
 
-                HStack(alignment: .center, spacing: 6) {
-                    TextField("Tin nhắn", text: $draftText, axis: .vertical)
+                    Button {
+                        UsTwoHaptics.light()
+                        dismissChatKeyboard()
+                        env.cameraReplyContext = nil
+                        env.pendingOpenCameraSheet = true
+                        env.selectedTab = .capture
+                    } label: {
+                        Image(systemName: "camera.fill")
+                            .font(.system(size: 19))
+                            .foregroundStyle(UsTwoTheme.accent)
+                            .frame(width: 32, height: UsTwoTheme.minTouchSize)
+                    }
+                    .accessibilityLabel("Mở máy ảnh")
+
+                    PhotosPicker(selection: $selectedPhoto, matching: .any(of: [.images, .videos])) {
+                        if isProcessingChatVideo {
+                            ProgressView()
+                                .tint(UsTwoTheme.accent)
+                                .frame(width: 32, height: UsTwoTheme.minTouchSize)
+                        } else {
+                            Image(systemName: "photo.fill")
+                                .font(.system(size: 19))
+                                .foregroundStyle(UsTwoTheme.accent)
+                                .frame(width: 32, height: UsTwoTheme.minTouchSize)
+                        }
+                    }
+                    .disabled(isProcessingChatVideo)
+                    .accessibilityLabel("Chọn ảnh hoặc video kèm lời nhắn")
+                }
+
+                HStack(alignment: .center, spacing: 4) {
+                    TextField("Nhắn tin...", text: $draftText, axis: .vertical)
                         .font(.system(size: 16))
                         .foregroundStyle(UsTwoTheme.textPrimary)
                         .lineLimit(1...4)
                         .padding(.vertical, 9)
                         .focused($isComposerFocused)
+
+                    if !isTyping {
+                        Button {
+                            UsTwoHaptics.medium()
+                            dismissChatKeyboard()
+                            Task { _ = await env.voiceHaptic.startRecording() }
+                        } label: {
+                            Image(systemName: "mic")
+                                .font(.system(size: 18, weight: .medium))
+                                .foregroundStyle(UsTwoTheme.textPrimary.opacity(0.75))
+                                .frame(width: 32, height: 36)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Ghi tin nhắn thoại")
+                    }
 
                     Button {
                         UsTwoHaptics.light()
@@ -1121,15 +1369,15 @@ public struct ChatTabView: View {
                         }
                     } label: {
                         Image(systemName: "face.smiling")
-                            .font(.system(size: 20, weight: .regular))
+                            .font(.system(size: 19, weight: .regular))
                             .foregroundStyle(showStickerBar ? UsTwoTheme.accent : UsTwoTheme.textPrimary.opacity(0.72))
-                            .frame(width: 34, height: 38)
+                            .frame(width: 32, height: 36)
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("Chọn nhãn dán")
                 }
-                .padding(.leading, 16)
-                .padding(.trailing, 8)
+                .padding(.leading, 14)
+                .padding(.trailing, 6)
                 .background(UsTwoTheme.surface)
                 .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
                 .overlay(
@@ -1137,30 +1385,26 @@ public struct ChatTabView: View {
                         .stroke(UsTwoTheme.divider.opacity(1.3), lineWidth: 1)
                 )
 
-                if draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                if !isTyping {
                     Button {
                         UsTwoHaptics.medium()
-                        dismissChatKeyboard()
-                        Task { _ = await env.voiceHaptic.startRecording() }
+                        Task { await sendQuickHeart() }
                     } label: {
-                        Image(systemName: "mic")
-                            .font(.system(size: 19, weight: .medium))
-                            .foregroundStyle(UsTwoTheme.onAccent)
-                            .frame(width: 44, height: 44)
-                            .background(UsTwoTheme.accent)
-                            .clipShape(Circle())
+                        Text("❤️")
+                            .font(.system(size: 24))
+                            .frame(width: 42, height: 42)
                     }
                     .buttonStyle(UsTwoTactileButtonStyle())
-                    .accessibilityLabel("Ghi tin nhắn thoại")
+                    .accessibilityLabel("Gửi nhanh trái tim")
                 } else {
                     Button {
                         UsTwoHaptics.light()
                         Task { await sendTextMessage() }
                     } label: {
                         Image(systemName: "arrow.up")
-                            .font(.system(size: 18, weight: .semibold))
+                            .font(.system(size: 17, weight: .bold))
                             .foregroundStyle(UsTwoTheme.onAccent)
-                            .frame(width: 44, height: 44)
+                            .frame(width: 40, height: 40)
                             .background(UsTwoTheme.accent)
                             .clipShape(Circle())
                     }
@@ -1168,7 +1412,7 @@ public struct ChatTabView: View {
                     .accessibilityLabel("Gửi tin nhắn")
                 }
             }
-            .padding(.horizontal, 12)
+            .padding(.horizontal, 10)
             .padding(.vertical, 8)
             .background(UsTwoTheme.background)
         }
@@ -1227,50 +1471,71 @@ public struct ChatTabView: View {
 
     private var chatInfoSheet: some View {
         let pinned = activePinnedMessages
+        let sharedMedia = env.messages.filter {
+            ($0.kind == "photo" || $0.kind == "video" || $0.kind == "moment")
+                && $0.recalledAt == nil && !$0.isOneTime && $0.mediaId != nil
+        }.reversed()
+
         return NavigationStack {
             List {
+                // Meta Messenger-style centered profile + 3 circular quick actions
                 Section {
-                    HStack(spacing: 12) {
+                    VStack(spacing: 12) {
                         AvatarBadgeView(
                             initials: String(env.partnerDisplayLabel.prefix(1)),
                             imageData: env.resolvedPartnerAvatarData,
-                            size: 52,
-                            accent: UsTwoTheme.accent
+                            size: 72,
+                            accent: UsTwoTheme.accent,
+                            borderColor: UsTwoTheme.divider,
+                            borderWidth: 1.5
                         )
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text(env.partnerDisplayLabel).font(UsTwoTheme.editorialTitle(20))
+                        VStack(spacing: 3) {
+                            Text(env.partnerDisplayLabel)
+                                .font(UsTwoTheme.editorialTitle(22))
+                                .foregroundStyle(UsTwoTheme.textPrimary)
                             if let statusText = AppEnvironment.formatStatusDisplay(env.activePartnerStatus) {
                                 Text(statusText)
                                     .font(.caption.weight(.medium))
                                     .foregroundStyle(UsTwoTheme.accent)
-                            } else {
-                                Text("Không gian nhắn tin riêng giữa hai bạn")
-                                    .font(.caption)
-                                    .foregroundStyle(UsTwoTheme.textSecondary)
                             }
                         }
+
+                        HStack(spacing: 26) {
+                            metaInfoQuickAction(icon: "magnifyingglass", title: "Tìm kiếm") {
+                                showChatInfoSheet = false
+                                showSearch = true
+                                isSearchFocused = true
+                            }
+                            metaInfoQuickAction(icon: "photo.on.rectangle", title: "Album") {
+                                showChatInfoSheet = false
+                                env.navigateToUs(.albumAndMemoryMap)
+                            }
+                            metaInfoQuickAction(icon: "lock.shield", title: "Riêng tư") {
+                                showChatInfoSheet = false
+                                env.navigateToUs(.privacySettings)
+                            }
+                        }
+                        .padding(.top, 4)
                     }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 8)
                 }
 
-                Section("Thao tác nhanh") {
-                    Button {
-                        showChatInfoSheet = false
-                        showSearch = true
-                        isSearchFocused = true
-                    } label: {
-                        Label("Tìm kiếm trong cuộc trò chuyện", systemImage: "magnifyingglass")
-                    }
-                    Button {
-                        showChatInfoSheet = false
-                        env.navigateToUs(.albumAndMemoryMap)
-                    } label: {
-                        Label("Album ảnh chung", systemImage: "photo.on.rectangle")
-                    }
-                    Button {
-                        showChatInfoSheet = false
-                        env.navigateToUs(.privacySettings)
-                    } label: {
-                        Label("Quyền riêng tư & Xác nhận đã xem", systemImage: "lock.shield")
+                if !sharedMedia.isEmpty {
+                    Section("Ảnh & Video trong cuộc trò chuyện (\(sharedMedia.count))") {
+                        let cols = [GridItem(.flexible(), spacing: 4), GridItem(.flexible(), spacing: 4), GridItem(.flexible(), spacing: 4)]
+                        LazyVGrid(columns: cols, spacing: 4) {
+                            ForEach(Array(sharedMedia.prefix(12))) { item in
+                                if let mid = item.mediaId {
+                                    ChatMediaThumbnailView(mediaId: mid, width: 104, height: 104) { data in
+                                        showChatInfoSheet = false
+                                        fullScreenImageData = data
+                                    }
+                                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                }
+                            }
+                        }
+                        .padding(.vertical, 4)
                     }
                 }
 
@@ -1486,6 +1751,28 @@ public struct ChatTabView: View {
         }
     }
 
+    private func metaInfoQuickAction(icon: String, title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 6) {
+                Image(systemName: icon)
+                    .font(.system(size: 18, weight: .medium))
+                    .foregroundStyle(UsTwoTheme.textPrimary)
+                    .frame(width: 44, height: 44)
+                    .background(UsTwoTheme.surfaceElevated)
+                    .clipShape(Circle())
+                Text(title)
+                    .font(.caption)
+                    .foregroundStyle(UsTwoTheme.textSecondary)
+            }
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func sendQuickHeart() async {
+        draftText = "❤️"
+        await sendTextMessage()
+    }
+
     private func sendSticker(key: String) async {
         guard let couple = env.couple, let uid = env.activeUserId else { return }
         oneTimeError = nil
@@ -1499,12 +1786,18 @@ public struct ChatTabView: View {
     }
 
     private var chatPhotoComposerSheet: some View {
-        NavigationStack {
+        let isVideo = pendingVideoURL != nil
+        return NavigationStack {
             ZStack {
                 UsTwoTheme.background.ignoresSafeArea()
                 ScrollView(showsIndicators: false) {
                     VStack(spacing: 16) {
-                        if let data = pendingPhotoData, let img = UIImage(data: data) {
+                        if let vidURL = pendingVideoURL {
+                            SquareVideoLoopView(videoURL: vidURL, isMuted: false)
+                                .aspectRatio(1, contentMode: .fit)
+                                .frame(maxHeight: 340)
+                                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        } else if let data = pendingPhotoData, let img = UIImage(data: data) {
                             Image(uiImage: img)
                                 .resizable()
                                 .scaledToFit()
@@ -1513,17 +1806,19 @@ public struct ChatTabView: View {
                         }
 
                         VStack(spacing: 6) {
-                            TextField("Thêm lời nhắn kèm ảnh (tùy chọn)…", text: $pendingPhotoCaption, axis: .vertical)
+                            TextField(isVideo ? "Thêm lời nhắn kèm video (tùy chọn)…" : "Thêm lời nhắn kèm ảnh (tùy chọn)…", text: $pendingPhotoCaption, axis: .vertical)
                                 .lineLimit(1...4)
                                 .font(.body)
                                 .padding(.vertical, 8)
                             Divider().overlay(UsTwoTheme.divider)
                         }
 
-                        Toggle("Chỉ xem 1 lần", isOn: $isOneTimeMode)
-                            .tint(UsTwoTheme.accent)
+                        if !isVideo {
+                            Toggle("Chỉ xem 1 lần", isOn: $isOneTimeMode)
+                                .tint(UsTwoTheme.accent)
+                        }
 
-                        UsTwoPrimaryButton("Gửi ảnh", isLoading: isSendingPhoto) {
+                        UsTwoPrimaryButton(isVideo ? "Gửi video" : "Gửi ảnh", isLoading: isSendingPhoto) {
                             Task { await sendPendingChatPhoto() }
                         }
                     }
@@ -1531,12 +1826,15 @@ public struct ChatTabView: View {
                 }
                 .scrollDismissesKeyboard(.interactively)
             }
-            .navigationTitle("Gửi ảnh trong Chat")
+            .navigationTitle(isVideo ? "Gửi video trong Chat" : "Gửi ảnh trong Chat")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Hủy") {
+                        if let u = pendingVideoURL { try? FileManager.default.removeItem(at: u) }
                         pendingPhotoData = nil
+                        pendingVideoURL = nil
+                        pendingVideoData = nil
                         pendingPhotoCaption = ""
                     }
                 }
@@ -1548,15 +1846,35 @@ public struct ChatTabView: View {
     private func prepareSelectedChatPhoto(item: PhotosPickerItem) async {
         showPlusSheet = false
         defer { selectedPhoto = nil }
+        let isVideoItem = item.supportedContentTypes.contains { $0.conforms(to: .movie) || $0.conforms(to: .video) }
+        if isVideoItem {
+            isProcessingChatVideo = true
+            oneTimeError = nil
+            defer { isProcessingChatVideo = false }
+            if let picked = try? await item.loadTransferable(type: ChatPickedVideoTransferable.self),
+               let processed = await CameraMediaProcessor.processVideo(inputURL: picked.url, maxDurationSeconds: 15.0) {
+                try? FileManager.default.removeItem(at: picked.url)
+                let previewURL = FileManager.default.temporaryDirectory
+                    .appendingPathComponent("ustwo_chat_prev_\(UUID().uuidString.lowercased()).mp4")
+                try? processed.mp4Data.write(to: previewURL, options: .atomic)
+                pendingPhotoCaption = draftText.trimmingCharacters(in: .whitespacesAndNewlines)
+                pendingVideoURL = previewURL
+                pendingVideoData = processed.mp4Data
+                pendingPhotoData = nil
+            } else {
+                oneTimeError = "Không thể xử lý video (tối đa 15 giây, dưới 25 MB)."
+            }
+            return
+        }
         guard let data = try? await item.loadTransferable(type: Data.self) else { return }
         pendingPhotoCaption = draftText.trimmingCharacters(in: .whitespacesAndNewlines)
+        pendingVideoURL = nil
+        pendingVideoData = nil
         pendingPhotoData = data
     }
 
     private func sendPendingChatPhoto() async {
-        guard let couple = env.couple, let uid = env.activeUserId,
-              let rawData = pendingPhotoData,
-              let processed = CameraMediaProcessor.sanitizeAndCompress(imageData: rawData) else { return }
+        guard let couple = env.couple, let uid = env.activeUserId else { return }
         isSendingPhoto = true
         oneTimeError = nil
         defer { isSendingPhoto = false }
@@ -1564,25 +1882,48 @@ public struct ChatTabView: View {
         let trimmed = pendingPhotoCaption.trimmingCharacters(in: .whitespacesAndNewlines)
         let replyMsg = env.replyingToMessage
         let replyId: UUID? = (replyMsg?.clientMessageId.hasPrefix("moment-ref:") == true) ? nil : replyMsg?.id
-        let name = "chat_\(UUID().uuidString.lowercased()).jpg"
-        _ = try? env.mediaStore.writeProtectedData(processed.fullJpegData, filename: name)
-        let outbox = env.syncEngine.enqueueMessage(
-            coupleId: couple.id,
-            senderId: uid,
-            kind: "photo",
-            body: trimmed.isEmpty ? nil : trimmed,
-            localMediaFilename: name,
-            replyTo: replyId,
-            isOneTime: isOneTimeMode
-        )
+
+        let outbox: OutboxItem
+        if let mp4Data = pendingVideoData {
+            let name = "chat_\(UUID().uuidString.lowercased()).mp4"
+            _ = try? env.mediaStore.writeProtectedData(mp4Data, filename: name)
+            outbox = env.syncEngine.enqueueMessage(
+                coupleId: couple.id,
+                senderId: uid,
+                kind: "video",
+                body: trimmed.isEmpty ? nil : trimmed,
+                localMediaFilename: name,
+                replyTo: replyId,
+                isOneTime: false
+            )
+        } else if let rawData = pendingPhotoData,
+                  let processed = CameraMediaProcessor.sanitizeAndCompress(imageData: rawData) {
+            let name = "chat_\(UUID().uuidString.lowercased()).jpg"
+            _ = try? env.mediaStore.writeProtectedData(processed.fullJpegData, filename: name)
+            outbox = env.syncEngine.enqueueMessage(
+                coupleId: couple.id,
+                senderId: uid,
+                kind: "photo",
+                body: trimmed.isEmpty ? nil : trimmed,
+                localMediaFilename: name,
+                replyTo: replyId,
+                isOneTime: isOneTimeMode
+            )
+        } else {
+            return
+        }
+
         isOneTimeMode = false
+        if let u = pendingVideoURL { try? FileManager.default.removeItem(at: u) }
         pendingPhotoData = nil
+        pendingVideoURL = nil
+        pendingVideoData = nil
         pendingPhotoCaption = ""
         draftText = ""
         env.replyingToMessage = nil
         let outcome = await env.syncEngine.flushItem(clientId: outbox.clientId, activeSenderId: uid)
         if case .failed(let reason) = outcome {
-            oneTimeError = "Chưa gửi được ảnh: \(reason)"
+            oneTimeError = "Chưa gửi được media: \(reason)"
         } else {
             await env.refreshDelta()
         }
@@ -1657,21 +1998,24 @@ public struct ChatTabView: View {
     }
 }
 
-/// Interactive swipe-right-to-reply wrapper: physically slides the bubble right and reveals a reply icon with haptic cue.
+/// Interactive Messenger/IG-style swipe-to-reply wrapper:
+/// - Incoming messages (left): swipe RIGHT into center -> reply icon reveals on the left.
+/// - Own messages (right): swipe LEFT into center -> reply icon reveals on the right.
 private struct SwipeToReplyRow<Content: View>: View {
     let isEnabled: Bool
+    let isSelf: Bool
     let onTriggerReply: () -> Void
     @ViewBuilder let content: () -> Content
 
-    @State private var dragX: CGFloat = 0
+    @State private var dragAmount: CGFloat = 0
     @State private var didFireHaptic = false
     private let triggerThreshold: CGFloat = 44
     private let maxDrag: CGFloat = 62
 
     var body: some View {
-        ZStack(alignment: .leading) {
-            if dragX > 4 {
-                let progress = min(1.0, dragX / triggerThreshold)
+        ZStack(alignment: isSelf ? .trailing : .leading) {
+            if dragAmount > 4 {
+                let progress = min(1.0, dragAmount / triggerThreshold)
                 Image(systemName: "arrowshape.turn.up.left.fill")
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(progress >= 1.0 ? UsTwoTheme.onAccent : UsTwoTheme.accent)
@@ -1680,11 +2024,11 @@ private struct SwipeToReplyRow<Content: View>: View {
                     .clipShape(Circle())
                     .scaleEffect(0.65 + 0.35 * progress)
                     .opacity(Double(progress))
-                    .padding(.leading, 4)
+                    .padding(isSelf ? .trailing : .leading, 4)
             }
 
             content()
-                .offset(x: dragX)
+                .offset(x: isSelf ? -dragAmount : dragAmount)
         }
         .contentShape(Rectangle())
         .simultaneousGesture(
@@ -1693,18 +2037,19 @@ private struct SwipeToReplyRow<Content: View>: View {
                     guard isEnabled else { return }
                     let dx = value.translation.width
                     let dy = value.translation.height
-                    guard dx > 0, dx > abs(dy) * 1.25 else { return }
-                    let clamped = min(maxDrag, dx * 0.72)
-                    dragX = clamped
+                    let directionalDx = isSelf ? -dx : dx
+                    guard directionalDx > 0, directionalDx > abs(dy) * 1.25 else { return }
+                    let clamped = min(maxDrag, directionalDx * 0.72)
+                    dragAmount = clamped
                     if clamped >= triggerThreshold && !didFireHaptic {
                         didFireHaptic = true
                         UsTwoHaptics.light()
                     }
                 }
                 .onEnded { _ in
-                    let shouldTrigger = dragX >= triggerThreshold
+                    let shouldTrigger = dragAmount >= triggerThreshold
                     withAnimation(.spring(response: 0.28, dampingFraction: 0.75)) {
-                        dragX = 0
+                        dragAmount = 0
                     }
                     didFireHaptic = false
                     if shouldTrigger && isEnabled {
@@ -1721,6 +2066,7 @@ private struct ChatMediaThumbnailView: View {
     let height: CGFloat
     let onTap: (Data) -> Void
     @State private var loadedData: Data?
+    @State private var videoPoster: UIImage?
 
     init(mediaId: UUID, width: CGFloat = 210, height: CGFloat = 220, onTap: @escaping (Data) -> Void) {
         self.mediaId = mediaId
@@ -1731,19 +2077,48 @@ private struct ChatMediaThumbnailView: View {
 
     var body: some View {
         Group {
-            if let data = loadedData ?? env.mediaCache[mediaId], let uiImage = UIImage(data: data) {
-                Color.clear
-                    .frame(width: width, height: height)
-                    .overlay {
-                        Image(uiImage: uiImage)
-                            .resizable()
-                            .scaledToFill()
+            if let data = loadedData ?? env.mediaCache[mediaId] {
+                if CameraMediaProcessor.isMP4VideoData(data) {
+                    ZStack {
+                        if let poster = videoPoster {
+                            Image(uiImage: poster)
+                                .resizable()
+                                .scaledToFill()
+                        } else {
+                            Color.black.opacity(0.85)
+                        }
+                        Image(systemName: "play.circle.fill")
+                            .font(.system(size: min(44, width * 0.25)))
+                            .foregroundStyle(.white.opacity(0.94))
+                            .shadow(color: .black.opacity(0.45), radius: 4, y: 2)
                     }
+                    .frame(width: width, height: height)
                     .clipped()
                     .contentShape(Rectangle())
                     .onTapGesture {
                         onTap(data)
                     }
+                } else if let uiImage = UIImage(data: data) {
+                    Color.clear
+                        .frame(width: width, height: height)
+                        .overlay {
+                            Image(uiImage: uiImage)
+                                .resizable()
+                                .scaledToFill()
+                        }
+                        .clipped()
+                        .contentShape(Rectangle())
+                        .onTapGesture {
+                            onTap(data)
+                        }
+                } else {
+                    ZStack {
+                        UsTwoTheme.surfaceElevated
+                        Image(systemName: "photo")
+                            .foregroundStyle(UsTwoTheme.textSecondary)
+                    }
+                    .frame(width: width, height: height)
+                }
             } else {
                 ZStack {
                     UsTwoTheme.surfaceElevated
@@ -1754,9 +2129,59 @@ private struct ChatMediaThumbnailView: View {
             }
         }
         .task(id: mediaId) {
-            if loadedData == nil {
-                loadedData = await env.loadMediaData(mediaId: mediaId)
+            let resolved: Data?
+            if let existing = loadedData ?? env.mediaCache[mediaId] {
+                resolved = existing
+            } else {
+                resolved = await env.loadMediaData(mediaId: mediaId)
             }
+            loadedData = resolved
+            if let data = resolved, CameraMediaProcessor.isMP4VideoData(data),
+               let thumbBytes = CameraMediaProcessor.extractVideoThumbnailData(fromMP4Data: data, maxDimension: 360) {
+                videoPoster = UIImage(data: thumbBytes)
+            }
+        }
+    }
+}
+
+private struct ChatFullScreenVideoView: View {
+    let mp4Data: Data
+    let onClose: () -> Void
+    @State private var player: AVPlayer?
+    @State private var tempURL: URL?
+
+    var body: some View {
+        ZStack(alignment: .topTrailing) {
+            Color.black.ignoresSafeArea()
+            if let player {
+                VideoPlayer(player: player)
+                    .ignoresSafeArea()
+            } else {
+                ProgressView().tint(.white)
+            }
+            Button {
+                player?.pause()
+                onClose()
+            } label: {
+                Image(systemName: "xmark.circle.fill")
+                    .font(.title)
+                    .foregroundStyle(.white.opacity(0.9))
+                    .padding(18)
+            }
+        }
+        .onAppear {
+            let url = FileManager.default.temporaryDirectory
+                .appendingPathComponent("ustwo_chat_vid_\(UUID().uuidString.lowercased()).mp4")
+            try? mp4Data.write(to: url, options: .atomic)
+            tempURL = url
+            let p = AVPlayer(url: url)
+            player = p
+            p.play()
+        }
+        .onDisappear {
+            player?.pause()
+            player = nil
+            if let tempURL { try? FileManager.default.removeItem(at: tempURL) }
         }
     }
 }

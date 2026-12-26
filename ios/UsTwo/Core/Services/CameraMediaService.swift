@@ -41,6 +41,142 @@ public enum CameraMediaProcessor {
         public let height: Int
     }
 
+    public struct ProcessedVideo: Sendable {
+        public let mp4Data: Data
+        public let thumbnailJpegData: Data
+        public let durationSeconds: Double
+    }
+
+    /// Detects MP4/QuickTime video bytes by inspecting the ISO Base Media `ftyp` box header (bytes 4..7).
+    public static func isMP4VideoData(_ data: Data) -> Bool {
+        guard data.count >= 12 else { return false }
+        let bytes = Array(data.prefix(12))
+        return bytes[4] == 0x66 && bytes[5] == 0x74 && bytes[6] == 0x79 && bytes[7] == 0x70
+    }
+
+    /// Center-crops raw photo bytes to an exact 1:1 square matching the Locket-style square camera viewfinder.
+    public static func cropToSquare(imageData: Data, maxDimension: CGFloat = 1440) -> Data? {
+        guard let uiImage = UIImage(data: imageData) else { return nil }
+        let normalized = normalizeOrientation(uiImage, maxDimension: max(uiImage.size.width, uiImage.size.height))
+        let side = min(normalized.size.width, normalized.size.height)
+        guard side > 0 else { return nil }
+        let outSide = min(side, maxDimension)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1.0
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: outSide, height: outSide), format: format)
+        let squared = renderer.image { _ in
+            let scale = outSide / side
+            let drawW = normalized.size.width * scale
+            let drawH = normalized.size.height * scale
+            normalized.draw(in: CGRect(
+                x: (outSide - drawW) / 2,
+                y: (outSide - drawH) / 2,
+                width: drawW,
+                height: drawH
+            ))
+        }
+        guard let cg = squared.cgImage else { return nil }
+        return encodeCleanJPEG(cgImage: cg, quality: 0.90)
+    }
+
+    /// Crops a photo exactly as framed by the user inside a square interactive cropper (`viewportSize x viewportSize`).
+    public static func cropSquareInteractive(
+        image: UIImage,
+        zoomScale: CGFloat,
+        offset: CGSize,
+        viewportSize: CGFloat,
+        outputDimension: CGFloat = 1440
+    ) -> Data? {
+        guard viewportSize > 0, image.size.width > 0, image.size.height > 0 else { return nil }
+        let normalized = normalizeOrientation(image, maxDimension: max(image.size.width, image.size.height))
+        let baseScale = max(viewportSize / normalized.size.width, viewportSize / normalized.size.height)
+        let effectiveScale = baseScale * max(1.0, zoomScale)
+        let ratioToOutput = outputDimension / viewportSize
+        let drawW = normalized.size.width * effectiveScale * ratioToOutput
+        let drawH = normalized.size.height * effectiveScale * ratioToOutput
+        let originX = (outputDimension - drawW) / 2 + offset.width * ratioToOutput
+        let originY = (outputDimension - drawH) / 2 + offset.height * ratioToOutput
+
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1.0
+        let renderer = UIGraphicsImageRenderer(size: CGSize(width: outputDimension, height: outputDimension), format: format)
+        let cropped = renderer.image { _ in
+            UIColor.black.setFill()
+            UIRectFill(CGRect(x: 0, y: 0, width: outputDimension, height: outputDimension))
+            normalized.draw(in: CGRect(x: originX, y: originY, width: drawW, height: drawH))
+        }
+        guard let cg = cropped.cgImage else { return nil }
+        return encodeCleanJPEG(cgImage: cg, quality: 0.90)
+    }
+
+    /// Extracts a clean square JPEG poster frame from an MP4 file URL (used for Widget, Album & film-strip thumbnails).
+    public static func extractVideoThumbnailData(from fileURL: URL, maxDimension: CGFloat = 480) -> Data? {
+        let asset = AVURLAsset(url: fileURL)
+        let generator = AVAssetImageGenerator(asset: asset)
+        generator.appliesPreferredTrackTransform = true
+        generator.maximumSize = CGSize(width: maxDimension, height: maxDimension)
+        let time = CMTime(seconds: 0.1, preferredTimescale: 600)
+        guard let cgImage = try? generator.copyCGImage(at: time, actualTime: nil) else { return nil }
+        let ui = UIImage(cgImage: cgImage)
+        guard let raw = ui.jpegData(compressionQuality: 0.85) else { return nil }
+        return cropToSquare(imageData: raw, maxDimension: maxDimension) ?? raw
+    }
+
+    /// Extracts a thumbnail from in-memory MP4 bytes by writing a temporary file.
+    public static func extractVideoThumbnailData(fromMP4Data data: Data, maxDimension: CGFloat = 480) -> Data? {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("ustwo_thumb_\(UUID().uuidString).mp4")
+        do {
+            try data.write(to: tmp, options: .atomic)
+            defer { try? FileManager.default.removeItem(at: tmp) }
+            return extractVideoThumbnailData(from: tmp, maxDimension: maxDimension)
+        } catch {
+            return nil
+        }
+    }
+
+    /// Transcodes & trims a recorded or library video to clean network-optimized MP4 (max 15s, <= 24 MiB) + JPEG poster thumbnail.
+    public static func processVideo(inputURL: URL, maxDurationSeconds: Double = 15.0) async -> ProcessedVideo? {
+        let asset = AVURLAsset(url: inputURL)
+        guard let durationCM = try? await asset.load(.duration) else { return nil }
+        let rawSeconds = max(0.2, CMTimeGetSeconds(durationCM))
+        let clampedSeconds = min(rawSeconds, maxDurationSeconds)
+
+        let outURL = FileManager.default.temporaryDirectory.appendingPathComponent("ustwo_vid_\(UUID().uuidString).mp4")
+        try? FileManager.default.removeItem(at: outURL)
+
+        let preset = AVAssetExportSession.exportPresets(compatibleWith: asset).contains(AVAssetExportPresetMediumQuality)
+            ? AVAssetExportPresetMediumQuality
+            : AVAssetExportPresetPassthrough
+
+        guard let exporter = AVAssetExportSession(asset: asset, presetName: preset) else { return nil }
+        exporter.outputURL = outURL
+        exporter.outputFileType = .mp4
+        exporter.shouldOptimizeForNetworkUse = true
+        if rawSeconds > maxDurationSeconds {
+            exporter.timeRange = CMTimeRange(
+                start: .zero,
+                duration: CMTime(seconds: maxDurationSeconds, preferredTimescale: 600)
+            )
+        }
+
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            exporter.exportAsynchronously {
+                cont.resume()
+            }
+        }
+
+        defer { try? FileManager.default.removeItem(at: outURL) }
+        guard exporter.status == .completed,
+              let mp4Data = try? Data(contentsOf: outURL),
+              !mp4Data.isEmpty,
+              mp4Data.count <= 25_000_000 else {
+            return nil
+        }
+
+        let thumbData = extractVideoThumbnailData(from: outURL, maxDimension: 480) ?? Data()
+        return ProcessedVideo(mp4Data: mp4Data, thumbnailJpegData: thumbData, durationSeconds: clampedSeconds)
+    }
+
     /// Applies a subtle on-device CoreImage color look to a UIImage (orientation preserved).
     public static func applyFilter(_ preset: PhotoFilterPreset, to image: UIImage) -> UIImage {
         guard preset != .original else { return image }
@@ -199,10 +335,17 @@ public final class LiveCameraController: NSObject, ObservableObject {
     @Published public var maxDisplayZoom: CGFloat = 6.0
     @Published public var exposureBias: Float = 0.0
     @Published public var captureError: String?
+    @Published public var isRecordingVideo = false
+    @Published public var videoRecordingSeconds: Double = 0
 
     private let photoOutput = AVCapturePhotoOutput()
+    private let movieOutput = AVCaptureMovieFileOutput()
     private let sessionQueue = DispatchQueue(label: "com.ustwo.camera.session")
     private var captureContinuation: CheckedContinuation<Data?, Never>?
+    private var videoContinuation: CheckedContinuation<URL?, Never>?
+    private var videoTimer: Timer?
+    private var videoRecordingStart: Date?
+    public let maxVideoDurationSeconds: Double = 15.0
 
     public var quickZoomPresets: [CGFloat] {
         if isUsingFrontCamera {
@@ -244,7 +387,14 @@ public final class LiveCameraController: NSObject, ObservableObject {
     }
 
     public func stop() {
-        sessionQueue.async { [session] in
+        videoTimer?.invalidate()
+        videoTimer = nil
+        isRecordingVideo = false
+        videoRecordingSeconds = 0
+        sessionQueue.async { [session, movieOutput] in
+            if movieOutput.isRecording {
+                movieOutput.stopRecording()
+            }
             if session.isRunning {
                 session.stopRunning()
             }
@@ -367,11 +517,78 @@ public final class LiveCameraController: NSObject, ObservableObject {
         }
     }
 
+    public func startVideoRecording() async -> URL? {
+        guard isAuthorized, isCameraHardwareAvailable, session.isRunning, !isRecordingVideo else {
+            return nil
+        }
+        // Request microphone permission gracefully if undetermined (falls back to video-only if denied)
+        let micStatus = AVCaptureDevice.authorizationStatus(for: .audio)
+        if micStatus == .notDetermined {
+            _ = await AVCaptureDevice.requestAccess(for: .audio)
+        }
+        let hasAudioPermission = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
+
+        let tempURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ustwo_rec_\(UUID().uuidString.lowercased()).mov")
+        try? FileManager.default.removeItem(at: tempURL)
+
+        isRecordingVideo = true
+        videoRecordingSeconds = 0
+        videoRecordingStart = Date()
+
+        videoTimer?.invalidate()
+        videoTimer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, self.isRecordingVideo, let start = self.videoRecordingStart else { return }
+                let elapsed = Date().timeIntervalSince(start)
+                self.videoRecordingSeconds = min(elapsed, self.maxVideoDurationSeconds)
+                if elapsed >= self.maxVideoDurationSeconds {
+                    self.stopVideoRecording()
+                }
+            }
+        }
+
+        let wantFront = isUsingFrontCamera
+        let maxSec = maxVideoDurationSeconds
+        return await withCheckedContinuation { cont in
+            self.videoContinuation = cont
+            sessionQueue.async { [session, movieOutput] in
+                // Attach microphone input dynamically if permitted and not yet attached
+                if hasAudioPermission {
+                    let hasAudioInput = session.inputs.contains { ($0 as? AVCaptureDeviceInput)?.device.hasMediaType(.audio) == true }
+                    if !hasAudioInput, let audioDev = AVCaptureDevice.default(for: .audio),
+                       let audioIn = try? AVCaptureDeviceInput(device: audioDev) {
+                        session.beginConfiguration()
+                        if session.canAddInput(audioIn) {
+                            session.addInput(audioIn)
+                        }
+                        session.commitConfiguration()
+                    }
+                }
+                if let conn = movieOutput.connection(with: .video), conn.isVideoMirroringSupported {
+                    conn.isVideoMirrored = wantFront
+                }
+                movieOutput.maxRecordedDuration = CMTime(seconds: maxSec, preferredTimescale: 600)
+                movieOutput.startRecording(to: tempURL, recordingDelegate: self)
+            }
+        }
+    }
+
+    public func stopVideoRecording() {
+        videoTimer?.invalidate()
+        videoTimer = nil
+        sessionQueue.async { [movieOutput] in
+            if movieOutput.isRecording {
+                movieOutput.stopRecording()
+            }
+        }
+    }
+
     private func configureAndRun() {
         let wantFront = isUsingFrontCamera
-        sessionQueue.async { [weak self, session, photoOutput] in
+        sessionQueue.async { [weak self, session, photoOutput, movieOutput] in
             session.beginConfiguration()
-            session.sessionPreset = .photo
+            session.sessionPreset = .high
             session.inputs.forEach { session.removeInput($0) }
 
             let device = Self.selectBestCameraDevice(front: wantFront)
@@ -403,8 +620,11 @@ public final class LiveCameraController: NSObject, ObservableObject {
                     // Ignore initial zoom lock failure
                 }
             }
-            if session.outputs.isEmpty, session.canAddOutput(photoOutput) {
+            if !session.outputs.contains(photoOutput), session.canAddOutput(photoOutput) {
                 session.addOutput(photoOutput)
+            }
+            if !session.outputs.contains(movieOutput), session.canAddOutput(movieOutput) {
+                session.addOutput(movieOutput)
             }
             session.commitConfiguration()
             if !session.isRunning {
@@ -462,6 +682,23 @@ extension LiveCameraController: AVCapturePhotoCaptureDelegate {
         Task { @MainActor in
             self.captureContinuation?.resume(returning: data)
             self.captureContinuation = nil
+        }
+    }
+}
+
+extension LiveCameraController: AVCaptureFileOutputRecordingDelegate {
+    nonisolated public func fileOutput(_ output: AVCaptureFileOutput, didFinishRecordingTo outputFileURL: URL, from connections: [AVCaptureConnection], error: Error?) {
+        let hasFile = FileManager.default.fileExists(atPath: outputFileURL.path)
+        // Note: hitting maxRecordedDuration reports AVErrorMaximumDurationReached even though the file is valid
+        let isMaxDurationStop = (error as NSError?)?.code == AVError.maximumDurationReached.rawValue
+        let validURL: URL? = (hasFile && (error == nil || isMaxDurationStop)) ? outputFileURL : nil
+        Task { @MainActor in
+            self.videoTimer?.invalidate()
+            self.videoTimer = nil
+            self.isRecordingVideo = false
+            self.videoRecordingSeconds = 0
+            self.videoContinuation?.resume(returning: validURL)
+            self.videoContinuation = nil
         }
     }
 }

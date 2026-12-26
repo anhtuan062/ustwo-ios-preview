@@ -174,8 +174,8 @@ public struct CalendarAndListsView: View {
             if sComp.month == dComp.month && sComp.day == dComp.day {
                 out.append(SpecialCalendarMarker(
                     id: "anniversary",
-                    title: "Kỷ niệm ngày bên nhau",
-                    subtitle: "Ngày bắt đầu yêu của hai đứa",
+                    title: CoupleCalendarMath.anniversaryTitle(for: env.couple?.dayCounterLabel),
+                    subtitle: "Ngày bắt đầu của hai bạn",
                     icon: "heart.fill",
                     tint: UsTwoTheme.accent
                 ))

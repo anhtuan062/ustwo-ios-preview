@@ -64,20 +64,17 @@ public struct RootView: View {
     }
 }
 
-/// Exact five-tab navigation shell required by UsTwo V6 mockups (01–05):
-/// Trang chủ -> Bản đồ -> Chụp -> Chat -> Hai đứa
-/// Icons: house, mappin, camera, bubble.left, person.2
-/// Camera tab uses pure black toolbar with warm peach active tint and crisp readable silver-gray inactive icons!
+/// Five-tab navigation shell (V10):
+/// Hôm nay -> Bản đồ -> Khoảnh khắc (Locket) -> Chat -> Hai đứa
 public struct MainFiveTabView: View {
     @Environment(AppEnvironment.self) private var env
 
     public var body: some View {
         @Bindable var env = env
-        let isCameraTab = env.selectedTab == .capture
         TabView(selection: $env.selectedTab) {
             HomeTabView()
                 .tabItem {
-                    Label("Trang chủ", systemImage: "house")
+                    Label("Hôm nay", systemImage: "sun.max")
                         .environment(\.symbolVariants, env.selectedTab == .home ? .fill : .none)
                 }
                 .tag(MainTab.home)
@@ -95,13 +92,12 @@ public struct MainFiveTabView: View {
 
             CaptureTabView()
                 .tabItem {
-                    Label("Chụp", systemImage: "camera")
+                    Label("Khoảnh khắc", systemImage: "camera")
                         .environment(\.symbolVariants, env.selectedTab == .capture ? .fill : .none)
                 }
                 .tag(MainTab.capture)
-                .toolbarBackground(Color.black, for: .tabBar)
+                .toolbarBackground(UsTwoTheme.background, for: .tabBar)
                 .toolbarBackground(.visible, for: .tabBar)
-                .toolbarColorScheme(.dark, for: .tabBar)
 
             ChatTabView()
                 .tabItem {
@@ -121,7 +117,7 @@ public struct MainFiveTabView: View {
                 .toolbarBackground(UsTwoTheme.background, for: .tabBar)
                 .toolbarBackground(.visible, for: .tabBar)
         }
-        .tint(isCameraTab ? UsTwoTheme.cameraActiveTint : UsTwoTheme.accent)
+        .tint(UsTwoTheme.accent)
     }
 }
 

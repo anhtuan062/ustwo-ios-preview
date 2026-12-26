@@ -91,6 +91,7 @@ public final class AppEnvironment {
     public var selectedHomeMomentId: UUID?
     public var draftRepliesByMomentId: [UUID: String] = [:]
     public var cameraReplyContext: MomentItem?
+    public var pendingOpenCameraSheet: Bool = false
     public var pendingIncomingPartnerCountBanner: Int = 0
 
     public var messages: [ChatMessageItem] = []
@@ -330,13 +331,12 @@ public final class AppEnvironment {
 
     public func restoreSessionIfAvailable() async {
         guard authRoute != .unconfigured else { return }
-        guard let uidStr = secureStore.getString(forKey: KeychainStore.Key.userId),
-              let uid = UUID(uuidString: uidStr),
-              secureStore.getString(forKey: KeychainStore.Key.accessToken) != nil else {
+        guard let session = await gateway.restoreAuthSession() else {
+            activeUserId = nil
             authRoute = .login
             return
         }
-        activeUserId = uid
+        activeUserId = session.userId
         await verifyDeviceAndLoadCouple()
     }
 
@@ -362,6 +362,13 @@ public final class AppEnvironment {
             }
         } catch BackendError.deviceRevoked {
             await handleSessionRevoked()
+        } catch BackendError.unauthenticated {
+            secureStore.delete(forKey: KeychainStore.Key.accessToken)
+            secureStore.delete(forKey: KeychainStore.Key.refreshToken)
+            secureStore.delete(forKey: KeychainStore.Key.deviceSessionId)
+            activeUserId = nil
+            globalBannerMessage = BackendError.unauthenticated.localizedDescription
+            authRoute = .login
         } catch {
             globalBannerMessage = error.localizedDescription
             authRoute = .login
@@ -816,6 +823,7 @@ public final class AppEnvironment {
             isDiscreetMode: eligibleMoment == nil || !sharingSettings.allowWidgetPhotos,
             coupleName: couple.relationshipName,
             loveDaysCount: daysCount,
+            dayCounterLabel: couple.dayCounterLabel,
             nextMilestoneTitle: milestone.map { "Mốc \($0.targetDays) ngày" },
             nextMilestoneDays: milestone?.daysRemaining,
             partnerNickname: partnerDisplayLabel,
@@ -873,7 +881,7 @@ public final class AppEnvironment {
                 ?? moments.first(where: { $0.id == id && $0.recalledAt == nil }) {
                 focusedMomentId = moment.id
                 selectedHomeMomentId = moment.id
-                selectedTab = .home
+                selectedTab = .capture
             } else if let cid = couple?.id {
                 Task {
                     if let fetched = try? await gateway.fetchMomentById(coupleId: cid, momentId: id) {
@@ -883,7 +891,7 @@ public final class AppEnvironment {
                         }
                         focusedMomentId = fetched.id
                         selectedHomeMomentId = fetched.id
-                        selectedTab = .home
+                        selectedTab = .capture
                     } else {
                         focusedMomentId = nil
                         globalBannerMessage = "Ảnh này không còn khả dụng hoặc đã được thu hồi."
@@ -900,6 +908,7 @@ public final class AppEnvironment {
             selectedTab = .map
         case .capture:
             cameraReplyContext = nil
+            pendingOpenCameraSheet = true
             selectedTab = .capture
         case .touch:
             // V6 Section 7.2: Route ustwo://touch/{kind} to Hai đứa -> Góc vui -> Tương tác (NEVER revive Home touch row!)
@@ -960,6 +969,7 @@ public final class AppEnvironment {
 
     public func openCameraReply(for moment: MomentItem) {
         cameraReplyContext = moment
+        pendingOpenCameraSheet = true
         selectedTab = .capture
     }
 

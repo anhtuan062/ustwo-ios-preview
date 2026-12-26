@@ -220,7 +220,7 @@ Deno.serve(async (req: Request) => {
 
     const { data: grant } = await admin
       .from("widget_grants")
-      .select("*, couples!inner(status, pair_version, relationship_name, start_date, timezone), device_sessions!inner(is_active, revoked_at)")
+      .select("*, couples!inner(*), device_sessions!inner(is_active, revoked_at)")
       .eq("token_hash", tokenHash)
       .eq("is_active", true)
       .is("revoked_at", null)
@@ -282,13 +282,14 @@ Deno.serve(async (req: Request) => {
 
     const partnerStatusText = formatPartnerStatusText(partnerStatusRow);
     const loveDaysCount = computeLoveDaysCount(grant.couples.start_date, grant.couples.timezone);
+    const dayCounterLabel = String(grant.couples.day_counter_label ?? "").trim() || "ngày quen nhau";
     const statusStamp = partnerStatusRow?.updated_at ?? "none";
 
     if (!latest) {
       if (!partnerStatusText && loveDaysCount === null) {
         return new Response(null, { status: 204, headers: { ...CORS_HEADERS, "Cache-Control": "no-store" } });
       }
-      const noPhotoEtag = `"v${grant.pair_version}-nophoto-${statusStamp}-${loveDaysCount ?? 0}"`;
+      const noPhotoEtag = `"v${grant.pair_version}-nophoto-${statusStamp}-${loveDaysCount ?? 0}-${dayCounterLabel}"`;
       const expiresAt = new Date(Date.now() + 6 * 3600 * 1000).toISOString();
       return Response.json({
         moment_id: null,
@@ -297,6 +298,7 @@ Deno.serve(async (req: Request) => {
         caption: null,
         partner_status_text: partnerStatusText,
         love_days_count: loveDaysCount,
+        day_counter_label: dayCounterLabel,
         created_at: null,
         expires_at: expiresAt,
         thumbnail_path: null,
@@ -308,7 +310,7 @@ Deno.serve(async (req: Request) => {
       });
     }
 
-    const etag = `"v${grant.pair_version}-${latest.id}-${statusStamp}-${loveDaysCount ?? 0}"`;
+    const etag = `"v${grant.pair_version}-${latest.id}-${statusStamp}-${loveDaysCount ?? 0}-${dayCounterLabel}"`;
     if (req.headers.get("If-None-Match") === etag) {
       return new Response(null, { status: 304, headers: { ...CORS_HEADERS, ETag: etag } });
     }
@@ -323,6 +325,7 @@ Deno.serve(async (req: Request) => {
       caption: grant.allow_caption ? stripStyledCaptionPrefix(latest.caption) : null,
       partner_status_text: partnerStatusText,
       love_days_count: loveDaysCount,
+      day_counter_label: dayCounterLabel,
       created_at: latest.created_at,
       expires_at: expiresAt,
       thumbnail_path: `/thumb/${latest.id}`,

@@ -240,13 +240,21 @@ public final class SyncEngine {
                 if let filename = item.localMediaFilename,
                    let data = mediaStore.readData(filename: filename) {
                     let isVoice = item.messageKind == "voice"
-                    let compactThumb: Data? = isVoice
-                        ? nil
-                        : (CameraMediaProcessor.sanitizeAndCompress(imageData: data, maxDimension: 420, quality: 0.72)?.thumbnailJpegData ?? data)
+                    let isVideo = item.messageKind == "video" || filename.lowercased().hasSuffix(".mp4") || CameraMediaProcessor.isMP4VideoData(data)
+                    let mediaKind: String = isVoice ? "voice" : (isVideo ? "video" : "photo")
+                    let mimeType: String = isVoice ? "audio/m4a" : (isVideo ? "video/mp4" : "image/jpeg")
+                    let compactThumb: Data?
+                    if isVoice {
+                        compactThumb = nil
+                    } else if isVideo {
+                        compactThumb = CameraMediaProcessor.extractVideoThumbnailData(fromMP4Data: data, maxDimension: 480)
+                    } else {
+                        compactThumb = CameraMediaProcessor.sanitizeAndCompress(imageData: data, maxDimension: 420, quality: 0.72)?.thumbnailJpegData ?? data
+                    }
                     uploadedMediaId = try await gateway.reserveAndUploadMedia(
                         coupleId: item.coupleId,
-                        kind: isVoice ? "voice" : "photo",
-                        mimeType: isVoice ? "audio/m4a" : "image/jpeg",
+                        kind: mediaKind,
+                        mimeType: mimeType,
                         data: data,
                         thumbnailData: compactThumb,
                         durationSeconds: nil,

@@ -1,20 +1,13 @@
-import PhotosUI
 import SwiftUI
 import UIKit
 
-/// Tab 5: Hai đứa — UsTwo V6 Editorial Couple Hub (mockups/05-Hai-dua.png & Section 5.4, U21–U26, R01–R18)
-/// - Large serif "Hai đứa" + top-right gear (Cài đặt).
-/// - Wide ~60% height/width rounded couple cover photo (INDEPENDENT of moments.first; editable & persisted via couples.cover_media_id!).
-/// - Centered bold serif "An & Bình" + thin heart + burgundy "313 ngày bên nhau ›" tapping to Milestones.
-/// - Exact 5 hairline rows with 5 bespoke painterly editorial illustrations:
+/// Tab 5: Hai đứa — Clean Archive & Shared Utilities Hub (V10)
+/// - Couple cover photo & customizable day counter now live exclusively on Tab 1 (Hôm nay) to eliminate duplication.
+/// - Compact top profile bar (avatars + couple name -> Hồ sơ) + top-right gear (Cài đặt).
+/// - Exact 5 hairline rows with bespoke painterly editorial illustrations:
 ///   Album ảnh, Nhật ký, Thư (+ unread badge), Lịch chung, Góc vui.
 public struct UsTabView: View {
     @Environment(AppEnvironment.self) private var env
-    @State private var coverPickerItem: PhotosPickerItem?
-    @State private var isUpdatingCover = false
-    @State private var coverError: String?
-    @State private var showRenameCoupleAlert = false
-    @State private var coupleNameDraft = ""
 
     public var body: some View {
         @Bindable var bindableEnv = env
@@ -24,7 +17,7 @@ public struct UsTabView: View {
 
                 ScrollView(showsIndicators: false) {
                     VStack(spacing: 0) {
-                        // Top bar: Large serif "Hai đứa" + gear icon (05-Hai-dua.png)
+                        // Top bar: Large serif "Hai đứa" + gear icon
                         HStack(alignment: .center) {
                             Text("Hai đứa")
                                 .font(UsTwoTheme.editorialDisplay(32))
@@ -47,96 +40,54 @@ public struct UsTabView: View {
                         #else
                         .padding(.top, 4)
                         #endif
-                        .padding(.bottom, 8)
+                        .padding(.bottom, 10)
 
-                        // Independent couple cover photo with subtle edit badge (05-Hai-dua.png)
-                        coupleCoverPhoto
-                            .padding(.horizontal, 18)
-
-                        if let coverError {
-                            Text(coverError)
-                                .font(.caption)
-                                .foregroundStyle(UsTwoTheme.statusDanger)
-                                .padding(.top, 6)
-                        }
-
-                        // Centered couple title + overlapping avatars + love days -> Lịch chung
-                        VStack(spacing: 6) {
-                            HStack(spacing: -8) {
-                                AvatarBadgeView(
-                                    initials: String(env.selfDisplayLabel.prefix(1)),
-                                    imageData: env.resolvedSelfAvatarData,
-                                    size: 32,
-                                    accent: UsTwoTheme.accent,
-                                    borderColor: UsTwoTheme.background,
-                                    borderWidth: 2
-                                )
-                                AvatarBadgeView(
-                                    initials: String(env.partnerDisplayLabel.prefix(1)),
-                                    imageData: env.resolvedPartnerAvatarData,
-                                    size: 32,
-                                    accent: UsTwoTheme.sage,
-                                    borderColor: UsTwoTheme.background,
-                                    borderWidth: 2
-                                )
-                            }
-
-                            Button {
-                                UsTwoHaptics.light()
-                                coupleNameDraft = coupleHeadingTitle
-                                showRenameCoupleAlert = true
-                            } label: {
-                                HStack(spacing: 6) {
-                                    Text(coupleHeadingTitle)
-                                        .font(UsTwoTheme.editorialDisplay(25))
-                                        .foregroundStyle(UsTwoTheme.textPrimary)
-                                        .multilineTextAlignment(.center)
-                                    Image(systemName: "pencil")
-                                        .font(.system(size: 13, weight: .medium))
-                                        .foregroundStyle(UsTwoTheme.textSecondary.opacity(0.75))
+                        // Compact Profile Shortcut Bar (no duplicate cover photo or counter!)
+                        NavigationLink(value: UsRoute.profileHub) {
+                            HStack(spacing: 12) {
+                                HStack(spacing: -10) {
+                                    AvatarBadgeView(
+                                        initials: String(env.selfDisplayLabel.prefix(1)),
+                                        imageData: env.resolvedSelfAvatarData,
+                                        size: 40,
+                                        accent: UsTwoTheme.accent,
+                                        borderColor: UsTwoTheme.surface,
+                                        borderWidth: 2
+                                    )
+                                    AvatarBadgeView(
+                                        initials: String(env.partnerDisplayLabel.prefix(1)),
+                                        imageData: env.resolvedPartnerAvatarData,
+                                        size: 40,
+                                        accent: UsTwoTheme.sage,
+                                        borderColor: UsTwoTheme.surface,
+                                        borderWidth: 2
+                                    )
                                 }
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel("Đổi tên cặp đôi \(coupleHeadingTitle)")
 
-                            if let partnerStatus = AppEnvironment.formatStatusDisplay(env.activePartnerStatus) {
-                                HStack(spacing: 5) {
-                                    Circle()
-                                        .fill(UsTwoTheme.accent)
-                                        .frame(width: 6, height: 6)
-                                    Text("\(env.partnerDisplayLabel): \(partnerStatus)")
-                                        .font(.caption.weight(.medium))
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(coupleHeadingTitle)
+                                        .font(UsTwoTheme.editorialTitle(19))
+                                        .foregroundStyle(UsTwoTheme.textPrimary)
+                                        .lineLimit(1)
+                                    Text("Hồ sơ, ngày sinh & ghi chú riêng")
+                                        .font(.caption)
                                         .foregroundStyle(UsTwoTheme.textSecondary)
                                         .lineLimit(1)
                                 }
-                            }
 
-                            Button {
-                                UsTwoHaptics.light()
-                                env.usPath.append(.calendarAndLists)
-                            } label: {
-                                HStack(spacing: 6) {
-                                    Image(systemName: "heart.fill")
-                                        .font(.system(size: 12.5))
-                                    Text(loveDaysLabel)
-                                        .font(.system(size: 14.5, weight: .semibold))
-                                        .monospacedDigit()
-                                    Image(systemName: "chevron.right")
-                                        .font(.system(size: 11, weight: .semibold))
-                                }
-                                .foregroundStyle(UsTwoTheme.accent)
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 5)
-                                .background(UsTwoTheme.accentSoft)
-                                .clipShape(Capsule())
+                                Spacer(minLength: 4)
+
+                                Image(systemName: "chevron.right")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(UsTwoTheme.textSecondary)
                             }
-                            .buttonStyle(.plain)
-                            .accessibilityHint("Mở Lịch chung & Ngày quan trọng")
+                            .usTwoCard(cornerRadius: 16, padding: 14)
                         }
-                        .padding(.top, 10)
-                        .padding(.bottom, 12)
+                        .buttonStyle(.plain)
+                        .padding(.horizontal, 18)
+                        .padding(.bottom, 14)
 
-                        // Exact 5 editorial rows with bespoke painterly artwork icons (05-Hai-dua.png)
+                        // Exact 5 editorial rows with bespoke painterly artwork icons
                         VStack(spacing: 0) {
                             NavigationLink(value: UsRoute.albumAndMemoryMap) {
                                 UsTwoV6UsRow(artwork: .album, title: "Album ảnh")
@@ -176,114 +127,14 @@ public struct UsTabView: View {
             .navigationDestination(for: UsRoute.self) { route in
                 destinationView(for: route)
             }
-            .alert("Đổi tên hai đứa", isPresented: $showRenameCoupleAlert) {
-                TextField("VD: An & Bình", text: $coupleNameDraft)
-                Button("Hủy", role: .cancel) {}
-                Button("Lưu") {
-                    let trimmed = coupleNameDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-                    guard !trimmed.isEmpty, let couple = env.couple else { return }
-                    Task {
-                        do {
-                            try await env.gateway.updateCoupleInfo(
-                                coupleId: couple.id,
-                                name: trimmed,
-                                startDate: couple.startDate,
-                                timezone: couple.timezone
-                            )
-                            env.couple?.relationshipName = trimmed
-                            env.updateWidgetSnapshot()
-                            UsTwoHaptics.success()
-                        } catch {
-                            coverError = "Chưa đổi được tên: \(error.localizedDescription)"
-                        }
-                    }
-                }
-            } message: {
-                Text("Tên này hiển thị dưới ảnh đôi và trên Widget.")
-            }
-            .onChange(of: coverPickerItem) { _, item in
-                guard let item else { return }
-                Task {
-                    isUpdatingCover = true
-                    coverError = nil
-                    defer { isUpdatingCover = false; coverPickerItem = nil }
-                    if let data = try? await item.loadTransferable(type: Data.self) {
-                        do {
-                            try await env.updateCoupleCoverMedia(imageData: data)
-                            UsTwoHaptics.success()
-                        } catch {
-                            coverError = error.localizedDescription
-                        }
-                    }
-                }
-            }
         }
     }
-
-    // MARK: - Independent Couple Cover Photo (NEVER auto-overwritten by moments.first!)
 
     private var coupleHeadingTitle: String {
         if let name = env.couple?.relationshipName, !name.trimmingCharacters(in: .whitespaces).isEmpty {
             return name
         }
         return "\(env.selfDisplayLabel) & \(env.partnerDisplayLabel)"
-    }
-
-    private var coupleCoverPhoto: some View {
-        let coverData = env.resolvedCoupleCoverData
-
-        return PhotosPicker(selection: $coverPickerItem, matching: .images) {
-            Color.clear
-                .aspectRatio(1.78, contentMode: .fit)
-                .background(UsTwoTheme.surfaceElevated)
-                .overlay {
-                    if let coverData, let uiImage = UIImage(data: coverData) {
-                        Image(uiImage: uiImage)
-                            .resizable()
-                            .scaledToFill()
-                    } else {
-                        VStack(spacing: 8) {
-                            UsTwoV6ArtworkIcon(kind: .album, size: 46)
-                            Text("Chạm để chọn ảnh bìa của hai đứa")
-                                .font(.caption)
-                                .foregroundStyle(UsTwoTheme.textSecondary)
-                        }
-                    }
-                }
-                .overlay(alignment: .bottomTrailing) {
-                    if !isUpdatingCover {
-                        Image(systemName: "camera.fill")
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(.white)
-                            .padding(7)
-                            .background(.black.opacity(0.45))
-                            .clipShape(Circle())
-                            .padding(10)
-                    }
-                }
-                .overlay {
-                    if isUpdatingCover {
-                        Color.black.opacity(0.35)
-                        ProgressView().tint(.white)
-                    }
-                }
-                .clipped()
-                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Ảnh bìa của hai đứa. Chạm để đổi ảnh bìa.")
-    }
-
-    private var loveDaysLabel: String {
-        guard let start = env.couple?.startDate,
-              let days = CoupleCalendarMath.loveDayCount(
-                  startDate: start,
-                  now: env.clock.now,
-                  timeZoneIdentifier: env.couple?.timezone ?? "Asia/Ho_Chi_Minh"
-              ) else {
-            return "Đặt ngày bắt đầu"
-        }
-        return "\(days) ngày bên nhau"
     }
 
     // MARK: - Typed Route Registry (All 18 Destinations R01–R18)

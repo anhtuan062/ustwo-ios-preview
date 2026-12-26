@@ -49,6 +49,9 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
         if desc.contains("FORBIDDEN") || desc.contains("LOCKED") {
             return .forbidden(desc)
         }
+        if desc.contains("permission denied for function") || desc.contains("JWT expired") || desc.contains("invalid JWT") {
+            return .unauthenticated
+        }
         if (error as NSError).domain == NSURLErrorDomain {
             return .networkUnavailable
         }
@@ -87,6 +90,46 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
         } catch {
             throw mapError(error)
         }
+    }
+
+    public func restoreAuthSession() async -> AuthSessionInfo? {
+        guard let supa = try? client() else { return nil }
+        // 1. Prefer supabase-swift's managed session (automatically refreshes expired JWTs via refresh_token)
+        if let session = try? await supa.auth.session {
+            try? secureStore.setString(session.accessToken, forKey: KeychainStore.Key.accessToken)
+            try? secureStore.setString(session.refreshToken, forKey: KeychainStore.Key.refreshToken)
+            try? secureStore.setString(session.user.id.uuidString, forKey: KeychainStore.Key.userId)
+            return AuthSessionInfo(
+                userId: session.user.id,
+                email: session.user.email ?? "",
+                accessToken: session.accessToken,
+                refreshToken: session.refreshToken
+            )
+        }
+        // 2. Fallback: rehydrate SDK auth state from KeychainStore tokens (e.g. after reinstall / upgrade)
+        if let access = secureStore.getString(forKey: KeychainStore.Key.accessToken),
+           let refresh = secureStore.getString(forKey: KeychainStore.Key.refreshToken),
+           !access.isEmpty, !refresh.isEmpty,
+           let session = try? await supa.auth.setSession(accessToken: access, refreshToken: refresh) {
+            try? secureStore.setString(session.accessToken, forKey: KeychainStore.Key.accessToken)
+            try? secureStore.setString(session.refreshToken, forKey: KeychainStore.Key.refreshToken)
+            try? secureStore.setString(session.user.id.uuidString, forKey: KeychainStore.Key.userId)
+            return AuthSessionInfo(
+                userId: session.user.id,
+                email: session.user.email ?? "",
+                accessToken: session.accessToken,
+                refreshToken: session.refreshToken
+            )
+        }
+        // 3. Stale/expired session — clear local tokens so launch lands cleanly on Login instead of calling RPC as anon
+        secureStore.delete(forKey: KeychainStore.Key.accessToken)
+        secureStore.delete(forKey: KeychainStore.Key.refreshToken)
+        secureStore.delete(forKey: KeychainStore.Key.deviceSessionId)
+        clientLock.lock()
+        cachedClient = nil
+        cachedClientKey = nil
+        clientLock.unlock()
+        return nil
     }
 
     public func signIn(email: String, password: String) async throws -> AuthSessionInfo {
@@ -197,6 +240,7 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
             let pair_version: Int
             let relationship_name: String
             let start_date: Date?
+            let day_counter_label: String?
             let timezone: String
             let cover_media_id: UUID?
         }
@@ -227,12 +271,16 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
             let selfProfile = profiles.first(where: { $0.id == uid })
             let partnerProfile = profiles.first(where: { $0.id == partnerMember?.user_id })
 
+            let localCounterFallback = UserDefaults.standard.string(forKey: "ustwo.counterLabel.\(c.id.uuidString)")
+            let resolvedCounterLabel = CoupleCalendarMath.normalizedCounterLabel(c.day_counter_label ?? localCounterFallback)
+
             return CoupleSummary(
                 id: c.id,
                 status: c.status,
                 pairVersion: c.pair_version,
                 relationshipName: c.relationship_name,
                 startDate: c.start_date,
+                dayCounterLabel: resolvedCounterLabel,
                 timezone: c.timezone,
                 selfConfirmed: selfMember?.confirmed_at != nil,
                 partnerConfirmed: partnerMember?.confirmed_at != nil,
@@ -275,8 +323,29 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
         }
     }
 
-    public func updateCoupleInfo(coupleId: UUID, name: String, startDate: Date?, timezone: String) async throws {
-        struct Update: Encodable {
+    public func updateCoupleInfo(coupleId: UUID, name: String, startDate: Date?, timezone: String, dayCounterLabel: String?) async throws {
+        let normalizedLabel = CoupleCalendarMath.normalizedCounterLabel(dayCounterLabel)
+        UserDefaults.standard.set(normalizedLabel, forKey: "ustwo.counterLabel.\(coupleId.uuidString)")
+
+        struct FullUpdate: Encodable {
+            let relationship_name: String
+            let start_date: Date?
+            let timezone: String
+            let day_counter_label: String
+
+            enum CodingKeys: String, CodingKey {
+                case relationship_name, start_date, timezone, day_counter_label
+            }
+
+            func encode(to encoder: Encoder) throws {
+                var c = encoder.container(keyedBy: CodingKeys.self)
+                try c.encode(relationship_name, forKey: .relationship_name)
+                try c.encode(start_date, forKey: .start_date)
+                try c.encode(timezone, forKey: .timezone)
+                try c.encode(day_counter_label, forKey: .day_counter_label)
+            }
+        }
+        struct LegacyUpdate: Encodable {
             let relationship_name: String
             let start_date: Date?
             let timezone: String
@@ -295,10 +364,23 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
         let supa = try client()
         do {
             try await supa.from("couples")
-                .update(Update(relationship_name: name, start_date: startDate, timezone: timezone))
+                .update(FullUpdate(relationship_name: name, start_date: startDate, timezone: timezone, day_counter_label: normalizedLabel))
                 .eq("id", value: coupleId.uuidString)
                 .execute()
         } catch {
+            // Backward compatibility if Supabase migration 000019 has not been pushed yet
+            let lower = error.localizedDescription.lowercased()
+            if lower.contains("day_counter_label") || lower.contains("column") {
+                do {
+                    try await supa.from("couples")
+                        .update(LegacyUpdate(relationship_name: name, start_date: startDate, timezone: timezone))
+                        .eq("id", value: coupleId.uuidString)
+                        .execute()
+                    return
+                } catch {
+                    throw mapError(error)
+                }
+            }
             throw mapError(error)
         }
     }
@@ -600,12 +682,23 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
             let p_couple_id: UUID; let p_grant_version: Int64; let p_latitude: Double; let p_longitude: Double
             let p_accuracy_meters: Double; let p_measured_at: Date; let p_speed_mps: Double?; let p_heading_deg: Double?; let p_place_label: String?
         }
-        struct Res: Decodable { let accepted: Bool }
+        struct Res: Decodable {
+            let accepted: Bool
+            let reason: String?
+            let current_grant_version: Int64?
+        }
         let supa = try client()
         let res: Res = try await supa.rpc("publish_location", params: Params(
             p_couple_id: coupleId, p_grant_version: grantVersion, p_latitude: lat, p_longitude: lng,
             p_accuracy_meters: accuracy, p_measured_at: measuredAt, p_speed_mps: speed, p_heading_deg: heading, p_place_label: placeLabel
         )).execute().value
+        if !res.accepted, res.reason == "STALE_GRANT_VERSION", let currentVersion = res.current_grant_version, currentVersion > grantVersion {
+            let retry: Res = try await supa.rpc("publish_location", params: Params(
+                p_couple_id: coupleId, p_grant_version: currentVersion, p_latitude: lat, p_longitude: lng,
+                p_accuracy_meters: accuracy, p_measured_at: measuredAt, p_speed_mps: speed, p_heading_deg: heading, p_place_label: placeLabel
+            )).execute().value
+            return retry.accepted
+        }
         return res.accepted
     }
 
@@ -717,6 +810,26 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
         return data
     }
 
+    private func triggerNotificationDispatch() {
+        let effective = config.applyingRuntimeOverride(from: secureStore)
+        guard effective.isConfigured, let baseURL = effective.supabaseURL,
+              let token = secureStore.getString(forKey: KeychainStore.Key.accessToken), !token.isEmpty else {
+            return
+        }
+        let endpoint = baseURL.appendingPathComponent("functions/v1/dispatch-notifications")
+        let apiKey = effective.supabasePublishableKey
+        Task.detached(priority: .utility) {
+            var req = URLRequest(url: endpoint)
+            req.httpMethod = "POST"
+            req.timeoutInterval = 8
+            req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+            if !apiKey.isEmpty {
+                req.setValue(apiKey, forHTTPHeaderField: "apikey")
+            }
+            _ = try? await URLSession.shared.data(for: req)
+        }
+    }
+
     public func finalizeMoment(coupleId: UUID, clientMomentId: String, mediaId: UUID, caption: String?, allowWidget: Bool) async throws -> (momentId: UUID, messageId: UUID) {
         struct Params: Encodable { let p_couple_id: UUID; let p_client_moment_id: String; let p_media_id: UUID; let p_caption: String?; let p_allow_widget: Bool }
         struct Res: Decodable { let moment_id: UUID; let message_id: UUID? }
@@ -724,6 +837,7 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
         let res: Res = try await supa.rpc("finalize_moment", params: Params(
             p_couple_id: coupleId, p_client_moment_id: clientMomentId, p_media_id: mediaId, p_caption: caption, p_allow_widget: allowWidget
         )).execute().value
+        triggerNotificationDispatch()
         return (res.moment_id, res.message_id ?? res.moment_id)
     }
 
@@ -907,6 +1021,9 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
             p_media_id: mediaId, p_reply_to_message_id: replyTo, p_sticker_key: stickerKey,
             p_is_one_time: isOneTime, p_disappear_after_seconds: disappearSeconds, p_scheduled_for: scheduledFor
         )).execute().value
+        if scheduledFor == nil {
+            triggerNotificationDispatch()
+        }
         return ChatMessageItem(
             id: res.message_id, seq: res.seq, clientMessageId: clientMessageId, coupleId: coupleId, senderId: uid,
             kind: kind, body: body, mediaId: mediaId, momentId: nil, replyToMessageId: replyTo,
@@ -960,6 +1077,7 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
         struct Res: Decodable { let matched: Bool }
         let supa = try client()
         let res: Res = try await supa.rpc("send_touch", params: Params(p_couple_id: coupleId, p_client_event_id: clientEventId, p_kind: kind, p_note: note)).execute().value
+        triggerNotificationDispatch()
         return (res.matched, 1)
     }
 

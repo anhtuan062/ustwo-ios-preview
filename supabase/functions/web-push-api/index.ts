@@ -131,7 +131,21 @@ Deno.serve(async (req: Request) => {
       discreet_body: "Thông báo thử từ UsTwo Notify đã sẵn sàng",
     });
 
-    return Response.json({ queued: true, state: "queued_on_server" }, { status: 200, headers: corsHeaders });
+    // Trigger immediate dispatch so self-test push arrives within seconds instead of waiting for cron
+    let dispatched = false;
+    if (supabaseUrl && serviceKey) {
+      try {
+        const dispatchRes = await fetch(`${supabaseUrl}/functions/v1/dispatch-notifications`, {
+          method: "POST",
+          headers: { Authorization: `Bearer ${serviceKey}` },
+        });
+        dispatched = dispatchRes.ok;
+      } catch {
+        dispatched = false;
+      }
+    }
+
+    return Response.json({ queued: true, dispatched, state: dispatched ? "dispatched" : "queued_on_server" }, { status: 200, headers: corsHeaders });
   }
 
   // GET /status — returns non-secret registration & preference status

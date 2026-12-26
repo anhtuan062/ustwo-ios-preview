@@ -43,6 +43,11 @@ public final class PreviewBackendGateway: BackendGatewayProtocol, @unchecked Sen
         await store.revokeMockCompanion(grantId: grantId)
     }
 
+    public func restoreAuthSession() async -> AuthSessionInfo? {
+        let role = await store.activeRole
+        return AuthSessionInfo(userId: role.userId, email: "\(role.rawValue)@preview.local", accessToken: "preview-token", refreshToken: "preview-refresh")
+    }
+
     public func signIn(email: String, password: String) async throws -> AuthSessionInfo {
         let role = await store.activeRole
         return AuthSessionInfo(userId: role.userId, email: "\(role.rawValue)@preview.local", accessToken: "preview-token", refreshToken: "preview-refresh")
@@ -72,9 +77,9 @@ public final class PreviewBackendGateway: BackendGatewayProtocol, @unchecked Sen
         await store.disconnectPreviewPair()
     }
 
-    public func updateCoupleInfo(coupleId: UUID, name: String, startDate: Date?, timezone: String) async throws {
+    public func updateCoupleInfo(coupleId: UUID, name: String, startDate: Date?, timezone: String, dayCounterLabel: String?) async throws {
         try await simulateNetworkChecks(isWrite: true)
-        await store.updateCoupleMeta(name: name, startDate: startDate, timezone: timezone)
+        await store.updateCoupleMeta(name: name, startDate: startDate, timezone: timezone, dayCounterLabel: dayCounterLabel)
     }
 
     public func fetchSharingSettings(coupleId: UUID) async throws -> SharingSettingsDTO {
@@ -453,7 +458,7 @@ extension PreviewWorldStore {
     func makeCoupleSummary() -> CoupleSummary {
         CoupleSummary(
             id: coupleId, status: coupleStatus, pairVersion: pairVersion,
-            relationshipName: relationshipName, startDate: startDate, timezone: timezone,
+            relationshipName: relationshipName, startDate: startDate, dayCounterLabel: dayCounterLabel, timezone: timezone,
             selfConfirmed: confirmedRoles.contains(activeRole),
             partnerConfirmed: confirmedRoles.contains(activeRole.partner),
             partnerId: activeRole.partner.userId,
@@ -565,10 +570,13 @@ extension PreviewWorldStore {
         locationByRole.removeAll()
     }
 
-    func updateCoupleMeta(name: String, startDate: Date?, timezone: String) {
+    func updateCoupleMeta(name: String, startDate: Date?, timezone: String, dayCounterLabel: String?) {
         self.relationshipName = name
         self.startDate = startDate
         self.timezone = timezone
+        if let dayCounterLabel {
+            self.dayCounterLabel = CoupleCalendarMath.normalizedCounterLabel(dayCounterLabel)
+        }
     }
 
     func updateRoleSharing(_ settings: SharingSettingsDTO) {

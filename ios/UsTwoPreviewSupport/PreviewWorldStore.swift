@@ -106,6 +106,7 @@ public actor PreviewWorldStore {
     public var pairVersion: Int = 1
     public var relationshipName: String = "An & Bình"
     public var startDate: Date?
+    public var dayCounterLabel: String = CoupleCalendarMath.defaultCounterLabel
     public var timezone: String = "Asia/Ho_Chi_Minh"
     public var confirmedRoles: Set<PreviewRole> = [.an, .binh]
     public var avatarMediaByRole: [PreviewRole: UUID] = [:]
@@ -213,6 +214,7 @@ public actor PreviewWorldStore {
         relationshipName = "An & Bình"
         // 313 days together (Day 1 = startDate -> -312 days)
         startDate = Calendar.current.date(byAdding: .day, value: -312, to: base)
+        dayCounterLabel = CoupleCalendarMath.defaultCounterLabel
         timezone = "Asia/Ho_Chi_Minh"
         confirmedRoles = [.an, .binh]
 

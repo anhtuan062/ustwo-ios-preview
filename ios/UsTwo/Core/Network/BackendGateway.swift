@@ -21,6 +21,7 @@ public struct CoupleSummary: Codable, Equatable, Sendable, Identifiable {
     public var pairVersion: Int
     public var relationshipName: String
     public var startDate: Date?
+    public var dayCounterLabel: String
     public var timezone: String
     public var selfConfirmed: Bool
     public var partnerConfirmed: Bool
@@ -39,6 +40,7 @@ public struct CoupleSummary: Codable, Equatable, Sendable, Identifiable {
         pairVersion: Int,
         relationshipName: String,
         startDate: Date?,
+        dayCounterLabel: String = CoupleCalendarMath.defaultCounterLabel,
         timezone: String,
         selfConfirmed: Bool,
         partnerConfirmed: Bool,
@@ -56,6 +58,7 @@ public struct CoupleSummary: Codable, Equatable, Sendable, Identifiable {
         self.pairVersion = pairVersion
         self.relationshipName = relationshipName
         self.startDate = startDate
+        self.dayCounterLabel = CoupleCalendarMath.normalizedCounterLabel(dayCounterLabel)
         self.timezone = timezone
         self.selfConfirmed = selfConfirmed
         self.partnerConfirmed = partnerConfirmed
@@ -575,6 +578,7 @@ public protocol BackendGatewayProtocol: Sendable {
     func approveCompanionPairing(shortCode: String, expectedPurpose: String) async throws
     func listCompanionGrants() async throws -> [CompanionGrantDTO]
     func revokeCompanionGrant(grantId: UUID) async throws
+    func restoreAuthSession() async -> AuthSessionInfo?
     func signIn(email: String, password: String) async throws -> AuthSessionInfo
     func sendPasswordReset(email: String) async throws
     func signOut() async
@@ -584,7 +588,7 @@ public protocol BackendGatewayProtocol: Sendable {
     func fetchCoupleSummary() async throws -> CoupleSummary
     func confirmPair(coupleId: UUID, displayName: String, accept: Bool) async throws -> CoupleSummary
     func disconnectPair(coupleId: UUID) async throws
-    func updateCoupleInfo(coupleId: UUID, name: String, startDate: Date?, timezone: String) async throws
+    func updateCoupleInfo(coupleId: UUID, name: String, startDate: Date?, timezone: String, dayCounterLabel: String?) async throws
 
     // Profiles & Privacy
     func fetchSharingSettings(coupleId: UUID) async throws -> SharingSettingsDTO
@@ -687,4 +691,8 @@ public protocol BackendGatewayProtocol: Sendable {
     func fetchGameMoves(sessionId: UUID, round: Int?) async throws -> [GameMoveRecord]
     func submitGameMove(sessionId: UUID, round: Int, moveIndex: Int, payload: [String: String]) async throws -> Bool
     func fetchGameRoundReveal(sessionId: UUID, round: Int) async throws -> GameRoundRevealDTO
+}
+
+public extension BackendGatewayProtocol {
+    func restoreAuthSession() async -> AuthSessionInfo? { nil }
 }

@@ -24,7 +24,7 @@ public struct MilestonesView: View {
                             .font(UsTwoTheme.editorialDisplay(54))
                             .monospacedDigit()
                             .foregroundStyle(UsTwoTheme.accent)
-                        Text("ngày bên nhau")
+                        Text(CoupleCalendarMath.normalizedCounterLabel(env.couple?.dayCounterLabel))
                             .font(.subheadline)
                             .foregroundStyle(UsTwoTheme.textSecondary)
                         if let nextAnniv = CoupleCalendarMath.nextAnniversary(from: start, now: env.clock.now, timeZoneIdentifier: tz) {
@@ -115,7 +115,7 @@ public struct MilestonesView: View {
                     UsTwoEmptyStateView(
                         icon: "calendar.badge.plus",
                         title: "Chưa đặt ngày bắt đầu",
-                        subtitle: "Đặt ngày bắt đầu của hai đứa để đếm ngày bên nhau và theo dõi các cột mốc.",
+                        subtitle: "Đặt ngày bắt đầu của hai bạn để đếm ngày và theo dõi các cột mốc.",
                         actionTitle: "Đặt ngày trong Hồ sơ"
                     ) {
                         env.navigateToUs(.profileHub)

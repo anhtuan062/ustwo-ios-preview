@@ -19,6 +19,7 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
     // V1.3 supplementary widgets (all optional & respectful of privacy)
     public let coupleName: String?
     public let loveDaysCount: Int?
+    public let dayCounterLabel: String?
     public let nextMilestoneTitle: String?
     public let nextMilestoneDays: Int?
     public let partnerNickname: String?
@@ -43,6 +44,7 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
         isDiscreetMode: Bool = false,
         coupleName: String? = nil,
         loveDaysCount: Int? = nil,
+        dayCounterLabel: String? = nil,
         nextMilestoneTitle: String? = nil,
         nextMilestoneDays: Int? = nil,
         partnerNickname: String? = nil,
@@ -66,6 +68,7 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
         self.isDiscreetMode = isDiscreetMode
         self.coupleName = coupleName
         self.loveDaysCount = loveDaysCount
+        self.dayCounterLabel = dayCounterLabel
         self.nextMilestoneTitle = nextMilestoneTitle
         self.nextMilestoneDays = nextMilestoneDays
         self.partnerNickname = partnerNickname

@@ -28,6 +28,19 @@ Deno.serve(async (req: Request) => {
   const apnsSandbox = (Deno.env.get("APNS_USE_SANDBOX") ?? "true") === "true";
 
   const supabase = createClient(supabaseUrl, serviceKey, { auth: { persistSession: false } });
+
+  // Authorize caller: service_role key OR valid authenticated user JWT (enables instant push dispatch on Free tier without cron)
+  const authHeader = req.headers.get("Authorization") ?? "";
+  const bearer = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
+  if (!bearer) {
+    return Response.json({ error: "UNAUTHORIZED" }, { status: 401 });
+  }
+  if (bearer !== serviceKey) {
+    const { data: userData, error: userErr } = await supabase.auth.getUser(bearer);
+    if (userErr || !userData?.user) {
+      return Response.json({ error: "UNAUTHORIZED" }, { status: 401 });
+    }
+  }
   const { data: leased, error: leaseErr } = await supabase.rpc("lease_notification_outbox", {
     p_limit: 25,
     p_lease_seconds: 60,
