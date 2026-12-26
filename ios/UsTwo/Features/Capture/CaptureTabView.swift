@@ -18,7 +18,7 @@ public struct CaptureTabView: View {
     @State private var selectedPhotoItem: PhotosPickerItem?
     @State private var caption = ""
     @State private var sendDestination: SendDestination = .moment
-    @State private var allowWidget = false // U14: ALWAYS default OFF for every new photo
+    @State private var allowWidget = true // Default ON for moments (user preference: always show on widget, no toggle clutter)
     @State private var isOneTime = false
     @State private var timerSeconds = 0
     @State private var countdownRemaining = 0
@@ -31,6 +31,7 @@ public struct CaptureTabView: View {
     @State private var deliveryStatusText: String?
     @State private var sendError: String?
     @State private var isQueuedOfflineNotice = false
+    @FocusState private var isCaptionFocused: Bool
 
     enum SendDestination: String, CaseIterable, Identifiable {
         case moment
@@ -48,10 +49,14 @@ public struct CaptureTabView: View {
                 }
             }
             .toolbar(.hidden, for: .navigationBar)
+            .usTwoKeyboardDismissToolbar(label: "Xong")
             .onAppear {
                 if env.cameraReplyContext != nil {
                     sendDestination = .chatOnly
                     allowWidget = false
+                } else {
+                    sendDestination = .moment
+                    allowWidget = true
                 }
                 if capturedData == nil {
                     Task { await camera.checkAndStart() }
@@ -483,28 +488,47 @@ public struct CaptureTabView: View {
                             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                         }
 
-                        // Clean edge-to-edge rounded photo preview (zero letterbox bars)
-                        Color.clear
-                            .aspectRatio(1.0, contentMode: .fit)
-                            .frame(maxWidth: .infinity)
-                            .overlay {
-                                Image(uiImage: image)
-                                    .resizable()
-                                    .scaledToFill()
+                        // Clean edge-to-edge rounded photo preview with live Locket-style caption overlay
+                        ZStack(alignment: .bottom) {
+                            Color.clear
+                                .aspectRatio(1.0, contentMode: .fit)
+                                .frame(maxWidth: .infinity)
+                                .overlay {
+                                    Image(uiImage: image)
+                                        .resizable()
+                                        .scaledToFill()
+                                }
+                                .clipped()
+
+                            if !caption.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                Text(caption)
+                                    .font(.system(size: 15, weight: .medium))
+                                    .foregroundStyle(.white)
+                                    .multilineTextAlignment(.center)
+                                    .lineLimit(3)
+                                    .padding(.horizontal, 14)
+                                    .padding(.vertical, 8)
+                                    .background(.black.opacity(0.56))
+                                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                                    .padding(.horizontal, 14)
+                                    .padding(.bottom, 14)
                             }
-                            .clipped()
-                            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                    .stroke(UsTwoTheme.divider, lineWidth: 1)
-                            )
+                        }
+                        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                .stroke(UsTwoTheme.divider, lineWidth: 1)
+                        )
 
                         // Underlined caption input
                         VStack(spacing: 6) {
                             HStack(spacing: 8) {
-                                TextField("Thêm chú thích…", text: $caption)
+                                TextField("Viết lời nhắn hiển thị trên ảnh…", text: $caption)
                                     .font(.body)
                                     .foregroundStyle(UsTwoTheme.textPrimary)
+                                    .focused($isCaptionFocused)
+                                    .submitLabel(.done)
+                                    .onSubmit { isCaptionFocused = false }
                                 Image(systemName: "pencil")
                                     .font(.subheadline)
                                     .foregroundStyle(UsTwoTheme.textSecondary)
@@ -513,34 +537,11 @@ public struct CaptureTabView: View {
                             Divider().overlay(UsTwoTheme.divider)
                         }
 
-                        // Segmented destination selector
-                        Picker("Nơi gửi", selection: $sendDestination) {
-                            Text("Khoảnh khắc").tag(SendDestination.moment)
-                            Text("Chỉ trong chat").tag(SendDestination.chatOnly)
-                        }
-                        .pickerStyle(.segmented)
-
-                        VStack(alignment: .leading, spacing: 8) {
-                            if sendDestination == .moment {
-                                Toggle("Hiện trên widget", isOn: $allowWidget)
-                                    .font(.body)
-                                    .tint(UsTwoTheme.accent)
-
-                                Text(allowWidget
-                                     ? "\(partnerName) sẽ thấy ảnh trong chat, album và widget."
-                                     : "\(partnerName) sẽ thấy ảnh trong chat và album.")
-                                    .font(.footnote)
-                                    .foregroundStyle(UsTwoTheme.textSecondary)
-                            } else {
-                                Toggle("Chỉ xem 1 lần", isOn: $isOneTime)
-                                    .font(.body)
-                                    .tint(UsTwoTheme.accent)
-
-                                Text("Ảnh chỉ hiển thị trong Chat, không lưu vào Album hay Widget.")
-                                    .font(.footnote)
-                                    .foregroundStyle(UsTwoTheme.textSecondary)
-                            }
-                        }
+                        Text(replyContext != nil
+                             ? "Ảnh đáp lại sẽ gửi riêng vào Chat cho \(partnerName)."
+                             : "Khoảnh khắc sẽ hiện trên Trang chủ, Album và Widget của \(partnerName).")
+                            .font(.footnote)
+                            .foregroundStyle(UsTwoTheme.textSecondary)
 
                         if let deliveryStatusText {
                             HStack(spacing: 8) {
@@ -577,6 +578,7 @@ public struct CaptureTabView: View {
                     .padding(.top, 10)
                     .padding(.bottom, 24)
                 }
+                .scrollDismissesKeyboard(.interactively)
             }
         }
         .safeAreaInset(edge: .bottom) {
@@ -646,7 +648,7 @@ public struct CaptureTabView: View {
     private func resetAfterCancelOrDiscard() {
         capturedData = nil
         caption = ""
-        allowWidget = false
+        allowWidget = true
         isOneTime = false
         pendingClientId = nil
         sendError = nil
@@ -731,13 +733,14 @@ public struct CaptureTabView: View {
         let dest = sendDestination
         capturedData = nil
         caption = ""
-        allowWidget = false
+        allowWidget = true
         isOneTime = false
         pendingClientId = nil
         sendError = nil
         deliveryStatusText = nil
         isQueuedOfflineNotice = false
         env.cameraReplyContext = nil
+        sendDestination = .moment
         env.selectedTab = (dest == .moment) ? .home : .chat
     }
 

@@ -13,11 +13,15 @@ public struct CalendarAndListsView: View {
     @State private var listItems: [SharedListItem] = []
     @State private var fundEntries: [SharedFundEntryItem] = []
 
-    // Calendar sheet
+    // Calendar interactive month grid + important dates/notes
+    @State private var displayedMonth = Date()
+    @State private var selectedDate = Date()
     @State private var showAddEventSheet = false
     @State private var newEventTitle = ""
+    @State private var newEventNote = ""
     @State private var newEventPlace = ""
-    @State private var newEventDate = Date().addingTimeInterval(86400)
+    @State private var newEventDate = Date()
+    @State private var newEventIsImportant = true
 
     // Lists
     @State private var listCategoryFilter = "all"
@@ -69,10 +73,8 @@ public struct CalendarAndListsView: View {
 
             VStack(spacing: 0) {
                 Picker("Mục", selection: $tab) {
-                    Text("Lịch").tag(0)
+                    Text("Lịch & Ghi chú").tag(0)
                     Text("Danh sách").tag(1)
-                    Text("Quỹ").tag(2)
-                    Text("Tổng kết").tag(3)
                 }
                 .pickerStyle(.segmented)
                 .padding(.horizontal, 16)
@@ -91,11 +93,10 @@ public struct CalendarAndListsView: View {
                     .padding(.bottom, 6)
                 }
 
-                switch tab {
-                case 0: calendarSection
-                case 1: listsSection
-                case 2: fundSection
-                default: recapSection
+                if tab == 0 {
+                    calendarSection
+                } else {
+                    listsSection
                 }
             }
         }
@@ -106,14 +107,16 @@ public struct CalendarAndListsView: View {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
                         newEventTitle = ""
+                        newEventNote = ""
                         newEventPlace = ""
-                        newEventDate = env.clock.now.addingTimeInterval(86400)
+                        newEventDate = selectedDate
+                        newEventIsImportant = true
                         showAddEventSheet = true
                     } label: {
                         Image(systemName: "plus")
                             .foregroundStyle(UsTwoTheme.accent)
                     }
-                    .accessibilityLabel("Thêm lịch hẹn")
+                    .accessibilityLabel("Thêm ghi chú hoặc ngày quan trọng")
                 }
             }
         }
@@ -129,104 +132,335 @@ public struct CalendarAndListsView: View {
         .task { await loadAll() }
     }
 
-    // MARK: - U42 Calendar (Upcoming First + Real RSVP)
+    // MARK: - Interactive Month Calendar + Birthdays + Anniversary + Important Date Notes
+
+    private struct SpecialCalendarMarker: Identifiable {
+        let id: String
+        let title: String
+        let subtitle: String
+        let icon: String
+        let tint: Color
+    }
+
+    private var gregorianCal: Calendar {
+        var cal = Calendar(identifier: .gregorian)
+        cal.firstWeekday = 2 // Monday first (Vietnamese calendar)
+        cal.timeZone = TimeZone(identifier: env.couple?.timezone ?? "Asia/Ho_Chi_Minh") ?? .current
+        return cal
+    }
+
+    private func specialMarkers(on day: Date) -> [SpecialCalendarMarker] {
+        let cal = gregorianCal
+        let dComp = cal.dateComponents([.month, .day], from: day)
+        var out: [SpecialCalendarMarker] = []
+
+        if let start = env.couple?.startDate {
+            let sComp = cal.dateComponents([.month, .day], from: start)
+            if sComp.month == dComp.month && sComp.day == dComp.day {
+                out.append(SpecialCalendarMarker(
+                    id: "anniversary",
+                    title: "Kỷ niệm ngày bên nhau",
+                    subtitle: "Ngày bắt đầu yêu của hai đứa",
+                    icon: "heart.fill",
+                    tint: UsTwoTheme.accent
+                ))
+            }
+        }
+        if let selfBday = env.couple?.selfBirthday {
+            let bComp = cal.dateComponents([.month, .day], from: selfBday)
+            if bComp.month == dComp.month && bComp.day == dComp.day {
+                out.append(SpecialCalendarMarker(
+                    id: "self_bday",
+                    title: "Sinh nhật \(env.selfDisplayLabel)",
+                    subtitle: "Tự động từ Hồ sơ",
+                    icon: "birthday.cake.fill",
+                    tint: UsTwoTheme.sage
+                ))
+            }
+        }
+        if let partnerBday = env.couple?.partnerBirthday {
+            let bComp = cal.dateComponents([.month, .day], from: partnerBday)
+            if bComp.month == dComp.month && bComp.day == dComp.day {
+                out.append(SpecialCalendarMarker(
+                    id: "partner_bday",
+                    title: "Sinh nhật \(env.partnerDisplayLabel)",
+                    subtitle: "Tự động từ Hồ sơ",
+                    icon: "birthday.cake.fill",
+                    tint: UsTwoTheme.accent
+                ))
+            }
+        }
+        return out
+    }
+
+    private func events(on day: Date) -> [CalendarEventItem] {
+        let cal = gregorianCal
+        return events.filter { cal.isDate($0.startsAt, inSameDayAs: day) }
+            .sorted { $0.startsAt < $1.startsAt }
+    }
+
+    private func monthGridDays(for monthDate: Date) -> [Date?] {
+        let cal = gregorianCal
+        guard let monthInterval = cal.dateInterval(of: .month, for: monthDate),
+              let dayRange = cal.range(of: .day, in: .month, for: monthDate) else { return [] }
+        let firstDay = monthInterval.start
+        let weekday = cal.component(.weekday, from: firstDay)
+        // Monday = 2 -> offset 0; Sunday = 1 -> offset 6
+        let leadingBlanks = (weekday + 5) % 7
+        var cells: [Date?] = Array(repeating: nil, count: leadingBlanks)
+        for dayNum in dayRange {
+            if let date = cal.date(byAdding: .day, value: dayNum - 1, to: firstDay) {
+                cells.append(date)
+            }
+        }
+        return cells
+    }
+
+    private func monthTitle(_ date: Date) -> String {
+        let fmt = DateFormatter()
+        fmt.locale = Locale(identifier: "vi_VN")
+        fmt.dateFormat = "'Tháng' M, yyyy"
+        return fmt.string(from: date)
+    }
 
     private var calendarSection: some View {
-        ScrollView(showsIndicators: false) {
-            if events.isEmpty {
-                UsTwoEmptyStateView(
-                    icon: "calendar",
-                    title: "Chưa có lịch hẹn sắp tới",
-                    subtitle: "Tạo một lịch hẹn hoặc ngày rảnh để hai đứa dễ sắp xếp thời gian.",
-                    actionTitle: "Thêm lịch hẹn"
-                ) {
-                    showAddEventSheet = true
-                }
-                .padding(.top, 36)
-            } else {
-                LazyVStack(spacing: 12) {
-                    ForEach(events.sorted { $0.startsAt < $1.startsAt }) { ev in
-                        VStack(alignment: .leading, spacing: 10) {
-                            HStack(alignment: .top) {
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Text(ev.title)
-                                        .font(UsTwoTheme.editorialTitle(19))
-                                        .foregroundStyle(UsTwoTheme.textPrimary)
-                                    Text(ev.startsAt.formatted(date: .abbreviated, time: .shortened))
-                                        .font(.caption)
-                                        .foregroundStyle(UsTwoTheme.textSecondary)
-                                    if let place = ev.placeName, !place.isEmpty {
-                                        Label(place, systemImage: "mappin")
-                                            .font(.caption)
-                                            .foregroundStyle(UsTwoTheme.textSecondary)
-                                    }
-                                }
-                                Spacer()
-                                Text(rsvpLabelVi(ev.rsvpStatus))
-                                    .font(.caption.weight(.medium))
-                                    .foregroundStyle(ev.rsvpStatus == "accepted" ? UsTwoTheme.sage : UsTwoTheme.accent)
+        let cal = gregorianCal
+        let cells = monthGridDays(for: displayedMonth)
+        let weekdayLabels = ["T2", "T3", "T4", "T5", "T6", "T7", "CN"]
+        let daySpecials = specialMarkers(on: selectedDate)
+        let dayEvents = events(on: selectedDate)
+
+        return ScrollView(showsIndicators: false) {
+            VStack(alignment: .leading, spacing: 16) {
+                // Month Calendar Card
+                VStack(spacing: 12) {
+                    HStack {
+                        Button {
+                            if let prev = cal.date(byAdding: .month, value: -1, to: displayedMonth) {
+                                displayedMonth = prev
                             }
+                        } label: {
+                            Image(systemName: "chevron.left")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(UsTwoTheme.textPrimary)
+                                .frame(width: 36, height: 36)
+                        }
+                        Spacer()
+                        Text(monthTitle(displayedMonth))
+                            .font(UsTwoTheme.editorialTitle(20))
+                            .foregroundStyle(UsTwoTheme.textPrimary)
+                        Spacer()
+                        Button {
+                            if let next = cal.date(byAdding: .month, value: 1, to: displayedMonth) {
+                                displayedMonth = next
+                            }
+                        } label: {
+                            Image(systemName: "chevron.right")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(UsTwoTheme.textPrimary)
+                                .frame(width: 36, height: 36)
+                        }
+                    }
 
-                            Divider().overlay(UsTwoTheme.divider)
-
-                            HStack(spacing: 10) {
-                                Button("Đồng ý") {
-                                    Task { await updateRSVP(event: ev, status: "accepted") }
-                                }
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(ev.rsvpStatus == "accepted" ? UsTwoTheme.onAccent : UsTwoTheme.textPrimary)
-                                .padding(.horizontal, 14)
-                                .frame(minHeight: 36)
-                                .background(ev.rsvpStatus == "accepted" ? UsTwoTheme.accent : UsTwoTheme.surfaceElevated)
-                                .clipShape(Capsule())
-
-                                Button("Đề xuất giờ khác") {
-                                    Task { await updateRSVP(event: ev, status: "reschedule_requested") }
-                                }
-                                .font(.caption.weight(.medium))
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 7), spacing: 6) {
+                        ForEach(weekdayLabels, id: \.self) { wd in
+                            Text(wd)
+                                .font(.caption2.weight(.semibold))
                                 .foregroundStyle(UsTwoTheme.textSecondary)
-                                .padding(.horizontal, 14)
-                                .frame(minHeight: 36)
-                                .background(UsTwoTheme.surfaceElevated)
-                                .clipShape(Capsule())
+                                .frame(maxWidth: .infinity)
+                        }
 
-                                Spacer()
+                        ForEach(Array(cells.enumerated()), id: \.offset) { _, optDate in
+                            if let date = optDate {
+                                let isSelected = cal.isDate(date, inSameDayAs: selectedDate)
+                                let isToday = cal.isDate(date, inSameDayAs: env.clock.now)
+                                let hasSpecial = !specialMarkers(on: date).isEmpty
+                                let hasEvent = !events(on: date).isEmpty
+
+                                Button {
+                                    UsTwoHaptics.light()
+                                    selectedDate = date
+                                } label: {
+                                    VStack(spacing: 3) {
+                                        Text("\(cal.component(.day, from: date))")
+                                            .font(.system(size: 14, weight: isSelected || isToday ? .bold : .regular))
+                                            .monospacedDigit()
+                                            .foregroundStyle(isSelected ? UsTwoTheme.onAccent : (isToday ? UsTwoTheme.accent : UsTwoTheme.textPrimary))
+                                            .frame(width: 32, height: 32)
+                                            .background(isSelected ? UsTwoTheme.accent : (isToday ? UsTwoTheme.accentSoft : Color.clear))
+                                            .clipShape(Circle())
+
+                                        HStack(spacing: 3) {
+                                            if hasSpecial {
+                                                Circle().fill(UsTwoTheme.accent).frame(width: 5, height: 5)
+                                            }
+                                            if hasEvent {
+                                                Circle().fill(UsTwoTheme.sage).frame(width: 5, height: 5)
+                                            }
+                                        }
+                                        .frame(height: 6)
+                                    }
+                                    .frame(maxWidth: .infinity)
+                                }
+                                .buttonStyle(.plain)
+                            } else {
+                                Color.clear.frame(height: 40)
                             }
                         }
-                        .usTwoCard(cornerRadius: 14)
                     }
                 }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 8)
+                .usTwoCard(cornerRadius: 16, padding: 14)
+
+                // Selected Day Notes & Special Dates
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack {
+                        Text(selectedDate.formatted(date: .complete, time: .omitted))
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(UsTwoTheme.textPrimary)
+                        Spacer()
+                        Button {
+                            newEventTitle = ""
+                            newEventNote = ""
+                            newEventPlace = ""
+                            newEventDate = selectedDate
+                            newEventIsImportant = true
+                            showAddEventSheet = true
+                        } label: {
+                            Label("Ghi chú", systemImage: "plus")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(UsTwoTheme.accent)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
+                                .background(UsTwoTheme.accentSoft)
+                                .clipShape(Capsule())
+                        }
+                    }
+
+                    ForEach(daySpecials) { sp in
+                        HStack(spacing: 12) {
+                            Image(systemName: sp.icon)
+                                .foregroundStyle(sp.tint)
+                                .frame(width: 28)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(sp.title)
+                                    .font(.body.weight(.semibold))
+                                    .foregroundStyle(UsTwoTheme.textPrimary)
+                                Text(sp.subtitle)
+                                    .font(.caption)
+                                    .foregroundStyle(UsTwoTheme.textSecondary)
+                            }
+                            Spacer()
+                        }
+                        .usTwoCard(cornerRadius: 12, padding: 12)
+                    }
+
+                    if dayEvents.isEmpty && daySpecials.isEmpty {
+                        Text("Chưa có ghi chú hay ngày quan trọng nào vào ngày này.")
+                            .font(.subheadline)
+                            .foregroundStyle(UsTwoTheme.textSecondary)
+                            .padding(.vertical, 8)
+                    } else {
+                        ForEach(dayEvents) { ev in
+                            VStack(alignment: .leading, spacing: 6) {
+                                HStack {
+                                    if ev.eventKind == "anniversary" {
+                                        Image(systemName: "star.fill")
+                                            .font(.caption)
+                                            .foregroundStyle(UsTwoTheme.accent)
+                                    }
+                                    Text(ev.title)
+                                        .font(UsTwoTheme.editorialTitle(18))
+                                        .foregroundStyle(UsTwoTheme.textPrimary)
+                                    Spacer()
+                                    Text(ev.startsAt.formatted(date: .omitted, time: .shortened))
+                                        .font(.caption)
+                                        .foregroundStyle(UsTwoTheme.textSecondary)
+                                }
+                                if let notes = ev.notes, !notes.isEmpty {
+                                    Text(notes)
+                                        .font(.subheadline)
+                                        .foregroundStyle(UsTwoTheme.textSecondary)
+                                }
+                                if let place = ev.placeName, !place.isEmpty {
+                                    Label(place, systemImage: "mappin")
+                                        .font(.caption)
+                                        .foregroundStyle(UsTwoTheme.textSecondary)
+                                }
+                            }
+                            .usTwoCard(cornerRadius: 12, padding: 12)
+                        }
+                    }
+                }
+
+                // Compact Upcoming Special Dates & Marked Notes Summary
+                let upcomingEvents = events.filter { $0.startsAt >= cal.startOfDay(for: env.clock.now) }.sorted { $0.startsAt < $1.startsAt }
+                if !upcomingEvents.isEmpty {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Sắp tới")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(UsTwoTheme.textSecondary)
+                            .textCase(.uppercase)
+
+                        ForEach(upcomingEvents.prefix(5)) { ev in
+                            HStack {
+                                Image(systemName: ev.eventKind == "anniversary" ? "star.fill" : "calendar")
+                                    .font(.caption)
+                                    .foregroundStyle(UsTwoTheme.accent)
+                                Text(ev.title)
+                                    .font(.subheadline.weight(.medium))
+                                    .foregroundStyle(UsTwoTheme.textPrimary)
+                                Spacer()
+                                Text(ev.startsAt.formatted(date: .abbreviated, time: .omitted))
+                                    .font(.caption)
+                                    .foregroundStyle(UsTwoTheme.textSecondary)
+                            }
+                            .padding(.vertical, 6)
+                            Divider().overlay(UsTwoTheme.divider)
+                        }
+                    }
+                    .padding(.top, 4)
+                }
             }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
         }
     }
 
     private var addEventSheet: some View {
         NavigationStack {
             Form {
-                TextField("Tên lịch hẹn (VD: Ăn tối thứ 7)", text: $newEventTitle)
-                TextField("Địa điểm (tùy chọn)", text: $newEventPlace)
-                DatePicker("Thời gian", selection: $newEventDate)
+                Section("Ngày & Nội dung") {
+                    TextField("Tên ngày quan trọng / sự kiện", text: $newEventTitle)
+                    TextField("Ghi chú (tùy chọn)", text: $newEventNote, axis: .vertical)
+                        .lineLimit(2...5)
+                    TextField("Địa điểm (tùy chọn)", text: $newEventPlace)
+                    DatePicker("Thời gian", selection: $newEventDate)
+                    Toggle("Đánh dấu ngày quan trọng", isOn: $newEventIsImportant)
+                        .tint(UsTwoTheme.accent)
+                }
             }
-            .navigationTitle("Thêm lịch chung")
+            .navigationTitle("Ghi chú ngày")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Hủy") { showAddEventSheet = false } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Lưu") {
                         guard let cid = env.couple?.id, !newEventTitle.trimmingCharacters(in: .whitespaces).isEmpty else { return }
+                        let trimmedNote = newEventNote.trimmingCharacters(in: .whitespacesAndNewlines)
+                        let trimmedPlace = newEventPlace.trimmingCharacters(in: .whitespaces)
                         let ev = CalendarEventItem(
                             id: UUID(),
                             title: newEventTitle.trimmingCharacters(in: .whitespaces),
-                            notes: nil,
-                            placeName: newEventPlace.trimmingCharacters(in: .whitespaces).isEmpty ? nil : newEventPlace.trimmingCharacters(in: .whitespaces),
+                            notes: trimmedNote.isEmpty ? nil : trimmedNote,
+                            placeName: trimmedPlace.isEmpty ? nil : trimmedPlace,
                             startsAt: newEventDate,
-                            endsAt: newEventDate.addingTimeInterval(7200),
-                            eventKind: "date",
-                            rsvpStatus: "pending"
+                            endsAt: newEventDate.addingTimeInterval(3600),
+                            eventKind: newEventIsImportant ? "anniversary" : "reminder",
+                            rsvpStatus: "accepted"
                         )
                         events.append(ev)
+                        selectedDate = newEventDate
+                        displayedMonth = newEventDate
                         showAddEventSheet = false
                         Task { try? await env.gateway.addCalendarEvent(coupleId: cid, event: ev) }
                     }

@@ -20,6 +20,9 @@ public struct ChatTabView: View {
     @State private var showStickerBar = false
     @State private var showChatInfoSheet = false
     @State private var selectedPhoto: PhotosPickerItem?
+    @State private var pendingPhotoData: Data?
+    @State private var pendingPhotoCaption = ""
+    @State private var isSendingPhoto = false
 
     @State private var disappearSeconds: Int? = nil
     @State private var scheduledDate: Date? = nil
@@ -34,6 +37,14 @@ public struct ChatTabView: View {
     @State private var isNearBottom = true
     @State private var hasUnreadBelow = false
     @State private var hasScrolledInitially = false
+    @FocusState private var isComposerFocused: Bool
+    @FocusState private var isSearchFocused: Bool
+
+    private func dismissChatKeyboard() {
+        isComposerFocused = false
+        isSearchFocused = false
+        UsTwoKeyboard.dismiss()
+    }
 
     private let builtInStickers = [
         ("hug_bear", "Ôm một cái"),
@@ -163,6 +174,13 @@ public struct ChatTabView: View {
                                 .padding(.horizontal, 14)
                                 .padding(.vertical, 8)
                             }
+                            .scrollDismissesKeyboard(.interactively)
+                            .contentShape(Rectangle())
+                            .onTapGesture {
+                                if isComposerFocused || isSearchFocused {
+                                    dismissChatKeyboard()
+                                }
+                            }
                             .onAppear {
                                 if let focused = env.focusedMessageId, displayedMessages.contains(where: { $0.id == focused }) {
                                     proxy.scrollTo(focused, anchor: .center)
@@ -221,9 +239,16 @@ public struct ChatTabView: View {
                 }
             }
             .toolbar(.hidden, for: .navigationBar)
+            .usTwoKeyboardDismissToolbar(label: "Ẩn")
             .onChange(of: selectedPhoto) { _, item in
                 guard let item else { return }
-                Task { await sendChatOnlyPhoto(item: item) }
+                Task { await prepareSelectedChatPhoto(item: item) }
+            }
+            .sheet(isPresented: Binding(
+                get: { pendingPhotoData != nil },
+                set: { if !$0 { pendingPhotoData = nil; pendingPhotoCaption = "" } }
+            )) {
+                chatPhotoComposerSheet
             }
             .onChange(of: scenePhase) { _, phase in
                 if phase != .active {
@@ -233,6 +258,7 @@ public struct ChatTabView: View {
                 }
             }
             .onDisappear {
+                dismissChatKeyboard()
                 env.voiceHaptic.stopAllPlayback()
             }
             .sheet(isPresented: $showPlusSheet) {
@@ -386,6 +412,9 @@ public struct ChatTabView: View {
                     .foregroundStyle(UsTwoTheme.textSecondary)
                 TextField("Tìm trong cuộc trò chuyện...", text: $searchText)
                     .font(.subheadline)
+                    .focused($isSearchFocused)
+                    .submitLabel(.search)
+                    .onSubmit { isSearchFocused = false }
                 if !searchText.isEmpty {
                     Button { searchText = "" } label: {
                         Image(systemName: "xmark.circle.fill")
@@ -465,12 +494,21 @@ public struct ChatTabView: View {
                 }
 
                 // Reactions / Pin / Honest delivery status on last outgoing
-                if !msg.reactions.isEmpty || (isSelf && (isLastOutgoing || msg.deliveryState == .failed)) {
+                if msg.isPinned || !msg.reactions.isEmpty || (isSelf && (isLastOutgoing || msg.deliveryState == .failed)) {
                     HStack(spacing: 6) {
-                        if !msg.reactions.isEmpty {
-                            Text(msg.reactions.values.joined())
-                                .font(.caption2)
+                        if msg.isPinned {
+                            Label("Đã ghim", systemImage: "pin.fill")
+                                .font(.caption2.weight(.medium))
+                                .foregroundStyle(UsTwoTheme.accent)
                                 .padding(.horizontal, 7)
+                                .padding(.vertical, 2)
+                                .background(UsTwoTheme.accentSoft)
+                                .clipShape(Capsule())
+                        }
+                        if !msg.reactions.isEmpty {
+                            Text(msg.reactions.values.joined(separator: " "))
+                                .font(.caption)
+                                .padding(.horizontal, 8)
                                 .padding(.vertical, 2)
                                 .background(UsTwoTheme.surface)
                                 .clipShape(Capsule())
@@ -501,6 +539,16 @@ public struct ChatTabView: View {
 
             if !isSelf { Spacer(minLength: 48) }
         }
+        .contentShape(Rectangle())
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 36, coordinateSpace: .local)
+                .onEnded { val in
+                    if val.translation.width > 42 && abs(val.translation.height) < 32 && msg.recalledAt == nil {
+                        UsTwoHaptics.light()
+                        env.replyingToMessage = msg
+                    }
+                }
+        )
     }
 
     private func attachedQuoteHeader(target: ChatMessageItem) -> some View {
@@ -542,11 +590,20 @@ public struct ChatTabView: View {
 
     @ViewBuilder
     private func messageContextMenu(_ msg: ChatMessageItem, isSelf: Bool) -> some View {
-        Button { env.replyingToMessage = msg } label: {
+        Button {
+            env.replyingToMessage = msg
+            isComposerFocused = true
+        } label: {
             Label("Trả lời", systemImage: "arrowshape.turn.up.left")
         }
         Button { Task { await react(msg, emoji: "❤️") } } label: {
-            Label("Thả tim", systemImage: "heart")
+            Label("Thả tim ❤️", systemImage: "heart.fill")
+        }
+        Button { Task { await react(msg, emoji: "🥰") } } label: {
+            Label("Yêu thích 🥰", systemImage: "face.smiling")
+        }
+        Button { Task { await react(msg, emoji: "😂") } } label: {
+            Label("Haha 😂", systemImage: "sparkles")
         }
         Button { Task { await togglePin(msg) } } label: {
             Label(msg.isPinned ? "Bỏ ghim" : "Ghim tin nhắn", systemImage: msg.isPinned ? "pin.slash" : "pin")
@@ -565,7 +622,7 @@ public struct ChatTabView: View {
         let isPhotoCard = (msg.kind == "photo" || msg.kind == "moment") && msg.recalledAt == nil && !msg.isOneTime
 
         if isPhotoCard, let mediaId = msg.mediaId {
-            // Unified photo + warm beige caption card matching 04-Chat.png!
+            // Photo and caption separated cleanly so long-pressing or tapping text NEVER hijacks into lightbox!
             VStack(alignment: .leading, spacing: 0) {
                 ChatMediaThumbnailView(mediaId: mediaId, width: 256, height: 228) { data in
                     fullScreenImageData = data
@@ -578,9 +635,14 @@ public struct ChatTabView: View {
                         .padding(.vertical, 10)
                         .frame(width: 256, alignment: .leading)
                         .background(isSelf ? UsTwoTheme.accent : UsTwoTheme.bubbleIncoming)
+                        .contentShape(Rectangle())
+                        .onTapGesture {
+                            if isComposerFocused { dismissChatKeyboard() }
+                        }
                 }
             }
             .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
         } else {
             bubbleInnerContent(msg, isSelf: isSelf)
                 .padding(.horizontal, 14)
@@ -787,6 +849,7 @@ public struct ChatTabView: View {
             HStack(alignment: .bottom, spacing: 10) {
                 Button {
                     UsTwoHaptics.light()
+                    dismissChatKeyboard()
                     showPlusSheet = true
                 } label: {
                     Image(systemName: "plus")
@@ -794,9 +857,17 @@ public struct ChatTabView: View {
                         .foregroundStyle(UsTwoTheme.textPrimary)
                         .frame(width: 32, height: 32)
                         .overlay(Circle().stroke(UsTwoTheme.textPrimary.opacity(0.65), lineWidth: 1.3))
-                        .frame(width: 38, height: UsTwoTheme.minTouchSize)
+                        .frame(width: 36, height: UsTwoTheme.minTouchSize)
                 }
-                .accessibilityLabel("Thêm ảnh, nhãn dán hoặc tùy chọn gửi")
+                .accessibilityLabel("Thêm tùy chọn gửi")
+
+                PhotosPicker(selection: $selectedPhoto, matching: .images) {
+                    Image(systemName: "photo")
+                        .font(.system(size: 19, weight: .regular))
+                        .foregroundStyle(UsTwoTheme.textPrimary.opacity(0.85))
+                        .frame(width: 34, height: UsTwoTheme.minTouchSize)
+                }
+                .accessibilityLabel("Chọn ảnh kèm lời nhắn")
 
                 HStack(alignment: .center, spacing: 6) {
                     TextField("Tin nhắn", text: $draftText, axis: .vertical)
@@ -804,9 +875,11 @@ public struct ChatTabView: View {
                         .foregroundStyle(UsTwoTheme.textPrimary)
                         .lineLimit(1...4)
                         .padding(.vertical, 9)
+                        .focused($isComposerFocused)
 
                     Button {
                         UsTwoHaptics.light()
+                        dismissChatKeyboard()
                         withAnimation(UsTwoTheme.quickAnimation) {
                             showStickerBar.toggle()
                         }
@@ -831,6 +904,7 @@ public struct ChatTabView: View {
                 if draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                     Button {
                         UsTwoHaptics.medium()
+                        dismissChatKeyboard()
                         Task { _ = await env.voiceHaptic.startRecording() }
                     } label: {
                         Image(systemName: "mic")
@@ -1137,23 +1211,86 @@ public struct ChatTabView: View {
         await env.refreshDelta()
     }
 
-    private func sendChatOnlyPhoto(item: PhotosPickerItem) async {
+    private var chatPhotoComposerSheet: some View {
+        NavigationStack {
+            ZStack {
+                UsTwoTheme.background.ignoresSafeArea()
+                ScrollView(showsIndicators: false) {
+                    VStack(spacing: 16) {
+                        if let data = pendingPhotoData, let img = UIImage(data: data) {
+                            Image(uiImage: img)
+                                .resizable()
+                                .scaledToFit()
+                                .frame(maxHeight: 340)
+                                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        }
+
+                        VStack(spacing: 6) {
+                            TextField("Thêm lời nhắn kèm ảnh (tùy chọn)…", text: $pendingPhotoCaption, axis: .vertical)
+                                .lineLimit(1...4)
+                                .font(.body)
+                                .padding(.vertical, 8)
+                            Divider().overlay(UsTwoTheme.divider)
+                        }
+
+                        Toggle("Chỉ xem 1 lần", isOn: $isOneTimeMode)
+                            .tint(UsTwoTheme.accent)
+
+                        UsTwoPrimaryButton("Gửi ảnh", isLoading: isSendingPhoto) {
+                            Task { await sendPendingChatPhoto() }
+                        }
+                    }
+                    .padding(18)
+                }
+                .scrollDismissesKeyboard(.interactively)
+            }
+            .navigationTitle("Gửi ảnh trong Chat")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Hủy") {
+                        pendingPhotoData = nil
+                        pendingPhotoCaption = ""
+                    }
+                }
+            }
+            .usTwoKeyboardDismissToolbar(label: "Xong")
+        }
+    }
+
+    private func prepareSelectedChatPhoto(item: PhotosPickerItem) async {
+        showPlusSheet = false
+        defer { selectedPhoto = nil }
+        guard let data = try? await item.loadTransferable(type: Data.self) else { return }
+        pendingPhotoCaption = draftText.trimmingCharacters(in: .whitespacesAndNewlines)
+        pendingPhotoData = data
+    }
+
+    private func sendPendingChatPhoto() async {
         guard let couple = env.couple, let uid = env.activeUserId,
-              let data = try? await item.loadTransferable(type: Data.self),
-              let processed = CameraMediaProcessor.sanitizeAndCompress(imageData: data) else { return }
+              let rawData = pendingPhotoData,
+              let processed = CameraMediaProcessor.sanitizeAndCompress(imageData: rawData) else { return }
+        isSendingPhoto = true
+        defer { isSendingPhoto = false }
+
+        let trimmed = pendingPhotoCaption.trimmingCharacters(in: .whitespacesAndNewlines)
+        let replyId = env.replyingToMessage?.id
         let name = "chat_\(UUID().uuidString.lowercased()).jpg"
         _ = try? env.mediaStore.writeProtectedData(processed.fullJpegData, filename: name)
         let outbox = env.syncEngine.enqueueMessage(
             coupleId: couple.id,
             senderId: uid,
             kind: "photo",
-            body: nil,
+            body: trimmed.isEmpty ? nil : trimmed,
             localMediaFilename: name,
+            replyTo: replyId,
             isOneTime: isOneTimeMode
         )
         isOneTimeMode = false
-        selectedPhoto = nil
-        showPlusSheet = false
+        pendingPhotoData = nil
+        pendingPhotoCaption = ""
+        draftText = ""
+        env.replyingToMessage = nil
         _ = await env.syncEngine.flushItem(clientId: outbox.clientId, activeSenderId: uid)
         await env.refreshDelta()
     }
@@ -1171,20 +1308,52 @@ public struct ChatTabView: View {
     }
 
     private func recall(_ msg: ChatMessageItem) async {
-        try? await env.gateway.recallMessage(messageId: msg.id)
-        await env.refreshDelta()
-        env.updateWidgetSnapshot()
+        oneTimeError = nil
+        if let idx = env.messages.firstIndex(where: { $0.id == msg.id }) {
+            env.messages[idx].recalledAt = env.clock.now
+            env.messages[idx].body = nil
+        }
+        do {
+            try await env.gateway.recallMessage(messageId: msg.id)
+            UsTwoHaptics.success()
+            await env.refreshDelta()
+            env.updateWidgetSnapshot()
+        } catch {
+            oneTimeError = "Chưa thu hồi được: \(error.localizedDescription)"
+            await env.refreshDelta()
+        }
     }
 
     private func react(_ msg: ChatMessageItem, emoji: String) async {
-        guard let couple = env.couple else { return }
-        try? await env.gateway.reactToMessage(coupleId: couple.id, messageId: msg.id, emoji: emoji)
-        await env.refreshDelta()
+        guard let couple = env.couple, let uid = env.activeUserId else { return }
+        oneTimeError = nil
+        if let idx = env.messages.firstIndex(where: { $0.id == msg.id }) {
+            env.messages[idx].reactions[uid] = emoji
+        }
+        do {
+            try await env.gateway.reactToMessage(coupleId: couple.id, messageId: msg.id, emoji: emoji)
+            UsTwoHaptics.light()
+            await env.refreshDelta()
+        } catch {
+            oneTimeError = "Chưa thả cảm xúc được: \(error.localizedDescription)"
+            await env.refreshDelta()
+        }
     }
 
     private func togglePin(_ msg: ChatMessageItem) async {
-        try? await env.gateway.togglePinMessage(messageId: msg.id, isPinned: !msg.isPinned)
-        await env.refreshDelta()
+        oneTimeError = nil
+        let nextState = !msg.isPinned
+        if let idx = env.messages.firstIndex(where: { $0.id == msg.id }) {
+            env.messages[idx].isPinned = nextState
+        }
+        do {
+            try await env.gateway.togglePinMessage(messageId: msg.id, isPinned: nextState)
+            UsTwoHaptics.light()
+            await env.refreshDelta()
+        } catch {
+            oneTimeError = "Chưa ghim được tin nhắn: \(error.localizedDescription)"
+            await env.refreshDelta()
+        }
     }
 }
 
@@ -1207,19 +1376,18 @@ private struct ChatMediaThumbnailView: View {
     var body: some View {
         Group {
             if let data = loadedData ?? env.mediaCache[mediaId], let uiImage = UIImage(data: data) {
-                Button {
-                    onTap(data)
-                } label: {
-                    Color.clear
-                        .frame(width: width, height: height)
-                        .overlay {
-                            Image(uiImage: uiImage)
-                                .resizable()
-                                .scaledToFill()
-                        }
-                        .clipped()
-                }
-                .buttonStyle(.plain)
+                Color.clear
+                    .frame(width: width, height: height)
+                    .overlay {
+                        Image(uiImage: uiImage)
+                            .resizable()
+                            .scaledToFill()
+                    }
+                    .clipped()
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        onTap(data)
+                    }
             } else {
                 ZStack {
                     UsTwoTheme.surfaceElevated

@@ -31,6 +31,10 @@ public struct HomeTabView: View {
     @State private var showCustomizeSheet = false
     @State private var showStatusSheet = false
     @State private var showPartnerDetailSheet = false
+    @State private var weatherService = HomeWeatherService()
+    @State private var burstEmoji: String?
+    @State private var showBurstAnimation = false
+    @FocusState private var isReplyFocused: Bool
 
     private let reactionChoices = ["❤️", "🥰", "😂", "😮", "🥺", "☕️"]
 
@@ -98,7 +102,7 @@ public struct HomeTabView: View {
                         .padding(.top, 6)
                     }
 
-                    // V6 Header Bar: "Hôm nay" | "2 ảnh chưa xem ›" | "..."
+                    // Header: Date + Weather + Unseen counter (clean, no "..." menu)
                     v6HeaderBar
                         .padding(.horizontal, 14)
                         #if USTWO_PREVIEW
@@ -106,39 +110,18 @@ public struct HomeTabView: View {
                         #else
                         .padding(.top, 6)
                         #endif
+                        .padding(.bottom, 6)
+
+                    // Prominent live status strip for both self (1-tap edit) & partner
+                    coupleStatusStrip
+                        .padding(.horizontal, 14)
                         .padding(.bottom, 8)
 
-                    if visibleCards.isEmpty {
-                        Spacer()
-                        UsTwoEmptyStateView(
-                            icon: "rectangle.stack",
-                            artworkKind: .album,
-                            title: "Bạn đang ẩn tất cả mục Trang chủ",
-                            subtitle: "Chọn lại nội dung bạn muốn xem mỗi khi mở UsTwo.",
-                            actionTitle: "Chọn nội dung"
-                        ) {
-                            showCustomizeSheet = true
-                        }
-                        .padding(.horizontal, 16)
-                        Spacer()
-                    } else if activeCardKey == "moment" {
-                        homeMomentStreamContent
-                    } else {
-                        ScrollView(showsIndicators: false) {
-                            VStack(alignment: .leading, spacing: 14) {
-                                secondaryCardView(for: activeCardKey)
-                            }
-                            .padding(.horizontal, 14)
-                            .padding(.top, 8)
-                            .padding(.bottom, 24)
-                        }
-                    }
+                    homeMomentStreamContent
                 }
             }
             .toolbar(.hidden, for: .navigationBar)
-            .sheet(isPresented: $showCustomizeSheet) {
-                HomeCustomizeSheet()
-            }
+            .usTwoKeyboardDismissToolbar(label: "Ẩn")
             .sheet(isPresented: $showStatusSheet) {
                 StatusComposerSheet()
             }
@@ -148,6 +131,9 @@ public struct HomeTabView: View {
             .fullScreenCover(item: $fullScreenMoment) { moment in
                 MomentFullScreenView(moment: moment)
             }
+            .task {
+                await weatherService.refreshIfNeeded(coordinate: env.locationService.lastOwnFix?.coordinate)
+            }
             .onAppear {
                 if env.selectedHomeMomentId == nil {
                     env.selectedHomeMomentId = env.partnerMoments.first?.id
@@ -155,6 +141,8 @@ public struct HomeTabView: View {
                 restartSeenQualificationLoop()
             }
             .onDisappear {
+                isReplyFocused = false
+                UsTwoKeyboard.dismiss()
                 stopSeenQualificationLoop()
             }
             .onChange(of: env.selectedHomeMomentId) { _, newId in
@@ -198,40 +186,53 @@ public struct HomeTabView: View {
         }
     }
 
-    // MARK: - V6 Header Bar (01-Trang-chu.png)
+    // MARK: - Header Bar (Date + Weather + Unseen Counter, no "..." menu)
 
     private var v6HeaderBar: some View {
-        let dayHeader = formattedDayHeading(for: selectedMoment?.createdAt)
-        let isViewingOlderDay = dayHeader != "Hôm nay"
+        let dayHeader = formattedFullDateHeader(for: selectedMoment?.createdAt)
+        let isViewingOlderDay = formattedDayHeading(for: selectedMoment?.createdAt) != "Hôm nay"
 
         return HStack(alignment: .center, spacing: 8) {
-            Text(dayHeader)
-                .font(UsTwoTheme.editorialDisplay(31))
-                .foregroundStyle(UsTwoTheme.textPrimary)
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
-
-            if isViewingOlderDay, let latest = env.partnerMoments.first {
-                Button {
-                    UsTwoHaptics.light()
-                    selectMoment(latest.id)
-                } label: {
-                    Text("Về hôm nay")
-                        .font(.system(size: 12, weight: .semibold))
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 8) {
+                    Text(dayHeader)
+                        .font(UsTwoTheme.editorialDisplay(25))
+                        .foregroundStyle(UsTwoTheme.textPrimary)
                         .lineLimit(1)
-                        .foregroundStyle(UsTwoTheme.accent)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 5)
-                        .background(UsTwoTheme.accentSoft)
-                        .clipShape(Capsule())
+                        .minimumScaleFactor(0.8)
+
+                    if isViewingOlderDay, let latest = env.partnerMoments.first {
+                        Button {
+                            UsTwoHaptics.light()
+                            selectMoment(latest.id)
+                        } label: {
+                            Text("Hôm nay")
+                                .font(.system(size: 11.5, weight: .semibold))
+                                .foregroundStyle(UsTwoTheme.accent)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 4)
+                                .background(UsTwoTheme.accentSoft)
+                                .clipShape(Capsule())
+                        }
+                    }
                 }
-                .accessibilityLabel("Quay về ảnh mới nhất hôm nay")
+
+                if let w = weatherService.current {
+                    HStack(spacing: 5) {
+                        Image(systemName: w.symbolName)
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(UsTwoTheme.accent)
+                        Text("\(w.temperatureC)°C · \(w.descriptionVi)")
+                            .font(.system(size: 12.5, weight: .medium))
+                            .foregroundStyle(UsTwoTheme.textSecondary)
+                    }
+                }
             }
 
             Spacer(minLength: 4)
 
-            // "2 ảnh chưa xem ›" — hidden when 0 (V6 Section 4.1)
-            if activeCardKey == "moment", env.unseenPartnerMomentCount > 0 {
+            // "N ảnh chưa xem ›" — hidden when 0
+            if env.unseenPartnerMomentCount > 0 {
                 Button {
                     UsTwoHaptics.light()
                     Task {
@@ -241,63 +242,79 @@ public struct HomeTabView: View {
                     }
                 } label: {
                     HStack(spacing: 3) {
-                        Text("\(env.unseenPartnerMomentCount) ảnh chưa xem")
-                            .font(.system(size: 14, weight: .semibold))
+                        Text("\(env.unseenPartnerMomentCount) chưa xem")
+                            .font(.system(size: 13.5, weight: .semibold))
                             .monospacedDigit()
                             .lineLimit(1)
-                            .fixedSize(horizontal: true, vertical: false)
                         Image(systemName: "chevron.right")
                             .font(.system(size: 11, weight: .bold))
                     }
                     .foregroundStyle(UsTwoTheme.accent)
-                    .frame(minHeight: UsTwoTheme.minTouchSize)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 6)
+                    .background(UsTwoTheme.accentSoft)
+                    .clipShape(Capsule())
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("home_unseen_button")
                 .accessibilityLabel("\(env.unseenPartnerMomentCount) ảnh chưa xem")
             }
+        }
+    }
 
-            Menu {
-                if visibleCards.count > 1 {
-                    Section("Chuyển nhanh") {
-                        ForEach(visibleCards, id: \.self) { card in
-                            Button {
-                                selectedCardKey = card
-                            } label: {
-                                if activeCardKey == card {
-                                    Label(cardTitle(card), systemImage: "checkmark")
-                                } else {
-                                    Text(cardTitle(card))
-                                }
-                            }
+    /// Prominent status bar directly on Home: shows own status (1-tap edit) & partner's active status.
+    private var coupleStatusStrip: some View {
+        let ownSt = env.activeOwnStatus
+        let partnerSt = env.activePartnerStatus
+        let ownLabel = ownSt.map { $0.customText?.isEmpty == false ? $0.customText! : $0.preset.labelVi } ?? "Đặt trạng thái"
+        let partnerLabel = partnerSt.map { $0.customText?.isEmpty == false ? $0.customText! : $0.preset.labelVi }
+
+        return ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                Button {
+                    UsTwoHaptics.light()
+                    showStatusSheet = true
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: ownSt?.preset.symbolName ?? "plus.circle")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(UsTwoTheme.accent)
+                        Text("Bạn: \(ownLabel)")
+                            .font(.system(size: 12.5, weight: .medium))
+                            .foregroundStyle(UsTwoTheme.textPrimary)
+                            .lineLimit(1)
+                    }
+                    .padding(.horizontal, 11)
+                    .padding(.vertical, 6)
+                    .background(UsTwoTheme.surface)
+                    .clipShape(Capsule())
+                    .overlay(Capsule().stroke(UsTwoTheme.divider, lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+
+                if let partnerLabel {
+                    Button {
+                        UsTwoHaptics.light()
+                        showPartnerDetailSheet = true
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: partnerSt?.preset.symbolName ?? "sparkles")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(UsTwoTheme.sage)
+                            Text("\(env.partnerDisplayLabel): \(partnerLabel)")
+                                .font(.system(size: 12.5, weight: .medium))
+                                .foregroundStyle(UsTwoTheme.textPrimary)
+                                .lineLimit(1)
                         }
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 6)
+                        .background(UsTwoTheme.surfaceElevated)
+                        .clipShape(Capsule())
+                        .overlay(Capsule().stroke(UsTwoTheme.divider, lineWidth: 1))
                     }
+                    .buttonStyle(.plain)
                 }
-                Section {
-                    Button {
-                        showStatusSheet = true
-                    } label: {
-                        Label("Trạng thái của tôi", systemImage: "face.smiling")
-                    }
-                    Button {
-                        showCustomizeSheet = true
-                    } label: {
-                        Label("Tùy chỉnh Trang chủ", systemImage: "slider.horizontal.3")
-                    }
-                    Button {
-                        env.navigateToUs(.settingsHub)
-                    } label: {
-                        Label("Cài đặt", systemImage: "gearshape")
-                    }
-                }
-            } label: {
-                Image(systemName: "ellipsis")
-                    .font(.system(size: 19, weight: .semibold))
-                    .foregroundStyle(UsTwoTheme.textPrimary)
-                    .frame(width: UsTwoTheme.minTouchSize, height: UsTwoTheme.minTouchSize, alignment: .trailing)
             }
-            .accessibilityLabel("Menu Trang chủ")
-            .accessibilityIdentifier("home_menu_button")
         }
     }
 
@@ -333,25 +350,11 @@ public struct HomeTabView: View {
                             .buttonStyle(.plain)
                         }
 
-                        // 1. Hero Partner Photo (aligned edge-to-edge with thumbnail strip, ZERO text overlay)
+                        // 1. Hero Partner Photo with inside-photo caption pill (Locket/IG style) & animated heart burst
                         heroPhotoCard(moment: moment, width: availableW, height: heroHeight, viewportFrame: outerGeo.frame(in: .global))
 
-                        // 2. Author Row: Real Avatar + "Bình · 08:20" + Unexpired Status + Bookmark
+                        // 2. Author Row: Real Avatar + "Bình · 08:20" + Quick Heart Button (no unused bookmark)
                         authorRow(for: moment)
-
-                        // 3. Left-aligned Serif Caption (collapses space when empty)
-                        if let caption = moment.caption, !caption.isEmpty {
-                            Text(caption)
-                                .font(UsTwoTheme.editorialTitle(22))
-                                .foregroundStyle(UsTwoTheme.textPrimary)
-                                .lineLimit(showCaptionExpanded ? nil : 2)
-                                .fixedSize(horizontal: false, vertical: true)
-                                .onTapGesture {
-                                    withAnimation(reduceMotion ? .none : UsTwoTheme.quickAnimation) {
-                                        showCaptionExpanded.toggle()
-                                    }
-                                }
-                        }
 
                         if let reactionToast {
                             Text(reactionToast)
@@ -377,6 +380,13 @@ public struct HomeTabView: View {
                     }
                     .padding(.horizontal, 14)
                     .padding(.bottom, 12)
+                }
+                .scrollDismissesKeyboard(.interactively)
+                .onTapGesture {
+                    if isReplyFocused {
+                        isReplyFocused = false
+                        UsTwoKeyboard.dismiss()
+                    }
                 }
                 .refreshable {
                     await env.refreshDelta()
@@ -420,11 +430,59 @@ public struct HomeTabView: View {
     }
 
     private func heroPhotoCard(moment: MomentItem, width: CGFloat, height: CGFloat, viewportFrame: CGRect) -> some View {
-        MomentImageView(moment: moment) { loaded in
-            if loaded {
-                primaryImageLoadedMomentId = moment.id
-            } else if primaryImageLoadedMomentId == moment.id {
-                primaryImageLoadedMomentId = nil
+        let reactions = Array((env.momentReactions[moment.id] ?? [:]).values)
+
+        return ZStack {
+            MomentImageView(moment: moment) { loaded in
+                if loaded {
+                    primaryImageLoadedMomentId = moment.id
+                } else if primaryImageLoadedMomentId == moment.id {
+                    primaryImageLoadedMomentId = nil
+                }
+            }
+            .frame(width: width, height: height)
+
+            // Bottom inside-photo caption pill (Locket / IG / FB style) + persistent reaction badges
+            VStack {
+                Spacer()
+                HStack(alignment: .bottom, spacing: 8) {
+                    if let caption = moment.caption, !caption.isEmpty {
+                        Text(caption)
+                            .font(.system(size: 15.5, weight: .medium))
+                            .foregroundStyle(.white)
+                            .lineLimit(showCaptionExpanded ? 6 : 2)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 8)
+                            .background(.black.opacity(0.56))
+                            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    } else {
+                        Spacer(minLength: 0)
+                    }
+
+                    Spacer(minLength: 0)
+
+                    if !reactions.isEmpty {
+                        Text(reactions.joined(separator: " "))
+                            .font(.system(size: 16))
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .background(.ultraThinMaterial)
+                            .clipShape(Capsule())
+                            .shadow(color: .black.opacity(0.18), radius: 4, y: 2)
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.bottom, 12)
+            }
+            .allowsHitTesting(false)
+
+            // Center animated burst feedback when reacting
+            if showBurstAnimation, let emoji = burstEmoji {
+                Text(emoji)
+                    .font(.system(size: 74))
+                    .shadow(color: .black.opacity(0.28), radius: 10, y: 4)
+                    .transition(.scale(scale: 0.4).combined(with: .opacity))
+                    .allowsHitTesting(false)
             }
         }
         .frame(width: width, height: height)
@@ -485,9 +543,8 @@ public struct HomeTabView: View {
     }
 
     private func authorRow(for moment: MomentItem) -> some View {
-        let isSaved = env.savedMomentIds.contains(moment.id)
         let partnerName = env.partnerDisplayLabel
-        let statusLine = recentPartnerStatusSubtitle(for: moment)
+        let myReaction = env.activeUserId.flatMap { env.momentReactions[moment.id]?[$0] }
 
         return HStack(alignment: .center, spacing: 10) {
             Button {
@@ -496,7 +553,7 @@ public struct HomeTabView: View {
                 AvatarBadgeView(
                     initials: String(partnerName.prefix(1)),
                     imageData: env.resolvedPartnerAvatarData,
-                    size: 40,
+                    size: 38,
                     accent: UsTwoTheme.accent,
                     borderColor: UsTwoTheme.divider,
                     borderWidth: 1
@@ -505,40 +562,30 @@ public struct HomeTabView: View {
             .buttonStyle(.plain)
             .accessibilityLabel("Thông tin của \(partnerName)")
 
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 5) {
-                    Text(partnerName)
-                        .font(.system(size: 16, weight: .bold, design: .serif))
-                        .foregroundStyle(UsTwoTheme.textPrimary)
-                        .lineLimit(1)
-                    Text("· \(formatTimeHHmm(moment.createdAt))")
-                        .font(.system(size: 15, weight: .regular))
-                        .monospacedDigit()
-                        .foregroundStyle(UsTwoTheme.textSecondary)
-                }
-
-                if let statusLine {
-                    Text(statusLine)
-                        .font(.system(size: 13.5, weight: .regular))
-                        .foregroundStyle(UsTwoTheme.textSecondary)
-                        .lineLimit(1)
-                }
+            HStack(spacing: 5) {
+                Text(partnerName)
+                    .font(.system(size: 16, weight: .bold, design: .serif))
+                    .foregroundStyle(UsTwoTheme.textPrimary)
+                    .lineLimit(1)
+                Text("· \(formatTimeHHmm(moment.createdAt))")
+                    .font(.system(size: 14.5, weight: .regular))
+                    .monospacedDigit()
+                    .foregroundStyle(UsTwoTheme.textSecondary)
             }
 
             Spacer(minLength: 8)
 
             Button {
-                env.toggleSaveMoment(moment)
-                UsTwoHaptics.light()
+                UsTwoHaptics.medium()
+                Task { await sendMomentReaction("❤️", for: moment) }
             } label: {
-                Image(systemName: isSaved ? "bookmark.fill" : "bookmark")
-                    .font(.system(size: 19, weight: .regular))
-                    .foregroundStyle(isSaved ? UsTwoTheme.accent : UsTwoTheme.textPrimary)
+                Image(systemName: myReaction != nil ? "heart.fill" : "heart")
+                    .font(.system(size: 20, weight: .medium))
+                    .foregroundStyle(myReaction != nil ? UsTwoTheme.accent : UsTwoTheme.textPrimary)
                     .frame(width: UsTwoTheme.minTouchSize, height: UsTwoTheme.minTouchSize, alignment: .trailing)
             }
             .buttonStyle(.plain)
-            .accessibilityIdentifier("home_bookmark_button")
-            .accessibilityLabel(isSaved ? "Bỏ lưu ảnh" : "Lưu ảnh")
+            .accessibilityLabel("Thả tim ảnh này")
         }
     }
 
@@ -691,10 +738,13 @@ public struct HomeTabView: View {
                     .font(.system(size: 16))
                     .foregroundStyle(UsTwoTheme.textPrimary)
                     .padding(.vertical, 10)
+                    .focused($isReplyFocused)
                     .accessibilityIdentifier("home_reply_textfield")
 
                 Button {
                     UsTwoHaptics.light()
+                    isReplyFocused = false
+                    UsTwoKeyboard.dismiss()
                     withAnimation(reduceMotion ? .none : UsTwoTheme.quickAnimation) {
                         showReactionPicker.toggle()
                     }
@@ -937,6 +987,16 @@ public struct HomeTabView: View {
         selectMoment(items[nextIdx].id)
     }
 
+    private func formattedFullDateHeader(for date: Date?) -> String {
+        let target = date ?? env.clock.now
+        let fmt = DateFormatter()
+        fmt.locale = Locale(identifier: "vi_VN")
+        fmt.timeZone = TimeZone(identifier: env.couple?.timezone ?? "Asia/Ho_Chi_Minh") ?? .current
+        fmt.dateFormat = "EEEE, dd/MM"
+        let raw = fmt.string(from: target)
+        return raw.prefix(1).uppercased() + raw.dropFirst()
+    }
+
     private func formattedDayHeading(for date: Date?) -> String {
         guard let date else { return "Hôm nay" }
         var cal = Calendar(identifier: .gregorian)
@@ -973,19 +1033,24 @@ public struct HomeTabView: View {
     }
 
     private func sendMomentReaction(_ emoji: String, for moment: MomentItem) async {
-        guard let couple = env.couple else { return }
-        guard let linkedMsgId = await env.resolveLinkedMessageId(for: moment) else {
-            inlineReplyError = "Không tìm thấy tin nhắn liên kết cho ảnh này."
-            return
+        // Immediate heart burst animation on photo
+        burstEmoji = emoji
+        withAnimation(.spring(response: 0.32, dampingFraction: 0.58)) {
+            showBurstAnimation = true
         }
-        do {
-            try await env.gateway.reactToMessage(coupleId: couple.id, messageId: linkedMsgId, emoji: emoji)
-            await env.refreshDelta()
-            withAnimation {
-                reactionToast = "Đã thả \(emoji) vào ảnh của \(env.partnerDisplayLabel)"
+        Task {
+            try? await Task.sleep(for: .milliseconds(750))
+            withAnimation(.easeOut(duration: 0.25)) {
+                showBurstAnimation = false
             }
-            try? await Task.sleep(for: .seconds(2))
-            withAnimation { reactionToast = nil }
+        }
+
+        do {
+            try await env.reactToMoment(moment, emoji: emoji)
+            if let couple = env.couple, let linkedMsgId = await env.resolveLinkedMessageId(for: moment) {
+                try? await env.gateway.reactToMessage(coupleId: couple.id, messageId: linkedMsgId, emoji: emoji)
+            }
+            UsTwoHaptics.success()
         } catch {
             inlineReplyError = "Chưa gửi được cảm xúc: \(error.localizedDescription)"
         }
@@ -998,7 +1063,6 @@ public struct HomeTabView: View {
         let trimmed = rawDraft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
 
-        // Guard against recalled target moment (V6 Section 4.3 / V6-06)
         guard let targetMoment = env.partnerMoments.first(where: { $0.id == targetId && $0.recalledAt == nil }) else {
             inlineReplyError = "Ảnh này đã bị thu hồi — nội dung bạn viết vẫn được giữ lại."
             return
@@ -1006,19 +1070,25 @@ public struct HomeTabView: View {
 
         isSendingReply = true
         inlineReplyError = nil
+        isReplyFocused = false
+        UsTwoKeyboard.dismiss()
         defer { isSendingReply = false }
 
-        // Resolve real messages.moment_id (even outside latest Chat page — NEVER send replyTo: nil for a moment reply!)
-        guard let replyTargetMsgId = await env.resolveLinkedMessageId(for: targetMoment) else {
-            inlineReplyError = "Chưa tìm được tin gốc của ảnh (kiểm tra mạng rồi thử lại). Chữ bạn viết vẫn được giữ."
-            return
-        }
+        // Reply to linked chat message if present; otherwise send a clean Chat message referencing the moment
+        let replyTargetMsgId = await env.resolveLinkedMessageId(for: targetMoment)
+        let messageBody: String = {
+            if replyTargetMsgId != nil { return trimmed }
+            if let cap = targetMoment.caption, !cap.isEmpty {
+                return "Trả lời khoảnh khắc \"\(cap)\": \(trimmed)"
+            }
+            return "Trả lời khoảnh khắc lúc \(formatTimeHHmm(targetMoment.createdAt)): \(trimmed)"
+        }()
 
         let outbox = env.syncEngine.enqueueMessage(
             coupleId: couple.id,
             senderId: uid,
             kind: "text",
-            body: trimmed,
+            body: messageBody,
             replyTo: replyTargetMsgId
         )
         let outcome = await env.syncEngine.flushItem(clientId: outbox.clientId, activeSenderId: uid)
@@ -1028,12 +1098,12 @@ public struct HomeTabView: View {
             env.draftRepliesByMomentId.removeValue(forKey: targetId)
             replyTargetMomentId = nil
             await env.refreshDelta()
-            env.focusedMessageId = replyTargetMsgId
+            if let replyTargetMsgId { env.focusedMessageId = replyTargetMsgId }
             env.selectedTab = .chat
         case .queuedOffline:
             env.draftRepliesByMomentId.removeValue(forKey: targetId)
             replyTargetMomentId = nil
-            env.globalBannerMessage = "Đã lưu trả lời vào hàng đợi — sẽ tự gửi đúng ảnh khi có mạng."
+            env.globalBannerMessage = "Đã lưu trả lời vào hàng đợi — sẽ tự gửi khi có mạng."
         case .failed(let msg):
             inlineReplyError = "Chưa gửi được: \(msg)"
         }

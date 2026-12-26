@@ -75,6 +75,19 @@ public final class LocationPrivacyService: NSObject {
         manager.requestAlwaysAuthorization()
     }
 
+    /// Requests iOS location permission on Map open and defaults sharing to ON (.smart) once authorized.
+    public func ensureDefaultSharingOnMapOpen() async {
+        let status = manager.authorizationStatus
+        self.authorizationStatus = status
+        if status == .notDetermined {
+            manager.requestWhenInUseAuthorization()
+            return
+        }
+        if (status == .authorizedWhenInUse || status == .authorizedAlways) && sharingMode == .private {
+            try? await setMode(.smart, precision: .precise)
+        }
+    }
+
     /// Waits for server confirmation before marking sharing active (U08 / B03).
     public func setMode(_ mode: LocationSharingMode, precision: LocationPrecision) async throws {
         guard let coupleId = activeCoupleId else { throw BackendError.unauthenticated }
@@ -327,7 +340,11 @@ extension LocationPrivacyService: CLLocationManagerDelegate {
         let status = manager.authorizationStatus
         Task { @MainActor in
             self.authorizationStatus = status
-            self.applyCoreLocationMode()
+            if (status == .authorizedWhenInUse || status == .authorizedAlways) && self.sharingMode == .private {
+                try? await self.setMode(.smart, precision: .precise)
+            } else {
+                self.applyCoreLocationMode()
+            }
         }
     }
 

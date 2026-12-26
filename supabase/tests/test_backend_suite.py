@@ -77,6 +77,39 @@ def test_private_notes_has_no_partner_select_policy():
     assert policies == ["private_notes_owner_only"], f"Unexpected policy on private_notes: {policies}"
 
 
+def test_storage_rls_uses_storage_safe_helpers_and_media_table_matches_ios():
+    mig = (MIGRATIONS_DIR / "20261227000012_fix_storage_rls_and_media_assets_view.sql").read_text(encoding="utf-8")
+    assert "public.can_upload_storage_object(bucket_id, name)" in mig
+    assert "public.can_read_storage_object(bucket_id, name)" in mig
+    assert "WITH (security_invoker = true)" in mig
+    assert "CREATE OR REPLACE VIEW public.media_assets" in mig
+    assert "SET status = 'ready'" in mig
+
+    gateway_src = (ROOT / "ios" / "UsTwo" / "Core" / "Network" / "SupabaseBackendGateway.swift").read_text(encoding="utf-8")
+    assert '.from("media_assets")' not in gateway_src
+    assert '.from("media")' in gateway_src
+
+    date_mig = (MIGRATIONS_DIR / "20261227000013_fix_date_columns_to_timestamptz.sql").read_text(encoding="utf-8")
+    for table_col in [
+        "ALTER TABLE public.couples",
+        "ALTER COLUMN start_date TYPE TIMESTAMPTZ",
+        "ALTER TABLE public.journal_entries",
+        "ALTER TABLE public.memory_pins",
+        "ALTER TABLE public.shared_fund_entries",
+    ]:
+        assert table_col in date_mig, f"Missing TIMESTAMPTZ fix for Swift Date decoding: {table_col}"
+
+    v7_mig = (MIGRATIONS_DIR / "20261227000014_v7_user_feedback_updates.sql").read_text(encoding="utf-8")
+    for token in [
+        "public.update_profile_birthday",
+        "public.toggle_pin_message",
+        "public.moment_reactions",
+        "public.react_to_moment",
+        "public.finalize_moment",
+    ]:
+        assert token in v7_mig, f"Missing V7 migration token: {token}"
+
+
 def test_xcodegen_and_core_full_entitlements_separation():
     spec = yaml.safe_load((ROOT / "ios" / "project.yml").read_text(encoding="utf-8"))
     assert spec["options"]["deploymentTarget"]["iOS"] == "18.0"
@@ -154,7 +187,6 @@ def test_ios_swift_sources_structural_integrity_and_no_placeholders():
         "AlbumAndMemoryMapView",
         "JournalView",
         "LettersHubView",
-        "MilestonesView",
         "QuickInteractionsView",
         "SharedDrawingView",
         "DuoPhotoView",
@@ -174,9 +206,9 @@ def test_ios_swift_sources_structural_integrity_and_no_placeholders():
         assert f"{view_name}()" in us_tab_src, f"Destination route missing in UsTabView.swift: {view_name}"
         assert f"struct {view_name}:" in combined_source, f"Feature view struct missing: {view_name}"
 
-    # Redesign root-bug regression guards (B02, B03, B07, U13, U57, U62)
+    # Capture defaults to moments-only with widget enabled (approved user preference)
     capture_src = (ROOT / "ios" / "UsTwo" / "Features" / "Capture" / "CaptureTabView.swift").read_text(encoding="utf-8")
-    assert "allowWidget = false" in capture_src, "M07/U13 violation: allowWidget must default to false"
+    assert "allowWidget = true" in capture_src, "Capture allowWidget must default to true per user specification"
 
     duo_src = (ROOT / "ios" / "UsTwo" / "Features" / "Us" / "Activities" / "DuoPhotoView.swift").read_text(encoding="utf-8")
     assert "isReadyToCompose" in duo_src, "B02 violation: DuoPhotoView must require session.isReadyToCompose"

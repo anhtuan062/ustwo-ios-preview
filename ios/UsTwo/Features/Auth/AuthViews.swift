@@ -56,7 +56,9 @@ public struct ConfigurationMissingView: View {
                 }
                 .padding(22)
             }
+            .scrollDismissesKeyboard(.interactively)
         }
+        .usTwoKeyboardDismissToolbar(label: "Xong")
         .onAppear {
             if urlInput.isEmpty, let existing = env.config.supabaseURL?.absoluteString, !existing.contains("127.0.0.1") {
                 urlInput = existing
@@ -277,6 +279,7 @@ public struct LoginView: View {
                                 .keyboardType(.emailAddress)
                                 .textInputAutocapitalization(.never)
                                 .autocorrectionDisabled()
+                                .submitLabel(.next)
                                 .font(.body)
                                 .padding(.vertical, 10)
                             Divider().overlay(UsTwoTheme.divider)
@@ -324,6 +327,7 @@ public struct LoginView: View {
                         }
 
                         UsTwoPrimaryButton("Đăng nhập", isLoading: isLoading) {
+                            UsTwoKeyboard.dismiss()
                             Task { await submitLogin() }
                         }
                         .padding(.top, 6)
@@ -369,7 +373,9 @@ public struct LoginView: View {
                 }
                 .padding(24)
             }
+            .scrollDismissesKeyboard(.interactively)
         }
+        .usTwoKeyboardDismissToolbar(label: "Xong")
         .sheet(isPresented: $showServerSheet) {
             ServerConnectionSheet()
         }

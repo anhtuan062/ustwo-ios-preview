@@ -194,6 +194,7 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
             let id: UUID
             let display_name: String
             let avatar_media_id: UUID?
+            let birthday: Date?
         }
         let supa = try client()
         guard let uidStr = secureStore.getString(forKey: KeychainStore.Key.userId),
@@ -204,7 +205,7 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
             let couples: [CoupleRow] = try await supa.from("couples").select().limit(1).execute().value
             guard let c = couples.first else { throw BackendError.forbidden("Chưa được gán vào cặp đôi.") }
             let members: [MemberRow] = try await supa.from("couple_members").select().eq("couple_id", value: c.id.uuidString).execute().value
-            let profiles: [ProfileRow] = try await supa.from("profiles").select("id,display_name,avatar_media_id").execute().value
+            let profiles: [ProfileRow] = try await supa.from("profiles").select("id,display_name,avatar_media_id,birthday").execute().value
 
             let selfMember = members.first(where: { $0.user_id == uid })
             let partnerMember = members.first(where: { $0.user_id != uid })
@@ -225,7 +226,9 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
                 selfDisplayName: selfProfile?.display_name ?? "Bạn",
                 selfAvatarMediaId: selfProfile?.avatar_media_id,
                 partnerAvatarMediaId: partnerProfile?.avatar_media_id,
-                coverMediaId: c.cover_media_id
+                coverMediaId: c.cover_media_id,
+                selfBirthday: selfProfile?.birthday,
+                partnerBirthday: partnerProfile?.birthday
             )
         } catch {
             throw mapError(error)
@@ -445,6 +448,30 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
         )).execute()
     }
 
+    public func fetchOwnStatus(coupleId: UUID) async throws -> PartnerStatusDTO? {
+        struct Row: Decodable {
+            let user_id: UUID; let preset: String?; let custom_text: String?; let mood_emoji: String?
+            let expires_at: Date?; let battery_level: Int?; let is_charging: Bool?; let battery_measured_at: Date?
+            let activity_label: String?; let last_active_at: Date?; let updated_at: Date
+        }
+        let supa = try client()
+        guard let uid = secureStore.getString(forKey: KeychainStore.Key.userId) else { throw BackendError.unauthenticated }
+        let rows: [Row] = try await supa.from("statuses").select().eq("couple_id", value: coupleId.uuidString).eq("user_id", value: uid).limit(1).execute().value
+        guard let r = rows.first else { return nil }
+        return PartnerStatusDTO(
+            preset: StatusPreset(rawValue: r.preset ?? "free") ?? .free, customText: r.custom_text, moodEmoji: r.mood_emoji,
+            expiresAt: r.expires_at, batteryLevel: r.battery_level, isCharging: r.is_charging,
+            batteryMeasuredAt: r.battery_measured_at, activityLabel: r.activity_label,
+            lastActiveAt: r.last_active_at, updatedAt: r.updated_at
+        )
+    }
+
+    public func updateProfileBirthday(_ birthday: Date?) async throws {
+        struct Params: Encodable { let p_birthday: Date? }
+        let supa = try client()
+        try await supa.rpc("update_profile_birthday", params: Params(p_birthday: birthday)).execute()
+    }
+
     public func fetchPartnerStatus(coupleId: UUID) async throws -> PartnerStatusDTO? {
         struct Row: Decodable {
             let user_id: UUID; let preset: String?; let custom_text: String?; let mood_emoji: String?
@@ -533,7 +560,7 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
     public func fetchMediaData(mediaId: UUID) async throws -> Data {
         struct MediaRow: Decodable { let storage_path: String; let thumbnail_path: String?; let is_one_time: Bool }
         let supa = try client()
-        let rows: [MediaRow] = try await supa.from("media_assets").select("storage_path,thumbnail_path,is_one_time").eq("id", value: mediaId.uuidString).limit(1).execute().value
+        let rows: [MediaRow] = try await supa.from("media").select("storage_path,thumbnail_path,is_one_time").eq("id", value: mediaId.uuidString).limit(1).execute().value
         guard let row = rows.first else { throw BackendError.forbidden("Nội dung không còn khả dụng.") }
         guard !row.is_one_time else { throw BackendError.forbidden("Nội dung chỉ xem 1 lần phải mở bằng xác nhận riêng.") }
         let path = row.thumbnail_path ?? row.storage_path
@@ -555,12 +582,12 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
 
     public func finalizeMoment(coupleId: UUID, clientMomentId: String, mediaId: UUID, caption: String?, allowWidget: Bool) async throws -> (momentId: UUID, messageId: UUID) {
         struct Params: Encodable { let p_couple_id: UUID; let p_client_moment_id: String; let p_media_id: UUID; let p_caption: String?; let p_allow_widget: Bool }
-        struct Res: Decodable { let moment_id: UUID; let message_id: UUID }
+        struct Res: Decodable { let moment_id: UUID; let message_id: UUID? }
         let supa = try client()
         let res: Res = try await supa.rpc("finalize_moment", params: Params(
             p_couple_id: coupleId, p_client_moment_id: clientMomentId, p_media_id: mediaId, p_caption: caption, p_allow_widget: allowWidget
         )).execute().value
-        return (res.moment_id, res.message_id)
+        return (res.moment_id, res.message_id ?? res.moment_id)
     }
 
     public func fetchMoments(coupleId: UUID, limit: Int) async throws -> [MomentItem] {
@@ -623,6 +650,26 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
         return count
     }
 
+    public func reactToMoment(coupleId: UUID, momentId: UUID, emoji: String) async throws {
+        struct Params: Encodable { let p_couple_id: UUID; let p_moment_id: UUID; let p_emoji: String }
+        let supa = try client()
+        try await supa.rpc("react_to_moment", params: Params(p_couple_id: coupleId, p_moment_id: momentId, p_emoji: emoji)).execute()
+    }
+
+    public func fetchMomentReactions(coupleId: UUID) async throws -> [UUID: [UUID: String]] {
+        struct Row: Decodable { let moment_id: UUID; let user_id: UUID; let emoji: String }
+        let supa = try client()
+        let rows: [Row] = (try? await supa.from("moment_reactions")
+            .select("moment_id,user_id,emoji")
+            .eq("couple_id", value: coupleId.uuidString)
+            .execute().value) ?? []
+        var grouped: [UUID: [UUID: String]] = [:]
+        for r in rows {
+            grouped[r.moment_id, default: [:]][r.user_id] = r.emoji
+        }
+        return grouped
+    }
+
     public func findMessageId(forMomentId momentId: UUID, coupleId: UUID) async throws -> UUID? {
         struct Params: Encodable { let p_couple_id: UUID; let p_moment_id: UUID }
         let supa = try client()
@@ -649,13 +696,36 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
             let sticker_key: String?; let is_pinned: Bool; let is_one_time: Bool; let disappear_after_seconds: Int?
             let expires_at: Date?; let scheduled_for: Date?; let edited_at: Date?; let recalled_at: Date?; let created_at: Date
         }
+        struct ReactionRow: Decodable {
+            let message_id: UUID; let user_id: UUID; let emoji: String
+        }
         let supa = try client()
-        let rows: [Row] = try await supa.from("messages").select()
+        let rows: [Row]
+        if afterSeq == 0 {
+            let latestDesc: [Row] = try await supa.from("messages").select()
+                .eq("couple_id", value: coupleId.uuidString)
+                .order("seq", ascending: false)
+                .limit(limit)
+                .execute().value
+            rows = latestDesc.reversed()
+        } else {
+            rows = try await supa.from("messages").select()
+                .eq("couple_id", value: coupleId.uuidString)
+                .gt("seq", value: Int(afterSeq))
+                .order("seq", ascending: true)
+                .limit(limit)
+                .execute().value
+        }
+
+        let reactionRows: [ReactionRow] = (try? await supa.from("message_reactions")
+            .select("message_id,user_id,emoji")
             .eq("couple_id", value: coupleId.uuidString)
-            .gt("seq", value: Int(afterSeq))
-            .order("seq", ascending: true)
-            .limit(limit)
-            .execute().value
+            .execute().value) ?? []
+        var reactionsByMsg: [UUID: [UUID: String]] = [:]
+        for r in reactionRows {
+            reactionsByMsg[r.message_id, default: [:]][r.user_id] = r.emoji
+        }
+
         return rows.map {
             ChatMessageItem(
                 id: $0.id, seq: $0.seq, clientMessageId: $0.client_message_id, coupleId: $0.couple_id,
@@ -663,7 +733,7 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
                 replyToMessageId: $0.reply_to_message_id, stickerKey: $0.sticker_key, isPinned: $0.is_pinned,
                 isFavorite: false, isOneTime: $0.is_one_time, disappearAfterSeconds: $0.disappear_after_seconds,
                 expiresAt: $0.expires_at, scheduledFor: $0.scheduled_for, editedAt: $0.edited_at,
-                recalledAt: $0.recalled_at, reactions: [:], deliveryState: .sent, createdAt: $0.created_at
+                recalledAt: $0.recalled_at, reactions: reactionsByMsg[$0.id] ?? [:], deliveryState: .sent, createdAt: $0.created_at
             )
         }
     }
@@ -704,9 +774,9 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
     }
 
     public func togglePinMessage(messageId: UUID, isPinned: Bool) async throws {
-        struct Update: Encodable { let is_pinned: Bool }
+        struct Params: Encodable { let p_message_id: UUID; let p_is_pinned: Bool }
         let supa = try client()
-        try await supa.from("messages").update(Update(is_pinned: isPinned)).eq("id", value: messageId.uuidString).execute()
+        try await supa.rpc("toggle_pin_message", params: Params(p_message_id: messageId, p_is_pinned: isPinned)).execute()
     }
 
     public func recallMessage(messageId: UUID) async throws {

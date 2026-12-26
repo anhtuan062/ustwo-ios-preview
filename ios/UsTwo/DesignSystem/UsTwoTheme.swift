@@ -169,8 +169,42 @@ public struct UsTwoTactileButtonStyle: ButtonStyle {
     }
 }
 
+/// Reliable global keyboard dismissal helper for real iPhone devices (multiline TextFields, TabViews).
+@MainActor
+public enum UsTwoKeyboard {
+    public static func dismiss() {
+        UIApplication.shared.sendAction(
+            #selector(UIResponder.resignFirstResponder),
+            to: nil,
+            from: nil,
+            for: nil
+        )
+    }
+}
+
 public extension View {
     func usTwoCard(cornerRadius: CGFloat = UsTwoTheme.cornerMD, padding: CGFloat = UsTwoTheme.spacingMD) -> some View {
         modifier(UsTwoCardModifier(cornerRadius: cornerRadius, padding: padding))
+    }
+
+    /// Adds a clean native iOS accessory button above the software keyboard to dismiss it reliably.
+    func usTwoKeyboardDismissToolbar(label: String = "Ẩn") -> some View {
+        toolbar {
+            ToolbarItemGroup(placement: .keyboard) {
+                Spacer()
+                Button {
+                    UsTwoKeyboard.dismiss()
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "keyboard.chevron.compact.down")
+                            .font(.subheadline)
+                        Text(label)
+                            .font(.subheadline.weight(.semibold))
+                    }
+                    .foregroundStyle(UsTwoTheme.accent)
+                }
+                .accessibilityLabel("Ẩn bàn phím")
+            }
+        }
     }
 }

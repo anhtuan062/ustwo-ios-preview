@@ -30,6 +30,8 @@ public struct CoupleSummary: Codable, Equatable, Sendable, Identifiable {
     public var selfAvatarMediaId: UUID?
     public var partnerAvatarMediaId: UUID?
     public var coverMediaId: UUID?
+    public var selfBirthday: Date?
+    public var partnerBirthday: Date?
 
     public init(
         id: UUID,
@@ -45,7 +47,9 @@ public struct CoupleSummary: Codable, Equatable, Sendable, Identifiable {
         selfDisplayName: String,
         selfAvatarMediaId: UUID? = nil,
         partnerAvatarMediaId: UUID? = nil,
-        coverMediaId: UUID? = nil
+        coverMediaId: UUID? = nil,
+        selfBirthday: Date? = nil,
+        partnerBirthday: Date? = nil
     ) {
         self.id = id
         self.status = status
@@ -61,6 +65,8 @@ public struct CoupleSummary: Codable, Equatable, Sendable, Identifiable {
         self.selfAvatarMediaId = selfAvatarMediaId
         self.partnerAvatarMediaId = partnerAvatarMediaId
         self.coverMediaId = coverMediaId
+        self.selfBirthday = selfBirthday
+        self.partnerBirthday = partnerBirthday
     }
 }
 
@@ -534,7 +540,9 @@ public protocol BackendGatewayProtocol: Sendable {
 
     // Presence & Location
     func updateOwnStatus(coupleId: UUID, status: PartnerStatusDTO) async throws
+    func fetchOwnStatus(coupleId: UUID) async throws -> PartnerStatusDTO?
     func fetchPartnerStatus(coupleId: UUID) async throws -> PartnerStatusDTO?
+    func updateProfileBirthday(_ birthday: Date?) async throws
     func startLiveLocation(coupleId: UUID, durationMinutes: Int, precision: LocationPrecision) async throws -> (grantVersion: Int64, expiresAt: Date)
     func stopLocationSharing(coupleId: UUID, revertToPrevious: Bool, minGrantVersion: Int64?) async throws -> Int64
     func publishLocation(coupleId: UUID, grantVersion: Int64, lat: Double, lng: Double, accuracy: Double, measuredAt: Date, speed: Double?, heading: Double?, placeLabel: String?) async throws -> Bool
@@ -550,6 +558,8 @@ public protocol BackendGatewayProtocol: Sendable {
     func fetchMomentById(coupleId: UUID, momentId: UUID) async throws -> MomentItem?
     func markMomentSeen(coupleId: UUID, momentId: UUID) async throws
     func fetchUnseenPartnerMomentsCount(coupleId: UUID) async throws -> Int
+    func reactToMoment(coupleId: UUID, momentId: UUID, emoji: String) async throws
+    func fetchMomentReactions(coupleId: UUID) async throws -> [UUID: [UUID: String]]
     func findMessageId(forMomentId momentId: UUID, coupleId: UUID) async throws -> UUID?
     func updateProfileAvatar(mediaId: UUID?) async throws
     func updateCoupleCover(coupleId: UUID, mediaId: UUID?) async throws

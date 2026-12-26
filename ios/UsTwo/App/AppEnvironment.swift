@@ -102,7 +102,21 @@ public final class AppEnvironment {
     public var todayMissCount: Int = 0
     public var mutualMissBanner: String?
     public var savedMomentIds: Set<UUID> = []
+    public var momentReactions: [UUID: [UUID: String]] = [:]
     public var unreadLettersCount: Int = 0
+
+    /// Optional user-provided Google Maps JS API key (stored in Keychain; empty -> free OSM Vietnam map with Hoàng Sa & Trường Sa).
+    public var googleMapsApiKey: String {
+        get { secureStore.getString(forKey: "ustwo_google_maps_api_key") ?? "" }
+        set {
+            let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.isEmpty {
+                secureStore.delete(forKey: "ustwo_google_maps_api_key")
+            } else {
+                try? secureStore.setString(trimmed, forKey: "ustwo_google_maps_api_key")
+            }
+        }
+    }
 
     // Authorized in-memory media thumbnail cache (wiped on lock/logout/role switch; never holds one-time items!)
     public var mediaCache: [UUID: Data] = [:]
@@ -235,6 +249,13 @@ public final class AppEnvironment {
     }
 
     // MARK: - B01 Honest Partner Status (never fake online dot!)
+
+    /// Returns user's own status ONLY when unexpired.
+    public var activeOwnStatus: PartnerStatusDTO? {
+        guard let st = ownStatus else { return nil }
+        if let exp = st.expiresAt, clock.now >= exp { return nil }
+        return st
+    }
 
     /// Returns partner's self-shared status ONLY when unexpired (B01 / U01 / U16).
     public var activePartnerStatus: PartnerStatusDTO? {
@@ -409,6 +430,9 @@ public final class AppEnvironment {
         hasMorePartnerMoments = false
         seenMomentIds = []
         savedMomentIds = []
+        momentReactions = [:]
+        ownStatus = nil
+        partnerStatus = nil
         unseenPartnerMomentCount = 0
         selectedHomeMomentId = nil
         draftRepliesByMomentId = [:]
@@ -501,14 +525,18 @@ public final class AppEnvironment {
         do {
             async let newMoments = gateway.fetchMoments(coupleId: couple.id, limit: 60)
             async let partnerPage = gateway.fetchPartnerMomentsPage(coupleId: couple.id, beforeCreatedAt: nil, beforeId: nil, limit: 30)
-            async let newMessages = gateway.fetchMessages(coupleId: couple.id, afterSeq: lastSeq, limit: 120)
+            async let newMessages = gateway.fetchMessages(coupleId: couple.id, afterSeq: 0, limit: 150)
+            async let oStatus = gateway.fetchOwnStatus(coupleId: couple.id)
             async let pStatus = gateway.fetchPartnerStatus(coupleId: couple.id)
+            async let mReactions = gateway.fetchMomentReactions(coupleId: couple.id)
             async let lettersList = gateway.fetchLetters(coupleId: couple.id)
 
             let fetchedMoments = try await newMoments
             let fetchedPartnerPage = try await partnerPage
             let fetchedMessages = try await newMessages
+            let fetchedOwnStatus = try? await oStatus
             let fetchedStatus = try await pStatus
+            let fetchedMomentReactions = (try? await mReactions) ?? [:]
             let fetchedLetters = (try? await lettersList) ?? []
 
             self.moments = fetchedMoments.filter { $0.recalledAt == nil }
@@ -518,7 +546,11 @@ public final class AppEnvironment {
 
             mergePartnerMomentsPage(fetchedPartnerPage, isRefreshHead: true)
             mergeMessages(fetchedMessages)
+            if let fetchedOwnStatus { self.ownStatus = fetchedOwnStatus }
             self.partnerStatus = fetchedStatus
+            if !fetchedMomentReactions.isEmpty || momentReactions.isEmpty {
+                self.momentReactions = fetchedMomentReactions
+            }
             self.unreadLettersCount = fetchedLetters.filter { $0.recipientId == activeUserId && $0.openedAt == nil && $0.status != "draft" && $0.status != "cancelled" }.count
             await locationService.refreshPartnerLocation()
             updateWidgetSnapshot()
@@ -527,6 +559,19 @@ public final class AppEnvironment {
         } catch {
             // Preserve cached state when offline; OfflineStatusBanner reflects status
         }
+    }
+
+    public func reactToMoment(_ moment: MomentItem, emoji: String) async throws {
+        guard let couple, let uid = activeUserId else { return }
+        var map = momentReactions[moment.id] ?? [:]
+        map[uid] = emoji
+        momentReactions[moment.id] = map
+        try await gateway.reactToMoment(coupleId: couple.id, momentId: moment.id, emoji: emoji)
+    }
+
+    public func updateSelfBirthday(_ birthday: Date?) async throws {
+        try await gateway.updateProfileBirthday(birthday)
+        self.couple?.selfBirthday = birthday
     }
 
     /// Merges a cursor page of partner moments without discarding older already-loaded pages or jumping scroll!

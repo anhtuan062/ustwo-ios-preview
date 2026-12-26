@@ -12,10 +12,11 @@ public struct MapTabView: View {
     @Environment(AppEnvironment.self) private var env
     @State private var cameraPosition: MapCameraPosition = .automatic
     @State private var hasCenteredInitially = false
+    @State private var recenterToken = 0
     @State private var showModeSheet = false
     @State private var showSavedPlaces = false
     @State private var isBottomCardCollapsed = false
-    @State private var selectedPrecision: LocationPrecision = .approximate
+    @State private var selectedPrecision: LocationPrecision = .precise
     @State private var modeSheetError: String?
     @State private var isUpdatingMode = false
 
@@ -107,6 +108,9 @@ public struct MapTabView: View {
                 guard env.selectedTab == .map else { return }
                 env.locationService.checkLiveExpiryIfNeeded()
                 await seedPreviewOwnFixIfNeeded()
+                #if !USTWO_PREVIEW
+                await env.locationService.ensureDefaultSharingOnMapOpen()
+                #endif
                 await env.locationService.refreshPartnerLocation()
                 recenterOnVisiblePins()
                 hasCenteredInitially = true
@@ -135,8 +139,9 @@ public struct MapTabView: View {
         #endif
     }
 
-    // MARK: - Map Canvas (02-Ban-do.png)
+    // MARK: - Map Canvas (Google Maps / OSM Vietnam with Quần đảo Hoàng Sa & Trường Sa)
 
+    @ViewBuilder
     private var mapCanvas: some View {
         let now = env.clock.now
         let partner = env.locationService.partnerLocation
@@ -144,7 +149,14 @@ public struct MapTabView: View {
         let ownName = env.selfDisplayLabel
         let partnerName = env.partnerDisplayLabel
 
-        return Map(position: $cameraPosition) {
+        #if USTWO_PREVIEW
+        Map(position: $cameraPosition) {
+            Annotation("Quần đảo Hoàng Sa (Việt Nam)", coordinate: CLLocationCoordinate2D(latitude: 16.5333, longitude: 111.6167)) {
+                vietnamIslandTag("Quần đảo Hoàng Sa (Việt Nam)")
+            }
+            Annotation("Quần đảo Trường Sa (Việt Nam)", coordinate: CLLocationCoordinate2D(latitude: 10.7233, longitude: 115.8265)) {
+                vietnamIslandTag("Quần đảo Trường Sa (Việt Nam)")
+            }
             if let own = env.locationService.lastOwnFix {
                 Annotation("", coordinate: own.coordinate, anchor: .bottom) {
                     v6AvatarMapPin(
@@ -173,6 +185,48 @@ public struct MapTabView: View {
         }
         .mapStyle(.standard(elevation: .flat, emphasis: .muted))
         .ignoresSafeArea(edges: .top)
+        #else
+        let ownPin: VietnamWebMapView.PinPayload? = env.locationService.lastOwnFix.map {
+            VietnamWebMapView.PinPayload(
+                lat: $0.coordinate.latitude,
+                lng: $0.coordinate.longitude,
+                label: "Bạn",
+                initials: String(ownName.prefix(1)),
+                avatarBase64: env.resolvedSelfAvatarData?.base64EncodedString(),
+                accuracyRadiusMeters: nil
+            )
+        }
+        let partnerPin: VietnamWebMapView.PinPayload? = {
+            guard showPartnerPin, let p = partner, let lat = p.latitude, let lng = p.longitude else { return nil }
+            return VietnamWebMapView.PinPayload(
+                lat: lat,
+                lng: lng,
+                label: partnerName,
+                initials: String(partnerName.prefix(1)),
+                avatarBase64: env.resolvedPartnerAvatarData?.base64EncodedString(),
+                accuracyRadiusMeters: p.precisionLevel == .approximate ? max(320, p.accuracyMeters ?? 400) : nil
+            )
+        }()
+
+        VietnamWebMapView(
+            googleMapsApiKey: env.googleMapsApiKey,
+            ownPin: ownPin,
+            partnerPin: partnerPin,
+            recenterToken: recenterToken
+        )
+        .ignoresSafeArea(edges: .top)
+        #endif
+    }
+
+    private func vietnamIslandTag(_ title: String) -> some View {
+        Text(title)
+            .font(.caption2.weight(.bold))
+            .foregroundStyle(UsTwoTheme.accent)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            .background(UsTwoTheme.surface.opacity(0.95))
+            .clipShape(Capsule())
+            .overlay(Capsule().stroke(UsTwoTheme.accent.opacity(0.35), lineWidth: 1))
     }
 
     /// V6 Circular photo avatar pin with white ring, pointer tip, soft burgundy halo & pill label (02-Ban-do.png)
@@ -216,38 +270,42 @@ public struct MapTabView: View {
     // MARK: - Top Floating Status Pill (02-Ban-do.png)
 
     private var topStatusPill: some View {
-        let isSharing = env.locationService.sharingMode != .private
+        let auth = env.locationService.authorizationStatus
+        let needsPermission = (auth == .notDetermined || auth == .denied || auth == .restricted)
+        let isSharing = env.locationService.sharingMode != .private && !needsPermission
         return HStack(spacing: 10) {
-            Image(systemName: isSharing ? "location.fill" : "location.slash")
+            Image(systemName: isSharing ? "location.fill" : "location")
                 .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(isSharing ? UsTwoTheme.accent : UsTwoTheme.textSecondary)
                 .accessibilityHidden(true)
 
-            Text(topPillStatusText)
-                .font(.system(size: 14.5, weight: .medium))
+            Text(needsPermission ? "Cần quyền vị trí để chia sẻ" : topPillStatusText)
+                .font(.system(size: 14, weight: .medium))
                 .foregroundStyle(UsTwoTheme.textPrimary)
                 .lineLimit(1)
                 .minimumScaleFactor(0.85)
 
             Spacer(minLength: 6)
 
-            if isSharing {
+            if needsPermission {
                 Rectangle()
                     .fill(UsTwoTheme.divider)
                     .frame(width: 1, height: 20)
 
                 Button {
                     UsTwoHaptics.medium()
-                    Task { await env.locationService.stopSharingImmediately(revertToPrevious: false) }
+                    if auth == .notDetermined {
+                        env.locationService.requestWhenInUsePermission()
+                    } else if let url = URL(string: UIApplication.openSettingsURLString) {
+                        UIApplication.shared.open(url)
+                    }
                 } label: {
-                    Text("Dừng")
-                        .font(.system(size: 15, weight: .semibold))
+                    Text("Cho phép")
+                        .font(.system(size: 14.5, weight: .semibold))
                         .foregroundStyle(UsTwoTheme.accent)
                         .padding(.horizontal, 6)
                         .frame(minHeight: 34)
                 }
-                .accessibilityIdentifier("map_stop_sharing_button")
-                .accessibilityLabel("Dừng chia sẻ vị trí ngay")
             }
         }
         .padding(.horizontal, 16)
@@ -409,9 +467,7 @@ public struct MapTabView: View {
                     Button {
                         guard canDirect, let p = partner, let lat = p.latitude, let lng = p.longitude else { return }
                         UsTwoHaptics.light()
-                        let item = MKMapItem(placemark: MKPlacemark(coordinate: CLLocationCoordinate2D(latitude: lat, longitude: lng)))
-                        item.name = p.placeLabel ?? partnerName
-                        item.openInMaps(launchOptions: [MKLaunchOptionsDirectionsModeKey: MKLaunchOptionsDirectionsModeDefault])
+                        openDirectionsInGoogleMaps(lat: lat, lng: lng)
                     } label: {
                         HStack(spacing: 8) {
                             Image(systemName: "arrow.turn.up.right")
@@ -502,7 +558,17 @@ public struct MapTabView: View {
         return "\(km) km"
     }
 
+    private func openDirectionsInGoogleMaps(lat: Double, lng: Double) {
+        if let appURL = URL(string: "comgooglemaps://?daddr=\(lat),\(lng)&directionsmode=driving"),
+           UIApplication.shared.canOpenURL(appURL) {
+            UIApplication.shared.open(appURL)
+        } else if let webURL = URL(string: "https://www.google.com/maps/dir/?api=1&destination=\(lat),\(lng)") {
+            UIApplication.shared.open(webURL)
+        }
+    }
+
     private func recenterOnVisiblePins() {
+        recenterToken += 1
         var coords: [CLLocationCoordinate2D] = []
         if let own = env.locationService.lastOwnFix {
             coords.append(own.coordinate)

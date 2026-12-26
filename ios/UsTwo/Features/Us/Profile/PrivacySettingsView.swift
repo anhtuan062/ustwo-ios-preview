@@ -34,40 +34,19 @@ public struct PrivacySettingsView: View {
                     }
                 }
 
-                // Group 1: What partner can see
+                // Group 1: Streamlined partner visibility (removed duplicates already in Widget & Notify)
                 Section("\(partner) có thể thấy") {
-                    HStack {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Chia sẻ vị trí")
-                            Text(env.locationService.sharingMode == .private
-                                 ? "Đang tắt (Riêng tư)"
-                                 : "Đang bật · \(env.locationService.sharingMode.titleVi)")
-                                .font(.caption)
-                                .foregroundStyle(env.locationService.sharingMode == .private ? UsTwoTheme.textSecondary : UsTwoTheme.sage)
-                        }
-                        Spacer()
-                        if env.locationService.sharingMode != .private {
-                            Button("Dừng ngay") {
-                                Task { await env.locationService.stopSharingImmediately(revertToPrevious: false) }
-                            }
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(UsTwoTheme.accent)
-                        }
-                    }
-
-                    Toggle("Ảnh khoảnh khắc trên Widget", isOn: $bindableEnv.sharingSettings.allowWidgetPhotos)
-                        .tint(UsTwoTheme.accent)
                     Toggle("Trạng thái Đã xem tin nhắn", isOn: $bindableEnv.sharingSettings.shareReadReceipts)
                         .tint(UsTwoTheme.accent)
-                    Toggle("Phần trăm pin", isOn: $bindableEnv.sharingSettings.shareBattery)
-                        .tint(UsTwoTheme.accent)
-                    Toggle("Trạng thái đang sạc", isOn: $bindableEnv.sharingSettings.shareCharging)
-                        .tint(UsTwoTheme.accent)
-                    Toggle("Lần hoạt động gần nhất", isOn: $bindableEnv.sharingSettings.shareLastActive)
-                        .tint(UsTwoTheme.accent)
-                    Toggle("Hiện xem trước nội dung trong thông báo", isOn: $bindableEnv.sharingSettings.notifyPreview)
-                        .tint(UsTwoTheme.accent)
-                    Toggle("Ẩn góc Phòng chung, Thú cưng & Trò chơi", isOn: $bindableEnv.viewerOverrides.hideV2World)
+                    Toggle("Phần trăm pin & đang sạc", isOn: Binding(
+                        get: { env.sharingSettings.shareBattery },
+                        set: { enabled in
+                            env.sharingSettings.shareBattery = enabled
+                            env.sharingSettings.shareCharging = enabled
+                        }
+                    ))
+                    .tint(UsTwoTheme.accent)
+                    Toggle("Ẩn góc Phòng chung & Thú cưng", isOn: $bindableEnv.viewerOverrides.hideV2World)
                         .tint(UsTwoTheme.accent)
                 }
                 .onChange(of: env.sharingSettings) { _, updated in
@@ -82,38 +61,13 @@ public struct PrivacySettingsView: View {
                 // Group 2: App Lock
                 Section(
                     header: Text("Khóa ứng dụng"),
-                    footer: Text("Khi bật, UsTwo che màn hình trong trình chuyển ứng dụng và yêu cầu mở khóa trước khi mở liên kết từ widget hay thông báo.")
+                    footer: Text("Khi bật, UsTwo yêu cầu Face ID hoặc mật mã mỗi khi mở lại ứng dụng.")
                 ) {
                     Toggle("Khóa bằng Face ID / mật mã", isOn: Binding(
                         get: { env.appLock.isLockEnabled },
                         set: { env.appLock.setLockEnabled($0) }
                     ))
                     .tint(UsTwoTheme.accent)
-                }
-
-                // Group 3: Device & Pair
-                Section("Thiết bị & Kết nối") {
-                    HStack {
-                        Text("Bản cài đặt")
-                        Spacer()
-                        Text(env.config.buildFlavor == .full ? "Full (Widget + APNs)" : "Core")
-                            .foregroundStyle(UsTwoTheme.textSecondary)
-                    }
-
-                    Button("Mở Cài đặt quyền iPhone") {
-                        if let url = URL(string: UIApplication.openSettingsURLString) {
-                            UIApplication.shared.open(url)
-                        }
-                    }
-                    .foregroundStyle(UsTwoTheme.accent)
-
-                    Button("Đăng xuất iPhone này", role: .destructive) {
-                        showSignOutConfirm = true
-                    }
-
-                    Button("Ngắt kết nối cặp đôi...", role: .destructive) {
-                        showDisconnectConfirm = true
-                    }
                 }
             }
             .scrollContentBackground(.hidden)

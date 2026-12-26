@@ -16,6 +16,10 @@ public struct ProfileHubView: View {
     @State private var coverPickerItem: PhotosPickerItem?
     @State private var isUploadingMedia = false
 
+    // Self birthday state (syncs directly into Lịch chung)
+    @State private var hasSelfBirthday = false
+    @State private var selfBirthday = Calendar.current.date(byAdding: .year, value: -22, to: Date()) ?? Date()
+
     // Couple edit state
     @State private var coupleName = ""
     @State private var hasStartDate = false
@@ -27,10 +31,11 @@ public struct ProfileHubView: View {
     @State private var selfPronoun = ""
     @State private var partnerPronoun = ""
 
-    // Add field state
+    // Add field sheet (keeps Profile clean when empty)
+    @State private var showAddFieldSheet = false
     @State private var newFieldLabel = ""
     @State private var newFieldValue = ""
-    @State private var newFieldShared = false
+    @State private var newFieldShared = true
 
     @State private var statusBanner: String?
     @State private var errorBanner: String?
@@ -85,6 +90,41 @@ public struct ProfileHubView: View {
         .navigationBarTitleDisplayMode(.large)
         .sheet(isPresented: $showPrivateNotesSheet) {
             PrivateNotesVaultSheet(notes: $privateNotes)
+        }
+        .sheet(isPresented: $showAddFieldSheet) {
+            NavigationStack {
+                Form {
+                    TextField("Tên mục (VD: Size áo, Món thích)", text: $newFieldLabel)
+                    TextField("Nội dung", text: $newFieldValue)
+                    Toggle("Cho phép \(env.partnerDisplayLabel) thấy", isOn: $newFieldShared)
+                        .tint(UsTwoTheme.accent)
+                }
+                .navigationTitle("Thêm thông tin")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) { Button("Hủy") { showAddFieldSheet = false } }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Lưu") {
+                            let label = newFieldLabel.trimmingCharacters(in: .whitespaces)
+                            guard !label.isEmpty else { return }
+                            let item = ProfileFieldItem(
+                                id: UUID(),
+                                fieldKey: label.lowercased().replacingOccurrences(of: " ", with: "_"),
+                                fieldLabel: label,
+                                fieldValue: newFieldValue.trimmingCharacters(in: .whitespaces),
+                                isShared: newFieldShared
+                            )
+                            ownFields.append(item)
+                            newFieldLabel = ""
+                            newFieldValue = ""
+                            showAddFieldSheet = false
+                            Task { await persistField(item) }
+                        }
+                        .disabled(newFieldLabel.trimmingCharacters(in: .whitespaces).isEmpty)
+                    }
+                }
+            }
+            .presentationDetents([.medium])
         }
         .onChange(of: avatarPickerItem) { _, item in
             guard let item else { return }
@@ -147,6 +187,18 @@ public struct ProfileHubView: View {
             .padding(.vertical, 4)
         }
 
+        Section("Ngày sinh (tự hiện trên Lịch chung)") {
+            Toggle("Đặt ngày sinh của tôi", isOn: $hasSelfBirthday)
+                .tint(UsTwoTheme.accent)
+            if hasSelfBirthday {
+                DatePicker("Ngày sinh", selection: $selfBirthday, displayedComponents: .date)
+            }
+            Button("Lưu ngày sinh") {
+                Task { await saveSelfBirthday() }
+            }
+            .foregroundStyle(UsTwoTheme.accent)
+        }
+
         Section {
             Button {
                 showPrivateNotesSheet = true
@@ -169,15 +221,9 @@ public struct ProfileHubView: View {
                 }
             }
             .buttonStyle(.plain)
-
-            NavigationLink {
-                DateAndSleepView(initialMode: .sleep)
-            } label: {
-                Label("Chế độ ngủ & Nhắc thức dậy", systemImage: "moon")
-            }
         }
 
-        Section("Thông tin cá nhân") {
+        Section("Thông tin thêm") {
             ForEach($ownFields) { $field in
                 VStack(alignment: .leading, spacing: 6) {
                     HStack {
@@ -190,37 +236,18 @@ public struct ProfileHubView: View {
                                 Task { await persistField(field) }
                             }
                     }
-                    TextField("Nhập thông tin (có thể bỏ trống)", text: $field.fieldValue)
+                    TextField("Nhập thông tin", text: $field.fieldValue)
                         .onSubmit { Task { await persistField(field) } }
-                    Text(field.isShared ? "\(env.partnerDisplayLabel) thấy" : "Chỉ mình tôi")
-                        .font(.caption2)
-                        .foregroundStyle(field.isShared ? UsTwoTheme.sage : UsTwoTheme.textSecondary)
                 }
             }
-        }
-
-        Section("Thêm mục mới (Size áo, Món thích, Quà mong muốn...)") {
-            TextField("Tên mục", text: $newFieldLabel)
-            TextField("Nội dung", text: $newFieldValue)
-            Toggle("Cho phép \(env.partnerDisplayLabel) thấy", isOn: $newFieldShared)
-                .tint(UsTwoTheme.accent)
-            Button("Lưu mục mới") {
-                let label = newFieldLabel.trimmingCharacters(in: .whitespaces)
-                guard !label.isEmpty else { return }
-                let item = ProfileFieldItem(
-                    id: UUID(),
-                    fieldKey: label.lowercased().replacingOccurrences(of: " ", with: "_"),
-                    fieldLabel: label,
-                    fieldValue: newFieldValue.trimmingCharacters(in: .whitespaces),
-                    isShared: newFieldShared
-                )
-                ownFields.append(item)
+            Button {
                 newFieldLabel = ""
                 newFieldValue = ""
-                Task { await persistField(item) }
+                showAddFieldSheet = true
+            } label: {
+                Label("Thêm mục (Size áo, Món thích...)", systemImage: "plus.circle")
+                    .foregroundStyle(UsTwoTheme.accent)
             }
-            .foregroundStyle(UsTwoTheme.accent)
-            .disabled(newFieldLabel.trimmingCharacters(in: .whitespaces).isEmpty)
         }
     }
 
@@ -228,6 +255,17 @@ public struct ProfileHubView: View {
 
     @ViewBuilder
     private var partnerSection: some View {
+        if let partnerBday = env.couple?.partnerBirthday {
+            Section("Sinh nhật") {
+                HStack {
+                    Label("Ngày sinh của \(env.partnerDisplayLabel)", systemImage: "birthday.cake")
+                    Spacer()
+                    Text(partnerBday.formatted(date: .long, time: .omitted))
+                        .foregroundStyle(UsTwoTheme.textSecondary)
+                }
+            }
+        }
+
         Section("Cách gọi riêng trên máy bạn") {
             TextField("Biệt danh gọi \(env.couple?.partnerDisplayName ?? "người ấy")", text: $partnerNickname)
             TextField("Cách xưng của bạn (VD: Anh / Em)", text: $selfPronoun)
@@ -276,20 +314,14 @@ public struct ProfileHubView: View {
             .disabled(isUploadingMedia)
         }
 
-        Section("Hồ sơ chung của hai đứa") {
+        Section("Thông tin hai đứa") {
             TextField("Tên cặp đôi", text: $coupleName)
-            Toggle("Đặt ngày bắt đầu (Ngày 1)", isOn: $hasStartDate)
+            Toggle("Ngày bắt đầu yêu", isOn: $hasStartDate)
                 .tint(UsTwoTheme.accent)
             if hasStartDate {
-                DatePicker("Ngày bắt đầu", selection: $startDate, displayedComponents: .date)
+                DatePicker("Ngày kỷ niệm", selection: $startDate, displayedComponents: .date)
             }
-            Picker("Múi giờ tính ngày", selection: $timezone) {
-                Text("Việt Nam (Asia/Ho_Chi_Minh)").tag("Asia/Ho_Chi_Minh")
-                Text("Tokyo (Asia/Tokyo)").tag("Asia/Tokyo")
-                Text("UTC").tag("UTC")
-                Text("Los Angeles (America/Los_Angeles)").tag("America/Los_Angeles")
-            }
-            Button("Lưu hồ sơ chung") {
+            Button("Lưu thay đổi") {
                 Task { await saveCoupleProfile() }
             }
             .foregroundStyle(UsTwoTheme.accent)
@@ -304,6 +336,8 @@ public struct ProfileHubView: View {
         coupleName = couple.relationshipName
         hasStartDate = couple.startDate != nil
         startDate = couple.startDate ?? env.clock.now
+        hasSelfBirthday = couple.selfBirthday != nil
+        if let bday = couple.selfBirthday { selfBirthday = bday }
         timezone = couple.timezone
         partnerNickname = env.viewerOverrides.partnerNickname ?? ""
         selfPronoun = env.viewerOverrides.selfPronoun ?? ""
@@ -340,6 +374,17 @@ public struct ProfileHubView: View {
             errorBanner = nil
         } catch {
             errorBanner = error.localizedDescription
+        }
+    }
+
+    private func saveSelfBirthday() async {
+        let chosen = hasSelfBirthday ? selfBirthday : nil
+        do {
+            try await env.updateSelfBirthday(chosen)
+            statusBanner = chosen != nil ? "Đã lưu ngày sinh và tự động thêm vào Lịch chung." : "Đã xóa ngày sinh."
+            errorBanner = nil
+        } catch {
+            errorBanner = "Chưa lưu được ngày sinh: \(error.localizedDescription)"
         }
     }
 

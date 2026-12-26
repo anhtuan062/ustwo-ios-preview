@@ -133,6 +133,15 @@ public final class PreviewBackendGateway: BackendGatewayProtocol, @unchecked Sen
         await store.updateOwnStatus(status)
     }
 
+    public func fetchOwnStatus(coupleId: UUID) async throws -> PartnerStatusDTO? {
+        let role = await store.activeRole
+        return await store.statusByRole[role]
+    }
+
+    public func updateProfileBirthday(_ birthday: Date?) async throws {
+        try await simulateNetworkChecks(isWrite: true)
+    }
+
     public func fetchPartnerStatus(coupleId: UUID) async throws -> PartnerStatusDTO? {
         let partner = await store.activeRole.partner
         return await store.statusByRole[partner]
@@ -198,6 +207,14 @@ public final class PreviewBackendGateway: BackendGatewayProtocol, @unchecked Sen
 
     public func fetchUnseenPartnerMomentsCount(coupleId: UUID) async throws -> Int {
         await store.unseenPartnerMomentsCountForActiveRole()
+    }
+
+    public func reactToMoment(coupleId: UUID, momentId: UUID, emoji: String) async throws {
+        try await simulateNetworkChecks(isWrite: true)
+    }
+
+    public func fetchMomentReactions(coupleId: UUID) async throws -> [UUID: [UUID: String]] {
+        [:]
     }
 
     public func findMessageId(forMomentId momentId: UUID, coupleId: UUID) async throws -> UUID? {
