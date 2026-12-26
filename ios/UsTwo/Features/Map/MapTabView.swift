@@ -93,7 +93,11 @@ public struct MapTabView: View {
                     }
                 }
                 .padding(.horizontal, 16)
+                #if USTWO_PREVIEW
+                .padding(.top, 46)
+                #else
                 .padding(.top, 8)
+                #endif
             }
             .safeAreaInset(edge: .bottom) {
                 bottomInfoSheet
