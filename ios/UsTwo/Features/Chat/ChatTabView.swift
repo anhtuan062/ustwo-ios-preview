@@ -15,7 +15,11 @@ public struct ChatTabView: View {
     @State private var draftText = ""
     @State private var searchText = ""
     @State private var showSearch = false
-    @State private var pinnedOnly = false
+    @State private var searchMatchIndex = 0
+    @State private var highlightedMessageId: UUID?
+    @State private var pinnedBannerIndex = 0
+    @State private var scrollTargetId: UUID?
+    @State private var actionOverlayMessage: ChatMessageItem?
     @State private var showPlusSheet = false
     @State private var showStickerBar = false
     @State private var showChatInfoSheet = false
@@ -55,13 +59,24 @@ public struct ChatTabView: View {
         ("sorry_flower", "Làm hòa nhé")
     ]
 
-    private var displayedMessages: [ChatMessageItem] {
-        env.messages.filter { msg in
-            if pinnedOnly && !msg.isPinned { return false }
-            if searchText.isEmpty { return true }
-            guard msg.recalledAt == nil else { return false }
-            return (msg.body ?? "").localizedCaseInsensitiveContains(searchText)
+    private let quickReactionEmojis = ["❤️", "🥰", "😂", "😮", "😢", "👍"]
+
+    private var activePinnedMessages: [ChatMessageItem] {
+        env.messages.filter { $0.isPinned && $0.recalledAt == nil }
+    }
+
+    private var searchMatchIds: [UUID] {
+        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !query.isEmpty else { return [] }
+        return env.messages.compactMap { msg in
+            guard msg.recalledAt == nil else { return nil }
+            let body = msg.body ?? ""
+            return body.localizedCaseInsensitiveContains(query) ? msg.id : nil
         }
+    }
+
+    private var displayedMessages: [ChatMessageItem] {
+        env.messages
     }
 
     private var lastOutgoingId: UUID? {
@@ -94,6 +109,8 @@ public struct ChatTabView: View {
 
                     if showSearch {
                         searchBar
+                    } else if !activePinnedMessages.isEmpty {
+                        pinnedMessagesBanner
                     }
 
                     if let oneTimeError {
@@ -116,14 +133,8 @@ public struct ChatTabView: View {
                                     if displayedMessages.isEmpty {
                                         UsTwoEmptyStateView(
                                             icon: "bubble.left",
-                                            title: pinnedOnly
-                                                ? "Chưa có tin nhắn ghim"
-                                                : (searchText.isEmpty ? "Bắt đầu cuộc trò chuyện" : "Không tìm thấy kết quả"),
-                                            subtitle: pinnedOnly
-                                                ? "Nhấn giữ một tin nhắn bất kỳ để ghim lại những điều cần nhớ."
-                                                : (searchText.isEmpty
-                                                    ? "Nhắn cho \(env.partnerDisplayLabel) một lời chào ấm áp."
-                                                    : "Không có tin nhắn nào khớp \"\(searchText)\".")
+                                            title: "Bắt đầu cuộc trò chuyện",
+                                            subtitle: "Nhắn cho \(env.partnerDisplayLabel) một lời chào ấm áp."
                                         )
                                         .padding(.top, 48)
                                     } else {
@@ -149,10 +160,9 @@ public struct ChatTabView: View {
                                                 msg,
                                                 isLastOutgoing: msg.id == lastOutgoingId,
                                                 isLastInGroup: isLastInSenderGroup,
+                                                isHighlighted: highlightedMessageId == msg.id,
                                                 onTapQuote: { targetId in
-                                                    withAnimation(UsTwoTheme.quickAnimation) {
-                                                        proxy.scrollTo(targetId, anchor: .center)
-                                                    }
+                                                    jumpAndHighlight(targetId, proxy: proxy)
                                                 }
                                             )
                                             .padding(.top, groupedWithPrev ? 4 : 11)
@@ -194,10 +204,23 @@ public struct ChatTabView: View {
                             .onChange(of: env.focusedMessageId) { _, targetId in
                                 guard let targetId else { return }
                                 if displayedMessages.contains(where: { $0.id == targetId }) {
-                                    withAnimation(UsTwoTheme.quickAnimation) {
-                                        proxy.scrollTo(targetId, anchor: .center)
-                                    }
+                                    jumpAndHighlight(targetId, proxy: proxy)
                                     env.focusedMessageId = nil
+                                }
+                            }
+                            .onChange(of: scrollTargetId) { _, targetId in
+                                guard let targetId else { return }
+                                jumpAndHighlight(targetId, proxy: proxy)
+                                scrollTargetId = nil
+                            }
+                            .onChange(of: searchText) { _, _ in
+                                let matches = searchMatchIds
+                                if let latest = matches.last {
+                                    searchMatchIndex = matches.count - 1
+                                    jumpAndHighlight(latest, proxy: proxy)
+                                } else {
+                                    searchMatchIndex = 0
+                                    highlightedMessageId = nil
                                 }
                             }
                             .onChange(of: displayedMessages.count) { oldCount, newCount in
@@ -236,6 +259,12 @@ public struct ChatTabView: View {
                     }
 
                     composerArea
+                }
+
+                if let overlayMsg = actionOverlayMessage {
+                    messageActionOverlay(for: overlayMsg)
+                        .transition(.opacity)
+                        .zIndex(50)
                 }
             }
             .toolbar(.hidden, for: .navigationBar)
@@ -311,11 +340,12 @@ public struct ChatTabView: View {
         }
     }
 
-    // MARK: - V6 Fixed Chat Header (04-Chat.png)
+    // MARK: - V6 Fixed Chat Header (Meta/TikTok-style clean info + search)
 
     private var v6ChatHeader: some View {
         HStack(spacing: 11) {
             Button {
+                dismissChatKeyboard()
                 showChatInfoSheet = true
             } label: {
                 HStack(spacing: 10) {
@@ -332,10 +362,10 @@ public struct ChatTabView: View {
                             .font(UsTwoTheme.editorialTitle(19))
                             .foregroundStyle(UsTwoTheme.textPrimary)
                             .lineLimit(1)
-                        if let status = env.activePartnerStatus {
-                            Text(status.customText?.isEmpty == false ? status.customText! : status.preset.labelVi)
+                        if let statusText = AppEnvironment.formatStatusDisplay(env.activePartnerStatus) {
+                            Text(statusText)
                                 .font(.system(size: 13))
-                                .foregroundStyle(UsTwoTheme.textSecondary)
+                                .foregroundStyle(UsTwoTheme.accent)
                                 .lineLimit(1)
                         }
                     }
@@ -350,9 +380,13 @@ public struct ChatTabView: View {
                 UsTwoHaptics.light()
                 withAnimation(UsTwoTheme.quickAnimation) {
                     showSearch.toggle()
-                    if !showSearch {
+                    if showSearch {
+                        isSearchFocused = true
+                    } else {
                         searchText = ""
-                        pinnedOnly = false
+                        searchMatchIndex = 0
+                        highlightedMessageId = nil
+                        isSearchFocused = false
                     }
                 }
             } label: {
@@ -363,35 +397,17 @@ public struct ChatTabView: View {
             }
             .accessibilityLabel(showSearch ? "Đóng tìm kiếm" : "Tìm kiếm tin nhắn")
 
-            Menu {
-                Button {
-                    showChatInfoSheet = true
-                } label: {
-                    Label("Thông tin hội thoại", systemImage: "info.circle")
-                }
-                Button {
-                    pinnedOnly.toggle()
-                    showSearch = pinnedOnly
-                } label: {
-                    Label(pinnedOnly ? "Hiện tất cả tin" : "Chỉ xem tin đã ghim", systemImage: "pin")
-                }
-                Button {
-                    env.navigateToUs(.albumAndMemoryMap)
-                } label: {
-                    Label("Album ảnh chung", systemImage: "photo.on.rectangle")
-                }
-                Button {
-                    env.navigateToUs(.privacySettings)
-                } label: {
-                    Label("Quyền riêng tư & Đã xem", systemImage: "lock.shield")
-                }
+            Button {
+                UsTwoHaptics.light()
+                dismissChatKeyboard()
+                showChatInfoSheet = true
             } label: {
-                Image(systemName: "ellipsis")
-                    .font(.system(size: 19, weight: .semibold))
+                Image(systemName: "info.circle")
+                    .font(.system(size: 20, weight: .regular))
                     .foregroundStyle(UsTwoTheme.textPrimary)
                     .frame(width: UsTwoTheme.minTouchSize, height: UsTwoTheme.minTouchSize, alignment: .trailing)
             }
-            .accessibilityLabel("Menu hội thoại")
+            .accessibilityLabel("Thông tin hội thoại")
         }
         .padding(.horizontal, 14)
         #if USTWO_PREVIEW
@@ -402,10 +418,84 @@ public struct ChatTabView: View {
         .padding(.bottom, 8)
     }
 
-    // MARK: - Search Bar
+    // MARK: - Top Pinned Message Banner (Messenger / Zalo / Telegram style)
+
+    private var pinnedMessagesBanner: some View {
+        let pinned = activePinnedMessages
+        let safeIdx = pinned.isEmpty ? 0 : (pinnedBannerIndex % pinned.count)
+        let current = pinned[safeIdx]
+        let senderLabel = current.senderId == env.activeUserId ? env.selfDisplayLabel : env.partnerDisplayLabel
+        let snippet: String = {
+            if let body = current.body, !body.isEmpty { return body }
+            if current.kind == "voice" { return "Tin nhắn thoại" }
+            if current.kind == "sticker" { return "Nhãn dán" }
+            return "Ảnh"
+        }()
+
+        return HStack(spacing: 10) {
+            Button {
+                UsTwoHaptics.light()
+                scrollTargetId = current.id
+                if pinned.count > 1 {
+                    pinnedBannerIndex = (safeIdx + 1) % pinned.count
+                }
+            } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: "pin.fill")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(UsTwoTheme.accent)
+                        .frame(width: 28, height: 28)
+                        .background(UsTwoTheme.accentSoft)
+                        .clipShape(Circle())
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 6) {
+                            Text("Tin nhắn đã ghim")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(UsTwoTheme.accent)
+                            if pinned.count > 1 {
+                                Text("\(safeIdx + 1)/\(pinned.count)")
+                                    .font(.caption2.monospacedDigit())
+                                    .foregroundStyle(UsTwoTheme.textSecondary)
+                            }
+                        }
+                        Text("\(senderLabel): \(snippet)")
+                            .font(.subheadline)
+                            .foregroundStyle(UsTwoTheme.textPrimary)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 4)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            Button {
+                UsTwoHaptics.light()
+                showChatInfoSheet = true
+            } label: {
+                Image(systemName: "list.bullet")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(UsTwoTheme.textSecondary)
+                    .frame(width: 34, height: 34)
+            }
+            .accessibilityLabel("Xem tất cả tin nhắn đã ghim")
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .background(UsTwoTheme.surface)
+        .overlay(alignment: .bottom) {
+            Divider().overlay(UsTwoTheme.divider)
+        }
+    }
+
+    // MARK: - In-Place Search Bar (Meta/TikTok style with match counter & up/down jump)
 
     private var searchBar: some View {
-        HStack(spacing: 8) {
+        let matches = searchMatchIds
+        let hasQuery = !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+
+        return HStack(spacing: 8) {
             HStack(spacing: 8) {
                 Image(systemName: "magnifyingglass")
                     .font(.caption)
@@ -415,8 +505,14 @@ public struct ChatTabView: View {
                     .focused($isSearchFocused)
                     .submitLabel(.search)
                     .onSubmit { isSearchFocused = false }
-                if !searchText.isEmpty {
-                    Button { searchText = "" } label: {
+                if hasQuery {
+                    Text(matches.isEmpty ? "0" : "\(min(searchMatchIndex + 1, matches.count))/\(matches.count)")
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(UsTwoTheme.textSecondary)
+                    Button {
+                        searchText = ""
+                        highlightedMessageId = nil
+                    } label: {
                         Image(systemName: "xmark.circle.fill")
                             .foregroundStyle(UsTwoTheme.textSecondary)
                     }
@@ -427,128 +523,297 @@ public struct ChatTabView: View {
             .background(UsTwoTheme.surfaceElevated)
             .clipShape(Capsule())
 
-            Button {
-                pinnedOnly.toggle()
-            } label: {
-                Text("Đã ghim")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(pinnedOnly ? UsTwoTheme.onAccent : UsTwoTheme.textSecondary)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                    .background(pinnedOnly ? UsTwoTheme.accent : UsTwoTheme.surfaceElevated)
-                    .clipShape(Capsule())
+            if !matches.isEmpty {
+                Button {
+                    let prevIdx = (searchMatchIndex - 1 + matches.count) % matches.count
+                    searchMatchIndex = prevIdx
+                    scrollTargetId = matches[prevIdx]
+                } label: {
+                    Image(systemName: "chevron.up")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(UsTwoTheme.textPrimary)
+                        .frame(width: 32, height: 32)
+                        .background(UsTwoTheme.surfaceElevated)
+                        .clipShape(Circle())
+                }
+                .accessibilityLabel("Kết quả trước")
+
+                Button {
+                    let nextIdx = (searchMatchIndex + 1) % matches.count
+                    searchMatchIndex = nextIdx
+                    scrollTargetId = matches[nextIdx]
+                } label: {
+                    Image(systemName: "chevron.down")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(UsTwoTheme.textPrimary)
+                        .frame(width: 32, height: 32)
+                        .background(UsTwoTheme.surfaceElevated)
+                        .clipShape(Circle())
+                }
+                .accessibilityLabel("Kết quả tiếp theo")
             }
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
+        .background(UsTwoTheme.background)
+        .overlay(alignment: .bottom) {
+            Divider().overlay(UsTwoTheme.divider)
+        }
     }
 
-    // MARK: - V6 Message Row (04-Chat.png)
+    private func jumpAndHighlight(_ id: UUID, proxy: ScrollViewProxy) {
+        withAnimation(UsTwoTheme.quickAnimation) {
+            proxy.scrollTo(id, anchor: .center)
+            highlightedMessageId = id
+        }
+        Task {
+            try? await Task.sleep(for: .milliseconds(1600))
+            if highlightedMessageId == id {
+                withAnimation(.easeOut(duration: 0.3)) {
+                    highlightedMessageId = nil
+                }
+            }
+        }
+    }
+
+    // MARK: - V6 Message Row with Physical Swipe-Right-to-Reply & Messenger/IG Reaction Overlay
 
     private func messageRow(
         _ msg: ChatMessageItem,
         isLastOutgoing: Bool,
         isLastInGroup: Bool,
+        isHighlighted: Bool,
         onTapQuote: @escaping (UUID) -> Void
     ) -> some View {
         let isSelf = msg.senderId == env.activeUserId
+        let isRecalled = msg.recalledAt != nil
         let replyTarget: ChatMessageItem? = msg.replyToMessageId.flatMap { rid in
             env.messages.first(where: { $0.id == rid })
         }
 
-        return HStack(alignment: .bottom, spacing: 8) {
-            if isSelf { Spacer(minLength: 48) }
+        return SwipeToReplyRow(isEnabled: !isRecalled, onTriggerReply: {
+            env.replyingToMessage = msg
+            isComposerFocused = true
+        }) {
+            HStack(alignment: .bottom, spacing: 8) {
+                if isSelf { Spacer(minLength: 48) }
 
-            VStack(alignment: isSelf ? .trailing : .leading, spacing: 4) {
-                if let target = replyTarget {
-                    // Seamless attached quote + reply bubble (matches 04-Chat.png!)
-                    VStack(alignment: .leading, spacing: 0) {
-                        Button {
-                            onTapQuote(target.id)
-                        } label: {
-                            attachedQuoteHeader(target: target)
-                        }
-                        .buttonStyle(.plain)
-
-                        bubbleInnerContent(msg, isSelf: isSelf)
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 10)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(isSelf ? UsTwoTheme.accent : UsTwoTheme.bubbleIncoming)
-                            .foregroundStyle(isSelf ? UsTwoTheme.onAccent : UsTwoTheme.textPrimary)
-                    }
-                    .frame(maxWidth: 252, alignment: .leading)
-                    .clipShape(
-                        UnevenRoundedRectangle(
-                            topLeadingRadius: 16,
-                            bottomLeadingRadius: isSelf ? 18 : (isLastInGroup ? 4 : 18),
-                            bottomTrailingRadius: isSelf ? (isLastInGroup ? 4 : 18) : 18,
-                            topTrailingRadius: 16,
-                            style: .continuous
-                        )
-                    )
-                    .contextMenu { messageContextMenu(msg, isSelf: isSelf) }
-                } else {
-                    bubbleContainer(msg, isSelf: isSelf, isLastInGroup: isLastInGroup)
-                        .contextMenu { messageContextMenu(msg, isSelf: isSelf) }
-                }
-
-                // Reactions / Pin / Honest delivery status on last outgoing
-                if msg.isPinned || !msg.reactions.isEmpty || (isSelf && (isLastOutgoing || msg.deliveryState == .failed)) {
-                    HStack(spacing: 6) {
-                        if msg.isPinned {
-                            Label("Đã ghim", systemImage: "pin.fill")
-                                .font(.caption2.weight(.medium))
-                                .foregroundStyle(UsTwoTheme.accent)
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 2)
-                                .background(UsTwoTheme.accentSoft)
-                                .clipShape(Capsule())
-                        }
-                        if !msg.reactions.isEmpty {
-                            Text(msg.reactions.values.joined(separator: " "))
-                                .font(.caption)
-                                .padding(.horizontal, 8)
-                                .padding(.vertical, 2)
-                                .background(UsTwoTheme.surface)
-                                .clipShape(Capsule())
-                                .overlay(Capsule().stroke(UsTwoTheme.divider, lineWidth: 1))
-                        }
-                        if isSelf && (isLastOutgoing || msg.deliveryState == .failed) {
-                            if msg.deliveryState == .failed {
-                                Button("Chưa gửi · Thử lại") {
-                                    Task {
-                                        await env.syncEngine.flushAllPending(activeSenderId: env.activeUserId)
-                                        await env.refreshDelta()
-                                    }
+                VStack(alignment: isSelf ? .trailing : .leading, spacing: 4) {
+                    Group {
+                        if let target = replyTarget {
+                            VStack(alignment: .leading, spacing: 0) {
+                                Button {
+                                    onTapQuote(target.id)
+                                } label: {
+                                    attachedQuoteHeader(target: target)
                                 }
-                                .font(.caption2.weight(.semibold))
-                                .foregroundStyle(UsTwoTheme.statusDanger)
-                            } else {
-                                let label = deliveryLabel(msg.deliveryState)
-                                if !label.isEmpty {
-                                    Text(label)
-                                        .font(.system(size: 12))
-                                        .foregroundStyle(UsTwoTheme.textSecondary)
+                                .buttonStyle(.plain)
+
+                                bubbleInnerContent(msg, isSelf: isSelf)
+                                    .padding(.horizontal, 14)
+                                    .padding(.vertical, 10)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .background(isSelf ? UsTwoTheme.accent : UsTwoTheme.bubbleIncoming)
+                                    .foregroundStyle(isSelf ? UsTwoTheme.onAccent : UsTwoTheme.textPrimary)
+                            }
+                            .frame(maxWidth: 252, alignment: .leading)
+                            .clipShape(
+                                UnevenRoundedRectangle(
+                                    topLeadingRadius: 16,
+                                    bottomLeadingRadius: isSelf ? 18 : (isLastInGroup ? 4 : 18),
+                                    bottomTrailingRadius: isSelf ? (isLastInGroup ? 4 : 18) : 18,
+                                    topTrailingRadius: 16,
+                                    style: .continuous
+                                )
+                            )
+                        } else {
+                            bubbleContainer(msg, isSelf: isSelf, isLastInGroup: isLastInGroup)
+                        }
+                    }
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 18, style: .continuous)
+                            .stroke(UsTwoTheme.accent, lineWidth: isHighlighted ? 2.5 : 0)
+                    )
+                    .onLongPressGesture(minimumDuration: 0.32) {
+                        guard !isRecalled else { return }
+                        UsTwoHaptics.medium()
+                        dismissChatKeyboard()
+                        withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
+                            actionOverlayMessage = msg
+                        }
+                    }
+
+                    // Reactions / Pin (NEVER shown on recalled messages!) / Honest delivery status on last outgoing
+                    let showPin = !isRecalled && msg.isPinned
+                    let showReactions = !isRecalled && !msg.reactions.isEmpty
+                    let showDelivery = isSelf && (isLastOutgoing || msg.deliveryState == .failed)
+
+                    if showPin || showReactions || showDelivery {
+                        HStack(spacing: 6) {
+                            if showPin {
+                                Label("Đã ghim", systemImage: "pin.fill")
+                                    .font(.caption2.weight(.medium))
+                                    .foregroundStyle(UsTwoTheme.accent)
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 2)
+                                    .background(UsTwoTheme.accentSoft)
+                                    .clipShape(Capsule())
+                            }
+                            if showReactions {
+                                Text(msg.reactions.values.joined(separator: " "))
+                                    .font(.caption)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 2)
+                                    .background(UsTwoTheme.surface)
+                                    .clipShape(Capsule())
+                                    .overlay(Capsule().stroke(UsTwoTheme.divider, lineWidth: 1))
+                            }
+                            if showDelivery {
+                                if msg.deliveryState == .failed {
+                                    Button("Chưa gửi · Thử lại") {
+                                        Task {
+                                            await env.syncEngine.flushAllPending(activeSenderId: env.activeUserId)
+                                            await env.refreshDelta()
+                                        }
+                                    }
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(UsTwoTheme.statusDanger)
+                                } else {
+                                    let label = deliveryLabel(msg.deliveryState)
+                                    if !label.isEmpty {
+                                        Text(label)
+                                            .font(.system(size: 12))
+                                            .foregroundStyle(UsTwoTheme.textSecondary)
+                                    }
                                 }
                             }
                         }
                     }
                 }
-            }
 
-            if !isSelf { Spacer(minLength: 48) }
+                if !isSelf { Spacer(minLength: 48) }
+            }
         }
-        .contentShape(Rectangle())
-        .simultaneousGesture(
-            DragGesture(minimumDistance: 36, coordinateSpace: .local)
-                .onEnded { val in
-                    if val.translation.width > 42 && abs(val.translation.height) < 32 && msg.recalledAt == nil {
-                        UsTwoHaptics.light()
-                        env.replyingToMessage = msg
+    }
+
+    // MARK: - Messenger/Instagram/TikTok Horizontal Reaction Bar + Action Sheet Overlay
+
+    private func messageActionOverlay(for msg: ChatMessageItem) -> some View {
+        let isSelf = msg.senderId == env.activeUserId
+        let ownEmoji = env.activeUserId.flatMap { msg.reactions[$0] }
+        let previewText: String = {
+            if let body = msg.body, !body.isEmpty { return body }
+            if msg.kind == "voice" { return "Tin nhắn thoại" }
+            if msg.kind == "sticker" { return "Nhãn dán" }
+            if msg.isOneTime { return "Ảnh chỉ xem 1 lần" }
+            return "Ảnh"
+        }()
+
+        return ZStack {
+            Color.black.opacity(0.42)
+                .ignoresSafeArea()
+                .onTapGesture {
+                    withAnimation(.easeOut(duration: 0.18)) {
+                        actionOverlayMessage = nil
                     }
                 }
-        )
+
+            VStack(spacing: 14) {
+                // 1. Horizontal Quick-Reaction Pill Bar (single clean row like Messenger/IG/TikTok)
+                HStack(spacing: 6) {
+                    ForEach(quickReactionEmojis, id: \.self) { emoji in
+                        let selected = ownEmoji == emoji
+                        Button {
+                            withAnimation(.easeOut(duration: 0.16)) {
+                                actionOverlayMessage = nil
+                            }
+                            Task { await react(msg, emoji: emoji) }
+                        } label: {
+                            Text(emoji)
+                                .font(.system(size: 27))
+                                .frame(width: 44, height: 44)
+                                .background(selected ? UsTwoTheme.accentSoft : Color.clear)
+                                .clipShape(Circle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(UsTwoTheme.surface)
+                .clipShape(Capsule())
+                .shadow(color: .black.opacity(0.18), radius: 14, y: 6)
+
+                // 2. Selected message preview
+                Text(previewText)
+                    .font(.subheadline)
+                    .foregroundStyle(isSelf ? UsTwoTheme.onAccent : UsTwoTheme.textPrimary)
+                    .lineLimit(3)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
+                    .background(isSelf ? UsTwoTheme.accent : UsTwoTheme.bubbleIncoming)
+                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .frame(maxWidth: 280)
+
+                // 3. Clean Action Menu Card
+                VStack(spacing: 0) {
+                    overlayActionButton(title: "Trả lời", icon: "arrowshape.turn.up.left") {
+                        actionOverlayMessage = nil
+                        env.replyingToMessage = msg
+                        isComposerFocused = true
+                    }
+                    Divider().overlay(UsTwoTheme.divider)
+
+                    overlayActionButton(
+                        title: msg.isPinned ? "Bỏ ghim tin nhắn" : "Ghim lên đầu hội thoại",
+                        icon: msg.isPinned ? "pin.slash" : "pin"
+                    ) {
+                        actionOverlayMessage = nil
+                        Task { await togglePin(msg) }
+                    }
+
+                    if let body = msg.body, !body.isEmpty {
+                        Divider().overlay(UsTwoTheme.divider)
+                        overlayActionButton(title: "Sao chép", icon: "doc.on.doc") {
+                            UIPasteboard.general.string = body
+                            UsTwoHaptics.light()
+                            actionOverlayMessage = nil
+                        }
+                    }
+
+                    if isSelf && msg.recalledAt == nil {
+                        Divider().overlay(UsTwoTheme.divider)
+                        overlayActionButton(title: "Thu hồi tin nhắn", icon: "arrow.uturn.backward", isDestructive: true) {
+                            actionOverlayMessage = nil
+                            Task { await recall(msg) }
+                        }
+                    }
+                }
+                .background(UsTwoTheme.surface)
+                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .frame(maxWidth: 260)
+                .shadow(color: .black.opacity(0.16), radius: 14, y: 6)
+            }
+            .padding(.horizontal, 24)
+        }
+    }
+
+    private func overlayActionButton(title: String, icon: String, isDestructive: Bool = false, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack {
+                Text(title)
+                    .font(.body)
+                    .foregroundStyle(isDestructive ? UsTwoTheme.statusDanger : UsTwoTheme.textPrimary)
+                Spacer()
+                Image(systemName: icon)
+                    .font(.body)
+                    .foregroundStyle(isDestructive ? UsTwoTheme.statusDanger : UsTwoTheme.textSecondary)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 13)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 
     private func attachedQuoteHeader(target: ChatMessageItem) -> some View {
@@ -586,35 +851,6 @@ public struct ChatTabView: View {
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
         .background(UsTwoTheme.quoteSurface)
-    }
-
-    @ViewBuilder
-    private func messageContextMenu(_ msg: ChatMessageItem, isSelf: Bool) -> some View {
-        Button {
-            env.replyingToMessage = msg
-            isComposerFocused = true
-        } label: {
-            Label("Trả lời", systemImage: "arrowshape.turn.up.left")
-        }
-        Button { Task { await react(msg, emoji: "❤️") } } label: {
-            Label("Thả tim ❤️", systemImage: "heart.fill")
-        }
-        Button { Task { await react(msg, emoji: "🥰") } } label: {
-            Label("Yêu thích 🥰", systemImage: "face.smiling")
-        }
-        Button { Task { await react(msg, emoji: "😂") } } label: {
-            Label("Haha 😂", systemImage: "sparkles")
-        }
-        Button { Task { await togglePin(msg) } } label: {
-            Label(msg.isPinned ? "Bỏ ghim" : "Ghim tin nhắn", systemImage: msg.isPinned ? "pin.slash" : "pin")
-        }
-        if isSelf && msg.recalledAt == nil {
-            Button(role: .destructive) {
-                Task { await recall(msg) }
-            } label: {
-                Label("Thu hồi", systemImage: "arrow.uturn.backward")
-            }
-        }
     }
 
     @ViewBuilder
@@ -944,10 +1180,6 @@ public struct ChatTabView: View {
         NavigationStack {
             List {
                 Section("Nội dung") {
-                    PhotosPicker(selection: $selectedPhoto, matching: .images) {
-                        Label("Gửi ảnh riêng trong Chat", systemImage: "photo")
-                            .foregroundStyle(UsTwoTheme.textPrimary)
-                    }
                     Button {
                         showPlusSheet = false
                         showStickerBar.toggle()
@@ -982,7 +1214,7 @@ public struct ChatTabView: View {
                     }
                 }
             }
-            .navigationTitle("Thêm vào tin nhắn")
+            .navigationTitle("Tùy chọn gửi tin")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
@@ -990,11 +1222,11 @@ public struct ChatTabView: View {
                 }
             }
         }
-        .presentationDetents([.medium, .large])
+        .presentationDetents([.medium])
     }
 
     private var chatInfoSheet: some View {
-        let pinned = env.messages.filter { $0.isPinned && $0.recalledAt == nil }
+        let pinned = activePinnedMessages
         return NavigationStack {
             List {
                 Section {
@@ -1002,44 +1234,81 @@ public struct ChatTabView: View {
                         AvatarBadgeView(
                             initials: String(env.partnerDisplayLabel.prefix(1)),
                             imageData: env.resolvedPartnerAvatarData,
-                            size: 48,
+                            size: 52,
                             accent: UsTwoTheme.accent
                         )
                         VStack(alignment: .leading, spacing: 3) {
                             Text(env.partnerDisplayLabel).font(UsTwoTheme.editorialTitle(20))
-                            Text("Không gian nhắn tin riêng giữa hai bạn")
-                                .font(.caption)
-                                .foregroundStyle(UsTwoTheme.textSecondary)
-                        }
-                    }
-                }
-
-                Section("Tin nhắn đã ghim (\(pinned.count))") {
-                    if pinned.isEmpty {
-                        Text("Chưa có tin nhắn nào được ghim.")
-                            .font(.subheadline)
-                            .foregroundStyle(UsTwoTheme.textSecondary)
-                    } else {
-                        ForEach(pinned) { msg in
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(msg.body ?? "Ảnh/Khoảnh khắc")
-                                    .font(.subheadline)
-                                Text(msg.createdAt.formatted(date: .abbreviated, time: .shortened))
-                                    .font(.caption2)
+                            if let statusText = AppEnvironment.formatStatusDisplay(env.activePartnerStatus) {
+                                Text(statusText)
+                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(UsTwoTheme.accent)
+                            } else {
+                                Text("Không gian nhắn tin riêng giữa hai bạn")
+                                    .font(.caption)
                                     .foregroundStyle(UsTwoTheme.textSecondary)
                             }
                         }
                     }
                 }
 
-                Section {
-                    Button("Mở Album ảnh chung") {
+                Section("Thao tác nhanh") {
+                    Button {
+                        showChatInfoSheet = false
+                        showSearch = true
+                        isSearchFocused = true
+                    } label: {
+                        Label("Tìm kiếm trong cuộc trò chuyện", systemImage: "magnifyingglass")
+                    }
+                    Button {
                         showChatInfoSheet = false
                         env.navigateToUs(.albumAndMemoryMap)
+                    } label: {
+                        Label("Album ảnh chung", systemImage: "photo.on.rectangle")
                     }
-                    Button("Quyền riêng tư & Xác nhận đã xem") {
+                    Button {
                         showChatInfoSheet = false
                         env.navigateToUs(.privacySettings)
+                    } label: {
+                        Label("Quyền riêng tư & Xác nhận đã xem", systemImage: "lock.shield")
+                    }
+                }
+
+                Section("Tin nhắn đã ghim (\(pinned.count))") {
+                    if pinned.isEmpty {
+                        Text("Nhấn giữ một tin nhắn bất kỳ để ghim lên đầu hội thoại.")
+                            .font(.subheadline)
+                            .foregroundStyle(UsTwoTheme.textSecondary)
+                    } else {
+                        ForEach(pinned) { msg in
+                            HStack(spacing: 10) {
+                                Button {
+                                    showChatInfoSheet = false
+                                    scrollTargetId = msg.id
+                                } label: {
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text(msg.body ?? (msg.kind == "voice" ? "Tin nhắn thoại" : "Ảnh"))
+                                            .font(.subheadline)
+                                            .foregroundStyle(UsTwoTheme.textPrimary)
+                                            .lineLimit(2)
+                                        Text(msg.createdAt.formatted(date: .abbreviated, time: .shortened))
+                                            .font(.caption2)
+                                            .foregroundStyle(UsTwoTheme.textSecondary)
+                                    }
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                }
+                                .buttonStyle(.plain)
+
+                                Button {
+                                    Task { await togglePin(msg) }
+                                } label: {
+                                    Text("Bỏ ghim")
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(UsTwoTheme.statusDanger)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
                     }
                 }
             }
@@ -1312,6 +1581,8 @@ public struct ChatTabView: View {
         if let idx = env.messages.firstIndex(where: { $0.id == msg.id }) {
             env.messages[idx].recalledAt = env.clock.now
             env.messages[idx].body = nil
+            env.messages[idx].isPinned = false
+            env.messages[idx].reactions = [:]
         }
         do {
             try await env.gateway.recallMessage(messageId: msg.id)
@@ -1357,7 +1628,63 @@ public struct ChatTabView: View {
     }
 }
 
-/// Async authorized thumbnail loader for Chat photo/moment bubbles (B05 / U18 / V6).
+/// Interactive swipe-right-to-reply wrapper: physically slides the bubble right and reveals a reply icon with haptic cue.
+private struct SwipeToReplyRow<Content: View>: View {
+    let isEnabled: Bool
+    let onTriggerReply: () -> Void
+    @ViewBuilder let content: () -> Content
+
+    @State private var dragX: CGFloat = 0
+    @State private var didFireHaptic = false
+    private let triggerThreshold: CGFloat = 44
+    private let maxDrag: CGFloat = 62
+
+    var body: some View {
+        ZStack(alignment: .leading) {
+            if dragX > 4 {
+                let progress = min(1.0, dragX / triggerThreshold)
+                Image(systemName: "arrowshape.turn.up.left.fill")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(progress >= 1.0 ? UsTwoTheme.onAccent : UsTwoTheme.accent)
+                    .frame(width: 30, height: 30)
+                    .background(progress >= 1.0 ? UsTwoTheme.accent : UsTwoTheme.accentSoft)
+                    .clipShape(Circle())
+                    .scaleEffect(0.65 + 0.35 * progress)
+                    .opacity(Double(progress))
+                    .padding(.leading, 4)
+            }
+
+            content()
+                .offset(x: dragX)
+        }
+        .contentShape(Rectangle())
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 14, coordinateSpace: .local)
+                .onChanged { value in
+                    guard isEnabled else { return }
+                    let dx = value.translation.width
+                    let dy = value.translation.height
+                    guard dx > 0, dx > abs(dy) * 1.25 else { return }
+                    let clamped = min(maxDrag, dx * 0.72)
+                    dragX = clamped
+                    if clamped >= triggerThreshold && !didFireHaptic {
+                        didFireHaptic = true
+                        UsTwoHaptics.light()
+                    }
+                }
+                .onEnded { _ in
+                    let shouldTrigger = dragX >= triggerThreshold
+                    withAnimation(.spring(response: 0.28, dampingFraction: 0.75)) {
+                        dragX = 0
+                    }
+                    didFireHaptic = false
+                    if shouldTrigger && isEnabled {
+                        onTriggerReply()
+                    }
+                }
+        )
+    }
+}
 private struct ChatMediaThumbnailView: View {
     @Environment(AppEnvironment.self) private var env
     let mediaId: UUID

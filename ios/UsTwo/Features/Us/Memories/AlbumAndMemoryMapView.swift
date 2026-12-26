@@ -419,8 +419,8 @@ private struct AlbumMomentDetailSheet: View {
                             }
                         }
 
-                        if let cap = moment.caption, !cap.isEmpty {
-                            Text(cap)
+                        if let styled = StyledCaption.parse(moment.caption) {
+                            Text(styled.text)
                                 .font(UsTwoTheme.editorialBody(18))
                                 .foregroundStyle(UsTwoTheme.textPrimary)
                         }

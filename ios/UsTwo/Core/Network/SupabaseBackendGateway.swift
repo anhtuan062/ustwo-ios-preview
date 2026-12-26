@@ -448,6 +448,11 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
         )).execute()
     }
 
+    public func clearOwnStatus(coupleId: UUID) async throws {
+        let supa = try client()
+        try await supa.rpc("clear_own_status", params: ["p_couple_id": coupleId.uuidString]).execute()
+    }
+
     public func fetchOwnStatus(coupleId: UUID) async throws -> PartnerStatusDTO? {
         struct Row: Decodable {
             let user_id: UUID; let preset: String?; let custom_text: String?; let mood_emoji: String?

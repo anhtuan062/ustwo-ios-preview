@@ -75,7 +75,7 @@ public final class LocationPrivacyService: NSObject {
         manager.requestAlwaysAuthorization()
     }
 
-    /// Requests iOS location permission on Map open and defaults sharing to ON (.smart) once authorized.
+    /// Requests iOS location permission immediately and defaults sharing to ON (.smart) once authorized.
     public func ensureDefaultSharingOnMapOpen() async {
         let status = manager.authorizationStatus
         self.authorizationStatus = status
@@ -83,8 +83,15 @@ public final class LocationPrivacyService: NSObject {
             manager.requestWhenInUseAuthorization()
             return
         }
-        if (status == .authorizedWhenInUse || status == .authorizedAlways) && sharingMode == .private {
-            try? await setMode(.smart, precision: .precise)
+        if status == .authorizedWhenInUse || status == .authorizedAlways {
+            // Start GPS immediately so own pin & live weather update right away without waiting for server round-trip
+            manager.desiredAccuracy = kCLLocationAccuracyNearestTenMeters
+            manager.startUpdatingLocation()
+            if sharingMode == .private {
+                try? await setMode(.smart, precision: .precise)
+            } else {
+                applyCoreLocationMode()
+            }
         }
     }
 
@@ -340,8 +347,14 @@ extension LocationPrivacyService: CLLocationManagerDelegate {
         let status = manager.authorizationStatus
         Task { @MainActor in
             self.authorizationStatus = status
-            if (status == .authorizedWhenInUse || status == .authorizedAlways) && self.sharingMode == .private {
-                try? await self.setMode(.smart, precision: .precise)
+            if status == .authorizedWhenInUse || status == .authorizedAlways {
+                self.manager.desiredAccuracy = kCLLocationAccuracyNearestTenMeters
+                self.manager.startUpdatingLocation()
+                if self.sharingMode == .private {
+                    try? await self.setMode(.smart, precision: .precise)
+                } else {
+                    self.applyCoreLocationMode()
+                }
             } else {
                 self.applyCoreLocationMode()
             }

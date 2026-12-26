@@ -133,6 +133,10 @@ public final class PreviewBackendGateway: BackendGatewayProtocol, @unchecked Sen
         await store.updateOwnStatus(status)
     }
 
+    public func clearOwnStatus(coupleId: UUID) async throws {
+        try await simulateNetworkChecks(isWrite: true)
+    }
+
     public func fetchOwnStatus(coupleId: UUID) async throws -> PartnerStatusDTO? {
         let role = await store.activeRole
         return await store.statusByRole[role]

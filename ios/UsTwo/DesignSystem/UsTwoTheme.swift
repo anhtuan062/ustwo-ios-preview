@@ -169,6 +169,80 @@ public struct UsTwoTactileButtonStyle: ButtonStyle {
     }
 }
 
+/// Encodes/decodes Locket-style photo caption font & color metadata without breaking plain text captions.
+public enum CaptionFontStyle: String, CaseIterable, Identifiable {
+    case serif
+    case sans
+    case rounded
+    case mono
+    public var id: String { rawValue }
+    public var labelVi: String {
+        switch self {
+        case .serif: return "Cổ điển"
+        case .sans: return "Hiện đại"
+        case .rounded: return "Mềm mại"
+        case .mono: return "Đánh máy"
+        }
+    }
+    public func swiftUIFont(size: CGFloat) -> Font {
+        switch self {
+        case .serif: return .system(size: size, weight: .semibold, design: .serif)
+        case .sans: return .system(size: size, weight: .semibold, design: .default)
+        case .rounded: return .system(size: size, weight: .bold, design: .rounded)
+        case .mono: return .system(size: size - 1, weight: .semibold, design: .monospaced)
+        }
+    }
+}
+
+public struct StyledCaption {
+    public let text: String
+    public let fontStyle: CaptionFontStyle
+    public let colorHex: String
+
+    public static let paletteHexes: [String] = [
+        "#FFFFFF", "#FCEBD5", "#FFE066", "#FFB3C6", "#B8F2E6", "#1A1718"
+    ]
+
+    public var color: Color {
+        Self.colorFromHex(colorHex)
+    }
+
+    public static func encode(text: String, fontStyle: CaptionFontStyle, colorHex: String) -> String {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "" }
+        if fontStyle == .sans && colorHex.uppercased() == "#FFFFFF" {
+            return trimmed
+        }
+        return "[style:\(fontStyle.rawValue):\(colorHex.uppercased())]\(trimmed)"
+    }
+
+    public static func parse(_ raw: String?) -> StyledCaption? {
+        guard let raw, !raw.isEmpty else { return nil }
+        if raw.hasPrefix("[style:"), let closeIdx = raw.firstIndex(of: "]") {
+            let meta = String(raw[raw.index(raw.startIndex, offsetBy: 7)..<closeIdx])
+            let body = String(raw[raw.index(after: closeIdx)...]).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !body.isEmpty else { return nil }
+            let parts = meta.split(separator: ":")
+            let font = parts.first.flatMap { CaptionFontStyle(rawValue: String($0)) } ?? .sans
+            let hex = parts.count > 1 ? String(parts[1]) : "#FFFFFF"
+            return StyledCaption(text: body, fontStyle: font, colorHex: hex)
+        }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        return StyledCaption(text: trimmed, fontStyle: .sans, colorHex: "#FFFFFF")
+    }
+
+    public static func colorFromHex(_ hex: String) -> Color {
+        let cleaned = hex.trimmingCharacters(in: CharacterSet.alphanumerics.inverted)
+        var rgb: UInt64 = 0
+        guard Scanner(string: cleaned).scanHexInt64(&rgb), cleaned.count == 6 else { return .white }
+        let r = Double((rgb >> 16) & 0xFF) / 255.0
+        let g = Double((rgb >> 8) & 0xFF) / 255.0
+        let b = Double(rgb & 0xFF) / 255.0
+        return Color(red: r, green: g, blue: b)
+    }
+}
+
 /// Reliable global keyboard dismissal helper for real iPhone devices (multiline TextFields, TabViews).
 @MainActor
 public enum UsTwoKeyboard {

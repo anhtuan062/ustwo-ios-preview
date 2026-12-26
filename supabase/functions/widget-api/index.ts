@@ -27,6 +27,38 @@ function randomSecret(bytesLen = 32): string {
   return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
+function stripStyledCaptionPrefix(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (trimmed.startsWith("[style:")) {
+    const endIdx = trimmed.indexOf("]");
+    if (endIdx !== -1) {
+      const inner = trimmed.slice(endIdx + 1).trim();
+      return inner.length > 0 ? inner : null;
+    }
+  }
+  return trimmed;
+}
+
+function formatPartnerStatusText(row: { preset?: string | null; custom_text?: string | null; expires_at?: string | null } | null): string | null {
+  if (!row) return null;
+  if (row.expires_at && new Date(row.expires_at).getTime() <= Date.now()) return null;
+  const custom = (row.custom_text ?? "").trim();
+  const presetLabels: Record<string, string> = {
+    free: "Đang rảnh",
+    busy: "Đang bận",
+    commuting: "Đang đi đường",
+    eating: "Đang ăn",
+    missing_you: "Đang nhớ bạn",
+    resting: "Đang nghỉ ngơi",
+  };
+  const presetText = row.preset ? presetLabels[row.preset] ?? null : null;
+  if (presetText && custom) return `${presetText} · ${custom}`;
+  if (presetText) return presetText;
+  return custom || null;
+}
+
 const CORS_HEADERS = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "authorization, content-type, x-ustwo-device-session, if-none-match",
@@ -224,7 +256,20 @@ Deno.serve(async (req: Request) => {
       return new Response(null, { status: 204, headers: { ...CORS_HEADERS, "Cache-Control": "no-store" } });
     }
 
-    const etag = `"v${grant.pair_version}-${latest.id}"`;
+    // Fetch partner's active status so iPhone Widget shows live status alongside photo
+    const { data: partnerStatusRow } = await admin
+      .from("statuses")
+      .select("preset, custom_text, expires_at, updated_at")
+      .eq("couple_id", grant.couple_id)
+      .neq("user_id", grant.user_id)
+      .order("updated_at", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+
+    const partnerStatusText = formatPartnerStatusText(partnerStatusRow);
+    const statusStamp = partnerStatusRow?.updated_at ?? "none";
+
+    const etag = `"v${grant.pair_version}-${latest.id}-${statusStamp}"`;
     if (req.headers.get("If-None-Match") === etag) {
       return new Response(null, { status: 304, headers: { ...CORS_HEADERS, ETag: etag } });
     }
@@ -236,7 +281,8 @@ Deno.serve(async (req: Request) => {
       moment_id: latest.id,
       version: etag,
       sender_name: senderProfile?.display_name ?? "Người ấy",
-      caption: grant.allow_caption ? latest.caption : null,
+      caption: grant.allow_caption ? stripStyledCaptionPrefix(latest.caption) : null,
+      partner_status_text: partnerStatusText,
       created_at: latest.created_at,
       expires_at: expiresAt,
       thumbnail_path: `/thumb/${latest.id}`,

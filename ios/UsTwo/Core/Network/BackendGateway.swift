@@ -540,6 +540,7 @@ public protocol BackendGatewayProtocol: Sendable {
 
     // Presence & Location
     func updateOwnStatus(coupleId: UUID, status: PartnerStatusDTO) async throws
+    func clearOwnStatus(coupleId: UUID) async throws
     func fetchOwnStatus(coupleId: UUID) async throws -> PartnerStatusDTO?
     func fetchPartnerStatus(coupleId: UUID) async throws -> PartnerStatusDTO?
     func updateProfileBirthday(_ birthday: Date?) async throws

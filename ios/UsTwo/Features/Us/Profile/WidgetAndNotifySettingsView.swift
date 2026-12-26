@@ -1,16 +1,11 @@
 import SwiftUI
 import UIKit
 
-/// M09 — Ảnh trên widget & Báo khi có tin (U52)
-/// - Exact M09 editorial layout: task-first ("Ảnh trên widget" / "Báo khi có tin"), centered rounded-square widget preview + "Xem trước",
-///   "Hiện ảnh của <Partner>" toggle ("Chỉ hiện ảnh <Partner> cho phép."), "Cách hiển thị" (Widget iPhone / Scriptable),
-///   "Hướng dẫn cài đặt >" sheet with 6-character pairing approval, and connected companion list with revoke.
+/// M09 / V8 — Ảnh trên Widget & Báo khi có tin (Hướng dẫn từng bước dễ hiểu trực tiếp trên màn hình)
 public struct WidgetAndNotifySettingsView: View {
     @Environment(AppEnvironment.self) private var env
-    @State private var activeSection = 0 // 0 = Ảnh trên widget (M09), 1 = Báo khi có tin
-    @State private var selectedDisplayMode = "widgetkit" // widgetkit | scriptable
+    @State private var activeSection = 0 // 0 = Ảnh trên widget, 1 = Báo khi có tin
     @State private var grants: [CompanionGrantDTO] = []
-    @State private var showSetupGuide = false
     @State private var pairingCode = ""
     @State private var pairingPurpose = "widgetkit"
     @State private var isApproving = false
@@ -36,16 +31,19 @@ public struct WidgetAndNotifySettingsView: View {
             UsTwoTheme.background.ignoresSafeArea()
 
             ScrollView(showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 22) {
-                    Text(activeSection == 0 ? "Ảnh trên widget" : "Báo khi có tin")
-                        .font(UsTwoTheme.editorialDisplay(28))
+                VStack(alignment: .leading, spacing: 20) {
+                    Text(activeSection == 0 ? "Widget màn hình chính" : "Thông báo khi đóng app")
+                        .font(UsTwoTheme.editorialDisplay(26))
                         .foregroundStyle(UsTwoTheme.textPrimary)
 
                     Picker("Tiện ích", selection: $activeSection) {
-                        Text("Ảnh trên widget").tag(0)
-                        Text("Báo khi có tin").tag(1)
+                        Text("Widget iPhone").tag(0)
+                        Text("Thông báo").tag(1)
                     }
                     .pickerStyle(.segmented)
+                    .onChange(of: activeSection) { _, newVal in
+                        pairingPurpose = newVal == 0 ? "widgetkit" : "notify"
+                    }
 
                     if activeSection == 0 {
                         widgetPhotoSection(allowWidgetBinding: $bindableEnv.sharingSettings.allowWidgetPhotos)
@@ -55,37 +53,38 @@ public struct WidgetAndNotifySettingsView: View {
 
                     if let feedbackMessage {
                         Text(feedbackMessage)
-                            .font(.footnote)
+                            .font(.footnote.weight(.medium))
                             .foregroundStyle(UsTwoTheme.sage)
                     }
                     if let errorMessage {
                         Text(errorMessage)
-                            .font(.footnote)
+                            .font(.footnote.weight(.medium))
                             .foregroundStyle(UsTwoTheme.statusDanger)
                     }
                 }
-                .padding(.horizontal, 20)
+                .padding(.horizontal, 18)
                 .padding(.vertical, 12)
             }
+            .scrollDismissesKeyboard(.interactively)
         }
         .navigationBarTitleDisplayMode(.inline)
-        .sheet(isPresented: $showSetupGuide) { setupAndPairingSheet }
+        .usTwoKeyboardDismissToolbar(label: "Xong")
         .onAppear {
-            selectedDisplayMode = env.config.buildFlavor == .full ? "widgetkit" : "scriptable"
-            pairingPurpose = selectedDisplayMode
+            pairingPurpose = activeSection == 0 ? "widgetkit" : "notify"
         }
         .task { await reloadGrants() }
         .refreshable { await reloadGrants() }
     }
 
-    // MARK: - M09 Ảnh trên widget
+    // MARK: - Tab 1: Widget iPhone (Hiển thị ảnh + trạng thái của người ấy)
 
     private func widgetPhotoSection(allowWidgetBinding: Binding<Bool>) -> some View {
         let partner = env.partnerDisplayLabel
+        let partnerStatus = AppEnvironment.formatStatusDisplay(env.activePartnerStatus)
         let widgetGrants = grants.filter { $0.companionType == "widgetkit" || $0.companionType == "scriptable" }
 
-        return VStack(alignment: .leading, spacing: 22) {
-            // Centered rounded-square Widget Preview + "Xem trước" caption (Exact M09)
+        return VStack(alignment: .leading, spacing: 18) {
+            // Live Widget Preview showing BOTH photo AND partner status badge
             VStack(spacing: 8) {
                 ZStack {
                     if let m = eligiblePreviewMoment,
@@ -94,7 +93,7 @@ public struct WidgetAndNotifySettingsView: View {
                         Image(uiImage: img)
                             .resizable()
                             .scaledToFill()
-                            .frame(width: 152, height: 152)
+                            .frame(width: 162, height: 162)
                             .clipped()
                     } else {
                         ZStack {
@@ -108,85 +107,89 @@ public struct WidgetAndNotifySettingsView: View {
                                     .foregroundStyle(UsTwoTheme.textSecondary)
                             }
                         }
-                        .frame(width: 152, height: 152)
+                        .frame(width: 162, height: 162)
+                    }
+
+                    // Partner live status pill at top-left of widget preview
+                    if let partnerStatus {
+                        VStack {
+                            HStack {
+                                Text(partnerStatus)
+                                    .font(.system(size: 10.5, weight: .semibold))
+                                    .foregroundStyle(.white)
+                                    .lineLimit(1)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 4)
+                                    .background(Color.black.opacity(0.52))
+                                    .clipShape(Capsule())
+                                Spacer()
+                            }
+                            Spacer()
+                        }
+                        .padding(8)
                     }
                 }
+                .frame(width: 162, height: 162)
                 .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
                 .overlay(
                     RoundedRectangle(cornerRadius: 24, style: .continuous)
                         .stroke(UsTwoTheme.divider, lineWidth: 1)
                 )
 
-                Text("Xem trước")
+                Text("Xem trước Widget (Ảnh + Trạng thái của \(partner))")
                     .font(.caption)
                     .foregroundStyle(UsTwoTheme.textSecondary)
             }
             .frame(maxWidth: .infinity)
-            .padding(.vertical, 6)
 
-            // Toggle row: Hiện ảnh của <Partner> (Exact M09)
+            // Toggle row
             VStack(alignment: .leading, spacing: 6) {
                 Divider().overlay(UsTwoTheme.divider)
                 Toggle(isOn: allowWidgetBinding) {
                     VStack(alignment: .leading, spacing: 3) {
-                        Text("Hiện ảnh của \(partner)")
+                        Text("Hiện ảnh & trạng thái của \(partner)")
                             .font(.body)
                             .foregroundStyle(UsTwoTheme.textPrimary)
-                        Text("Chỉ hiện ảnh \(partner) cho phép.")
+                        Text("Tự động hiển thị khoảnh khắc mới nhất và trạng thái hiện tại.")
                             .font(.caption)
                             .foregroundStyle(UsTwoTheme.textSecondary)
                     }
                 }
                 .tint(UsTwoTheme.accent)
-                .padding(.vertical, 10)
+                .padding(.vertical, 8)
                 .onChange(of: env.sharingSettings.allowWidgetPhotos) { _, enabled in
                     Task { await saveSettingsToggle(allowWidget: enabled) }
                 }
                 Divider().overlay(UsTwoTheme.divider)
             }
 
-            // "Cách hiển thị" selector: Widget iPhone / Scriptable (Exact M09)
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Cách hiển thị")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(UsTwoTheme.textSecondary)
-                    .padding(.bottom, 4)
-
-                Divider().overlay(UsTwoTheme.divider)
-
-                displayModeRow(
-                    code: "widgetkit",
-                    title: "Widget iPhone",
-                    subtitle: env.config.buildFlavor == .full ? "Hiển thị trực tiếp trên màn hình chính" : "Cần bản Full · Bản Core dùng Scriptable bên dưới"
-                )
-                Divider().overlay(UsTwoTheme.divider)
-
-                displayModeRow(
-                    code: "scriptable",
-                    title: "Scriptable",
-                    subtitle: "Hoạt động trên cả bản Core và Full"
-                )
-                Divider().overlay(UsTwoTheme.divider)
-
-                Button {
-                    pairingPurpose = selectedDisplayMode
-                    showSetupGuide = true
-                } label: {
-                    HStack {
-                        Text("Hướng dẫn cài đặt")
-                            .font(.body)
-                            .foregroundStyle(UsTwoTheme.textPrimary)
-                        Spacer()
-                        Image(systemName: "chevron.right")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(UsTwoTheme.textSecondary)
-                    }
-                    .padding(.vertical, 14)
-                    .contentShape(Rectangle())
+            // Step-by-step plain-Vietnamese setup card
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 6) {
+                    Image(systemName: "sparkles.rectangle.stack")
+                        .foregroundStyle(UsTwoTheme.accent)
+                    Text("Cách thêm Widget lên màn hình chính iPhone")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(UsTwoTheme.textPrimary)
                 }
-                .buttonStyle(.plain)
-                Divider().overlay(UsTwoTheme.divider)
+
+                if env.config.buildFlavor != .full {
+                    Text("Lưu ý: Bạn đang cài bản Core (không gồm Widget iPhone). Để dùng Widget trực tiếp, hãy cài file UsTwoFull.ipa qua iloader/SideStore.")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(UsTwoTheme.statusWarning)
+                }
+
+                guideStep(number: "1", text: "Ra Màn hình chính iPhone, nhấn giữ khoảng trống cho đến khi các ứng dụng rung lên → bấm dấu (+) góc trên bên trái.")
+                guideStep(number: "2", text: "Tìm \"UsTwo\" → chọn \"Ảnh UsTwo\" (hoặc \"Đếm ngày UsTwo\") → bấm Thêm tiện ích.")
+                guideStep(number: "3", text: "Chạm nút \"Lấy mã\" ngay trên Widget để hiện mã 6 ký tự → quay lại nhập mã vào ô bên dưới → bấm Duyệt, rồi chạm \"Đã duyệt\" trên Widget là xong!")
             }
+            .usTwoCard(cornerRadius: 16, padding: 14)
+
+            // Direct inline 6-character pairing approval box
+            inlinePairingApprovalCard(
+                title: "Nhập mã 6 ký tự từ Widget",
+                purpose: "widgetkit"
+            )
 
             if !widgetGrants.isEmpty {
                 connectedGrantsList(title: "Widget đang kết nối", items: widgetGrants)
@@ -194,55 +197,37 @@ public struct WidgetAndNotifySettingsView: View {
         }
     }
 
-    private func displayModeRow(code: String, title: String, subtitle: String) -> some View {
-        Button {
-            selectedDisplayMode = code
-            pairingPurpose = code
-        } label: {
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title)
-                        .font(.body)
-                        .foregroundStyle(UsTwoTheme.textPrimary)
-                    Text(subtitle)
-                        .font(.caption)
-                        .foregroundStyle(UsTwoTheme.textSecondary)
-                }
-                Spacer()
-                if selectedDisplayMode == code {
-                    Image(systemName: "checkmark")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(UsTwoTheme.accent)
-                }
-            }
-            .padding(.vertical, 12)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-    }
-
-    // MARK: - Báo khi có tin (UsTwo Notify)
+    // MARK: - Tab 2: Thông báo khi đóng app
 
     private func notifyPushSection(previewBinding: Binding<Bool>) -> some View {
         let notifyGrants = grants.filter { $0.companionType == "notify" }
 
         return VStack(alignment: .leading, spacing: 18) {
-            VStack(alignment: .leading, spacing: 8) {
-                Text("Nhận thông báo khi đóng ứng dụng")
-                    .font(UsTwoTheme.editorialTitle(20))
-                    .foregroundStyle(UsTwoTheme.textPrimary)
-                Text("UsTwo Notify dùng Web Push trên màn hình chính iPhone để báo khi có tin nhắn hoặc ảnh mới mà không cần tài khoản Apple trả phí.")
-                    .font(.subheadline)
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 6) {
+                    Image(systemName: "bell.badge.fill")
+                        .foregroundStyle(UsTwoTheme.accent)
+                    Text("Cách bật thông báo tin nhắn & ảnh mới")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(UsTwoTheme.textPrimary)
+                }
+
+                Text("Vì ứng dụng cài miễn phí qua SideStore/iloader không có chứng chỉ Push trả phí của Apple (99$/năm), iPhone sẽ nhận thông báo qua Web Push của Safari (miễn phí 100%).")
+                    .font(.caption)
                     .foregroundStyle(UsTwoTheme.textSecondary)
-                    .lineSpacing(3)
+                    .lineSpacing(2)
+
+                guideStep(number: "1", text: "Mở trang UsTwo Notify bằng trình duyệt Safari trên iPhone này.")
+                guideStep(number: "2", text: "Bấm nút Chia sẻ (ô vuông mũi tên lên) → chọn \"Thêm vào Màn hình chính\" → mở biểu tượng UsTwo Notify vừa thêm và bấm Cho phép thông báo.")
+                guideStep(number: "3", text: "Lấy mã ghép 6 ký tự trên trang đó, nhập vào ô bên dưới rồi bấm Duyệt để kích hoạt.")
             }
-            .usTwoCard(cornerRadius: 14)
+            .usTwoCard(cornerRadius: 16, padding: 14)
 
             VStack(spacing: 0) {
                 Divider().overlay(UsTwoTheme.divider)
-                Toggle("Hiện xem trước nội dung trong thông báo", isOn: previewBinding)
+                Toggle("Hiện nội dung tin nhắn trong thông báo", isOn: previewBinding)
                     .tint(UsTwoTheme.accent)
-                    .padding(.vertical, 12)
+                    .padding(.vertical, 10)
                     .onChange(of: env.sharingSettings.notifyPreview) { _, _ in
                         Task {
                             if let cid = env.couple?.id {
@@ -253,15 +238,55 @@ public struct WidgetAndNotifySettingsView: View {
                 Divider().overlay(UsTwoTheme.divider)
             }
 
-            UsTwoPrimaryButton("Ghép nối UsTwo Notify bằng mã 6 ký tự") {
-                pairingPurpose = "notify"
-                showSetupGuide = true
-            }
+            inlinePairingApprovalCard(
+                title: "Nhập mã 6 ký tự từ UsTwo Notify",
+                purpose: "notify"
+            )
 
             if !notifyGrants.isEmpty {
                 connectedGrantsList(title: "Thiết bị đang nhận thông báo", items: notifyGrants)
             }
         }
+    }
+
+    private func guideStep(number: String, text: String) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            Text(number)
+                .font(.caption.weight(.bold))
+                .foregroundStyle(UsTwoTheme.onAccent)
+                .frame(width: 22, height: 22)
+                .background(UsTwoTheme.accent)
+                .clipShape(Circle())
+            Text(text)
+                .font(.subheadline)
+                .foregroundStyle(UsTwoTheme.textPrimary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func inlinePairingApprovalCard(title: String, purpose: String) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(title)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(UsTwoTheme.textPrimary)
+
+            TextField("VD: A7K9M2", text: $pairingCode)
+                .textInputAutocapitalization(.characters)
+                .autocorrectionDisabled()
+                .font(.title3.monospaced().weight(.semibold))
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                .background(UsTwoTheme.background)
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(UsTwoTheme.divider, lineWidth: 1))
+
+            UsTwoPrimaryButton("Duyệt kết nối", isLoading: isApproving) {
+                pairingPurpose = purpose
+                Task { await approveCode() }
+            }
+            .disabled(pairingCode.trimmingCharacters(in: .whitespaces).count < 6)
+        }
+        .usTwoCard(cornerRadius: 16, padding: 14)
     }
 
     private func connectedGrantsList(title: String, items: [CompanionGrantDTO]) -> some View {
@@ -299,53 +324,6 @@ public struct WidgetAndNotifySettingsView: View {
         }
     }
 
-    // MARK: - Setup Guide & One-Time Pairing Sheet
-
-    private var setupAndPairingSheet: some View {
-        NavigationStack {
-            Form {
-                Section("Hướng dẫn nhanh") {
-                    if pairingPurpose == "notify" {
-                        Text("1. Mở trang UsTwo Notify bằng Safari trên iPhone này và chọn Thêm vào Màn hình chính.")
-                        Text("2. Mở biểu tượng UsTwo Notify vừa thêm để lấy mã ghép 6 ký tự.")
-                        Text("3. Nhập mã bên dưới để duyệt kết nối (mã hết hạn sau 5 phút).")
-                    } else if pairingPurpose == "scriptable" {
-                        Text("1. Mở ứng dụng Scriptable và thêm kịch bản UsTwoPhoto.js.")
-                        Text("2. Chạy lần đầu để nhận mã ghép 6 ký tự trên màn hình.")
-                        Text("3. Nhập mã bên dưới để cho phép Scriptable tải ảnh được duyệt.")
-                    } else {
-                        Text("1. Nhấn giữ Màn hình chính iPhone → bấm (+) → thêm Widget UsTwo.")
-                        Text("2. Xem mã ghép 6 ký tự hiển thị trên Widget.")
-                        Text("3. Nhập mã bên dưới rồi bấm \"Đã duyệt\" trên Widget.")
-                    }
-                }
-
-                Section("Duyệt mã ghép 1 lần") {
-                    Picker("Tiện ích", selection: $pairingPurpose) {
-                        Text("Widget iPhone").tag("widgetkit")
-                        Text("Scriptable").tag("scriptable")
-                        Text("UsTwo Notify").tag("notify")
-                    }
-
-                    TextField("Nhập mã 6 ký tự (VD: A7K9M2)", text: $pairingCode)
-                        .textInputAutocapitalization(.characters)
-                        .autocorrectionDisabled()
-                        .font(.body.monospaced())
-
-                    UsTwoPrimaryButton("Duyệt kết nối", isLoading: isApproving) {
-                        Task { await approveCode() }
-                    }
-                    .disabled(pairingCode.trimmingCharacters(in: .whitespaces).count < 6)
-                }
-            }
-            .navigationTitle("Cài đặt & Ghép nối")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Đóng") { showSetupGuide = false } }
-            }
-        }
-    }
-
     // MARK: - Actions
 
     private func labelForType(_ type: String) -> String {
@@ -374,6 +352,7 @@ public struct WidgetAndNotifySettingsView: View {
     }
 
     private func approveCode() async {
+        UsTwoKeyboard.dismiss()
         let code = pairingCode.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
         guard code.count >= 6 else { return }
         isApproving = true
@@ -382,8 +361,8 @@ public struct WidgetAndNotifySettingsView: View {
         do {
             try await env.gateway.approveCompanionPairing(shortCode: code, expectedPurpose: pairingPurpose)
             pairingCode = ""
-            showSetupGuide = false
-            feedbackMessage = "Đã duyệt \(labelForType(pairingPurpose)). Quay lại tiện ích và làm mới để hoàn tất."
+            feedbackMessage = "Đã duyệt \(labelForType(pairingPurpose)) thành công! Quay lại màn hình chính và chạm \"Đã duyệt\" trên Widget."
+            UsTwoHaptics.success()
             await reloadGrants()
         } catch {
             errorMessage = error.localizedDescription

@@ -271,11 +271,11 @@ public struct LoginView: View {
 
                     VStack(alignment: .leading, spacing: 18) {
                         VStack(alignment: .leading, spacing: 6) {
-                            Text("Email")
+                            Text("Tài khoản hoặc Email")
                                 .font(.caption.weight(.semibold))
                                 .foregroundStyle(UsTwoTheme.textSecondary)
-                            TextField("email@riengtu.vn", text: $email)
-                                .textContentType(.emailAddress)
+                            TextField("1, 2 hoặc email@riengtu.vn", text: $email)
+                                .textContentType(.username)
                                 .keyboardType(.emailAddress)
                                 .textInputAutocapitalization(.never)
                                 .autocorrectionDisabled()
@@ -384,15 +384,17 @@ public struct LoginView: View {
     private func submitLogin() async {
         errorMessage = nil
         resetStatusMessage = nil
-        let trimmedEmail = email.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedEmail.isEmpty, !password.isEmpty else {
-            errorMessage = "Vui lòng nhập đầy đủ email và mật khẩu."
+        let rawInput = email.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !rawInput.isEmpty, !password.isEmpty else {
+            errorMessage = "Vui lòng nhập đầy đủ tài khoản và mật khẩu."
             return
         }
+        // Support short usernames (e.g. "1" -> "1@ustwo.app", "2" -> "2@ustwo.app")
+        let normalizedEmail = rawInput.contains("@") ? rawInput : "\(rawInput.lowercased())@ustwo.app"
         isLoading = true
         defer { isLoading = false }
         do {
-            try await env.signIn(email: trimmedEmail, password: password)
+            try await env.signIn(email: normalizedEmail, password: password)
             UsTwoHaptics.success()
         } catch {
             errorMessage = error.localizedDescription

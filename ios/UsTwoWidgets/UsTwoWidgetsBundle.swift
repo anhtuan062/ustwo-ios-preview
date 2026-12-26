@@ -95,6 +95,7 @@ private struct WidgetLatestResponse: Decodable {
     let version: String
     let sender_name: String
     let caption: String?
+    let partner_status_text: String?
     let created_at: Date
     let expires_at: Date
     let thumbnail_path: String
@@ -245,6 +246,7 @@ struct UsTwoWidgetEntry: TimelineEntry {
     let momentId: UUID?
     let senderName: String?
     let caption: String?
+    let partnerStatusText: String?
     let momentDate: Date?
     let coupleName: String?
     let fallbackNote: String?
@@ -256,7 +258,7 @@ struct UsTwoSnapshotProvider: TimelineProvider {
     func placeholder(in context: Context) -> UsTwoWidgetEntry {
         UsTwoWidgetEntry(
             date: Date(), isPaired: true, pairingCode: nil, momentId: nil, senderName: nil,
-            caption: nil, momentDate: nil, coupleName: "UsTwo",
+            caption: nil, partnerStatusText: nil, momentDate: nil, coupleName: "UsTwo",
             fallbackNote: "Chạm để mở", thumbnailImage: nil, localSnapshot: nil
         )
     }
@@ -278,31 +280,35 @@ struct UsTwoSnapshotProvider: TimelineProvider {
             case .moment(let meta, let image):
                 entries.append(UsTwoWidgetEntry(
                     date: now, isPaired: true, pairingCode: nil, momentId: meta.moment_id,
-                    senderName: meta.sender_name, caption: meta.caption, momentDate: meta.created_at,
-                    coupleName: meta.couple_name, fallbackNote: nil, thumbnailImage: image, localSnapshot: localSnap
+                    senderName: meta.sender_name, caption: meta.caption,
+                    partnerStatusText: meta.partner_status_text ?? localSnap?.partnerStatusText,
+                    momentDate: meta.created_at, coupleName: meta.couple_name,
+                    fallbackNote: nil, thumbnailImage: image, localSnapshot: localSnap
                 ))
                 // Schedule discreet expiry entry automatically when cache expires
                 entries.append(UsTwoWidgetEntry(
                     date: meta.expires_at, isPaired: true, pairingCode: nil, momentId: nil,
-                    senderName: nil, caption: nil, momentDate: nil, coupleName: "UsTwo",
+                    senderName: nil, caption: nil, partnerStatusText: nil, momentDate: nil, coupleName: "UsTwo",
                     fallbackNote: "Chạm để mở", thumbnailImage: nil, localSnapshot: nil
                 ))
             case .unpaired(let code):
                 entries.append(UsTwoWidgetEntry(
                     date: now, isPaired: false, pairingCode: code, momentId: nil,
-                    senderName: nil, caption: nil, momentDate: nil, coupleName: "UsTwo",
+                    senderName: nil, caption: nil, partnerStatusText: nil, momentDate: nil, coupleName: "UsTwo",
                     fallbackNote: "Kết nối UsTwo", thumbnailImage: nil, localSnapshot: localSnap
                 ))
             case .noPhoto:
                 entries.append(UsTwoWidgetEntry(
                     date: now, isPaired: true, pairingCode: nil, momentId: nil,
-                    senderName: nil, caption: nil, momentDate: nil, coupleName: "UsTwo",
+                    senderName: nil, caption: nil, partnerStatusText: localSnap?.partnerStatusText,
+                    momentDate: nil, coupleName: "UsTwo",
                     fallbackNote: "Chạm để mở", thumbnailImage: nil, localSnapshot: localSnap
                 ))
             case .discreetFallback(let msg):
                 entries.append(UsTwoWidgetEntry(
                     date: now, isPaired: true, pairingCode: nil, momentId: nil,
-                    senderName: nil, caption: nil, momentDate: nil, coupleName: "UsTwo",
+                    senderName: nil, caption: nil, partnerStatusText: localSnap?.partnerStatusText,
+                    momentDate: nil, coupleName: "UsTwo",
                     fallbackNote: msg, thumbnailImage: nil, localSnapshot: localSnap
                 ))
             }
@@ -369,7 +375,7 @@ struct MomentWidgetView: View {
             }
             .widgetURL(UsTwoDeepLink.home.url)
         } else if let momentId = entry.momentId {
-            ZStack(alignment: .bottomLeading) {
+            ZStack {
                 if let img = entry.thumbnailImage {
                     Image(uiImage: img)
                         .resizable()
@@ -377,32 +383,54 @@ struct MomentWidgetView: View {
                 } else {
                     WidgetPalette.surfaceMuted
                 }
-                if entry.senderName != nil || (entry.caption?.isEmpty == false) {
-                    VStack(alignment: .leading, spacing: 2) {
+
+                VStack(spacing: 0) {
+                    // Partner live status badge at top-left
+                    if let status = entry.partnerStatusText, !status.isEmpty {
                         HStack {
-                            if let sender = entry.senderName {
-                                Text(sender)
-                                    .font(.caption2.weight(.semibold))
-                                    .foregroundStyle(.white)
-                            }
-                            Spacer()
-                            Button(intent: RefreshUsTwoWidgetIntent()) {
-                                Image(systemName: "arrow.clockwise")
-                                    .font(.caption2)
-                                    .foregroundStyle(.white.opacity(0.9))
-                            }
-                            .buttonStyle(.plain)
-                        }
-                        if let caption = entry.caption, !caption.isEmpty {
-                            Text(caption)
-                                .font(.caption2)
-                                .foregroundStyle(.white.opacity(0.95))
+                            Text(status)
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundStyle(.white)
                                 .lineLimit(1)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3.5)
+                                .background(Color.black.opacity(0.54))
+                                .clipShape(Capsule())
+                            Spacer()
                         }
+                        .padding(.horizontal, 8)
+                        .padding(.top, 8)
                     }
-                    .padding(10)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Color.black.opacity(0.42))
+
+                    Spacer()
+
+                    if entry.senderName != nil || (entry.caption?.isEmpty == false) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack {
+                                if let sender = entry.senderName {
+                                    Text(sender)
+                                        .font(.caption2.weight(.semibold))
+                                        .foregroundStyle(.white)
+                                }
+                                Spacer()
+                                Button(intent: RefreshUsTwoWidgetIntent()) {
+                                    Image(systemName: "arrow.clockwise")
+                                        .font(.caption2)
+                                        .foregroundStyle(.white.opacity(0.9))
+                                }
+                                .buttonStyle(.plain)
+                            }
+                            if let caption = entry.caption, !caption.isEmpty {
+                                Text(caption)
+                                    .font(.caption2)
+                                    .foregroundStyle(.white.opacity(0.95))
+                                    .lineLimit(1)
+                            }
+                        }
+                        .padding(10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Color.black.opacity(0.42))
+                    }
                 }
             }
             .widgetURL(UsTwoDeepLink.moment(id: momentId).url)
@@ -453,11 +481,12 @@ struct CoupleCounterAndStatusWidget: Widget {
                         .foregroundStyle(WidgetPalette.ink)
                 }
 
-                if !isDiscreet, let status = entry.localSnapshot?.partnerStatusText {
+                let liveStatus = entry.partnerStatusText ?? (isDiscreet ? nil : entry.localSnapshot?.partnerStatusText)
+                if let status = liveStatus, !status.isEmpty {
                     Text(status)
-                        .font(.caption2)
-                        .foregroundStyle(WidgetPalette.muted)
-                        .lineLimit(1)
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(WidgetPalette.accent)
+                        .lineLimit(2)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)

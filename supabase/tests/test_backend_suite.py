@@ -109,6 +109,16 @@ def test_storage_rls_uses_storage_safe_helpers_and_media_table_matches_ios():
     ]:
         assert token in v7_mig, f"Missing V7 migration token: {token}"
 
+    v8_mig = (MIGRATIONS_DIR / "20261227000015_v8_chat_status_polish.sql").read_text(encoding="utf-8")
+    for token in [
+        "public.recall_message",
+        "is_pinned = false",
+        "DELETE FROM public.message_reactions",
+        "public.clear_own_status",
+        "SET search_path = public, pg_temp",
+    ]:
+        assert token in v8_mig, f"Missing V8 migration token: {token}"
+
 
 def test_xcodegen_and_core_full_entitlements_separation():
     spec = yaml.safe_load((ROOT / "ios" / "project.yml").read_text(encoding="utf-8"))

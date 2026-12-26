@@ -132,7 +132,14 @@ public struct HomeTabView: View {
                 MomentFullScreenView(moment: moment)
             }
             .task {
+                #if !USTWO_PREVIEW
+                await env.locationService.ensureDefaultSharingOnMapOpen()
+                #endif
                 await weatherService.refreshIfNeeded(coordinate: env.locationService.lastOwnFix?.coordinate)
+            }
+            .onChange(of: env.locationService.lastOwnFix) { _, newFix in
+                guard let coord = newFix?.coordinate else { return }
+                Task { await weatherService.refreshIfNeeded(coordinate: coord) }
             }
             .onAppear {
                 if env.selectedHomeMomentId == nil {
@@ -222,9 +229,11 @@ public struct HomeTabView: View {
                         Image(systemName: w.symbolName)
                             .font(.system(size: 12, weight: .medium))
                             .foregroundStyle(UsTwoTheme.accent)
-                        Text("\(w.temperatureC)°C · \(w.descriptionVi)")
+                        let locPrefix = w.placeName.map { "\($0) · " } ?? ""
+                        Text("\(locPrefix)\(w.temperatureC)°C · \(w.descriptionVi)")
                             .font(.system(size: 12.5, weight: .medium))
                             .foregroundStyle(UsTwoTheme.textSecondary)
+                            .lineLimit(1)
                     }
                 }
             }
@@ -262,12 +271,12 @@ public struct HomeTabView: View {
         }
     }
 
-    /// Prominent status bar directly on Home: shows own status (1-tap edit) & partner's active status.
+    /// Prominent status bar directly on Home: ALWAYS shows both self (1-tap edit) & partner status clearly.
     private var coupleStatusStrip: some View {
         let ownSt = env.activeOwnStatus
         let partnerSt = env.activePartnerStatus
-        let ownLabel = ownSt.map { $0.customText?.isEmpty == false ? $0.customText! : $0.preset.labelVi } ?? "Đặt trạng thái"
-        let partnerLabel = partnerSt.map { $0.customText?.isEmpty == false ? $0.customText! : $0.preset.labelVi }
+        let ownLabel = ownSt.map { AppEnvironment.formatStatusDisplay($0) } ?? "Đặt trạng thái"
+        let partnerLabel = partnerSt.map { AppEnvironment.formatStatusDisplay($0) } ?? "Chưa đặt trạng thái"
 
         return ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
@@ -292,28 +301,26 @@ public struct HomeTabView: View {
                 }
                 .buttonStyle(.plain)
 
-                if let partnerLabel {
-                    Button {
-                        UsTwoHaptics.light()
-                        showPartnerDetailSheet = true
-                    } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: partnerSt?.preset.symbolName ?? "sparkles")
-                                .font(.system(size: 12, weight: .semibold))
-                                .foregroundStyle(UsTwoTheme.sage)
-                            Text("\(env.partnerDisplayLabel): \(partnerLabel)")
-                                .font(.system(size: 12.5, weight: .medium))
-                                .foregroundStyle(UsTwoTheme.textPrimary)
-                                .lineLimit(1)
-                        }
-                        .padding(.horizontal, 11)
-                        .padding(.vertical, 6)
-                        .background(UsTwoTheme.surfaceElevated)
-                        .clipShape(Capsule())
-                        .overlay(Capsule().stroke(UsTwoTheme.divider, lineWidth: 1))
+                Button {
+                    UsTwoHaptics.light()
+                    showPartnerDetailSheet = true
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: partnerSt?.preset.symbolName ?? "circle.dashed")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(partnerSt != nil ? UsTwoTheme.sage : UsTwoTheme.textSecondary)
+                        Text("\(env.partnerDisplayLabel): \(partnerLabel)")
+                            .font(.system(size: 12.5, weight: .medium))
+                            .foregroundStyle(partnerSt != nil ? UsTwoTheme.textPrimary : UsTwoTheme.textSecondary)
+                            .lineLimit(1)
                     }
-                    .buttonStyle(.plain)
+                    .padding(.horizontal, 11)
+                    .padding(.vertical, 6)
+                    .background(UsTwoTheme.surfaceElevated)
+                    .clipShape(Capsule())
+                    .overlay(Capsule().stroke(UsTwoTheme.divider, lineWidth: 1))
                 }
+                .buttonStyle(.plain)
             }
         }
     }
@@ -431,6 +438,7 @@ public struct HomeTabView: View {
 
     private func heroPhotoCard(moment: MomentItem, width: CGFloat, height: CGFloat, viewportFrame: CGRect) -> some View {
         let reactions = Array((env.momentReactions[moment.id] ?? [:]).values)
+        let styled = StyledCaption.parse(moment.caption)
 
         return ZStack {
             MomentImageView(moment: moment) { loaded in
@@ -442,26 +450,24 @@ public struct HomeTabView: View {
             }
             .frame(width: width, height: height)
 
-            // Bottom inside-photo caption pill (Locket / IG / FB style) + persistent reaction badges
-            VStack {
-                Spacer()
-                HStack(alignment: .bottom, spacing: 8) {
-                    if let caption = moment.caption, !caption.isEmpty {
-                        Text(caption)
-                            .font(.system(size: 15.5, weight: .medium))
-                            .foregroundStyle(.white)
-                            .lineLimit(showCaptionExpanded ? 6 : 2)
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 8)
-                            .background(.black.opacity(0.56))
-                            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                    } else {
-                        Spacer(minLength: 0)
-                    }
+            // Centered borderless text directly on photo (user-chosen font & color, crisp shadow, NO dark box!)
+            if let styled {
+                Text(styled.text)
+                    .font(styled.fontStyle.swiftUIFont(size: 22))
+                    .foregroundStyle(styled.color)
+                    .multilineTextAlignment(.center)
+                    .lineLimit(4)
+                    .shadow(color: .black.opacity(0.70), radius: 6, x: 0, y: 2)
+                    .padding(.horizontal, 20)
+                    .allowsHitTesting(false)
+            }
 
-                    Spacer(minLength: 0)
-
-                    if !reactions.isEmpty {
+            // Bottom-right persistent reaction badge pill
+            if !reactions.isEmpty {
+                VStack {
+                    Spacer()
+                    HStack {
+                        Spacer()
                         Text(reactions.joined(separator: " "))
                             .font(.system(size: 16))
                             .padding(.horizontal, 10)
@@ -470,11 +476,10 @@ public struct HomeTabView: View {
                             .clipShape(Capsule())
                             .shadow(color: .black.opacity(0.18), radius: 4, y: 2)
                     }
+                    .padding(12)
                 }
-                .padding(.horizontal, 12)
-                .padding(.bottom, 12)
+                .allowsHitTesting(false)
             }
-            .allowsHitTesting(false)
 
             // Center animated burst feedback when reacting
             if showBurstAnimation, let emoji = burstEmoji {
@@ -1028,8 +1033,7 @@ public struct HomeTabView: View {
         var cal = Calendar(identifier: .gregorian)
         cal.timeZone = TimeZone(identifier: env.couple?.timezone ?? "Asia/Ho_Chi_Minh") ?? .current
         guard cal.isDate(moment.createdAt, inSameDayAs: env.clock.now) else { return nil }
-        let txt = (st.customText?.isEmpty == false ? st.customText! : st.preset.labelVi)
-        return txt
+        return AppEnvironment.formatStatusDisplay(st)
     }
 
     private func sendMomentReaction(_ emoji: String, for moment: MomentItem) async {
@@ -1078,7 +1082,7 @@ public struct HomeTabView: View {
         let replyTargetMsgId = await env.resolveLinkedMessageId(for: targetMoment)
         let messageBody: String = {
             if replyTargetMsgId != nil { return trimmed }
-            if let cap = targetMoment.caption, !cap.isEmpty {
+            if let cap = StyledCaption.parse(targetMoment.caption)?.text, !cap.isEmpty {
                 return "Trả lời khoảnh khắc \"\(cap)\": \(trimmed)"
             }
             return "Trả lời khoảnh khắc lúc \(formatTimeHHmm(targetMoment.createdAt)): \(trimmed)"
@@ -1198,10 +1202,10 @@ public struct MomentFullScreenView: View {
                     Text("\(sender) · \(moment.createdAt.formatted(date: .abbreviated, time: .shortened))")
                         .font(.caption)
                         .foregroundStyle(.white.opacity(0.78))
-                    if let caption = moment.caption, !caption.isEmpty {
-                        Text(caption)
-                            .font(UsTwoTheme.editorialTitle(19))
-                            .foregroundStyle(.white)
+                    if let styled = StyledCaption.parse(moment.caption) {
+                        Text(styled.text)
+                            .font(styled.fontStyle.swiftUIFont(size: 19))
+                            .foregroundStyle(styled.color)
                     }
                     HStack(spacing: 12) {
                         Button {
@@ -1323,13 +1327,13 @@ private struct PartnerQuickDetailSheet: View {
     }
 }
 
-/// Pre-filled Status Composer + Clear option + Sleep reminder entry (U04 / U41 / R09).
+/// Streamlined Status Composer (no expiry clutter, no sleep link, real DB delete, shows preset + optional note).
 public struct StatusComposerSheet: View {
     @Environment(AppEnvironment.self) private var env
     @Environment(\.dismiss) private var dismiss
     @State private var preset: StatusPreset = .free
     @State private var customText = ""
-    @State private var expiresHours = 2
+    @State private var isSaving = false
     @State private var errorMessage: String?
 
     public init() {}
@@ -1343,29 +1347,18 @@ public struct StatusComposerSheet: View {
                             Label(p.labelVi, systemImage: p.symbolName).tag(p)
                         }
                     }
-                    TextField("Lời nhắn ngắn (tùy chọn)", text: $customText)
+                    TextField("Ghi chú ngắn thêm (tùy chọn)", text: $customText)
                 }
-                Section("Thời hạn hiển thị") {
-                    Picker("Tự ẩn sau", selection: $expiresHours) {
-                        Text("1 giờ").tag(1)
-                        Text("2 giờ").tag(2)
-                        Text("4 giờ").tag(4)
-                        Text("8 giờ").tag(8)
-                    }
-                }
-                Section("Giờ ngủ & Thức dậy") {
-                    NavigationLink { DateAndSleepView(initialMode: .sleep) } label: {
-                        Label("Chúc ngủ ngon & Nhắc giờ thức", systemImage: "moon.stars")
-                    }
-                }
+
                 if env.ownStatus != nil {
                     Section {
                         Button("Xóa trạng thái hiện tại", role: .destructive) {
-                            env.ownStatus = nil
-                            dismiss()
+                            Task { await deleteStatus() }
                         }
+                        .disabled(isSaving)
                     }
                 }
+
                 if let errorMessage {
                     Section {
                         Text(errorMessage).font(.footnote).foregroundStyle(UsTwoTheme.statusDanger)
@@ -1373,12 +1366,14 @@ public struct StatusComposerSheet: View {
                 }
             }
             .navigationTitle("Trạng thái của tôi")
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Đóng") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Lưu") {
                         Task { await saveStatus() }
                     }
+                    .disabled(isSaving)
                 }
             }
             .onAppear {
@@ -1390,16 +1385,34 @@ public struct StatusComposerSheet: View {
         }
     }
 
+    private func deleteStatus() async {
+        isSaving = true
+        errorMessage = nil
+        defer { isSaving = false }
+        do {
+            try await env.clearOwnStatus()
+            UsTwoHaptics.success()
+            dismiss()
+        } catch {
+            errorMessage = "Chưa xóa được trạng thái: \(error.localizedDescription)"
+        }
+    }
+
     private func saveStatus() async {
         guard let coupleId = env.couple?.id else { return }
+        isSaving = true
+        errorMessage = nil
+        defer { isSaving = false }
+
         UIDevice.current.isBatteryMonitoringEnabled = true
         let rawBat = UIDevice.current.batteryLevel
         let measuredBattery: Int? = (env.sharingSettings.shareBattery && rawBat >= 0) ? Int(rawBat * 100) : nil
+        let trimmedNote = customText.trimmingCharacters(in: .whitespacesAndNewlines)
         let dto = PartnerStatusDTO(
             preset: preset,
-            customText: customText.trimmingCharacters(in: .whitespaces).isEmpty ? nil : customText.trimmingCharacters(in: .whitespaces),
+            customText: trimmedNote.isEmpty ? nil : trimmedNote,
             moodEmoji: nil,
-            expiresAt: env.clock.now.addingTimeInterval(Double(expiresHours * 3600)),
+            expiresAt: nil,
             batteryLevel: measuredBattery,
             isCharging: env.sharingSettings.shareCharging && rawBat >= 0 ? (UIDevice.current.batteryState == .charging) : nil,
             batteryMeasuredAt: measuredBattery != nil ? env.clock.now : nil,

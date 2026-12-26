@@ -13,6 +13,8 @@ public struct UsTabView: View {
     @State private var coverPickerItem: PhotosPickerItem?
     @State private var isUpdatingCover = false
     @State private var coverError: String?
+    @State private var showRenameCoupleAlert = false
+    @State private var coupleNameDraft = ""
 
     public var body: some View {
         @Bindable var bindableEnv = env
@@ -79,10 +81,35 @@ public struct UsTabView: View {
                                 )
                             }
 
-                            Text(coupleHeadingTitle)
-                                .font(UsTwoTheme.editorialDisplay(25))
-                                .foregroundStyle(UsTwoTheme.textPrimary)
-                                .multilineTextAlignment(.center)
+                            Button {
+                                UsTwoHaptics.light()
+                                coupleNameDraft = coupleHeadingTitle
+                                showRenameCoupleAlert = true
+                            } label: {
+                                HStack(spacing: 6) {
+                                    Text(coupleHeadingTitle)
+                                        .font(UsTwoTheme.editorialDisplay(25))
+                                        .foregroundStyle(UsTwoTheme.textPrimary)
+                                        .multilineTextAlignment(.center)
+                                    Image(systemName: "pencil")
+                                        .font(.system(size: 13, weight: .medium))
+                                        .foregroundStyle(UsTwoTheme.textSecondary.opacity(0.75))
+                                }
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Đổi tên cặp đôi \(coupleHeadingTitle)")
+
+                            if let partnerStatus = AppEnvironment.formatStatusDisplay(env.activePartnerStatus) {
+                                HStack(spacing: 5) {
+                                    Circle()
+                                        .fill(UsTwoTheme.accent)
+                                        .frame(width: 6, height: 6)
+                                    Text("\(env.partnerDisplayLabel): \(partnerStatus)")
+                                        .font(.caption.weight(.medium))
+                                        .foregroundStyle(UsTwoTheme.textSecondary)
+                                        .lineLimit(1)
+                                }
+                            }
 
                             Button {
                                 UsTwoHaptics.light()
@@ -148,6 +175,31 @@ public struct UsTabView: View {
             .toolbar(.hidden, for: .navigationBar)
             .navigationDestination(for: UsRoute.self) { route in
                 destinationView(for: route)
+            }
+            .alert("Đổi tên hai đứa", isPresented: $showRenameCoupleAlert) {
+                TextField("VD: An & Bình", text: $coupleNameDraft)
+                Button("Hủy", role: .cancel) {}
+                Button("Lưu") {
+                    let trimmed = coupleNameDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !trimmed.isEmpty, let couple = env.couple else { return }
+                    Task {
+                        do {
+                            try await env.gateway.updateCoupleInfo(
+                                coupleId: couple.id,
+                                name: trimmed,
+                                startDate: couple.startDate,
+                                timezone: couple.timezone
+                            )
+                            env.couple?.relationshipName = trimmed
+                            env.updateWidgetSnapshot()
+                            UsTwoHaptics.success()
+                        } catch {
+                            coverError = "Chưa đổi được tên: \(error.localizedDescription)"
+                        }
+                    }
+                }
+            } message: {
+                Text("Tên này hiển thị dưới ảnh đôi và trên Widget.")
             }
             .onChange(of: coverPickerItem) { _, item in
                 guard let item else { return }

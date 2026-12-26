@@ -534,7 +534,7 @@ public final class AppEnvironment {
             let fetchedMoments = try await newMoments
             let fetchedPartnerPage = try await partnerPage
             let fetchedMessages = try await newMessages
-            let fetchedOwnStatus = try? await oStatus
+            let ownStatusResult = try? await oStatus
             let fetchedStatus = try await pStatus
             let fetchedMomentReactions = (try? await mReactions) ?? [:]
             let fetchedLetters = (try? await lettersList) ?? []
@@ -546,7 +546,10 @@ public final class AppEnvironment {
 
             mergePartnerMomentsPage(fetchedPartnerPage, isRefreshHead: true)
             mergeMessages(fetchedMessages)
-            if let fetchedOwnStatus { self.ownStatus = fetchedOwnStatus }
+            // Reflect both set AND cleared own status accurately
+            if let ownOpt = ownStatusResult {
+                self.ownStatus = ownOpt
+            }
             self.partnerStatus = fetchedStatus
             if !fetchedMomentReactions.isEmpty || momentReactions.isEmpty {
                 self.momentReactions = fetchedMomentReactions
@@ -572,6 +575,20 @@ public final class AppEnvironment {
     public func updateSelfBirthday(_ birthday: Date?) async throws {
         try await gateway.updateProfileBirthday(birthday)
         self.couple?.selfBirthday = birthday
+    }
+
+    public func clearOwnStatus() async throws {
+        guard let couple else { return }
+        self.ownStatus = nil
+        try await gateway.clearOwnStatus(coupleId: couple.id)
+    }
+
+    public static func formatStatusDisplay(_ status: PartnerStatusDTO) -> String {
+        let base = status.preset.labelVi
+        if let note = status.customText?.trimmingCharacters(in: .whitespacesAndNewlines), !note.isEmpty {
+            return "\(base) · \(note)"
+        }
+        return base
     }
 
     /// Merges a cursor page of partner moments without discarding older already-loaded pages or jumping scroll!
@@ -782,7 +799,7 @@ public final class AppEnvironment {
             updatedAt: clock.now,
             expiresAt: clock.now.addingTimeInterval(60 * 60 * 12),
             momentId: eligibleMoment?.id,
-            momentCaption: eligibleMoment?.caption,
+            momentCaption: StyledCaption.parse(eligibleMoment?.caption)?.text,
             momentSenderName: eligibleMoment?.senderId == activeUserId ? couple.selfDisplayName : partnerDisplayLabel,
             momentCreatedAt: eligibleMoment?.createdAt,
             thumbnailFilename: thumbName,
@@ -792,7 +809,7 @@ public final class AppEnvironment {
             nextMilestoneTitle: milestone.map { "Mốc \($0.targetDays) ngày" },
             nextMilestoneDays: milestone?.daysRemaining,
             partnerNickname: partnerDisplayLabel,
-            partnerStatusText: activeSt?.customText ?? activeSt?.preset.labelVi,
+            partnerStatusText: AppEnvironment.formatStatusDisplay(activeSt),
             partnerMoodEmoji: activeSt?.moodEmoji,
             partnerBatteryPercent: activeSt?.batteryLevel,
             approximateDistanceText: distText

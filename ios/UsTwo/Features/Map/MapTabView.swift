@@ -102,7 +102,17 @@ public struct MapTabView: View {
                 }
             }
             .onAppear {
+                #if !USTWO_PREVIEW
+                if env.locationService.authorizationStatus == .notDetermined {
+                    env.locationService.requestWhenInUsePermission()
+                }
+                #endif
                 recenterOnVisiblePins()
+            }
+            .onChange(of: env.locationService.lastOwnFix) { oldFix, newFix in
+                if oldFix == nil && newFix != nil {
+                    recenterOnVisiblePins()
+                }
             }
             .task(id: env.selectedTab) {
                 guard env.selectedTab == .map else { return }
@@ -462,46 +472,68 @@ public struct MapTabView: View {
             .padding(.bottom, isBottomCardCollapsed ? 14 : 16)
 
             if !isBottomCardCollapsed {
-                // Exact V6 two side-by-side action buttons: Solid Burgundy "Chỉ đường" + Blush "Chia sẻ vị trí" (02-Ban-do.png)
-                HStack(spacing: 12) {
-                    Button {
-                        guard canDirect, let p = partner, let lat = p.latitude, let lng = p.longitude else { return }
-                        UsTwoHaptics.light()
-                        openDirectionsInGoogleMaps(lat: lat, lng: lng)
-                    } label: {
-                        HStack(spacing: 8) {
-                            Image(systemName: "arrow.turn.up.right")
-                                .font(.system(size: 15, weight: .semibold))
-                            Text("Chỉ đường")
-                                .font(.system(size: 15.5, weight: .semibold))
-                        }
-                        .foregroundStyle(UsTwoTheme.onAccent)
-                        .frame(maxWidth: .infinity, minHeight: 46)
-                        .background(canDirect ? UsTwoTheme.accent : UsTwoTheme.textSecondary.opacity(0.35))
-                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    }
-                    .buttonStyle(UsTwoTactileButtonStyle())
-                    .disabled(!canDirect)
-                    .accessibilityHint(canDirect ? "Mở Apple Maps đến vị trí của \(partnerName)" : "Cần vị trí mới và chính xác để chỉ đường")
+                let auth = env.locationService.authorizationStatus
+                let needsPermission = (auth == .notDetermined || auth == .denied || auth == .restricted)
 
-                    Button {
-                        UsTwoHaptics.light()
-                        selectedPrecision = env.locationService.precision
-                        modeSheetError = nil
-                        showModeSheet = true
-                    } label: {
-                        HStack(spacing: 7) {
-                            Image(systemName: "paperplane")
-                                .font(.system(size: 15, weight: .medium))
-                            Text("Chia sẻ vị trí")
-                                .font(.system(size: 15.5, weight: .semibold))
+                HStack(spacing: 10) {
+                    if needsPermission {
+                        Button {
+                            UsTwoHaptics.medium()
+                            if auth == .notDetermined {
+                                env.locationService.requestWhenInUsePermission()
+                            } else if let url = URL(string: UIApplication.openSettingsURLString) {
+                                UIApplication.shared.open(url)
+                            }
+                        } label: {
+                            HStack(spacing: 8) {
+                                Image(systemName: "location.fill")
+                                    .font(.system(size: 15, weight: .semibold))
+                                Text(auth == .notDetermined ? "Cho phép truy cập vị trí" : "Bật quyền vị trí trong Cài đặt")
+                                    .font(.system(size: 15.5, weight: .semibold))
+                            }
+                            .foregroundStyle(UsTwoTheme.onAccent)
+                            .frame(maxWidth: .infinity, minHeight: 46)
+                            .background(UsTwoTheme.accent)
+                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                         }
-                        .foregroundStyle(UsTwoTheme.accent)
-                        .frame(maxWidth: .infinity, minHeight: 46)
-                        .background(UsTwoTheme.accentSoft)
-                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .buttonStyle(UsTwoTactileButtonStyle())
+                    } else {
+                        Button {
+                            guard canDirect, let p = partner, let lat = p.latitude, let lng = p.longitude else { return }
+                            UsTwoHaptics.light()
+                            openDirectionsInGoogleMaps(lat: lat, lng: lng)
+                        } label: {
+                            HStack(spacing: 8) {
+                                Image(systemName: "arrow.turn.up.right")
+                                    .font(.system(size: 15, weight: .semibold))
+                                Text("Chỉ đường (Google Maps)")
+                                    .font(.system(size: 15.5, weight: .semibold))
+                            }
+                            .foregroundStyle(UsTwoTheme.onAccent)
+                            .frame(maxWidth: .infinity, minHeight: 46)
+                            .background(canDirect ? UsTwoTheme.accent : UsTwoTheme.textSecondary.opacity(0.35))
+                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        }
+                        .buttonStyle(UsTwoTactileButtonStyle())
+                        .disabled(!canDirect)
+                        .accessibilityHint(canDirect ? "Mở Google Maps chỉ đường đến \(partnerName)" : "Cần vị trí mới và chính xác để chỉ đường")
+
+                        Button {
+                            UsTwoHaptics.light()
+                            selectedPrecision = env.locationService.precision
+                            modeSheetError = nil
+                            showModeSheet = true
+                        } label: {
+                            Image(systemName: "slider.horizontal.3")
+                                .font(.system(size: 17, weight: .medium))
+                                .foregroundStyle(UsTwoTheme.accent)
+                                .frame(width: 46, height: 46)
+                                .background(UsTwoTheme.accentSoft)
+                                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        }
+                        .buttonStyle(UsTwoTactileButtonStyle())
+                        .accessibilityLabel("Tùy chỉnh độ chính xác vị trí")
                     }
-                    .buttonStyle(UsTwoTactileButtonStyle())
                 }
                 .padding(.horizontal, 16)
                 .padding(.bottom, 14)

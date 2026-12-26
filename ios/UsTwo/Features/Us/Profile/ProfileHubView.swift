@@ -2,14 +2,11 @@ import PhotosUI
 import SwiftUI
 import UIKit
 
-/// U50 / V6 — Hồ sơ, Avatar, Ảnh bìa & Ghi chú riêng
-/// - Clean 3-tab structure: Tôi | <Partner> | Hai đứa + dedicated locked entry for "Ghi chú riêng" ("Chỉ mình bạn thấy", zero "RLS" jargon).
-/// - Supports real avatar & independent couple cover updates persisted via profiles.avatar_media_id & couples.cover_media_id.
+/// U50 / V8 — Hồ sơ tinh gọn: Ảnh đại diện, Ngày sinh, Thông tin hai đứa & Ghi chú riêng.
+/// - Loại bỏ hoàn toàn phần Cách gọi riêng và Thông tin chia sẻ rườm rà.
+/// - Đồng nhất nhãn "Ngày bắt đầu yêu" để tránh nhầm lẫn.
 public struct ProfileHubView: View {
     @Environment(AppEnvironment.self) private var env
-    @State private var selectedSegment = 0
-    @State private var ownFields: [ProfileFieldItem] = []
-    @State private var partnerFields: [ProfileFieldItem] = []
     @State private var privateNotes: [PrivateNoteItem] = []
     @State private var showPrivateNotesSheet = false
     @State private var avatarPickerItem: PhotosPickerItem?
@@ -26,17 +23,6 @@ public struct ProfileHubView: View {
     @State private var startDate = Date()
     @State private var timezone = "Asia/Ho_Chi_Minh"
 
-    // Viewer override state
-    @State private var partnerNickname = ""
-    @State private var selfPronoun = ""
-    @State private var partnerPronoun = ""
-
-    // Add field sheet (keeps Profile clean when empty)
-    @State private var showAddFieldSheet = false
-    @State private var newFieldLabel = ""
-    @State private var newFieldValue = ""
-    @State private var newFieldShared = true
-
     @State private var statusBanner: String?
     @State private var errorBanner: String?
 
@@ -45,15 +31,6 @@ public struct ProfileHubView: View {
             UsTwoTheme.background.ignoresSafeArea()
 
             VStack(spacing: 0) {
-                Picker("Hồ sơ", selection: $selectedSegment) {
-                    Text("Tôi").tag(0)
-                    Text(env.partnerDisplayLabel).tag(1)
-                    Text("Hai đứa").tag(2)
-                }
-                .pickerStyle(.segmented)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 10)
-
                 if let errorBanner {
                     HStack {
                         Text(errorBanner)
@@ -65,7 +42,7 @@ public struct ProfileHubView: View {
                             .foregroundStyle(UsTwoTheme.accent)
                     }
                     .padding(.horizontal, 16)
-                    .padding(.bottom, 6)
+                    .padding(.vertical, 6)
                 }
 
                 if let statusBanner {
@@ -73,58 +50,113 @@ public struct ProfileHubView: View {
                         .font(.caption)
                         .foregroundStyle(UsTwoTheme.sage)
                         .padding(.horizontal, 16)
-                        .padding(.bottom, 6)
+                        .padding(.vertical, 6)
                 }
 
                 Form {
-                    switch selectedSegment {
-                    case 0: selfSection
-                    case 1: partnerSection
-                    default: coupleSection
+                    // 1. Cá nhân & Ngày sinh
+                    Section("Tôi") {
+                        HStack(spacing: 14) {
+                            AvatarBadgeView(
+                                initials: String(env.selfDisplayLabel.prefix(1)),
+                                imageData: env.resolvedSelfAvatarData,
+                                size: 56,
+                                accent: UsTwoTheme.accent
+                            )
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(env.selfDisplayLabel)
+                                    .font(.headline)
+                                PhotosPicker(selection: $avatarPickerItem, matching: .images) {
+                                    Text(isUploadingMedia ? "Đang cập nhật..." : "Đổi ảnh đại diện")
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(UsTwoTheme.accent)
+                                }
+                                .disabled(isUploadingMedia)
+                            }
+                        }
+                        .padding(.vertical, 4)
+
+                        Toggle("Đặt ngày sinh (hiện trên Lịch chung)", isOn: $hasSelfBirthday)
+                            .tint(UsTwoTheme.accent)
+                        if hasSelfBirthday {
+                            DatePicker("Ngày sinh của tôi", selection: $selfBirthday, displayedComponents: .date)
+                        }
+                        Button("Lưu ngày sinh") {
+                            Task { await saveSelfBirthday() }
+                        }
+                        .foregroundStyle(UsTwoTheme.accent)
+
+                        if let partnerBday = env.couple?.partnerBirthday {
+                            HStack {
+                                Label("Sinh nhật \(env.partnerDisplayLabel)", systemImage: "birthday.cake")
+                                    .foregroundStyle(UsTwoTheme.textPrimary)
+                                Spacer()
+                                Text(partnerBday.formatted(date: .abbreviated, time: .omitted))
+                                    .foregroundStyle(UsTwoTheme.textSecondary)
+                            }
+                        }
+                    }
+
+                    // 2. Hai đứa (Đồng nhất nhãn "Ngày bắt đầu yêu")
+                    Section("Hai đứa") {
+                        TextField("Tên cặp đôi (VD: An & Bình)", text: $coupleName)
+
+                        Toggle("Đặt ngày bắt đầu yêu", isOn: $hasStartDate)
+                            .tint(UsTwoTheme.accent)
+                        if hasStartDate {
+                            DatePicker("Ngày bắt đầu yêu", selection: $startDate, displayedComponents: .date)
+                        }
+
+                        Button("Lưu thông tin hai đứa") {
+                            Task { await saveCoupleProfile() }
+                        }
+                        .foregroundStyle(UsTwoTheme.accent)
+
+                        PhotosPicker(selection: $coverPickerItem, matching: .images) {
+                            HStack(spacing: 10) {
+                                Image(systemName: "photo.on.rectangle")
+                                    .foregroundStyle(UsTwoTheme.accent)
+                                Text(isUploadingMedia ? "Đang cập nhật ảnh bìa..." : "Đổi ảnh bìa tab Hai đứa")
+                                    .foregroundStyle(UsTwoTheme.textPrimary)
+                            }
+                        }
+                        .disabled(isUploadingMedia)
+                    }
+
+                    // 3. Ghi chú riêng
+                    Section("Riêng tư") {
+                        Button {
+                            showPrivateNotesSheet = true
+                        } label: {
+                            HStack(spacing: 12) {
+                                Image(systemName: "lock")
+                                    .foregroundStyle(UsTwoTheme.accent)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("Ghi chú riêng")
+                                        .font(.body.weight(.semibold))
+                                        .foregroundStyle(UsTwoTheme.textPrimary)
+                                    Text("Chỉ mình bạn thấy · \(privateNotes.count) ghi chú")
+                                        .font(.caption)
+                                        .foregroundStyle(UsTwoTheme.textSecondary)
+                                }
+                                Spacer()
+                                Image(systemName: "chevron.right")
+                                    .font(.caption)
+                                    .foregroundStyle(UsTwoTheme.textSecondary)
+                            }
+                        }
+                        .buttonStyle(.plain)
                     }
                 }
                 .scrollContentBackground(.hidden)
+                .scrollDismissesKeyboard(.interactively)
             }
         }
         .navigationTitle("Hồ sơ")
         .navigationBarTitleDisplayMode(.large)
+        .usTwoKeyboardDismissToolbar(label: "Xong")
         .sheet(isPresented: $showPrivateNotesSheet) {
             PrivateNotesVaultSheet(notes: $privateNotes)
-        }
-        .sheet(isPresented: $showAddFieldSheet) {
-            NavigationStack {
-                Form {
-                    TextField("Tên mục (VD: Size áo, Món thích)", text: $newFieldLabel)
-                    TextField("Nội dung", text: $newFieldValue)
-                    Toggle("Cho phép \(env.partnerDisplayLabel) thấy", isOn: $newFieldShared)
-                        .tint(UsTwoTheme.accent)
-                }
-                .navigationTitle("Thêm thông tin")
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) { Button("Hủy") { showAddFieldSheet = false } }
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button("Lưu") {
-                            let label = newFieldLabel.trimmingCharacters(in: .whitespaces)
-                            guard !label.isEmpty else { return }
-                            let item = ProfileFieldItem(
-                                id: UUID(),
-                                fieldKey: label.lowercased().replacingOccurrences(of: " ", with: "_"),
-                                fieldLabel: label,
-                                fieldValue: newFieldValue.trimmingCharacters(in: .whitespaces),
-                                isShared: newFieldShared
-                            )
-                            ownFields.append(item)
-                            newFieldLabel = ""
-                            newFieldValue = ""
-                            showAddFieldSheet = false
-                            Task { await persistField(item) }
-                        }
-                        .disabled(newFieldLabel.trimmingCharacters(in: .whitespaces).isEmpty)
-                    }
-                }
-            }
-            .presentationDetents([.medium])
         }
         .onChange(of: avatarPickerItem) { _, item in
             guard let item else { return }
@@ -136,6 +168,7 @@ public struct ProfileHubView: View {
                         try await env.updateSelfAvatarMedia(imageData: data)
                         statusBanner = "Đã cập nhật ảnh đại diện."
                         errorBanner = nil
+                        UsTwoHaptics.success()
                     } catch {
                         errorBanner = error.localizedDescription
                     }
@@ -152,6 +185,7 @@ public struct ProfileHubView: View {
                         try await env.updateCoupleCoverMedia(imageData: data)
                         statusBanner = "Đã cập nhật ảnh bìa của hai đứa."
                         errorBanner = nil
+                        UsTwoHaptics.success()
                     } catch {
                         errorBanner = error.localizedDescription
                     }
@@ -159,173 +193,6 @@ public struct ProfileHubView: View {
             }
         }
         .task { await loadAll() }
-    }
-
-    // MARK: - Tab 1: Tôi
-
-    @ViewBuilder
-    private var selfSection: some View {
-        Section("Ảnh đại diện của tôi") {
-            HStack(spacing: 14) {
-                AvatarBadgeView(
-                    initials: String(env.selfDisplayLabel.prefix(1)),
-                    imageData: env.resolvedSelfAvatarData,
-                    size: 56,
-                    accent: UsTwoTheme.accent
-                )
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(env.selfDisplayLabel)
-                        .font(.headline)
-                    PhotosPicker(selection: $avatarPickerItem, matching: .images) {
-                        Text(isUploadingMedia ? "Đang cập nhật..." : "Đổi ảnh đại diện")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(UsTwoTheme.accent)
-                    }
-                    .disabled(isUploadingMedia)
-                }
-            }
-            .padding(.vertical, 4)
-        }
-
-        Section("Ngày sinh (tự hiện trên Lịch chung)") {
-            Toggle("Đặt ngày sinh của tôi", isOn: $hasSelfBirthday)
-                .tint(UsTwoTheme.accent)
-            if hasSelfBirthday {
-                DatePicker("Ngày sinh", selection: $selfBirthday, displayedComponents: .date)
-            }
-            Button("Lưu ngày sinh") {
-                Task { await saveSelfBirthday() }
-            }
-            .foregroundStyle(UsTwoTheme.accent)
-        }
-
-        Section {
-            Button {
-                showPrivateNotesSheet = true
-            } label: {
-                HStack(spacing: 12) {
-                    Image(systemName: "lock")
-                        .foregroundStyle(UsTwoTheme.accent)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("Ghi chú riêng")
-                            .font(.body.weight(.semibold))
-                            .foregroundStyle(UsTwoTheme.textPrimary)
-                        Text("Chỉ mình bạn thấy · \(privateNotes.count) ghi chú")
-                            .font(.caption)
-                            .foregroundStyle(UsTwoTheme.textSecondary)
-                    }
-                    Spacer()
-                    Image(systemName: "chevron.right")
-                        .font(.caption)
-                        .foregroundStyle(UsTwoTheme.textSecondary)
-                }
-            }
-            .buttonStyle(.plain)
-        }
-
-        Section("Thông tin thêm") {
-            ForEach($ownFields) { $field in
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack {
-                        Text(field.fieldLabel).font(.subheadline.weight(.semibold))
-                        Spacer()
-                        Toggle("Chia sẻ", isOn: $field.isShared)
-                            .labelsHidden()
-                            .tint(UsTwoTheme.accent)
-                            .onChange(of: field.isShared) { _, _ in
-                                Task { await persistField(field) }
-                            }
-                    }
-                    TextField("Nhập thông tin", text: $field.fieldValue)
-                        .onSubmit { Task { await persistField(field) } }
-                }
-            }
-            Button {
-                newFieldLabel = ""
-                newFieldValue = ""
-                showAddFieldSheet = true
-            } label: {
-                Label("Thêm mục (Size áo, Món thích...)", systemImage: "plus.circle")
-                    .foregroundStyle(UsTwoTheme.accent)
-            }
-        }
-    }
-
-    // MARK: - Tab 2: Partner
-
-    @ViewBuilder
-    private var partnerSection: some View {
-        if let partnerBday = env.couple?.partnerBirthday {
-            Section("Sinh nhật") {
-                HStack {
-                    Label("Ngày sinh của \(env.partnerDisplayLabel)", systemImage: "birthday.cake")
-                    Spacer()
-                    Text(partnerBday.formatted(date: .long, time: .omitted))
-                        .foregroundStyle(UsTwoTheme.textSecondary)
-                }
-            }
-        }
-
-        Section("Cách gọi riêng trên máy bạn") {
-            TextField("Biệt danh gọi \(env.couple?.partnerDisplayName ?? "người ấy")", text: $partnerNickname)
-            TextField("Cách xưng của bạn (VD: Anh / Em)", text: $selfPronoun)
-            TextField("Cách gọi người ấy (VD: Em / Anh)", text: $partnerPronoun)
-            Button("Lưu cách gọi") {
-                Task { await saveViewerOverrides() }
-            }
-            .foregroundStyle(UsTwoTheme.accent)
-        }
-
-        Section("Thông tin \(env.partnerDisplayLabel) đã chia sẻ") {
-            if partnerFields.isEmpty {
-                Text("\(env.partnerDisplayLabel) chưa chia sẻ mục thông tin nào.")
-                    .foregroundStyle(UsTwoTheme.textSecondary)
-            } else {
-                ForEach(partnerFields) { f in
-                    HStack {
-                        Text(f.fieldLabel)
-                        Spacer()
-                        Text(f.fieldValue).foregroundStyle(UsTwoTheme.textSecondary)
-                    }
-                }
-            }
-        }
-    }
-
-    // MARK: - Tab 3: Hai đứa
-
-    @ViewBuilder
-    private var coupleSection: some View {
-        Section("Ảnh bìa tab Hai đứa") {
-            PhotosPicker(selection: $coverPickerItem, matching: .images) {
-                HStack(spacing: 12) {
-                    Image(systemName: "photo.on.rectangle")
-                        .foregroundStyle(UsTwoTheme.accent)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(isUploadingMedia ? "Đang cập nhật ảnh bìa..." : "Đổi ảnh bìa chung")
-                            .font(.body.weight(.medium))
-                            .foregroundStyle(UsTwoTheme.textPrimary)
-                        Text("Ảnh bìa giữ cố định, không tự đổi khi có ảnh mới trên Trang chủ.")
-                            .font(.caption)
-                            .foregroundStyle(UsTwoTheme.textSecondary)
-                    }
-                }
-            }
-            .disabled(isUploadingMedia)
-        }
-
-        Section("Thông tin hai đứa") {
-            TextField("Tên cặp đôi", text: $coupleName)
-            Toggle("Ngày bắt đầu yêu", isOn: $hasStartDate)
-                .tint(UsTwoTheme.accent)
-            if hasStartDate {
-                DatePicker("Ngày kỷ niệm", selection: $startDate, displayedComponents: .date)
-            }
-            Button("Lưu thay đổi") {
-                Task { await saveCoupleProfile() }
-            }
-            .foregroundStyle(UsTwoTheme.accent)
-        }
     }
 
     // MARK: - Data Actions
@@ -339,66 +206,42 @@ public struct ProfileHubView: View {
         hasSelfBirthday = couple.selfBirthday != nil
         if let bday = couple.selfBirthday { selfBirthday = bday }
         timezone = couple.timezone
-        partnerNickname = env.viewerOverrides.partnerNickname ?? ""
-        selfPronoun = env.viewerOverrides.selfPronoun ?? ""
-        partnerPronoun = env.viewerOverrides.partnerPronoun ?? ""
 
         do {
-            ownFields = try await env.gateway.fetchOwnProfileFields()
-            partnerFields = try await env.gateway.fetchPartnerSharedFields(coupleId: couple.id)
             privateNotes = try await env.gateway.fetchPrivateNotes()
         } catch {
             errorBanner = "Chưa tải đủ dữ liệu hồ sơ: \(error.localizedDescription)"
         }
     }
 
-    private func persistField(_ field: ProfileFieldItem) async {
-        guard let cid = env.couple?.id else { return }
-        do {
-            try await env.gateway.upsertProfileField(coupleId: cid, field: field)
-            errorBanner = nil
-            statusBanner = "Đã lưu \"\(field.fieldLabel)\"."
-        } catch {
-            errorBanner = "Chưa lưu được \"\(field.fieldLabel)\": \(error.localizedDescription)"
-        }
-    }
-
-    private func saveViewerOverrides() async {
-        guard let cid = env.couple?.id else { return }
-        env.viewerOverrides.partnerNickname = partnerNickname.trimmingCharacters(in: .whitespaces).isEmpty ? nil : partnerNickname.trimmingCharacters(in: .whitespaces)
-        env.viewerOverrides.selfPronoun = selfPronoun.trimmingCharacters(in: .whitespaces).isEmpty ? nil : selfPronoun.trimmingCharacters(in: .whitespaces)
-        env.viewerOverrides.partnerPronoun = partnerPronoun.trimmingCharacters(in: .whitespaces).isEmpty ? nil : partnerPronoun.trimmingCharacters(in: .whitespaces)
-        do {
-            try await env.gateway.saveViewerOverrides(coupleId: cid, overrides: env.viewerOverrides)
-            statusBanner = "Đã lưu cách hiển thị."
-            errorBanner = nil
-        } catch {
-            errorBanner = error.localizedDescription
-        }
-    }
-
     private func saveSelfBirthday() async {
+        UsTwoKeyboard.dismiss()
         let chosen = hasSelfBirthday ? selfBirthday : nil
         do {
             try await env.updateSelfBirthday(chosen)
             statusBanner = chosen != nil ? "Đã lưu ngày sinh và tự động thêm vào Lịch chung." : "Đã xóa ngày sinh."
             errorBanner = nil
+            UsTwoHaptics.success()
         } catch {
             errorBanner = "Chưa lưu được ngày sinh: \(error.localizedDescription)"
         }
     }
 
     private func saveCoupleProfile() async {
+        UsTwoKeyboard.dismiss()
         guard let cid = env.couple?.id else { return }
         let chosenDate = hasStartDate ? startDate : nil
+        let trimmed = coupleName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let finalName = trimmed.isEmpty ? "\(env.selfDisplayLabel) & \(env.partnerDisplayLabel)" : trimmed
         do {
-            try await env.gateway.updateCoupleInfo(coupleId: cid, name: coupleName, startDate: chosenDate, timezone: timezone)
-            env.couple?.relationshipName = coupleName
+            try await env.gateway.updateCoupleInfo(coupleId: cid, name: finalName, startDate: chosenDate, timezone: timezone)
+            env.couple?.relationshipName = finalName
             env.couple?.startDate = chosenDate
             env.couple?.timezone = timezone
             env.updateWidgetSnapshot()
-            statusBanner = "Đã lưu hồ sơ chung."
+            statusBanner = "Đã lưu thông tin hai đứa."
             errorBanner = nil
+            UsTwoHaptics.success()
         } catch {
             errorBanner = error.localizedDescription
         }

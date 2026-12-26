@@ -17,6 +17,10 @@ public struct CaptureTabView: View {
     @State private var capturedData: Data?
     @State private var selectedPhotoItem: PhotosPickerItem?
     @State private var caption = ""
+    @State private var captionFontStyle: CaptionFontStyle = .sans
+    @State private var captionColorHex: String = "#FFFFFF"
+    @State private var selectedFilter: PhotoFilterPreset = .original
+    @State private var filteredPreviewImage: UIImage?
     @State private var sendDestination: SendDestination = .moment
     @State private var allowWidget = true // Default ON for moments (user preference: always show on widget, no toggle clutter)
     @State private var isOneTime = false
@@ -24,7 +28,10 @@ public struct CaptureTabView: View {
     @State private var countdownRemaining = 0
     @State private var countdownTask: Task<Void, Never>?
     @State private var showGridLines = true
-    @State private var zoomLevel: CGFloat = 1.0
+    @State private var pinchStartZoom: CGFloat? = nil
+    @State private var focusIndicatorPoint: CGPoint? = nil
+    @State private var showExposureSlider = false
+    @State private var focusHideTask: Task<Void, Never>?
 
     @State private var isSending = false
     @State private var pendingClientId: String?
@@ -92,6 +99,8 @@ public struct CaptureTabView: View {
                 Task {
                     if let data = try? await item.loadTransferable(type: Data.self) {
                         capturedData = data
+                        selectedFilter = .original
+                        filteredPreviewImage = nil
                         pendingClientId = nil
                         sendError = nil
                         isQueuedOfflineNotice = false
@@ -114,14 +123,20 @@ public struct CaptureTabView: View {
                 HStack {
                     Button {
                         UsTwoHaptics.light()
-                        camera.flashMode = (camera.flashMode == .off) ? .on : .off
+                        camera.cycleFlashMode()
                     } label: {
-                        Image(systemName: camera.flashMode == .on ? "bolt.fill" : "bolt.slash")
-                            .font(.system(size: 19, weight: .regular))
-                            .foregroundStyle(camera.flashMode == .on ? .yellow : .white)
-                            .frame(width: UsTwoTheme.minTouchSize, height: UsTwoTheme.minTouchSize)
+                        HStack(spacing: 3) {
+                            Image(systemName: flashIconName)
+                                .font(.system(size: 19, weight: .regular))
+                            if camera.flashMode == .auto {
+                                Text("Auto")
+                                    .font(.caption2.weight(.semibold))
+                            }
+                        }
+                        .foregroundStyle(camera.flashMode == .on ? .yellow : (camera.flashMode == .auto ? UsTwoTheme.cameraActiveTint : .white))
+                        .frame(minWidth: UsTwoTheme.minTouchSize, minHeight: UsTwoTheme.minTouchSize)
                     }
-                    .accessibilityLabel(camera.flashMode == .on ? "Tắt đèn flash" : "Bật đèn flash")
+                    .accessibilityLabel(flashAccessibilityLabel)
 
                     Spacer()
 
@@ -206,10 +221,21 @@ public struct CaptureTabView: View {
                     .padding(.bottom, 8)
                 }
 
-                // Large rounded viewfinder matching 03-Chup.png
+                // Large rounded viewfinder with pinch-to-zoom, tap-to-focus, exposure slider & double-tap flip
                 ZStack(alignment: .bottom) {
                     if camera.isAuthorized && camera.isCameraHardwareAvailable {
-                        CameraPreviewRepresentable(session: camera.session)
+                        CameraPreviewRepresentable(
+                            session: camera.session,
+                            onTapFocus: { devicePoint, viewPoint in
+                                UsTwoHaptics.light()
+                                camera.focusAndExpose(at: devicePoint)
+                                showFocusReticle(at: viewPoint)
+                            },
+                            onDoubleTapFlip: {
+                                UsTwoHaptics.light()
+                                camera.flipCamera()
+                            }
+                        )
                     } else if isPreviewSimulatorFallbackAllowed {
                         previewSimulatedViewfinder
                     } else {
@@ -218,6 +244,16 @@ public struct CaptureTabView: View {
 
                     if showGridLines {
                         RuleOfThirdsGridOverlay()
+                            .allowsHitTesting(false)
+                    }
+
+                    // Animated Tap-to-Focus reticle
+                    if let pt = focusIndicatorPoint {
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .stroke(Color.yellow, lineWidth: 1.8)
+                            .frame(width: 68, height: 68)
+                            .position(pt)
+                            .transition(.scale(scale: 1.25).combined(with: .opacity))
                             .allowsHitTesting(false)
                     }
 
@@ -239,28 +275,80 @@ public struct CaptureTabView: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
 
-                    // 1× zoom toggle pill inside bottom of viewfinder (03-Chup.png)
+                    // Bottom viewfinder controls: Exposure slider (on tap focus) + Multi-lens Zoom pill bar (0.5× · 1× · 2× · 3×)
                     if (camera.isAuthorized && camera.isCameraHardwareAvailable) || isPreviewSimulatorFallbackAllowed {
-                        Button {
-                            UsTwoHaptics.light()
-                            zoomLevel = (zoomLevel == 1.0) ? 2.0 : 1.0
-                            camera.setZoom(factor: zoomLevel)
-                        } label: {
-                            Text(zoomLevel == 1.0 ? "1×" : "2×")
-                                .font(.system(size: 13, weight: .semibold))
-                                .monospacedDigit()
-                                .foregroundStyle(.white)
-                                .frame(width: 36, height: 36)
-                                .background(Color.black.opacity(0.55))
-                                .clipShape(Circle())
-                                .overlay(Circle().stroke(Color.white.opacity(0.25), lineWidth: 0.8))
+                        VStack(spacing: 10) {
+                            if showExposureSlider {
+                                HStack(spacing: 8) {
+                                    Image(systemName: "sun.min")
+                                        .font(.caption)
+                                        .foregroundStyle(.yellow.opacity(0.85))
+                                    Slider(
+                                        value: Binding(
+                                            get: { Double(camera.exposureBias) },
+                                            set: { newVal in
+                                                camera.setExposureBias(Float(newVal))
+                                                scheduleFocusReticleHide()
+                                            }
+                                        ),
+                                        in: -2.0...2.0
+                                    )
+                                    .tint(.yellow)
+                                    .frame(width: 150)
+                                    Image(systemName: "sun.max.fill")
+                                        .font(.caption)
+                                        .foregroundStyle(.yellow)
+                                }
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 6)
+                                .background(Color.black.opacity(0.58))
+                                .clipShape(Capsule())
+                                .transition(.opacity)
+                            }
+
+                            HStack(spacing: 6) {
+                                ForEach(camera.quickZoomPresets, id: \.self) { preset in
+                                    let isActive = isZoomPresetActive(preset)
+                                    Button {
+                                        UsTwoHaptics.light()
+                                        camera.setDisplayZoom(preset, ramp: true)
+                                    } label: {
+                                        Text(isActive ? formatZoomLabel(camera.currentDisplayZoom) : formatZoomPreset(preset))
+                                            .font(.system(size: isActive ? 12.5 : 12, weight: isActive ? .bold : .medium))
+                                            .monospacedDigit()
+                                            .foregroundStyle(isActive ? .yellow : .white.opacity(0.92))
+                                            .frame(minWidth: 34, minHeight: 34)
+                                            .padding(.horizontal, isActive ? 4 : 0)
+                                            .background(isActive ? Color.black.opacity(0.75) : Color.clear)
+                                            .clipShape(Capsule())
+                                    }
+                                    .buttonStyle(.plain)
+                                    .accessibilityLabel("Mức zoom \(formatZoomPreset(preset))")
+                                }
+                            }
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 4)
+                            .background(Color.black.opacity(0.45))
+                            .clipShape(Capsule())
+                            .overlay(Capsule().stroke(Color.white.opacity(0.18), lineWidth: 0.7))
                         }
                         .padding(.bottom, 12)
-                        .accessibilityLabel("Đổi mức thu phóng \(zoomLevel == 1.0 ? "1 lần" : "2 lần")")
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .simultaneousGesture(
+                    MagnificationGesture()
+                        .onChanged { scale in
+                            let base = pinchStartZoom ?? camera.currentDisplayZoom
+                            if pinchStartZoom == nil { pinchStartZoom = base }
+                            camera.setDisplayZoom(base * scale, ramp: false)
+                        }
+                        .onEnded { _ in
+                            pinchStartZoom = nil
+                        }
+                )
                 .padding(.horizontal, 8)
                 .padding(.top, 4)
 
@@ -359,7 +447,7 @@ public struct CaptureTabView: View {
                     Image(uiImage: img)
                         .resizable()
                         .scaledToFill()
-                        .scaleEffect(zoomLevel == 2.0 ? 1.45 : 1.0)
+                        .scaleEffect(max(1.0, camera.currentDisplayZoom))
                 }
                 #endif
             }
@@ -440,6 +528,8 @@ public struct CaptureTabView: View {
                         UsTwoHaptics.light()
                         if let rotated = rotateImage90Degrees(rawData) {
                             capturedData = rotated
+                            filteredPreviewImage = nil
+                            selectedFilter = .original
                             pendingClientId = nil
                         }
                     } label: {
@@ -488,13 +578,14 @@ public struct CaptureTabView: View {
                             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                         }
 
-                        // Clean edge-to-edge rounded photo preview with live Locket-style caption overlay
-                        ZStack(alignment: .bottom) {
+                        // Clean edge-to-edge rounded photo preview with centered borderless styled text (NO dark box!)
+                        let previewUIImage = filteredPreviewImage ?? image
+                        ZStack {
                             Color.clear
                                 .aspectRatio(1.0, contentMode: .fit)
                                 .frame(maxWidth: .infinity)
                                 .overlay {
-                                    Image(uiImage: image)
+                                    Image(uiImage: previewUIImage)
                                         .resizable()
                                         .scaledToFill()
                                 }
@@ -502,16 +593,12 @@ public struct CaptureTabView: View {
 
                             if !caption.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                                 Text(caption)
-                                    .font(.system(size: 15, weight: .medium))
-                                    .foregroundStyle(.white)
+                                    .font(captionFontStyle.swiftUIFont(size: 22))
+                                    .foregroundStyle(StyledCaption.colorFromHex(captionColorHex))
                                     .multilineTextAlignment(.center)
-                                    .lineLimit(3)
-                                    .padding(.horizontal, 14)
-                                    .padding(.vertical, 8)
-                                    .background(.black.opacity(0.56))
-                                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                                    .padding(.horizontal, 14)
-                                    .padding(.bottom, 14)
+                                    .lineLimit(4)
+                                    .shadow(color: .black.opacity(0.70), radius: 6, x: 0, y: 2)
+                                    .padding(.horizontal, 20)
                             }
                         }
                         .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
@@ -520,10 +607,35 @@ public struct CaptureTabView: View {
                                 .stroke(UsTwoTheme.divider, lineWidth: 1)
                         )
 
+                        // Subtle on-device Photo Filter strip (Gốc · Ấm áp · Trong trẻo · Đen trắng)
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 8) {
+                                ForEach(PhotoFilterPreset.allCases) { preset in
+                                    let active = selectedFilter == preset
+                                    Button {
+                                        UsTwoHaptics.light()
+                                        selectedFilter = preset
+                                        filteredPreviewImage = (preset == .original)
+                                            ? nil
+                                            : CameraMediaProcessor.applyFilter(preset, to: image)
+                                    } label: {
+                                        Text(preset.labelVi)
+                                            .font(.caption.weight(active ? .semibold : .medium))
+                                            .foregroundStyle(active ? UsTwoTheme.onAccent : UsTwoTheme.textPrimary)
+                                            .padding(.horizontal, 13)
+                                            .padding(.vertical, 7)
+                                            .background(active ? UsTwoTheme.accent : UsTwoTheme.surfaceElevated)
+                                            .clipShape(Capsule())
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                        }
+
                         // Underlined caption input
                         VStack(spacing: 6) {
                             HStack(spacing: 8) {
-                                TextField("Viết lời nhắn hiển thị trên ảnh…", text: $caption)
+                                TextField("Viết lời nhắn hiển thị giữa ảnh…", text: $caption)
                                     .font(.body)
                                     .foregroundStyle(UsTwoTheme.textPrimary)
                                     .focused($isCaptionFocused)
@@ -535,6 +647,50 @@ public struct CaptureTabView: View {
                                     .accessibilityHidden(true)
                             }
                             Divider().overlay(UsTwoTheme.divider)
+                        }
+
+                        // Font & Color picker for photo text
+                        VStack(alignment: .leading, spacing: 10) {
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 8) {
+                                    ForEach(CaptionFontStyle.allCases) { style in
+                                        Button {
+                                            UsTwoHaptics.light()
+                                            captionFontStyle = style
+                                        } label: {
+                                            Text(style.labelVi)
+                                                .font(style.swiftUIFont(size: 13))
+                                                .foregroundStyle(captionFontStyle == style ? UsTwoTheme.onAccent : UsTwoTheme.textPrimary)
+                                                .padding(.horizontal, 12)
+                                                .padding(.vertical, 6)
+                                                .background(captionFontStyle == style ? UsTwoTheme.accent : UsTwoTheme.surfaceElevated)
+                                                .clipShape(Capsule())
+                                        }
+                                        .buttonStyle(.plain)
+                                    }
+                                }
+                            }
+
+                            HStack(spacing: 12) {
+                                ForEach(StyledCaption.paletteHexes, id: \.self) { hex in
+                                    Button {
+                                        UsTwoHaptics.light()
+                                        captionColorHex = hex
+                                    } label: {
+                                        Circle()
+                                            .fill(StyledCaption.colorFromHex(hex))
+                                            .frame(width: 26, height: 26)
+                                            .overlay(
+                                                Circle().stroke(
+                                                    captionColorHex == hex ? UsTwoTheme.accent : UsTwoTheme.divider,
+                                                    lineWidth: captionColorHex == hex ? 2.5 : 1
+                                                )
+                                            )
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                                Spacer()
+                            }
                         }
 
                         Text(replyContext != nil
@@ -623,6 +779,8 @@ public struct CaptureTabView: View {
             if camera.isAuthorized && camera.isCameraHardwareAvailable,
                let data = await camera.capturePhoto(), !Task.isCancelled {
                 capturedData = data
+                selectedFilter = .original
+                filteredPreviewImage = nil
                 pendingClientId = nil
                 sendError = nil
                 isQueuedOfflineNotice = false
@@ -631,6 +789,8 @@ public struct CaptureTabView: View {
                 #if USTWO_PREVIEW
                 capturedData = PreviewAssetFactory.cameraViewfinderCatData()
                     ?? PreviewAssetFactory.makeSamplePhoto(index: 3, title: "Khoảnh khắc mới", isLandscape: false)
+                selectedFilter = .original
+                filteredPreviewImage = nil
                 pendingClientId = nil
                 sendError = nil
                 isQueuedOfflineNotice = false
@@ -647,6 +807,8 @@ public struct CaptureTabView: View {
 
     private func resetAfterCancelOrDiscard() {
         capturedData = nil
+        selectedFilter = .original
+        filteredPreviewImage = nil
         caption = ""
         allowWidget = true
         isOneTime = false
@@ -655,6 +817,65 @@ public struct CaptureTabView: View {
         deliveryStatusText = nil
         isQueuedOfflineNotice = false
         Task { await camera.checkAndStart() }
+    }
+
+    private var flashIconName: String {
+        switch camera.flashMode {
+        case .on: return "bolt.fill"
+        case .auto: return "bolt"
+        case .off: return "bolt.slash"
+        @unknown default: return "bolt.slash"
+        }
+    }
+
+    private var flashAccessibilityLabel: String {
+        switch camera.flashMode {
+        case .on: return "Đèn flash đang bật"
+        case .auto: return "Đèn flash tự động"
+        case .off: return "Đèn flash đang tắt"
+        @unknown default: return "Đèn flash"
+        }
+    }
+
+    private func showFocusReticle(at point: CGPoint) {
+        withAnimation(.spring(response: 0.22, dampingFraction: 0.72)) {
+            focusIndicatorPoint = point
+            showExposureSlider = true
+        }
+        scheduleFocusReticleHide()
+    }
+
+    private func scheduleFocusReticleHide() {
+        focusHideTask?.cancel()
+        focusHideTask = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(3.0))
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeOut(duration: 0.25)) {
+                focusIndicatorPoint = nil
+                showExposureSlider = false
+            }
+        }
+    }
+
+    private func isZoomPresetActive(_ preset: CGFloat) -> Bool {
+        let presets = camera.quickZoomPresets
+        guard let nearest = presets.min(by: { abs($0 - camera.currentDisplayZoom) < abs($1 - camera.currentDisplayZoom) }) else {
+            return false
+        }
+        return nearest == preset
+    }
+
+    private func formatZoomPreset(_ val: CGFloat) -> String {
+        if val < 1.0 { return "0.5" }
+        return "\(Int(val.rounded()))"
+    }
+
+    private func formatZoomLabel(_ val: CGFloat) -> String {
+        let rounded = (val * 10).rounded() / 10
+        if abs(rounded - rounded.rounded()) < 0.05 {
+            return "\(Int(rounded.rounded()))×"
+        }
+        return String(format: "%.1f×", rounded)
     }
 
     private func sendProcessedPhoto(rawData: Data) async {
@@ -675,13 +896,14 @@ public struct CaptureTabView: View {
             resolvedReplyMsgId = await env.resolveLinkedMessageId(for: replyCtx)
         }
 
-        guard let processed = CameraMediaProcessor.sanitizeAndCompress(imageData: rawData) else {
+        let filteredBytes = CameraMediaProcessor.applyFilter(selectedFilter, toData: rawData) ?? rawData
+        guard let processed = CameraMediaProcessor.sanitizeAndCompress(imageData: filteredBytes) else {
             deliveryStatusText = nil
             sendError = "Không thể xử lý ảnh. Hãy thử chọn ảnh khác."
             return
         }
 
-        let trimmedCaption = caption.trimmingCharacters(in: .whitespacesAndNewlines)
+        let encodedCaption = StyledCaption.encode(text: caption, fontStyle: captionFontStyle, colorHex: captionColorHex)
         let filename = "upload_\(UUID().uuidString.lowercased()).jpg"
 
         do {
@@ -692,7 +914,7 @@ public struct CaptureTabView: View {
                     coupleId: couple.id,
                     senderId: uid,
                     localMediaFilename: filename,
-                    caption: trimmedCaption.isEmpty ? nil : trimmedCaption,
+                    caption: encodedCaption.isEmpty ? nil : encodedCaption,
                     allowWidget: allowWidget,
                     existingClientId: pendingClientId
                 )
@@ -701,7 +923,7 @@ public struct CaptureTabView: View {
                     coupleId: couple.id,
                     senderId: uid,
                     kind: "photo",
-                    body: trimmedCaption.isEmpty ? nil : trimmedCaption,
+                    body: caption.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : caption.trimmingCharacters(in: .whitespacesAndNewlines),
                     localMediaFilename: filename,
                     replyTo: resolvedReplyMsgId,
                     isOneTime: isOneTime,
@@ -732,6 +954,8 @@ public struct CaptureTabView: View {
     private func finishAndNavigateAfterSend() {
         let dest = sendDestination
         capturedData = nil
+        selectedFilter = .original
+        filteredPreviewImage = nil
         caption = ""
         allowWidget = true
         isOneTime = false
@@ -784,15 +1008,57 @@ private struct RuleOfThirdsGridOverlay: View {
 
 private struct CameraPreviewRepresentable: UIViewRepresentable {
     let session: AVCaptureSession
+    let onTapFocus: (CGPoint, CGPoint) -> Void
+    let onDoubleTapFlip: () -> Void
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(onTapFocus: onTapFocus, onDoubleTapFlip: onDoubleTapFlip)
+    }
 
     func makeUIView(context: Context) -> PreviewUIView {
         let view = PreviewUIView()
         view.previewLayer.session = session
         view.previewLayer.videoGravity = .resizeAspectFill
+        context.coordinator.previewView = view
+
+        let doubleTap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleDoubleTap(_:)))
+        doubleTap.numberOfTapsRequired = 2
+
+        let singleTap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleSingleTap(_:)))
+        singleTap.numberOfTapsRequired = 1
+        singleTap.require(toFail: doubleTap)
+
+        view.addGestureRecognizer(doubleTap)
+        view.addGestureRecognizer(singleTap)
         return view
     }
 
-    func updateUIView(_ uiView: PreviewUIView, context: Context) {}
+    func updateUIView(_ uiView: PreviewUIView, context: Context) {
+        context.coordinator.onTapFocus = onTapFocus
+        context.coordinator.onDoubleTapFlip = onDoubleTapFlip
+    }
+
+    final class Coordinator: NSObject {
+        var onTapFocus: (CGPoint, CGPoint) -> Void
+        var onDoubleTapFlip: () -> Void
+        weak var previewView: PreviewUIView?
+
+        init(onTapFocus: @escaping (CGPoint, CGPoint) -> Void, onDoubleTapFlip: @escaping () -> Void) {
+            self.onTapFocus = onTapFocus
+            self.onDoubleTapFlip = onDoubleTapFlip
+        }
+
+        @objc func handleSingleTap(_ gesture: UITapGestureRecognizer) {
+            guard let view = previewView else { return }
+            let viewPoint = gesture.location(in: view)
+            let devicePoint = view.previewLayer.captureDevicePointConverted(fromLayerPoint: viewPoint)
+            onTapFocus(devicePoint, viewPoint)
+        }
+
+        @objc func handleDoubleTap(_ gesture: UITapGestureRecognizer) {
+            onDoubleTapFlip()
+        }
+    }
 
     final class PreviewUIView: UIView {
         override class var layerClass: AnyClass { AVCaptureVideoPreviewLayer.self }
