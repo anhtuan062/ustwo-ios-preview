@@ -36,6 +36,14 @@ echo "=== [1/4] Generating Xcode project via XcodeGen ==="
 xcodegen generate --spec project.yml
 xcodebuild -project UsTwo.xcodeproj -list
 
+EXTRA_ARGS=()
+if [[ -n "${USTWO_SUPABASE_URL:-}" ]]; then
+  EXTRA_ARGS+=("USTWO_SUPABASE_URL=${USTWO_SUPABASE_URL}")
+fi
+if [[ -n "${USTWO_SUPABASE_PUBLISHABLE_KEY:-}" ]]; then
+  EXTRA_ARGS+=("USTWO_SUPABASE_PUBLISHABLE_KEY=${USTWO_SUPABASE_PUBLISHABLE_KEY}")
+fi
+
 echo "=== [2/4] Building Release iphoneos (${SCHEME} / ${CONFIG}) ==="
 xcodebuild \
   -project UsTwo.xcodeproj \
@@ -48,6 +56,7 @@ xcodebuild \
   CODE_SIGNING_ALLOWED=NO \
   CODE_SIGNING_REQUIRED=NO \
   CODE_SIGN_IDENTITY="" \
+  ${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"} \
   build
 
 echo "=== [3/4] Resolving exact TARGET_BUILD_DIR + FULL_PRODUCT_NAME ==="

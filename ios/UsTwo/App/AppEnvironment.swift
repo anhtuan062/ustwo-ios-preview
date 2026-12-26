@@ -52,7 +52,8 @@ public enum AppAuthRoute: Equatable {
 @MainActor
 @Observable
 public final class AppEnvironment {
-    public let config: AppConfig
+    public private(set) var config: AppConfig
+    private let baseConfig: AppConfig
     public let clock: ClockProtocol
     public let secureStore: SecureStoreProtocol
     public let mediaStore: ProtectedMediaStore
@@ -118,19 +119,21 @@ public final class AppEnvironment {
         modelContext: ModelContext? = nil,
         seenStore: MomentSeenStore = MomentSeenStore()
     ) {
-        self.config = config
+        self.baseConfig = config
+        let effectiveConfig = (gateway == nil) ? config.applyingRuntimeOverride(from: secureStore) : config
+        self.config = effectiveConfig
         self.clock = clock
         self.secureStore = secureStore
         self.seenStore = seenStore
         self.mediaStore = ProtectedMediaStore(userNamespace: secureStore.getString(forKey: KeychainStore.Key.userId) ?? "guest")
-        self.widgetStore = WidgetSnapshotStore(appGroupIdentifier: config.appGroupIdentifier)
+        self.widgetStore = WidgetSnapshotStore(appGroupIdentifier: effectiveConfig.appGroupIdentifier)
         let resolvedGateway = gateway ?? SupabaseBackendGateway(config: config, secureStore: secureStore)
         self.gateway = resolvedGateway
         self.appLock = AppLockManager(store: secureStore)
         self.syncEngine = SyncEngine(gateway: resolvedGateway, mediaStore: self.mediaStore, clock: clock, modelContext: modelContext)
         self.realtime = RealtimeCoordinator()
         self.locationService = LocationPrivacyService(gateway: resolvedGateway, syncEngine: self.syncEngine, clock: clock)
-        self.notificationService = NotificationService(config: config, gateway: resolvedGateway, secureStore: secureStore)
+        self.notificationService = NotificationService(config: effectiveConfig, gateway: resolvedGateway, secureStore: secureStore)
         self.voiceHaptic = VoiceAndHapticService()
 
         #if USTWO_PREVIEW
@@ -143,12 +146,91 @@ public final class AppEnvironment {
         }
         #endif
 
-        if !config.isConfigured && gateway == nil {
+        if !effectiveConfig.isConfigured && gateway == nil {
             self.authRoute = .unconfigured
         }
 
         self.realtime.onRefreshSignal = { [weak self] in
             await self?.refreshDelta()
+        }
+    }
+
+    // MARK: - Runtime Server Connection Management (SideStore / Self-Hosted Supabase)
+
+    public var hasCustomServerOverride: Bool {
+        AppConfig.hasRuntimeOverride(in: secureStore)
+    }
+
+    /// Saves a validated Supabase Project URL + Publishable/anon key into device-local Keychain.
+    /// Allows configuring or switching servers right on iPhone without rebuilding the IPA.
+    public func saveRuntimeServerConfig(urlString: String, publishableKey: String) async throws {
+        let validated = try AppConfig.validateRuntimeInput(urlString: urlString, publishableKey: publishableKey)
+        let previousURL = config.supabaseURL?.absoluteString.lowercased()
+        let isSwitchingServer = previousURL != nil && previousURL != validated.url.absoluteString.lowercased()
+
+        if isSwitchingServer && authRoute == .ready {
+            await signOut()
+        }
+
+        try secureStore.setString(validated.url.absoluteString, forKey: KeychainStore.Key.customSupabaseURL)
+        try secureStore.setString(validated.key, forKey: KeychainStore.Key.customSupabasePublishableKey)
+        self.config = baseConfig.applyingRuntimeOverride(from: secureStore)
+
+        if authRoute == .unconfigured {
+            authRoute = .login
+        }
+    }
+
+    /// Removes device-local Keychain server override and falls back to Info.plist build config.
+    public func clearRuntimeServerConfig() async {
+        if authRoute == .ready {
+            await signOut()
+        }
+        secureStore.delete(forKey: KeychainStore.Key.customSupabaseURL)
+        secureStore.delete(forKey: KeychainStore.Key.customSupabasePublishableKey)
+        self.config = baseConfig
+        if !self.config.isConfigured {
+            authRoute = .unconfigured
+        } else {
+            authRoute = .login
+        }
+    }
+
+    /// Lightweight live connectivity check against `<url>/auth/v1/settings` using the publishable key.
+    public func testServerConnection(urlString: String, publishableKey: String) async -> (ok: Bool, message: String) {
+        let validated: (url: URL, key: String)
+        do {
+            validated = try AppConfig.validateRuntimeInput(urlString: urlString, publishableKey: publishableKey)
+        } catch {
+            return (false, error.localizedDescription)
+        }
+
+        let settingsURL = validated.url.appendingPathComponent("auth/v1/settings")
+        var req = URLRequest(url: settingsURL)
+        req.httpMethod = "GET"
+        req.timeoutInterval = 8
+        req.setValue(validated.key, forHTTPHeaderField: "apikey")
+        req.setValue("Bearer \(validated.key)", forHTTPHeaderField: "Authorization")
+
+        do {
+            let (data, resp) = try await URLSession.shared.data(for: req)
+            guard let http = resp as? HTTPURLResponse else {
+                return (false, "Không nhận được phản hồi hợp lệ từ máy chủ.")
+            }
+            if http.statusCode == 200 {
+                if let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                   let disableSignup = json["disable_signup"] as? Bool,
+                   disableSignup == false {
+                    return (true, "Kết nối thành công! Lưu ý: hãy tắt 'Allow new users to sign up' trong Supabase Auth để khóa chỉ 2 người dùng.")
+                }
+                return (true, "Kết nối máy chủ Supabase thành công và đã khóa đăng ký công khai.")
+            }
+            if http.statusCode == 401 || http.statusCode == 403 {
+                return (false, "Máy chủ từ chối khóa (HTTP \(http.statusCode)). Hãy kiểm tra lại Publishable / anon key.")
+            }
+            return (false, "Máy chủ trả về mã HTTP \(http.statusCode). Hãy kiểm tra lại Project URL.")
+        } catch {
+            return (false, "Không thể kết nối tới máy chủ: \(error.localizedDescription)")
         }
     }
 

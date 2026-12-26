@@ -14,14 +14,15 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
     }
 
     private func client() throws -> SupabaseClient {
-        guard config.isConfigured, let url = config.supabaseURL else {
+        let effective = config.applyingRuntimeOverride(from: secureStore)
+        guard effective.isConfigured, let url = effective.supabaseURL else {
             throw BackendError.notConfigured
         }
         let deviceSessionId = secureStore.getString(forKey: KeychainStore.Key.deviceSessionId) ?? ""
         let options = SupabaseClientOptions(
             global: .init(headers: deviceSessionId.isEmpty ? [:] : ["x-ustwo-device-session": deviceSessionId])
         )
-        let client = SupabaseClient(supabaseURL: url, supabaseKey: config.supabasePublishableKey, options: options)
+        let client = SupabaseClient(supabaseURL: url, supabaseKey: effective.supabasePublishableKey, options: options)
         self.cachedClient = client
         return client
     }

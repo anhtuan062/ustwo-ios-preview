@@ -105,6 +105,9 @@ jobs:
             spm-ios-${{ matrix.variant }}-
 
       - name: Build unsigned Release IPA (${{ matrix.variant }})
+        env:
+          USTWO_SUPABASE_URL: ${{ secrets.USTWO_SUPABASE_URL }}
+          USTWO_SUPABASE_PUBLISHABLE_KEY: ${{ secrets.USTWO_SUPABASE_PUBLISHABLE_KEY }}
         run: bash scripts/ci/build-ipa.sh "${{ matrix.variant }}" "${{ github.run_number }}" "${{ github.sha }}"
 
       - name: Verify IPA structure, Mach-O iOS platform & SHA-256

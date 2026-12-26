@@ -228,4 +228,37 @@ final class DomainAndPrivacyTests: XCTestCase {
         XCTAssertEqual(UsTwoDeepLink.parse(URL(string: "ustwo://touch/miss")!), .touch(kind: "miss"))
         XCTAssertEqual(UsTwoDeepLink.parse(URL(string: "ustwo://touch/note")!), .touch(kind: "note"))
     }
+
+    // SideStore runtime server configuration: HTTPS validation, service_role rejection & Keychain override
+    func testRuntimeServerConfigOverrideAndValidation() throws {
+        let store = InMemorySecureStore()
+        let base = AppConfig(
+            supabaseURL: URL(string: "https://127.0.0.1:54321"),
+            supabasePublishableKey: "",
+            buildFlavor: .core,
+            appGroupIdentifier: nil,
+            apnsEnvironment: "development",
+            widgetsEnabled: false,
+            apnsEnabled: false
+        )
+        XCTAssertFalse(base.isConfigured)
+
+        // Reject http for remote hosts
+        XCTAssertThrowsError(try AppConfig.validateRuntimeInput(urlString: "http://example.supabase.co", publishableKey: "sb_publishable_demo123")) { err in
+            XCTAssertEqual(err as? ServerConfigValidationError, .insecureScheme)
+        }
+        // Reject sb_secret_ keys
+        XCTAssertThrowsError(try AppConfig.validateRuntimeInput(urlString: "https://demo.supabase.co", publishableKey: "sb_secret_should_fail")) { err in
+            XCTAssertEqual(err as? ServerConfigValidationError, .secretKeyRejected)
+        }
+
+        // Valid Keychain override activates AppConfig cleanly
+        try store.setString("https://demo123.supabase.co/", forKey: KeychainStore.Key.customSupabaseURL)
+        try store.setString("sb_publishable_valid_key_123", forKey: KeychainStore.Key.customSupabasePublishableKey)
+        let overridden = base.applyingRuntimeOverride(from: store)
+        XCTAssertTrue(overridden.isConfigured)
+        XCTAssertEqual(overridden.supabaseURL?.absoluteString, "https://demo123.supabase.co")
+        XCTAssertEqual(overridden.supabasePublishableKey, "sb_publishable_valid_key_123")
+        XCTAssertTrue(AppConfig.hasRuntimeOverride(in: store))
+    }
 }

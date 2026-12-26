@@ -23,6 +23,8 @@ public final class KeychainStore: SecureStoreProtocol, @unchecked Sendable {
         public static let deviceIdentifier = "ustwo.device.identifier"
         public static let deviceSessionId = "ustwo.device.session_id"
         public static let appLockEnabled = "ustwo.security.app_lock_enabled"
+        public static let customSupabaseURL = "ustwo.server.supabase_url"
+        public static let customSupabasePublishableKey = "ustwo.server.supabase_publishable_key"
     }
 
     public func setString(_ value: String, forKey key: String) throws {

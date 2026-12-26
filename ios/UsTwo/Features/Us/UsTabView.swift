@@ -382,6 +382,9 @@ public struct FunHubView: View {
 
 /// Cài đặt — Editorial settings hub accessed from gear icon in Hai đứa (05-Hai-dua.png -> R08 / R16–R18).
 public struct SettingsHubView: View {
+    @Environment(AppEnvironment.self) private var env
+    @State private var showServerSheet = false
+
     public var body: some View {
         ZStack {
             UsTwoTheme.background.ignoresSafeArea()
@@ -428,6 +431,20 @@ public struct SettingsHubView: View {
                     }
                     .buttonStyle(.plain)
                     Divider().overlay(UsTwoTheme.divider)
+
+                    #if !USTWO_PREVIEW
+                    Button {
+                        showServerSheet = true
+                    } label: {
+                        UsTwoHairlineRow(
+                            title: "Máy chủ kết nối",
+                            subtitle: env.config.supabaseURL?.host() ?? "Chưa cấu hình máy chủ Supabase",
+                            systemImage: "server.rack"
+                        )
+                    }
+                    .buttonStyle(.plain)
+                    Divider().overlay(UsTwoTheme.divider)
+                    #endif
                 }
                 .padding(.horizontal, 20)
                 .padding(.top, 12)
@@ -435,5 +452,8 @@ public struct SettingsHubView: View {
         }
         .navigationTitle("Cài đặt")
         .navigationBarTitleDisplayMode(.large)
+        .sheet(isPresented: $showServerSheet) {
+            ServerConnectionSheet()
+        }
     }
 }
