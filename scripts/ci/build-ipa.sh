@@ -71,10 +71,10 @@ BUILD_SETTINGS="$(xcodebuild \
   CODE_SIGNING_REQUIRED=NO \
   -showBuildSettings)"
 
-TARGET_BUILD_DIR="$(printf '%s\n' "${BUILD_SETTINGS}" | awk -F ' = ' '/ TARGET_BUILD_DIR = /{print $2; exit}')"
-FULL_PRODUCT_NAME="$(printf '%s\n' "${BUILD_SETTINGS}" | awk -F ' = ' '/ FULL_PRODUCT_NAME = /{print $2; exit}')"
-SDK_NAME="$(printf '%s\n' "${BUILD_SETTINGS}" | awk -F ' = ' '/ SDK_NAME = /{print $2; exit}')"
-DEPLOY_TARGET="$(printf '%s\n' "${BUILD_SETTINGS}" | awk -F ' = ' '/ IPHONEOS_DEPLOYMENT_TARGET = /{print $2; exit}')"
+TARGET_BUILD_DIR="$(awk -F ' = ' '/ TARGET_BUILD_DIR = / && !seen {print $2; seen=1}' <<< "${BUILD_SETTINGS}")"
+FULL_PRODUCT_NAME="$(awk -F ' = ' '/ FULL_PRODUCT_NAME = / && !seen {print $2; seen=1}' <<< "${BUILD_SETTINGS}")"
+SDK_NAME="$(awk -F ' = ' '/ SDK_NAME = / && !seen {print $2; seen=1}' <<< "${BUILD_SETTINGS}")"
+DEPLOY_TARGET="$(awk -F ' = ' '/ IPHONEOS_DEPLOYMENT_TARGET = / && !seen {print $2; seen=1}' <<< "${BUILD_SETTINGS}")"
 APP_PATH="${TARGET_BUILD_DIR}/${FULL_PRODUCT_NAME}"
 
 if [[ ! -f "${APP_PATH}/Info.plist" ]]; then
