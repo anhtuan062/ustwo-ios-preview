@@ -15,6 +15,7 @@ public struct AlbumAndMemoryMapView: View {
     @Environment(AppEnvironment.self) private var env
     @State private var selectedSection = 0 // 0 = Ảnh, 1 = Địa điểm
     @State private var activeFilter: AlbumFilter = .all
+    @State private var searchText = ""
     @State private var columnCount = 3
     @State private var isSelecting = false
     @State private var selectedIds: Set<UUID> = []
@@ -28,10 +29,9 @@ public struct AlbumAndMemoryMapView: View {
     @State private var mapFilter: String = "all" // all | visited | planned
     @State private var pinSaveError: String?
 
-    enum AlbumFilter: String, CaseIterable, Identifiable {
+    enum AlbumFilter: String, Identifiable {
         case all = "Tất cả"
         case videos = "Video"
-        case saved = "Đã lưu"
         case fromPartner = "Từ người ấy"
         case fromSelf = "Của mình"
         case widgetAllowed = "Widget"
@@ -39,20 +39,69 @@ public struct AlbumAndMemoryMapView: View {
     }
 
     private var filteredMoments: [MomentItem] {
-        env.moments.filter { m in
+        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        return env.moments.filter { m in
+            let matchesFilter: Bool
             switch activeFilter {
-            case .all: return true
+            case .all: matchesFilter = true
             case .videos:
-                if let d = m.localThumbnailData ?? env.mediaCache[m.mediaId] {
-                    return CameraMediaProcessor.isMP4VideoData(d)
+                if let data = m.localThumbnailData ?? env.mediaCache[m.mediaId] {
+                    matchesFilter = CameraMediaProcessor.isMP4VideoData(data)
+                } else {
+                    matchesFilter = false
                 }
-                return false
-            case .saved: return env.savedMomentIds.contains(m.id)
-            case .fromPartner: return m.senderId != env.activeUserId
-            case .fromSelf: return m.senderId == env.activeUserId
-            case .widgetAllowed: return m.allowWidget
+            case .fromPartner: matchesFilter = m.senderId != env.activeUserId
+            case .fromSelf: matchesFilter = m.senderId == env.activeUserId
+            case .widgetAllowed: matchesFilter = m.allowWidget
+            }
+            guard matchesFilter, !query.isEmpty else { return matchesFilter }
+
+            let components = Calendar.current.dateComponents([.month, .year], from: m.createdAt)
+            let month = components.month ?? 0
+            let year = components.year ?? 0
+            let senderLabel = m.senderId == env.activeUserId ? "của mình" : "từ người ấy"
+            let searchableValues = [
+                m.caption ?? "",
+                senderLabel,
+                "tháng \(month) \(year)",
+                "\(month)/\(year)",
+                String(year)
+            ]
+            return searchableValues.contains {
+                $0.range(of: query, options: [.caseInsensitive, .diacriticInsensitive]) != nil
             }
         }
+    }
+
+    private var secondaryFilterTitle: String {
+        switch activeFilter {
+        case .fromPartner: return "Người ấy"
+        case .fromSelf: return "Của mình"
+        case .widgetAllowed: return "Widget"
+        case .all, .videos: return "Lọc thêm"
+        }
+    }
+
+    private var isSecondaryAlbumFilterActive: Bool {
+        switch activeFilter {
+        case .fromPartner, .fromSelf, .widgetAllowed: return true
+        case .all, .videos: return false
+        }
+    }
+
+    private func albumFilterChip(title: String, filter: AlbumFilter) -> some View {
+        Button {
+            activeFilter = filter
+        } label: {
+            Text(title)
+                .font(.caption.weight(.medium))
+                .foregroundStyle(activeFilter == filter ? UsTwoTheme.onAccent : UsTwoTheme.textSecondary)
+                .padding(.horizontal, 11)
+                .padding(.vertical, 7)
+                .background(activeFilter == filter ? UsTwoTheme.accent : UsTwoTheme.surfaceElevated)
+                .clipShape(Capsule())
+        }
+        .buttonStyle(.plain)
     }
 
     private var groupedByMonth: [(key: String, title: String, items: [MomentItem])] {
@@ -200,40 +249,88 @@ public struct AlbumAndMemoryMapView: View {
         let gridCols = Array(repeating: GridItem(.flexible(), spacing: UsTwoTheme.gridGap), count: columnCount)
 
         return VStack(spacing: 0) {
-            // Subtle filter row + 2/3-col toggle
-            HStack(spacing: 8) {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach(AlbumFilter.allCases) { filter in
-                            Button {
-                                activeFilter = filter
-                            } label: {
-                                Text(filter == .fromPartner ? "Từ \(env.partnerDisplayLabel)" : filter.rawValue)
-                                    .font(.caption.weight(.medium))
-                                    .foregroundStyle(activeFilter == filter ? UsTwoTheme.onAccent : UsTwoTheme.textSecondary)
-                                    .padding(.horizontal, 12)
-                                    .padding(.vertical, 6)
-                                    .background(activeFilter == filter ? UsTwoTheme.accent : UsTwoTheme.surfaceElevated)
-                                    .clipShape(Capsule())
-                            }
-                            .buttonStyle(.plain)
-                        }
-                    }
-                    .padding(.leading, 16)
-                }
-
-                Button {
-                    columnCount = (columnCount == 3) ? 2 : 3
-                } label: {
-                    Image(systemName: columnCount == 3 ? "square.grid.2x2" : "square.grid.3x3")
-                        .font(.subheadline)
+            VStack(spacing: 9) {
+                HStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.subheadline.weight(.medium))
                         .foregroundStyle(UsTwoTheme.textSecondary)
-                        .frame(width: 36, height: 36)
+                    TextField("Tìm chú thích, tháng, năm", text: $searchText)
+                        .font(.subheadline)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .accessibilityLabel("Tìm ảnh theo chú thích, tháng hoặc năm")
+                    if !searchText.isEmpty {
+                        Button {
+                            searchText = ""
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .foregroundStyle(UsTwoTheme.textSecondary.opacity(0.75))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Xóa nội dung tìm kiếm")
+                    }
                 }
-                .padding(.trailing, 12)
-                .accessibilityLabel(columnCount == 3 ? "Chuyển sang lưới 2 cột" : "Chuyển sang lưới 3 cột")
+                .padding(.horizontal, 11)
+                .frame(height: 39)
+                .background(UsTwoTheme.surfaceElevated)
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .padding(.horizontal, 16)
+
+                HStack(spacing: 7) {
+                    albumFilterChip(title: "Tất cả", filter: .all)
+                    albumFilterChip(title: "Video", filter: .videos)
+
+                    Menu {
+                        Button {
+                            activeFilter = .fromSelf
+                        } label: {
+                            if activeFilter == .fromSelf { Label("Ảnh của mình", systemImage: "checkmark") }
+                            else { Text("Ảnh của mình") }
+                        }
+                        Button {
+                            activeFilter = .fromPartner
+                        } label: {
+                            if activeFilter == .fromPartner { Label("Ảnh từ người ấy", systemImage: "checkmark") }
+                            else { Text("Ảnh từ người ấy") }
+                        }
+                        Button {
+                            activeFilter = .widgetAllowed
+                        } label: {
+                            if activeFilter == .widgetAllowed { Label("Cho phép Widget", systemImage: "checkmark") }
+                            else { Text("Cho phép Widget") }
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "slider.horizontal.3")
+                            Text(secondaryFilterTitle)
+                            Image(systemName: "chevron.down")
+                                .font(.system(size: 9, weight: .semibold))
+                        }
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(isSecondaryAlbumFilterActive ? UsTwoTheme.onAccent : UsTwoTheme.textSecondary)
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 7)
+                        .background(isSecondaryAlbumFilterActive ? UsTwoTheme.accent : UsTwoTheme.surfaceElevated)
+                        .clipShape(Capsule())
+                    }
+                    .accessibilityLabel("Lọc ảnh theo người gửi hoặc Widget")
+
+                    Spacer(minLength: 0)
+
+                    Button {
+                        columnCount = (columnCount == 3) ? 2 : 3
+                    } label: {
+                        Image(systemName: columnCount == 3 ? "square.grid.2x2" : "square.grid.3x3")
+                            .font(.subheadline)
+                            .foregroundStyle(UsTwoTheme.textSecondary)
+                            .frame(width: 34, height: 32)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(columnCount == 3 ? "Chuyển sang lưới 2 cột" : "Chuyển sang lưới 3 cột")
+                }
+                .padding(.horizontal, 16)
             }
-            .padding(.bottom, 10)
+            .padding(.bottom, 9)
 
             if env.moments.isEmpty {
                 Spacer()
@@ -250,11 +347,17 @@ public struct AlbumAndMemoryMapView: View {
                 Spacer()
                 UsTwoEmptyStateView(
                     icon: "line.3.horizontal.decrease.circle",
-                    title: "Không có ảnh khớp bộ lọc",
-                    subtitle: "Chưa có khoảnh khắc nào trong mục \"\(activeFilter.rawValue)\".",
-                    actionTitle: "Xóa lọc"
+                    title: searchText.isEmpty ? "Không có ảnh khớp bộ lọc" : "Không tìm thấy khoảnh khắc",
+                    subtitle: searchText.isEmpty
+                        ? "Thử chọn một bộ lọc khác."
+                        : "Không có ảnh phù hợp với “\(searchText)”.",
+                    actionTitle: searchText.isEmpty ? "Xóa lọc" : "Xóa tìm kiếm"
                 ) {
-                    activeFilter = .all
+                    if searchText.isEmpty {
+                        activeFilter = .all
+                    } else {
+                        searchText = ""
+                    }
                 }
                 Spacer()
             } else {
@@ -262,10 +365,16 @@ public struct AlbumAndMemoryMapView: View {
                     LazyVStack(alignment: .leading, spacing: 18) {
                         ForEach(groupedByMonth, id: \.key) { group in
                             VStack(alignment: .leading, spacing: 8) {
-                                Text(group.title)
-                                    .font(.subheadline.weight(.medium))
-                                    .foregroundStyle(UsTwoTheme.textSecondary)
-                                    .padding(.horizontal, 16)
+                                HStack {
+                                    Text(group.title)
+                                        .font(.subheadline.weight(.medium))
+                                        .foregroundStyle(UsTwoTheme.textSecondary)
+                                    Spacer()
+                                    Text("\(group.items.count) khoảnh khắc")
+                                        .font(.caption2.weight(.medium))
+                                        .foregroundStyle(UsTwoTheme.textSecondary.opacity(0.8))
+                                }
+                                .padding(.horizontal, 16)
 
                                 LazyVGrid(columns: gridCols, spacing: UsTwoTheme.gridGap) {
                                     ForEach(group.items) { moment in
