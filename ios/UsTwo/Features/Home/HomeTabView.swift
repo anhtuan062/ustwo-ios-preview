@@ -22,8 +22,8 @@ public struct HomeTabView: View {
     @ScaledMetric(relativeTo: .largeTitle) private var heroCounterFontSize: CGFloat = 42
     @ScaledMetric(relativeTo: .caption) private var heroCounterLabelFontSize: CGFloat = 12
     @ScaledMetric(relativeTo: .caption2) private var heroDurationFontSize: CGFloat = 10.5
-    @ScaledMetric(relativeTo: .body) private var heroCoverHeight: CGFloat = 218
-    @ScaledMetric(relativeTo: .body) private var heroCounterCardHeight: CGFloat = 146
+    @ScaledMetric(relativeTo: .body) private var heroCoverHeight: CGFloat = 252
+    @ScaledMetric(relativeTo: .body) private var heroCounterCardHeight: CGFloat = 170
     @ScaledMetric(relativeTo: .caption) private var heroWeatherTemperatureFontSize: CGFloat = 12
     @ScaledMetric(relativeTo: .caption2) private var heroWeatherDetailFontSize: CGFloat = 10.5
     @ScaledMetric(relativeTo: .body) private var heroClusterScale: CGFloat = 1
@@ -357,33 +357,34 @@ public struct HomeTabView: View {
                                 Text("\(loveDays)")
                                     .font(UsTwoTheme.editorialDisplay(heroCounterFontSize))
                                     .monospacedDigit()
-                                    .foregroundStyle(Color(red: 0.48, green: 0.07, blue: 0.14))
+                                    .foregroundStyle(Color(red: 1.0, green: 0.96, blue: 0.91))
+                                    .shadow(color: .black.opacity(0.55), radius: 4, y: 2)
                                     .lineLimit(1)
                                     .minimumScaleFactor(0.65)
                                 Text(counterLabel)
                                     .font(.system(size: heroCounterLabelFontSize, weight: .semibold))
-                                    .foregroundStyle(Color(red: 0.34, green: 0.18, blue: 0.16))
+                                    .foregroundStyle(Color(red: 1.0, green: 0.96, blue: 0.91))
+                                    .shadow(color: .black.opacity(0.55), radius: 3, y: 1)
                                     .multilineTextAlignment(.center)
                                     .lineLimit(2)
                                 if let breakdown {
                                     Text(breakdown)
                                         .font(.system(size: heroDurationFontSize - 1, weight: .medium))
-                                        .foregroundStyle(Color(red: 0.42, green: 0.31, blue: 0.28))
+                                        .foregroundStyle(Color.white.opacity(0.94))
+                                        .shadow(color: .black.opacity(0.55), radius: 3, y: 1)
                                         .lineLimit(2)
                                         .multilineTextAlignment(.center)
                                 }
                             } else {
                                 Text("Đặt ngày bắt đầu")
                                     .font(.caption.weight(.semibold))
-                                    .foregroundStyle(Color(red: 0.34, green: 0.18, blue: 0.16))
+                                    .foregroundStyle(Color(red: 1.0, green: 0.96, blue: 0.91))
+                                    .shadow(color: .black.opacity(0.55), radius: 3, y: 1)
                                     .multilineTextAlignment(.center)
                             }
                         }
-                        .frame(width: 132, height: heroCounterCardHeight)
-                        .background(Color(red: 0.99, green: 0.96, blue: 0.90), in: RoundedRectangle(cornerRadius: 25, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 25, style: .continuous).stroke(.white.opacity(0.9), lineWidth: 1.5))
-                        .shadow(color: Color.black.opacity(0.20), radius: 10, y: 5)
-                        .contentShape(RoundedRectangle(cornerRadius: 25, style: .continuous))
+                        .frame(width: 142, height: heroCounterCardHeight)
+                        .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(loveDays.map { "\($0) ngày, \(counterLabel). Chỉnh sửa thông tin hai đứa." } ?? "Đặt ngày bắt đầu")
@@ -424,15 +425,15 @@ public struct HomeTabView: View {
             .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
             .overlay {
                 RoundedRectangle(cornerRadius: 22, style: .continuous)
-                    .stroke(Color(red: 0.79, green: 0.66, blue: 0.54).opacity(0.42), lineWidth: 1)
+                    .stroke(Color(red: 0.79, green: 0.66, blue: 0.54).opacity(0.24), lineWidth: 1)
             }
             .overlay {
                 RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .stroke(.white.opacity(0.32), lineWidth: 0.8)
+                    .stroke(.white.opacity(0.18), lineWidth: 0.8)
                     .padding(3)
                     .allowsHitTesting(false)
             }
-            .shadow(color: Color(red: 0.45, green: 0.29, blue: 0.20).opacity(0.12), radius: 14, y: 6)
+            .shadow(color: Color(red: 0.45, green: 0.29, blue: 0.20).opacity(0.09), radius: 14, y: 6)
 
             HStack(spacing: 0) {
                 homeWeatherColumn(
