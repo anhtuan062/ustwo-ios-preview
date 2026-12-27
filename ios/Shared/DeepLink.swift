@@ -12,6 +12,7 @@ public enum UsTwoDeepLink: Equatable, Sendable {
     case letter(id: UUID)
     case dailyQuestion
     case pet
+    case pair(purpose: String, code: String)
 
     public var url: URL {
         switch self {
@@ -36,6 +37,8 @@ public enum UsTwoDeepLink: Equatable, Sendable {
             return URL(string: "ustwo://daily-question")!
         case .pet:
             return URL(string: "ustwo://pet")!
+        case .pair(let purpose, let code):
+            return URL(string: "ustwo://pair?purpose=\(purpose)&code=\(code.uppercased())")!
         }
     }
 
@@ -73,6 +76,18 @@ public enum UsTwoDeepLink: Equatable, Sendable {
             return .dailyQuestion
         case "pet":
             return .pet
+        case "pair":
+            let comps = URLComponents(url: url, resolvingAgainstBaseURL: false)
+            let purpose = (comps?.queryItems?.first(where: { $0.name == "purpose" })?.value ?? "widgetkit").lowercased()
+            let code = (comps?.queryItems?.first(where: { $0.name == "code" })?.value ?? "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .uppercased()
+            guard ["widgetkit", "scriptable", "notify"].contains(purpose),
+                  code.count == 6,
+                  code.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber) }) else {
+                return nil
+            }
+            return .pair(purpose: purpose, code: code)
         default:
             return nil
         }

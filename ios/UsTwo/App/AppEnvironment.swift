@@ -65,6 +65,7 @@ public final class AppEnvironment {
     public let locationService: LocationPrivacyService
     public let notificationService: NotificationService
     public let voiceHaptic: VoiceAndHapticService
+    public let autoStatus: AutoStatusService
     public let seenStore: MomentSeenStore
 
     // Navigation & Auth State (per-tab path persistence, B06 / U05 / V6)
@@ -102,6 +103,10 @@ public final class AppEnvironment {
     public var lastSeq: Int64 = 0
     public var todayMissCount: Int = 0
     public var mutualMissBanner: String?
+    public var recentTouches: [TouchEventItem] = []
+    public var incomingScreenTouch: TouchEventItem?
+    public var showScreenTouchComposer: Bool = false
+    public var screenTouchComposerInitialTab: Int = 0
     public var savedMomentIds: Set<UUID> = []
     public var momentReactions: [UUID: [UUID: String]] = [:]
     public var unreadLettersCount: Int = 0
@@ -150,6 +155,7 @@ public final class AppEnvironment {
         self.locationService = LocationPrivacyService(gateway: resolvedGateway, syncEngine: self.syncEngine, clock: clock)
         self.notificationService = NotificationService(config: effectiveConfig, gateway: resolvedGateway, secureStore: secureStore)
         self.voiceHaptic = VoiceAndHapticService()
+        self.autoStatus = AutoStatusService()
 
         #if USTWO_PREVIEW
         let args = ProcessInfo.processInfo.arguments
@@ -167,6 +173,15 @@ public final class AppEnvironment {
 
         self.realtime.onRefreshSignal = { [weak self] in
             await self?.refreshDelta()
+        }
+        self.locationService.onOwnLocationUpdated = { [weak self] loc in
+            self?.autoStatus.ingestLocationFix(loc)
+        }
+        self.autoStatus.onPublishAutoStatus = { [weak self] detected in
+            await self?.publishAutoDetectedStatus(detected)
+        }
+        UsTwoShortcutBridge.shared.onApplyStatus = { [weak self] preset, customText in
+            await self?.applyShortcutStatus(preset: preset, customText: customText)
         }
     }
 
@@ -388,6 +403,7 @@ public final class AppEnvironment {
         if updated.status == "active" {
             authRoute = .ready
             await bootstrapActiveCouple(updated)
+            flushPendingDeepLinkAfterUnlock()
         } else {
             authRoute = .pairConfirmation
         }
@@ -426,6 +442,7 @@ public final class AppEnvironment {
     public func cleanupSensitiveLocalState() async {
         voiceHaptic.stopAllPlayback()
         voiceHaptic.cancelRecording()
+        autoStatus.stopMonitoring()
         realtime.detach()
         await locationService.stopSharingImmediately(revertToPrevious: false)
         locationService.clearPartnerState()
@@ -465,6 +482,7 @@ public final class AppEnvironment {
         case "active":
             authRoute = .ready
             await bootstrapActiveCouple(summary)
+            flushPendingDeepLinkAfterUnlock()
         case "disconnected":
             authRoute = .disconnected
         default:
@@ -518,6 +536,10 @@ public final class AppEnvironment {
         self.cameraReplyContext = nil
         // Preload avatars & couple cover asynchronously without blocking launch
         await preloadIdentityMedia(for: summary)
+        #if !USTWO_PREVIEW
+        autoStatus.startMonitoring()
+        #endif
+        await flushPendingShortcutStatusIfAny()
         await refreshDelta()
         await syncEngine.flushAllPending(activeSenderId: activeUserId)
     }
@@ -546,6 +568,9 @@ public final class AppEnvironment {
             async let pStatus = gateway.fetchPartnerStatus(coupleId: couple.id)
             async let mReactions = gateway.fetchMomentReactions(coupleId: couple.id)
             async let lettersList = gateway.fetchLetters(coupleId: couple.id)
+            async let touchesList = gateway.fetchRecentTouches(coupleId: couple.id, limit: 30)
+            async let calendarList = gateway.fetchCalendarEvents(coupleId: couple.id)
+            async let savedPlacesList = gateway.fetchSavedPlaces()
 
             let fetchedMoments = try await newMoments
             let fetchedPartnerPage = try await partnerPage
@@ -554,6 +579,9 @@ public final class AppEnvironment {
             let fetchedStatus = try await pStatus
             let fetchedMomentReactions = (try? await mReactions) ?? [:]
             let fetchedLetters = (try? await lettersList) ?? []
+            let fetchedTouches = (try? await touchesList) ?? []
+            let fetchedCalendar = (try? await calendarList) ?? []
+            let fetchedPlaces = (try? await savedPlacesList) ?? []
 
             self.moments = fetchedMoments.filter { $0.recalledAt == nil }
             for m in self.moments {
@@ -565,12 +593,18 @@ public final class AppEnvironment {
             // Reflect both set AND cleared own status accurately
             if let ownOpt = ownStatusResult {
                 self.ownStatus = ownOpt
+                autoStatus.syncCurrentServerStatus(ownOpt)
             }
             self.partnerStatus = fetchedStatus
             if !fetchedMomentReactions.isEmpty || momentReactions.isEmpty {
                 self.momentReactions = fetchedMomentReactions
             }
             self.unreadLettersCount = fetchedLetters.filter { $0.recipientId == activeUserId && $0.openedAt == nil && $0.status != "draft" && $0.status != "cancelled" }.count
+            processFetchedTouches(fetchedTouches, couple: couple)
+            autoStatus.updateCalendarEvents(fetchedCalendar)
+            autoStatus.updateSavedPlaces(fetchedPlaces)
+            await flushPendingShortcutStatusIfAny()
+            await notificationService.syncCalendarEventReminders(fetchedCalendar)
             await locationService.refreshPartnerLocation()
             updateWidgetSnapshot()
         } catch BackendError.deviceRevoked {
@@ -621,11 +655,90 @@ public final class AppEnvironment {
 
     public static func formatStatusDisplay(_ status: PartnerStatusDTO?) -> String? {
         guard let status else { return nil }
+        let note = status.customText?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if status.preset == .custom {
+            return (note?.isEmpty == false) ? note : nil
+        }
         let base = status.preset.labelVi
-        if let note = status.customText?.trimmingCharacters(in: .whitespacesAndNewlines), !note.isEmpty {
+        if let note, !note.isEmpty {
             return "\(base) · \(note)"
         }
         return base
+    }
+
+    public func publishAutoDetectedStatus(_ detected: AutoDetectedStatus) async {
+        guard authRoute == .ready, let coupleId = couple?.id else { return }
+        UIDevice.current.isBatteryMonitoringEnabled = true
+        let rawBat = UIDevice.current.batteryLevel
+        let measuredBattery: Int? = (sharingSettings.shareBattery && rawBat >= 0) ? Int(rawBat * 100) : nil
+        let isCharging: Bool? = sharingSettings.shareCharging
+            ? (UIDevice.current.batteryState == .charging || UIDevice.current.batteryState == .full)
+            : nil
+
+        let dto = PartnerStatusDTO(
+            preset: detected.preset,
+            customText: detected.preset == .custom ? detected.customText : nil,
+            moodEmoji: nil,
+            expiresAt: nil,
+            batteryLevel: measuredBattery,
+            isCharging: isCharging,
+            batteryMeasuredAt: measuredBattery != nil ? clock.now : nil,
+            activityLabel: nil,
+            lastActiveAt: clock.now,
+            updatedAt: clock.now
+        )
+        do {
+            try await gateway.updateOwnStatus(coupleId: coupleId, status: dto)
+            self.ownStatus = dto
+            autoStatus.syncCurrentServerStatus(dto)
+            updateWidgetSnapshot()
+        } catch {
+            // Transient background error; next evaluation cycle retries automatically
+        }
+    }
+
+    public func applyShortcutStatus(preset: StatusPreset, customText: String?) async {
+        guard authRoute == .ready, let coupleId = couple?.id else { return }
+        UIDevice.current.isBatteryMonitoringEnabled = true
+        let rawBat = UIDevice.current.batteryLevel
+        let measuredBattery: Int? = (sharingSettings.shareBattery && rawBat >= 0) ? Int(rawBat * 100) : nil
+        let isCharging: Bool? = sharingSettings.shareCharging
+            ? (UIDevice.current.batteryState == .charging || UIDevice.current.batteryState == .full)
+            : nil
+        let dto = PartnerStatusDTO(
+            preset: preset,
+            customText: preset == .custom ? customText : nil,
+            moodEmoji: nil,
+            expiresAt: nil,
+            batteryLevel: measuredBattery,
+            isCharging: isCharging,
+            batteryMeasuredAt: measuredBattery != nil ? clock.now : nil,
+            activityLabel: nil,
+            lastActiveAt: clock.now,
+            updatedAt: clock.now
+        )
+        do {
+            try await gateway.updateOwnStatus(coupleId: coupleId, status: dto)
+            self.ownStatus = dto
+            autoStatus.syncCurrentServerStatus(dto)
+            autoStatus.recordManualOverride(durationSeconds: 3 * 3600, now: clock.now)
+            updateWidgetSnapshot()
+        } catch {
+            // Retry on next foreground refresh via pending shortcut storage
+        }
+    }
+
+    private func flushPendingShortcutStatusIfAny() async {
+        guard let raw = UserDefaults.standard.dictionary(forKey: "ustwo.pending_shortcut_status") as? [String: String],
+              let presetRaw = raw["preset"],
+              let preset = StatusPreset(rawValue: presetRaw) else {
+            return
+        }
+        let requestedTs = Double(raw["requestedAt"] ?? "") ?? 0
+        UserDefaults.standard.removeObject(forKey: "ustwo.pending_shortcut_status")
+        guard clock.now.timeIntervalSince1970 - requestedTs <= 30 * 60 else { return }
+        let custom = raw["customText"]?.trimmingCharacters(in: .whitespacesAndNewlines)
+        await applyShortcutStatus(preset: preset, customText: (custom?.isEmpty == false) ? custom : nil)
     }
 
     /// Merges a cursor page of partner moments without discarding older already-loaded pages or jumping scroll!
@@ -829,6 +942,7 @@ public final class AppEnvironment {
             m < 1000 ? "~\(Int(m)) m" : String(format: "~%.1f km", m / 1000.0)
         }
         let activeSt = activePartnerStatus
+        let recentPartnerTouch = latestRecentPartnerTouch(withinSeconds: 2 * 3600)
 
         let thumbName = eligibleMoment.map { "moment_\($0.id.uuidString.lowercased()).jpg" }
         let snapshot = WidgetSnapshot(
@@ -852,7 +966,10 @@ public final class AppEnvironment {
             partnerBatteryPercent: activeSt?.batteryLevel,
             partnerIsCharging: activeSt?.isCharging,
             partnerLocationLabel: locationService.partnerLocation?.placeLabel,
-            approximateDistanceText: distText
+            approximateDistanceText: distText,
+            latestTouchKind: recentPartnerTouch?.kind,
+            latestTouchNote: recentPartnerTouch?.note,
+            latestTouchAt: recentPartnerTouch?.createdAt
         )
 
         try? widgetStore.save(snapshot: snapshot, thumbnailData: eligibleMoment?.localThumbnailData)
@@ -894,7 +1011,10 @@ public final class AppEnvironment {
     }
 
     private func routeDeepLink(_ link: UsTwoDeepLink) {
-        guard authRoute == .ready else { return }
+        guard authRoute == .ready else {
+            appLock.enqueueDeepLink(link)
+            return
+        }
         switch link {
         case .home:
             selectedTab = .home
@@ -932,10 +1052,23 @@ public final class AppEnvironment {
             cameraReplyContext = nil
             pendingOpenCameraSheet = true
             selectedTab = .capture
-        case .touch:
-            // V6 Section 7.2: Route ustwo://touch/{kind} to Hai đứa -> Góc vui -> Tương tác (NEVER revive Home touch row!)
+        case .touch(let kind):
             selectedTab = .us
             usPath = [.funHub, .quickInteractions]
+            if let recent = latestRecentPartnerTouch(withinSeconds: 2 * 3600) {
+                incomingScreenTouch = recent
+            } else if let cid = couple?.id {
+                Task { @MainActor in
+                    let fetched = (try? await gateway.fetchRecentTouches(coupleId: cid, limit: 10)) ?? []
+                    if let couple {
+                        processFetchedTouches(fetched, couple: couple, forceReplayLatest: true)
+                    }
+                    if incomingScreenTouch == nil {
+                        screenTouchComposerInitialTab = (kind == "note") ? 1 : 0
+                        showScreenTouchComposer = true
+                    }
+                }
+            }
         case .letter(let id):
             focusedLetterId = id
             selectedTab = .us
@@ -946,13 +1079,92 @@ public final class AppEnvironment {
         case .pet:
             selectedTab = .us
             usPath = [.funHub, .sharedRoom, .virtualPet]
+        case .pair(let purpose, let code):
+            selectedTab = .us
+            usPath = [.settingsHub, .widgetAndNotify]
+            Task { @MainActor in
+                do {
+                    try await gateway.approveCompanionPairing(shortCode: code, expectedPurpose: purpose)
+                    reloadWidgetsIfEnabled()
+                    if purpose == "notify" {
+                        globalBannerMessage = "Đã kích hoạt UsTwo Notify tự động! Quay lại biểu tượng UsTwo Notify để bấm Bật thông báo."
+                    } else {
+                        globalBannerMessage = "Đã kích hoạt Widget tự động! Quay ra Màn hình chính xem ngay."
+                    }
+                    UsTwoHaptics.success()
+                } catch {
+                    globalBannerMessage = "Chưa kích hoạt tự động được: \(error.localizedDescription)"
+                }
+            }
         }
     }
 
-    // MARK: - Quick Actions
+    // MARK: - Quick Actions & Partner Screen Takeover
+
+    private func lastSeenTouchStorageKey(coupleId: UUID) -> String {
+        "ustwo.last_screen_touch.\(coupleId.uuidString.lowercased()).\(activeUserId?.uuidString.lowercased() ?? "u")"
+    }
+
+    public func latestRecentPartnerTouch(withinSeconds window: TimeInterval = 2 * 3600) -> TouchEventItem? {
+        guard let uid = activeUserId else { return nil }
+        return recentTouches.first {
+            $0.senderId != uid && clock.now.timeIntervalSince($0.createdAt) <= window
+        }
+    }
+
+    private func processFetchedTouches(
+        _ fetched: [TouchEventItem],
+        couple: CoupleSummary,
+        forceReplayLatest: Bool = false
+    ) {
+        self.recentTouches = fetched
+
+        // Compute real today's miss count in couple timezone
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(identifier: couple.timezone) ?? .current
+        let serverTodayMiss = fetched.filter {
+            $0.kind == "miss" && cal.isDate($0.createdAt, inSameDayAs: clock.now)
+        }.count
+        self.todayMissCount = serverTodayMiss
+
+        guard let uid = activeUserId else { return }
+        guard let latestPartner = fetched.first(where: { $0.senderId != uid }) else { return }
+
+        let key = lastSeenTouchStorageKey(coupleId: couple.id)
+        let lastSeenId = UserDefaults.standard.string(forKey: key)
+        let age = clock.now.timeIntervalSince(latestPartner.createdAt)
+
+        if forceReplayLatest && age <= 2 * 3600 {
+            UserDefaults.standard.set(latestPartner.id.uuidString, forKey: key)
+            self.incomingScreenTouch = latestPartner
+            return
+        }
+
+        // Auto-pop full screen on partner's iPhone for fresh incoming touches within 15 minutes
+        if latestPartner.id.uuidString != lastSeenId && age <= 15 * 60 && age >= -120 {
+            UserDefaults.standard.set(latestPartner.id.uuidString, forKey: key)
+            if self.incomingScreenTouch?.id != latestPartner.id {
+                self.incomingScreenTouch = latestPartner
+            }
+        }
+    }
+
+    public func dismissIncomingScreenTouch() {
+        incomingScreenTouch = nil
+    }
+
+    public func openScreenTouchComposer(initialTab: Int = 0) {
+        screenTouchComposerInitialTab = initialTab
+        showScreenTouchComposer = true
+    }
 
     public func sendQuickTouch(kind: String, note: String? = nil) async {
-        guard let couple else { return }
+        _ = await sendQuickTouchAndReport(kind: kind, note: note)
+    }
+
+    @discardableResult
+    public func sendQuickTouchAndReport(kind: String, note: String? = nil) async -> Bool {
+        guard let couple else { return false }
         do {
             let res = try await gateway.sendTouch(
                 coupleId: couple.id,
@@ -965,10 +1177,21 @@ public final class AppEnvironment {
                 todayMissCount = max(todayMissCount + 1, res.todayMissCount)
                 if res.matched {
                     mutualMissBanner = "Hai bạn vừa cùng nhớ nhau!"
+                    // Show celebratory mutual miss screen overlay immediately
+                    incomingScreenTouch = TouchEventItem(
+                        id: UUID(),
+                        senderId: couple.partnerId,
+                        kind: "miss",
+                        note: nil,
+                        matchedWithId: UUID(),
+                        createdAt: clock.now
+                    )
                 }
             }
+            return true
         } catch {
             globalBannerMessage = error.localizedDescription
+            return false
         }
     }
 

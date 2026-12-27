@@ -10,6 +10,9 @@ public struct WidgetAndNotifySettingsView: View {
     @State private var pairingCode = ""
     @State private var pairingPurpose = "widgetkit"
     @State private var isApproving = false
+    @State private var isLaunchingOneTapNotify = false
+    @State private var showManualWidgetCode = false
+    @State private var showManualNotifySetup = false
     @State private var feedbackMessage: String?
     @State private var errorMessage: String?
     @State private var notifySiteURL: String = UserDefaults.standard.string(forKey: "ustwo.notify.site_url") ?? "https://anhtuan062.github.io/ustwo-ios-preview/"
@@ -165,57 +168,57 @@ public struct WidgetAndNotifySettingsView: View {
                 Divider().overlay(UsTwoTheme.divider)
             }
 
-            // Step-by-step plain-Vietnamese setup card
+            // 1-Tap zero-code Widget setup card
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 6) {
                     Image(systemName: "sparkles.rectangle.stack")
                         .foregroundStyle(UsTwoTheme.accent)
-                    Text("Cách thêm Widget lên màn hình chính iPhone")
+                    Text("Kích hoạt Widget 1 chạm")
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(UsTwoTheme.textPrimary)
                 }
 
                 if env.config.buildFlavor != .full {
-                    Text("Lưu ý: Bạn đang cài bản Core (không gồm Widget iPhone). Để dùng Widget trực tiếp, hãy cài file UsTwoFull.ipa qua iloader/SideStore.")
+                    Text("Lưu ý: Bạn đang cài bản Core chưa có Widget. Hãy cài file UsTwo-Full-unsigned.ipa qua iloader để dùng Widget.")
                         .font(.caption.weight(.medium))
                         .foregroundStyle(UsTwoTheme.statusWarning)
                 }
 
-                guideStep(number: "1", text: "Ra Màn hình chính iPhone, nhấn giữ khoảng trống → bấm dấu (+) góc trên bên trái → tìm \"UsTwo\" và thêm 1 Widget duy nhất (cỡ Nhỏ 2×2 hoặc Vừa 4×2 đều hiện cả Ảnh, Bộ đếm ngày và Trạng thái).")
-                guideStep(number: "2", text: "Nhấn giữ vào Widget UsTwo vừa thêm → chọn \"Sửa tiện ích\" → dán địa chỉ máy chủ bên dưới vào ô Địa chỉ máy chủ (URL).")
+                guideStep(number: "1", text: "Ra Màn hình chính iPhone → nhấn giữ khoảng trống → bấm dấu + góc trên trái → tìm UsTwo và thêm Widget cỡ Nhỏ hoặc Vừa.")
+                guideStep(number: "2", text: "Chạm 1 lần vào Widget vừa thêm → UsTwo sẽ tự mở lên và kích hoạt ngay, không cần dán URL hay gõ mã.")
 
-                if let urlStr = env.config.supabaseURL?.absoluteString, !urlStr.isEmpty {
-                    Button {
-                        UIPasteboard.general.string = urlStr
-                        UsTwoHaptics.success()
-                        feedbackMessage = "Đã sao chép địa chỉ máy chủ! Giờ nhấn giữ Widget → Sửa tiện ích → Dán."
-                    } label: {
-                        HStack(spacing: 8) {
-                            Image(systemName: "doc.on.doc")
-                                .font(.caption.weight(.semibold))
-                            Text("Sao chép URL máy chủ: \(env.config.supabaseURL?.host() ?? urlStr)")
-                                .font(.caption.weight(.semibold))
-                                .lineLimit(1)
-                            Spacer()
-                        }
-                        .foregroundStyle(UsTwoTheme.accent)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 9)
-                        .background(UsTwoTheme.accentSoft)
-                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                Button {
+                    env.reloadWidgetsIfEnabled()
+                    UsTwoHaptics.success()
+                    feedbackMessage = "Đã gửi lệnh làm mới Widget lên Màn hình chính."
+                } label: {
+                    HStack(spacing: 7) {
+                        Image(systemName: "arrow.clockwise")
+                            .font(.caption.weight(.semibold))
+                        Text("Làm mới Widget ngay")
+                            .font(.subheadline.weight(.semibold))
                     }
-                    .buttonStyle(.plain)
+                    .foregroundStyle(UsTwoTheme.accent)
+                    .frame(maxWidth: .infinity, minHeight: 40)
+                    .background(UsTwoTheme.accentSoft)
+                    .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
                 }
-
-                guideStep(number: "3", text: "Chạm nút \"Lấy mã\" ngay trên Widget để hiện mã 6 ký tự → quay lại nhập mã vào ô bên dưới → bấm Duyệt, rồi chạm \"Đã duyệt\" trên Widget là xong!")
+                .buttonStyle(.plain)
             }
             .usTwoCard(cornerRadius: 16, padding: 14)
 
-            // Direct inline 6-character pairing approval box
-            inlinePairingApprovalCard(
-                title: "Nhập mã 6 ký tự từ Widget",
-                purpose: "widgetkit"
-            )
+            DisclosureGroup("Nhập mã thủ công nếu cần", isExpanded: $showManualWidgetCode) {
+                VStack(alignment: .leading, spacing: 10) {
+                    inlinePairingApprovalCard(
+                        title: "Mã 6 ký tự từ Widget hoặc Scriptable",
+                        purpose: "widgetkit"
+                    )
+                }
+                .padding(.top, 8)
+            }
+            .font(.footnote.weight(.medium))
+            .foregroundStyle(UsTwoTheme.textSecondary)
+            .padding(.horizontal, 4)
 
             if !widgetGrants.isEmpty {
                 connectedGrantsList(title: "Widget đang kết nối", items: widgetGrants)
@@ -279,71 +282,27 @@ public struct WidgetAndNotifySettingsView: View {
             }
             .usTwoCard(cornerRadius: 16, padding: 14)
 
-            // 2. Web Push (UsTwo Notify PWA) for closed-app push notifications on Free Apple ID
+            // 2. Web Push (UsTwo Notify PWA) — 1-Tap Pre-Approved Link (Zero URL or Code Typing!)
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 6) {
                     Image(systemName: "safari.fill")
                         .foregroundStyle(UsTwoTheme.accent)
-                    Text("Nhận thông báo khi đóng app (UsTwo Notify)")
+                    Text("Thông báo khi đóng app — UsTwo Notify")
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(UsTwoTheme.textPrimary)
                 }
 
-                Text("Vì bản cài miễn phí qua iloader/SideStore bị Apple giới hạn Push APNs trả phí (99$/năm), hãy dùng UsTwo Notify (Web Push chính chủ của Safari iOS 16.4+, miễn phí 100%).")
+                Text("Nhận thông báo tin nhắn và khoảnh khắc mới khi đóng app bằng Web Push miễn phí của Safari iOS, tự động kết nối không cần gõ mã.")
                     .font(.caption)
                     .foregroundStyle(UsTwoTheme.textSecondary)
                     .lineSpacing(2)
 
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Đường dẫn trang UsTwo Notify (HTTPS)")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(UsTwoTheme.textSecondary)
-                    TextField("https://anhtuan062.github.io/ustwo-ios-preview/", text: $notifySiteURL)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .keyboardType(.URL)
-                        .font(.footnote.monospaced())
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 8)
-                        .background(UsTwoTheme.background)
-                        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(UsTwoTheme.divider, lineWidth: 1))
-                        .onChange(of: notifySiteURL) { _, newVal in
-                            UserDefaults.standard.set(newVal.trimmingCharacters(in: .whitespacesAndNewlines), forKey: "ustwo.notify.site_url")
-                        }
+                UsTwoPrimaryButton("Mở UsTwo Notify tự kết nối", isLoading: isLaunchingOneTapNotify) {
+                    Task { await launchPreApprovedNotify() }
                 }
 
-                Button {
-                    var trimmed = notifySiteURL.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if !trimmed.isEmpty {
-                        if let apiStr = env.config.supabaseURL?.absoluteString,
-                           let encoded = apiStr.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
-                           !trimmed.contains("?api=") {
-                            trimmed += (trimmed.contains("?") ? "&api=" : "?api=") + encoded
-                        }
-                        if let url = URL(string: trimmed) {
-                            openURL(url)
-                        } else {
-                            errorMessage = "Đường dẫn UsTwo Notify chưa hợp lệ."
-                        }
-                    }
-                } label: {
-                    HStack(spacing: 8) {
-                        Image(systemName: "arrow.up.right.square")
-                            .font(.subheadline.weight(.semibold))
-                        Text("Mở UsTwo Notify bằng Safari")
-                            .font(.subheadline.weight(.semibold))
-                    }
-                    .foregroundStyle(UsTwoTheme.accent)
-                    .frame(maxWidth: .infinity, minHeight: 42)
-                    .background(UsTwoTheme.accentSoft)
-                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                }
-                .buttonStyle(.plain)
-
-                guideStep(number: "1", text: "Bấm nút trên để mở UsTwo Notify bằng Safari (địa chỉ máy chủ sẽ tự điền sẵn).")
-                guideStep(number: "2", text: "Bấm nút Chia sẻ (ô vuông mũi tên lên) → chọn \"Thêm vào Màn hình chính\" → mở biểu tượng UsTwo Notify ngoài màn hình chính.")
-                guideStep(number: "3", text: "Tạo mã 6 ký tự trên trang đó, nhập vào ô bên dưới rồi bấm Duyệt và bật thông báo.")
+                guideStep(number: "1", text: "Bấm nút trên để mở Safari với liên kết đã duyệt sẵn → chọn Chia sẻ → Thêm vào Màn hình chính.")
+                guideStep(number: "2", text: "Mở biểu tượng UsTwo Notify ngoài Màn hình chính rồi bấm Bật thông báo là xong.")
             }
             .usTwoCard(cornerRadius: 16, padding: 14)
 
@@ -362,10 +321,36 @@ public struct WidgetAndNotifySettingsView: View {
                 Divider().overlay(UsTwoTheme.divider)
             }
 
-            inlinePairingApprovalCard(
-                title: "Nhập mã 6 ký tự từ UsTwo Notify",
-                purpose: "notify"
-            )
+            DisclosureGroup("Cài đặt nâng cao hoặc nhập mã thủ công", isExpanded: $showManualNotifySetup) {
+                VStack(alignment: .leading, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Đường dẫn trang UsTwo Notify")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(UsTwoTheme.textSecondary)
+                        TextField("https://anhtuan062.github.io/ustwo-ios-preview/", text: $notifySiteURL)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .keyboardType(.URL)
+                            .font(.footnote.monospaced())
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 8)
+                            .background(UsTwoTheme.background)
+                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(UsTwoTheme.divider, lineWidth: 1))
+                            .onChange(of: notifySiteURL) { _, newVal in
+                                UserDefaults.standard.set(newVal.trimmingCharacters(in: .whitespacesAndNewlines), forKey: "ustwo.notify.site_url")
+                            }
+                    }
+                    inlinePairingApprovalCard(
+                        title: "Nhập mã 6 ký tự thủ công",
+                        purpose: "notify"
+                    )
+                }
+                .padding(.top, 8)
+            }
+            .font(.footnote.weight(.medium))
+            .foregroundStyle(UsTwoTheme.textSecondary)
+            .padding(.horizontal, 4)
 
             if !notifyGrants.isEmpty {
                 connectedGrantsList(title: "Thiết bị đang nhận thông báo", items: notifyGrants)
@@ -472,6 +457,71 @@ public struct WidgetAndNotifySettingsView: View {
             errorMessage = nil
         } catch {
             errorMessage = "Chưa lưu được cài đặt widget: \(error.localizedDescription)"
+        }
+    }
+
+    private func launchPreApprovedNotify() async {
+        isLaunchingOneTapNotify = true
+        errorMessage = nil
+        feedbackMessage = nil
+        defer { isLaunchingOneTapNotify = false }
+
+        let baseSite = notifySiteURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !baseSite.isEmpty else {
+            errorMessage = "Đường dẫn UsTwo Notify chưa hợp lệ."
+            return
+        }
+
+        guard let supaURL = env.config.supabaseURL else {
+            if let url = URL(string: baseSite) { openURL(url) }
+            return
+        }
+
+        let cleanSite = baseSite.split(separator: "#").first.map(String.init) ?? baseSite
+        let apiStr = supaURL.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+
+        // Create & immediately pre-approve a one-time notify pairing so Safari / Home Screen PWA activates with ZERO code typing!
+        struct StartRes: Decodable {
+            let pairing_id: String
+            let short_code: String
+            let client_secret: String
+        }
+
+        do {
+            let startURL = supaURL.appendingPathComponent("functions/v1/widget-api/pair/start")
+            var req = URLRequest(url: startURL)
+            req.httpMethod = "POST"
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.httpBody = try JSONSerialization.data(withJSONObject: [
+                "purpose": "notify",
+                "device_label": "iPhone UsTwo Notify"
+            ])
+            let (data, resp) = try await URLSession.shared.data(for: req)
+            if let http = resp as? HTTPURLResponse, http.statusCode == 200,
+               let parsed = try? JSONDecoder().decode(StartRes.self, from: data) {
+                try await env.gateway.approveCompanionPairing(shortCode: parsed.short_code, expectedPurpose: "notify")
+                let encApi = apiStr.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? apiStr
+                let encPid = parsed.pairing_id.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? parsed.pairing_id
+                let encSec = parsed.client_secret.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? parsed.client_secret
+                let targetStr = "\(cleanSite)#api=\(encApi)&pid=\(encPid)&sec=\(encSec)"
+                if let url = URL(string: targetStr) {
+                    UsTwoHaptics.success()
+                    feedbackMessage = "Đã tạo liên kết duyệt sẵn. Hãy thêm trang vào Màn hình chính rồi mở để bật thông báo."
+                    openURL(url)
+                    await reloadGrants()
+                    return
+                }
+            }
+        } catch {
+            // Fall back cleanly to opening the Notify site with api param
+        }
+
+        let encApi = apiStr.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? apiStr
+        let fallbackStr = "\(cleanSite)\(cleanSite.contains("?") ? "&" : "?")api=\(encApi)"
+        if let url = URL(string: fallbackStr) {
+            openURL(url)
+        } else {
+            errorMessage = "Không mở được đường dẫn UsTwo Notify."
         }
     }
 

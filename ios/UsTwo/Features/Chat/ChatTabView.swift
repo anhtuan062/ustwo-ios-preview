@@ -1,3 +1,4 @@
+import AVFoundation
 import AVKit
 import PhotosUI
 import SwiftUI
@@ -68,8 +69,23 @@ public struct ChatTabView: View {
     @State private var scrollToBottomTrigger = 0
     @State private var chatScrollPosition = ScrollPosition(edge: .bottom)
     @State private var isSendingVoice = false
+    @State private var copyToastText: String?
     @FocusState private var isComposerFocused: Bool
     @FocusState private var isSearchFocused: Bool
+
+    private func showTransientToast(_ text: String) {
+        withAnimation(.easeOut(duration: 0.2)) {
+            copyToastText = text
+        }
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(1600))
+            if copyToastText == text {
+                withAnimation(.easeIn(duration: 0.2)) {
+                    copyToastText = nil
+                }
+            }
+        }
+    }
 
     private func dismissChatKeyboard() {
         isComposerFocused = false
@@ -360,6 +376,29 @@ public struct ChatTabView: View {
                 .scaleEffect(actionOverlayMessage != nil ? 0.985 : 1.0)
                 .animation(.easeOut(duration: 0.2), value: actionOverlayMessage?.id)
                 .allowsHitTesting(actionOverlayMessage == nil)
+
+                if let toast = copyToastText {
+                    VStack {
+                        Spacer()
+                        HStack(spacing: 6) {
+                            Image(systemName: "checkmark.circle.fill")
+                                .font(.footnote.weight(.semibold))
+                                .foregroundStyle(UsTwoTheme.onAccent)
+                            Text(toast)
+                                .font(.footnote.weight(.semibold))
+                                .foregroundStyle(UsTwoTheme.onAccent)
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 9)
+                        .background(UsTwoTheme.textPrimary.opacity(0.92))
+                        .clipShape(Capsule())
+                        .shadow(color: .black.opacity(0.18), radius: 8, y: 3)
+                        .padding(.bottom, 84)
+                    }
+                    .allowsHitTesting(false)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                    .zIndex(45)
+                }
 
                 if let overlayMsg = actionOverlayMessage {
                     messageActionOverlay(for: overlayMsg)
@@ -1000,8 +1039,9 @@ public struct ChatTabView: View {
                                     Divider().overlay(UsTwoTheme.divider)
                                     overlayActionButton(title: "Sao chép", icon: "doc.on.doc") {
                                         UIPasteboard.general.string = body
-                                        UsTwoHaptics.light()
+                                        UsTwoHaptics.success()
                                         actionOverlayMessage = nil
+                                        showTransientToast("Đã sao chép tin nhắn")
                                     }
                                 }
 
@@ -2382,6 +2422,8 @@ private struct ChatFullScreenVideoView: View {
             }
         }
         .onAppear {
+            try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
+            try? AVAudioSession.sharedInstance().setActive(true)
             let url = FileManager.default.temporaryDirectory
                 .appendingPathComponent("ustwo_chat_vid_\(UUID().uuidString.lowercased()).mp4")
             try? mp4Data.write(to: url, options: .atomic)

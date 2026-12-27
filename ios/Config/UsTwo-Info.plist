@@ -51,6 +51,8 @@
 	<string>UsTwo dùng vị trí khi bạn chủ động chia sẻ bản đồ hoặc đặt địa điểm quen thuộc cho người ấy.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>UsTwo dùng micro khi bạn ghi tin nhắn thoại hoặc quay video ngắn có tiếng.</string>
+	<key>NSMotionUsageDescription</key>
+	<string>UsTwo dùng cảm biến chuyển động để tự nhận diện trạng thái đang ngủ, đang đi hoặc đang rảnh khi bạn bật tự động cập nhật.</string>
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>UsTwo chỉ lưu ảnh hoặc video tổng kết vào Thư viện ảnh khi bạn bấm lưu.</string>
 	<key>NSPhotoLibraryUsageDescription</key>

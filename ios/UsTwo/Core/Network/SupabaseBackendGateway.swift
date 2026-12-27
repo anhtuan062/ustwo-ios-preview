@@ -1079,11 +1079,40 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
 
     public func sendTouch(coupleId: UUID, clientEventId: String, kind: String, note: String?) async throws -> (matched: Bool, todayMissCount: Int) {
         struct Params: Encodable { let p_couple_id: UUID; let p_client_event_id: String; let p_kind: String; let p_note: String? }
-        struct Res: Decodable { let matched: Bool }
+        struct Res: Decodable { let matched: Bool; let today_miss_count: Int? }
         let supa = try client()
         let res: Res = try await supa.rpc("send_touch", params: Params(p_couple_id: coupleId, p_client_event_id: clientEventId, p_kind: kind, p_note: note)).execute().value
         triggerNotificationDispatch()
-        return (res.matched, 1)
+        return (res.matched, res.today_miss_count ?? 1)
+    }
+
+    public func fetchRecentTouches(coupleId: UUID, limit: Int) async throws -> [TouchEventItem] {
+        struct Row: Decodable {
+            let id: UUID
+            let sender_id: UUID
+            let kind: String
+            let note: String?
+            let matched_with_id: UUID?
+            let created_at: Date
+        }
+        let supa = try client()
+        let rows: [Row] = try await supa.from("touch_events")
+            .select("id, sender_id, kind, note, matched_with_id, created_at")
+            .eq("couple_id", value: coupleId.uuidString)
+            .order("created_at", ascending: false)
+            .limit(limit)
+            .execute()
+            .value
+        return rows.map {
+            TouchEventItem(
+                id: $0.id,
+                senderId: $0.sender_id,
+                kind: $0.kind,
+                note: $0.note,
+                matchedWithId: $0.matched_with_id,
+                createdAt: $0.created_at
+            )
+        }
     }
 
     public func syncSimultaneousTouch(coupleId: UUID, holding: Bool) async throws -> TouchPresenceDTO {

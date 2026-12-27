@@ -20,6 +20,7 @@ public final class LocationPrivacyService: NSObject {
     public private(set) var partnerLocation: PartnerLocationDTO?
     public private(set) var partnerFetchError: String?
     public private(set) var pendingOfflineStopSync: Bool = false
+    public var onOwnLocationUpdated: ((CLLocation) -> Void)?
 
     private let manager = CLLocationManager()
     private let gateway: BackendGatewayProtocol
@@ -339,6 +340,7 @@ public final class LocationPrivacyService: NSObject {
     private func handleIncomingLocation(_ location: CLLocation) {
         checkLiveExpiryIfNeeded()
         lastOwnFix = location
+        onOwnLocationUpdated?(location)
 
         guard sharingMode != .private, let coupleId = activeCoupleId else { return }
 

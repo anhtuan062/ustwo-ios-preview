@@ -120,6 +120,9 @@ private struct WidgetLatestResponse: Decodable {
     let partner_location_label: String?
     let approximate_distance_text: String?
     let partner_location_updated_at: Date?
+    let latest_touch_kind: String?
+    let latest_touch_note: String?
+    let latest_touch_at: Date?
     let love_days_count: Int?
     let day_counter_label: String?
     let created_at: Date?
@@ -159,6 +162,8 @@ private enum WidgetHTTPSClient {
         return url
     }
 
+    private static let defaultPublicServerURL = "https://bzlqntkqrvtbqvudzpmd.supabase.co"
+
     static func syncConfiguredServerURL(_ overrideURL: String?) -> URL? {
         if let valid = normalizeServerURL(overrideURL) {
             let prev = ExtensionKeychain.get("custom_server_url")
@@ -174,7 +179,7 @@ private enum WidgetHTTPSClient {
         if let bundled = normalizeServerURL(Bundle.main.infoDictionary?["USTWO_SUPABASE_URL"] as? String) {
             return bundled
         }
-        return nil
+        return URL(string: defaultPublicServerURL)
     }
 
     static func baseWidgetAPIURL(overrideServerURL: String? = nil) -> URL? {
@@ -292,7 +297,10 @@ private enum WidgetHTTPSClient {
             token = await tryClaimIfPending(overrideServerURL: overrideServerURL)
         }
         guard let accessToken = token else {
-            let code = ExtensionKeychain.get("short_code")
+            var code = ExtensionKeychain.get("short_code")
+            if code == nil {
+                code = await startPairingIfNeeded(forceNew: false, overrideServerURL: overrideServerURL)
+            }
             let err = ExtensionKeychain.get("last_error")
             return .unpaired(shortCode: code, errorHint: err)
         }
@@ -371,6 +379,9 @@ struct UsTwoWidgetEntry: TimelineEntry {
     let partnerLocationLabel: String?
     let approximateDistanceText: String?
     let partnerLocationUpdatedAt: Date?
+    let latestTouchKind: String?
+    let latestTouchNote: String?
+    let latestTouchAt: Date?
     let loveDaysCount: Int?
     let dayCounterLabel: String?
     let momentDate: Date?
@@ -390,7 +401,8 @@ struct UsTwoAppIntentProvider: AppIntentTimelineProvider {
             momentId: nil, mediaKind: nil, senderName: nil, partnerName: "Người ấy", caption: nil,
             partnerStatusText: "Đang rảnh", partnerBatteryPercent: 86, partnerIsCharging: false,
             partnerLocationLabel: "Đang chia sẻ vị trí", approximateDistanceText: "Cách ~1,2 km",
-            partnerLocationUpdatedAt: Date(), loveDaysCount: nil, dayCounterLabel: nil, momentDate: nil,
+            partnerLocationUpdatedAt: Date(), latestTouchKind: nil, latestTouchNote: nil, latestTouchAt: nil,
+            loveDaysCount: nil, dayCounterLabel: nil, momentDate: nil,
             coupleName: "UsTwo", fallbackNote: "Chạm để mở", thumbnailImage: nil, localSnapshot: nil
         )
     }
@@ -415,6 +427,7 @@ struct UsTwoAppIntentProvider: AppIntentTimelineProvider {
                 momentId: nil, mediaKind: nil, senderName: nil, partnerName: nil, caption: nil,
                 partnerStatusText: nil, partnerBatteryPercent: nil, partnerIsCharging: nil,
                 partnerLocationLabel: nil, approximateDistanceText: nil, partnerLocationUpdatedAt: nil,
+                latestTouchKind: nil, latestTouchNote: nil, latestTouchAt: nil,
                 loveDaysCount: nil, dayCounterLabel: nil, momentDate: nil,
                 coupleName: "UsTwo", fallbackNote: "Chưa nhập URL", thumbnailImage: nil, localSnapshot: localSnap
             ))
@@ -430,6 +443,9 @@ struct UsTwoAppIntentProvider: AppIntentTimelineProvider {
                 partnerLocationLabel: meta.partner_location_label ?? localSnap?.partnerLocationLabel,
                 approximateDistanceText: meta.approximate_distance_text ?? localSnap?.approximateDistanceText,
                 partnerLocationUpdatedAt: meta.partner_location_updated_at,
+                latestTouchKind: meta.latest_touch_kind ?? localSnap?.latestTouchKind,
+                latestTouchNote: meta.latest_touch_note ?? localSnap?.latestTouchNote,
+                latestTouchAt: meta.latest_touch_at ?? localSnap?.latestTouchAt,
                 loveDaysCount: meta.love_days_count ?? localSnap?.loveDaysCount,
                 dayCounterLabel: meta.day_counter_label ?? localSnap?.dayCounterLabel,
                 momentDate: meta.created_at, coupleName: meta.couple_name,
@@ -447,6 +463,7 @@ struct UsTwoAppIntentProvider: AppIntentTimelineProvider {
                 partnerLocationLabel: meta.partner_location_label ?? localSnap?.partnerLocationLabel,
                 approximateDistanceText: meta.approximate_distance_text ?? localSnap?.approximateDistanceText,
                 partnerLocationUpdatedAt: meta.partner_location_updated_at,
+                latestTouchKind: nil, latestTouchNote: nil, latestTouchAt: nil,
                 loveDaysCount: meta.love_days_count ?? localSnap?.loveDaysCount,
                 dayCounterLabel: meta.day_counter_label ?? localSnap?.dayCounterLabel, momentDate: nil,
                 coupleName: meta.couple_name ?? "UsTwo", fallbackNote: "Chạm để làm mới", thumbnailImage: nil, localSnapshot: nil
@@ -457,6 +474,7 @@ struct UsTwoAppIntentProvider: AppIntentTimelineProvider {
                 momentId: nil, mediaKind: nil, senderName: nil, partnerName: nil, caption: nil,
                 partnerStatusText: nil, partnerBatteryPercent: nil, partnerIsCharging: nil,
                 partnerLocationLabel: nil, approximateDistanceText: nil, partnerLocationUpdatedAt: nil,
+                latestTouchKind: nil, latestTouchNote: nil, latestTouchAt: nil,
                 loveDaysCount: nil, dayCounterLabel: nil, momentDate: nil,
                 coupleName: "UsTwo", fallbackNote: "Kết nối UsTwo", thumbnailImage: nil, localSnapshot: localSnap
             ))
@@ -472,6 +490,9 @@ struct UsTwoAppIntentProvider: AppIntentTimelineProvider {
                 partnerLocationLabel: meta?.partner_location_label ?? localSnap?.partnerLocationLabel,
                 approximateDistanceText: meta?.approximate_distance_text ?? localSnap?.approximateDistanceText,
                 partnerLocationUpdatedAt: meta?.partner_location_updated_at,
+                latestTouchKind: meta?.latest_touch_kind ?? localSnap?.latestTouchKind,
+                latestTouchNote: meta?.latest_touch_note ?? localSnap?.latestTouchNote,
+                latestTouchAt: meta?.latest_touch_at ?? localSnap?.latestTouchAt,
                 loveDaysCount: meta?.love_days_count ?? localSnap?.loveDaysCount,
                 dayCounterLabel: meta?.day_counter_label ?? localSnap?.dayCounterLabel,
                 momentDate: nil, coupleName: meta?.couple_name ?? localSnap?.coupleName ?? "UsTwo",
@@ -488,6 +509,9 @@ struct UsTwoAppIntentProvider: AppIntentTimelineProvider {
                 partnerLocationLabel: localSnap?.partnerLocationLabel,
                 approximateDistanceText: localSnap?.approximateDistanceText,
                 partnerLocationUpdatedAt: nil,
+                latestTouchKind: localSnap?.latestTouchKind,
+                latestTouchNote: localSnap?.latestTouchNote,
+                latestTouchAt: localSnap?.latestTouchAt,
                 loveDaysCount: localSnap?.loveDaysCount,
                 dayCounterLabel: localSnap?.dayCounterLabel,
                 momentDate: nil, coupleName: localSnap?.coupleName ?? "UsTwo",
@@ -568,6 +592,20 @@ struct UnifiedUsTwoWidgetView: View {
         entry.mediaKind == "video"
     }
 
+    private var activeRecentTouch: (kind: String, text: String, symbol: String)? {
+        let kind = entry.latestTouchKind ?? entry.localSnapshot?.latestTouchKind
+        let at = entry.latestTouchAt ?? entry.localSnapshot?.latestTouchAt
+        guard let kind, !kind.isEmpty else { return nil }
+        if let at, entry.date.timeIntervalSince(at) > 2 * 3600 {
+            return nil
+        }
+        let desc = ScreenTouchDescriptor.descriptor(for: kind)
+        let note = (entry.latestTouchNote ?? entry.localSnapshot?.latestTouchNote)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let text = (note?.isEmpty == false) ? note! : desc.widgetTitle
+        return (kind, text, desc.symbolName)
+    }
+
     var body: some View {
         if entry.needsServerURL {
             setupPromptCard(
@@ -578,7 +616,10 @@ struct UnifiedUsTwoWidgetView: View {
             .widgetURL(UsTwoDeepLink.home.url)
         } else if !entry.isPaired {
             unpairedCard
-                .widgetURL(UsTwoDeepLink.home.url)
+                .widgetURL(
+                    entry.pairingCode.map { UsTwoDeepLink.pair(purpose: "widgetkit", code: $0).url }
+                        ?? UsTwoDeepLink.home.url
+                )
         } else if family == .systemMedium {
             mediumUnifiedLayout
         } else {
@@ -604,32 +645,39 @@ struct UnifiedUsTwoWidgetView: View {
     }
 
     private var unpairedCard: some View {
-        VStack(spacing: 6) {
-            Text("UsTwo")
-                .font(.system(size: 13.5, weight: .semibold, design: .serif))
-                .foregroundStyle(WidgetPalette.accent)
+        VStack(spacing: 7) {
+            HStack(spacing: 4) {
+                Image(systemName: "heart.fill")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(WidgetPalette.accent)
+                Text("UsTwo")
+                    .font(.system(size: 13.5, weight: .semibold, design: .serif))
+                    .foregroundStyle(WidgetPalette.accent)
+            }
             if let code = entry.pairingCode {
-                Text(code)
-                    .font(.system(size: 20, weight: .bold, design: .monospaced))
+                Text("Chạm vào đây để kích hoạt")
+                    .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(WidgetPalette.ink)
-                    .tracking(2)
-                Text("Nhập mã trong app · 5 phút")
-                    .font(.system(size: 9.5))
+                    .multilineTextAlignment(.center)
+                    .lineLimit(2)
+                Text("Tự kết nối · Mã \(code)")
+                    .font(.system(size: 9.5, design: .monospaced))
                     .foregroundStyle(WidgetPalette.muted)
+                    .lineLimit(1)
                 Button(intent: RefreshUsTwoWidgetIntent()) {
-                    Text("Đã duyệt")
+                    Text("Cập nhật")
                         .font(.caption2.weight(.semibold))
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(WidgetPalette.accent)
             } else {
-                Text(entry.errorHint ?? "Ghép widget với UsTwo")
-                    .font(.system(size: 10.5))
+                Text(entry.errorHint ?? "Chạm để kết nối Widget")
+                    .font(.system(size: 11))
                     .foregroundStyle(entry.errorHint != nil ? WidgetPalette.accent : WidgetPalette.muted)
                     .multilineTextAlignment(.center)
                     .lineLimit(3)
                 Button(intent: StartWidgetPairingIntent()) {
-                    Text("Lấy mã")
+                    Text("Kích hoạt")
                         .font(.caption2.weight(.semibold))
                 }
                 .buttonStyle(.borderedProminent)
@@ -761,7 +809,27 @@ struct UnifiedUsTwoWidgetView: View {
                     .buttonStyle(.plain)
                 }
 
-                if let status = resolvedStatus {
+                if let touch = activeRecentTouch {
+                    HStack(alignment: .top, spacing: 5) {
+                        Image(systemName: touch.symbol)
+                            .font(.system(size: 10.5, weight: .bold))
+                            .foregroundStyle(WidgetPalette.accent)
+                            .padding(.top, 1.5)
+                        Text(touch.text)
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(WidgetPalette.ink)
+                            .lineLimit(2)
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 6)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color(red: 0.99, green: 0.95, blue: 0.87))
+                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .stroke(WidgetPalette.accent.opacity(0.28), lineWidth: 0.8)
+                    )
+                } else if let status = resolvedStatus {
                     Text(status)
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(WidgetPalette.accent)
@@ -839,20 +907,51 @@ struct UnifiedUsTwoWidgetView: View {
                     .buttonStyle(.plain)
                 }
 
-                // Live Partner Status Pill
-                HStack(spacing: 5) {
-                    Circle()
-                        .fill(resolvedStatus != nil ? WidgetPalette.accent : WidgetPalette.muted.opacity(0.5))
-                        .frame(width: 6, height: 6)
-                    Text(resolvedStatus ?? "Chưa đặt trạng thái")
-                        .font(.system(size: 11.5, weight: .semibold))
-                        .foregroundStyle(resolvedStatus != nil ? WidgetPalette.ink : WidgetPalette.muted)
-                        .lineLimit(1)
+                // Recent Partner Screen Touch / NoteIt Sticky Card (takes spotlight for 2h when fresh!)
+                if let touch = activeRecentTouch {
+                    HStack(alignment: .top, spacing: 6) {
+                        Image(systemName: touch.symbol)
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundStyle(WidgetPalette.accent)
+                            .padding(.top, 1.5)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(touch.text)
+                                .font(.system(size: 11.5, weight: .semibold))
+                                .foregroundStyle(WidgetPalette.ink)
+                                .lineLimit(2)
+                            if let status = resolvedStatus {
+                                Text(status)
+                                    .font(.system(size: 9.5, weight: .medium))
+                                    .foregroundStyle(WidgetPalette.muted)
+                                    .lineLimit(1)
+                            }
+                        }
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 6)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color(red: 0.99, green: 0.95, blue: 0.87))
+                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .stroke(WidgetPalette.accent.opacity(0.28), lineWidth: 0.8)
+                    )
+                } else {
+                    // Live Partner Status Pill
+                    HStack(spacing: 5) {
+                        Circle()
+                            .fill(resolvedStatus != nil ? WidgetPalette.accent : WidgetPalette.muted.opacity(0.5))
+                            .frame(width: 6, height: 6)
+                        Text(resolvedStatus ?? "Chưa đặt trạng thái")
+                            .font(.system(size: 11.5, weight: .semibold))
+                            .foregroundStyle(resolvedStatus != nil ? WidgetPalette.ink : WidgetPalette.muted)
+                            .lineLimit(1)
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(WidgetPalette.surfaceMuted)
+                    .clipShape(Capsule())
                 }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 4)
-                .background(WidgetPalette.surfaceMuted)
-                .clipShape(Capsule())
 
                 // Live Partner Location & Distance
                 VStack(alignment: .leading, spacing: 2) {
@@ -968,7 +1067,11 @@ struct UnifiedUsTwoWidgetView: View {
         }
         .padding(12)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .widgetURL(entry.momentId.map { UsTwoDeepLink.moment(id: $0).url } ?? UsTwoDeepLink.home.url)
+        .widgetURL(
+            activeRecentTouch.map { UsTwoDeepLink.touch(kind: $0.kind).url }
+                ?? entry.momentId.map { UsTwoDeepLink.moment(id: $0).url }
+                ?? UsTwoDeepLink.home.url
+        )
     }
 }
 

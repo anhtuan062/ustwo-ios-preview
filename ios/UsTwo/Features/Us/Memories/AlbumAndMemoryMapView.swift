@@ -1,3 +1,4 @@
+import AVFoundation
 import AVKit
 import CoreLocation
 import MapKit
@@ -590,6 +591,13 @@ private struct AlbumMomentDetailSheet: View {
                                 .aspectRatio(1, contentMode: .fit)
                                 .frame(maxWidth: .infinity)
                                 .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                                .onAppear {
+                                    let session = AVAudioSession.sharedInstance()
+                                    try? session.setCategory(.playback, mode: .moviePlayback)
+                                    try? session.setActive(true)
+                                    player.play()
+                                }
+                                .onDisappear { player.pause() }
                                 .onAppear { player.play() }
                                 .onDisappear { player.pause() }
                         } else if let data = imageData ?? moment.localThumbnailData ?? env.mediaCache[moment.mediaId],

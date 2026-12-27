@@ -20,16 +20,19 @@ private struct PickedVideoTransferable: Transferable {
     }
 }
 
-/// Looping inline AVPlayer preview for square-framed video review & playback (muted toggle supported).
+/// Looping inline AVPlayer preview for square-framed video review & playback (muted toggle, silent-switch playback, and lifecycle auto-pause).
 public struct SquareVideoLoopView: View {
+    @Environment(\.scenePhase) private var scenePhase
     let videoURL: URL
     let isMuted: Bool
+    let isPlayingActive: Bool
     @State private var player: AVPlayer?
     @State private var loopObserver: NSObjectProtocol?
 
-    public init(videoURL: URL, isMuted: Bool = false) {
+    public init(videoURL: URL, isMuted: Bool = false, isPlayingActive: Bool = true) {
         self.videoURL = videoURL
         self.isMuted = isMuted
+        self.isPlayingActive = isPlayingActive
     }
 
     public var body: some View {
@@ -40,32 +43,73 @@ public struct SquareVideoLoopView: View {
             }
         }
         .onAppear {
-            let item = AVPlayerItem(url: videoURL)
-            let p = AVPlayer(playerItem: item)
-            p.isMuted = isMuted
-            p.actionAtItemEnd = .none
-            loopObserver = NotificationCenter.default.addObserver(
-                forName: .AVPlayerItemDidPlayToEndTime,
-                object: item,
-                queue: .main
-            ) { _ in
-                p.seek(to: .zero)
-                p.play()
-            }
-            player = p
-            p.play()
+            loadAndPlay(url: videoURL)
+        }
+        .onChange(of: videoURL) { _, newURL in
+            loadAndPlay(url: newURL)
         }
         .onChange(of: isMuted) { _, muted in
+            if !muted {
+                configurePlaybackAudioSession()
+            }
             player?.isMuted = muted
         }
-        .onDisappear {
-            player?.pause()
-            if let obs = loopObserver {
-                NotificationCenter.default.removeObserver(obs)
-                loopObserver = nil
-            }
-            player = nil
+        .onChange(of: isPlayingActive) { _, active in
+            syncPlaybackState(active: active && scenePhase == .active)
         }
+        .onChange(of: scenePhase) { _, phase in
+            syncPlaybackState(active: isPlayingActive && phase == .active)
+        }
+        .onDisappear {
+            teardownPlayer()
+        }
+    }
+
+    private func configurePlaybackAudioSession() {
+        let session = AVAudioSession.sharedInstance()
+        try? session.setCategory(.playback, mode: .moviePlayback, options: [.mixWithOthers])
+        try? session.setActive(true)
+    }
+
+    private func syncPlaybackState(active: Bool) {
+        if active {
+            if !isMuted { configurePlaybackAudioSession() }
+            player?.play()
+        } else {
+            player?.pause()
+        }
+    }
+
+    private func loadAndPlay(url: URL) {
+        teardownPlayer()
+        if !isMuted {
+            configurePlaybackAudioSession()
+        }
+        let item = AVPlayerItem(url: url)
+        let p = AVPlayer(playerItem: item)
+        p.isMuted = isMuted
+        p.actionAtItemEnd = .none
+        loopObserver = NotificationCenter.default.addObserver(
+            forName: .AVPlayerItemDidPlayToEndTime,
+            object: item,
+            queue: .main
+        ) { _ in
+            p.seek(to: .zero)
+            p.play()
+        }
+        player = p
+        if isPlayingActive && scenePhase == .active {
+            p.play()
+        }
+    }
+
+    private func teardownPlayer() {
+        player?.pause()
+        if let obs = loopObserver {
+            NotificationCenter.default.removeObserver(obs)
+            loopObserver = nil
+        }
+        player = nil
     }
 }
 
@@ -448,13 +492,19 @@ public struct CaptureTabView: View {
         let styled = StyledCaption.parse(moment.caption)
 
         return ZStack {
-            MomentImageView(moment: moment, contentMode: .fit, autoplayVideo: true) { loaded in
+            MomentImageView(
+                moment: moment,
+                contentMode: .fit,
+                autoplayVideo: true,
+                isVideoActive: env.selectedTab == .capture && fullScreenMoment == nil && !showCameraSheet
+            ) { loaded in
                 if loaded {
                     primaryImageLoadedMomentId = moment.id
                 } else if primaryImageLoadedMomentId == moment.id {
                     primaryImageLoadedMomentId = nil
                 }
             }
+            .id(moment.id)
             .frame(width: side, height: side)
 
             if let styled {
@@ -1794,48 +1844,7 @@ private struct LocketCameraModalView: View {
                         }
 
                         // Font & Color picker for photo text
-                        VStack(alignment: .leading, spacing: 10) {
-                            ScrollView(.horizontal, showsIndicators: false) {
-                                HStack(spacing: 8) {
-                                    ForEach(CaptionFontStyle.allCases) { style in
-                                        Button {
-                                            UsTwoHaptics.light()
-                                            captionFontStyle = style
-                                        } label: {
-                                            Text(style.labelVi)
-                                                .font(style.swiftUIFont(size: 13))
-                                                .foregroundStyle(captionFontStyle == style ? UsTwoTheme.onAccent : UsTwoTheme.textPrimary)
-                                                .padding(.horizontal, 12)
-                                                .padding(.vertical, 6)
-                                                .background(captionFontStyle == style ? UsTwoTheme.accent : UsTwoTheme.surfaceElevated)
-                                                .clipShape(Capsule())
-                                        }
-                                        .buttonStyle(.plain)
-                                    }
-                                }
-                            }
-
-                            HStack(spacing: 12) {
-                                ForEach(StyledCaption.paletteHexes, id: \.self) { hex in
-                                    Button {
-                                        UsTwoHaptics.light()
-                                        captionColorHex = hex
-                                    } label: {
-                                        Circle()
-                                            .fill(StyledCaption.colorFromHex(hex))
-                                            .frame(width: 26, height: 26)
-                                            .overlay(
-                                                Circle().stroke(
-                                                    captionColorHex == hex ? UsTwoTheme.accent : UsTwoTheme.divider,
-                                                    lineWidth: captionColorHex == hex ? 2.5 : 1
-                                                )
-                                            )
-                                    }
-                                    .buttonStyle(.plain)
-                                }
-                                Spacer()
-                            }
-                        }
+                        captionStylePicker
 
                         Text(replyContext != nil
                              ? "Ảnh đáp lại sẽ gửi riêng vào Chat cho \(partnerName)."
@@ -2084,7 +2093,7 @@ private struct LocketCameraModalView: View {
 
                         VStack(spacing: 6) {
                             HStack(spacing: 8) {
-                                TextField("Viết lời nhắn cho video này…", text: $caption)
+                                TextField("Viết lời nhắn hiển thị phía dưới video", text: $caption)
                                     .font(.body)
                                     .foregroundStyle(UsTwoTheme.textPrimary)
                                     .focused($isCaptionFocused)
@@ -2096,6 +2105,9 @@ private struct LocketCameraModalView: View {
                             }
                             Divider().overlay(UsTwoTheme.divider)
                         }
+
+                        // Font & Color picker for video text (identical to photo review)
+                        captionStylePicker
 
                         Text(replyContext != nil
                              ? "Video đáp lại sẽ gửi riêng vào Chat cho \(partnerName)."
@@ -2159,6 +2171,51 @@ private struct LocketCameraModalView: View {
                 }
             }
             .background(UsTwoTheme.background)
+        }
+    }
+
+    private var captionStylePicker: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(CaptionFontStyle.allCases) { style in
+                        Button {
+                            UsTwoHaptics.light()
+                            captionFontStyle = style
+                        } label: {
+                            Text(style.labelVi)
+                                .font(style.swiftUIFont(size: 13))
+                                .foregroundStyle(captionFontStyle == style ? UsTwoTheme.onAccent : UsTwoTheme.textPrimary)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 6)
+                                .background(captionFontStyle == style ? UsTwoTheme.accent : UsTwoTheme.surfaceElevated)
+                                .clipShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+
+            HStack(spacing: 12) {
+                ForEach(StyledCaption.paletteHexes, id: \.self) { hex in
+                    Button {
+                        UsTwoHaptics.light()
+                        captionColorHex = hex
+                    } label: {
+                        Circle()
+                            .fill(StyledCaption.colorFromHex(hex))
+                            .frame(width: 26, height: 26)
+                            .overlay(
+                                Circle().stroke(
+                                    captionColorHex == hex ? UsTwoTheme.accent : UsTwoTheme.divider,
+                                    lineWidth: captionColorHex == hex ? 2.5 : 1
+                                )
+                            )
+                    }
+                    .buttonStyle(.plain)
+                }
+                Spacer()
+            }
         }
     }
 

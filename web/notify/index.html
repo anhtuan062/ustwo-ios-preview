@@ -33,34 +33,26 @@
 
     <div id="wizard-flow">
       <div id="step-progress" class="step-progress" aria-label="Tiến độ cài đặt">
-        <span data-step="1" class="step-dot active">1. Máy chủ</span>
-        <span data-step="2" class="step-dot">2. Ghép nối</span>
+        <span data-step="1" class="step-dot done">1. Máy chủ</span>
+        <span data-step="2" class="step-dot active">2. Kết nối</span>
         <span data-step="3" class="step-dot">3. Bật báo tin</span>
       </div>
 
-      <section id="step-1-card" class="card">
-        <h2>Bước 1 · Máy chủ UsTwo</h2>
-        <p class="hint">Chỉ cần lưu địa chỉ HTTPS một lần trên iPhone này.</p>
-        <label for="api-base">URL dự án Supabase HTTPS</label>
-        <input id="api-base" type="url" placeholder="https://your-project.supabase.co" autocomplete="off" />
-        <button id="save-endpoint-btn" class="btn secondary" type="button">Lưu địa chỉ máy chủ</button>
-      </section>
-
       <section id="step-2-card" class="card">
-        <h2>Bước 2 · Ghép với ứng dụng UsTwo</h2>
-        <p class="hint">Chỉ cấp quyền nhận thông báo, không đọc tin nhắn hay đăng xuất UsTwo.</p>
+        <h2>Bước 1 · Kết nối với UsTwo</h2>
+        <p class="hint">Bấm nút bên dưới để mở UsTwo tự duyệt 1 chạm, không cần gõ mã. Chỉ cấp quyền báo tin mới, không đọc tin nhắn.</p>
         <div id="pair-status" class="status-pill">Chưa liên kết</div>
         <div id="pair-code-box" class="code-box hidden"></div>
         <div class="btn-row">
-          <button id="start-pair-btn" class="btn primary" type="button">Tạo mã ghép 6 ký tự</button>
-          <button id="claim-pair-btn" class="btn secondary hidden" type="button">Tôi đã duyệt trong UsTwo</button>
+          <button id="start-pair-btn" class="btn primary" type="button">Kết nối nhanh 1 chạm với UsTwo</button>
+          <button id="claim-pair-btn" class="btn secondary hidden" type="button">Kiểm tra lại kết nối</button>
         </div>
-        <a id="open-ustwo-pair" class="link-btn hidden" href="ustwo://home">Mở UsTwo để nhập mã →</a>
+        <a id="open-ustwo-pair" class="link-btn hidden" href="ustwo://home">Mở lại UsTwo để tự duyệt →</a>
       </section>
 
       <section id="step-3-card" class="card">
-        <h2>Bước 3 · Bật thông báo trên iPhone</h2>
-        <p id="push-status" class="hint">Mở UsTwo Notify từ biểu tượng trên Màn hình chính để bật thông báo.</p>
+        <h2>Bước 2 · Bật thông báo trên iPhone</h2>
+        <p id="push-status" class="hint">Mở UsTwo Notify từ biểu tượng trên Màn hình chính rồi bấm Bật thông báo.</p>
         <div class="btn-row">
           <button id="enable-push-btn" class="btn primary" type="button" disabled>Bật thông báo</button>
           <button id="test-push-btn" class="btn secondary" type="button" disabled>Gửi thông báo thử</button>
@@ -70,13 +62,21 @@
         </div>
       </section>
 
+      <details id="step-1-card" class="card help-card">
+        <summary>Cài đặt máy chủ nâng cao</summary>
+        <p class="hint" style="margin-top: 10px;">Địa chỉ máy chủ đã được gắn sẵn mặc định. Chỉ đổi khi bạn chuyển dự án Supabase khác.</p>
+        <label for="api-base">URL dự án Supabase HTTPS</label>
+        <input id="api-base" type="url" placeholder="https://bzlqntkqrvtbqvudzpmd.supabase.co" autocomplete="off" />
+        <button id="save-endpoint-btn" class="btn secondary" type="button" style="margin-top: 8px;">Lưu địa chỉ máy chủ</button>
+      </details>
+
       <details class="card help-card">
         <summary>Hướng dẫn thêm vào Màn hình chính trên iPhone</summary>
         <ol class="steps">
           <li>Mở trang này bằng <strong>Safari</strong> trên iPhone.</li>
           <li>Bấm biểu tượng <strong>Chia sẻ</strong> → chọn <strong>Thêm vào Màn hình chính</strong>.</li>
           <li>Mở <strong>UsTwo Notify</strong> từ biểu tượng vừa thêm.</li>
-          <li>Tạo mã 6 ký tự, duyệt trong <strong>UsTwo → Cài đặt → Ảnh trên widget &amp; Thông báo</strong>, rồi bấm <strong>Bật thông báo</strong>.</li>
+          <li>Nếu chưa tự kết nối, bấm <strong>Kết nối nhanh 1 chạm với UsTwo</strong>, quay lại trang này rồi bấm <strong>Bật thông báo</strong>.</li>
         </ol>
       </details>
     </div>

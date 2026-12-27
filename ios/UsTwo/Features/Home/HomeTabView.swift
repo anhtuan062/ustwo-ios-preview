@@ -1,5 +1,7 @@
+import AVFoundation
 import AVKit
 import CoreLocation
+import Photos
 import PhotosUI
 import SwiftUI
 import UIKit
@@ -72,6 +74,53 @@ public struct HomeTabView: View {
                         todayHeaderSection
 
                         coupleHeroCard
+
+                        if let recentTouch = env.latestRecentPartnerTouch(withinSeconds: 2 * 3600) {
+                            let desc = ScreenTouchDescriptor.descriptor(for: recentTouch.kind)
+                            let trimmedNote = recentTouch.note?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                            Button {
+                                UsTwoHaptics.light()
+                                env.incomingScreenTouch = recentTouch
+                            } label: {
+                                HStack(spacing: 10) {
+                                    Image(systemName: desc.symbolName)
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(UsTwoTheme.accent)
+                                        .frame(width: 34, height: 34)
+                                        .background(UsTwoTheme.accentSoft)
+                                        .clipShape(Circle())
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(trimmedNote.isEmpty
+                                             ? "\(env.partnerDisplayLabel) \(desc.incomingHeadline)"
+                                             : "\(env.partnerDisplayLabel) dán giấy nhớ lên màn hình")
+                                            .font(.caption.weight(.semibold))
+                                            .foregroundStyle(UsTwoTheme.textPrimary)
+                                            .lineLimit(1)
+                                        Text(trimmedNote.isEmpty ? "Chạm để xem lại hiệu ứng" : "“\(trimmedNote)”")
+                                            .font(.caption2)
+                                            .foregroundStyle(UsTwoTheme.textSecondary)
+                                            .lineLimit(1)
+                                    }
+                                    Spacer(minLength: 4)
+                                    Text("Xem lại")
+                                        .font(.caption2.weight(.semibold))
+                                        .foregroundStyle(UsTwoTheme.accent)
+                                        .padding(.horizontal, 9)
+                                        .padding(.vertical, 5)
+                                        .background(UsTwoTheme.accentSoft)
+                                        .clipShape(Capsule())
+                                }
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 10)
+                                .background(Color(red: 0.99, green: 0.96, blue: 0.89))
+                                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                                        .stroke(UsTwoTheme.accent.opacity(0.24), lineWidth: 1)
+                                )
+                            }
+                            .buttonStyle(.plain)
+                        }
 
                         if let missToast {
                             HStack(spacing: 8) {
@@ -568,7 +617,7 @@ public struct HomeTabView: View {
                         .accessibilityLabel("Trạng thái của \(env.partnerDisplayLabel): \(partnerStatusText)")
                     }
 
-                    // Bottom Glass Action Bar inside Hero (Miss You + Quick Interactions)
+                    // Bottom Glass Action Bar inside Hero (Heartbeat + Send to Partner Screen)
                     HStack(spacing: 8) {
                         Button {
                             heartBurstTrigger += 1
@@ -583,7 +632,7 @@ public struct HomeTabView: View {
                                     Image(systemName: "heart.fill")
                                         .font(.caption.weight(.semibold))
                                 }
-                                Text(env.todayMissCount > 0 ? "Nhớ bạn (\(env.todayMissCount))" : "Nhớ bạn")
+                                Text(env.todayMissCount > 0 ? "Nhịp tim (\(env.todayMissCount))" : "Nhịp tim")
                                     .font(.footnote.weight(.semibold))
                                     .lineLimit(1)
                             }
@@ -601,14 +650,15 @@ public struct HomeTabView: View {
 
                         Button {
                             UsTwoHaptics.light()
-                            env.navigateToUs(.quickInteractions)
+                            env.openScreenTouchComposer(initialTab: 0)
                         } label: {
                             HStack(spacing: 5) {
-                                Image(systemName: "hand.tap")
+                                Image(systemName: "sparkles")
                                     .font(.caption.weight(.semibold))
-                                Text("Tương tác nhanh")
+                                Text("Gửi lên màn hình")
                                     .font(.footnote.weight(.semibold))
                                     .lineLimit(1)
+                                    .minimumScaleFactor(0.86)
                             }
                             .foregroundStyle(.white)
                             .frame(maxWidth: .infinity, minHeight: 38)
@@ -746,6 +796,14 @@ public struct HomeTabView: View {
         return cal
     }
 
+    private func holidays(on day: Date) -> [VietnameseHoliday] {
+        VietnameseCalendarHolidays.holidays(on: day, timeZone: homeGregorianCal.timeZone)
+    }
+
+    private func lunarLabel(for day: Date) -> String {
+        VietnameseCalendarHolidays.lunarDate(for: day, timeZone: homeGregorianCal.timeZone).shortLabel
+    }
+
     private func specialMarkers(on day: Date) -> [HomeCalendarSpecial] {
         let cal = homeGregorianCal
         let dComp = cal.dateComponents([.month, .day], from: day)
@@ -867,7 +925,9 @@ public struct HomeTabView: View {
         let cells = homeMonthGridDays(for: displayedMonth)
         let weekdays = ["T2", "T3", "T4", "T5", "T6", "T7", "CN"]
         let daySpecials = specialMarkers(on: selectedCalendarDate)
+        let dayHolidays = holidays(on: selectedCalendarDate)
         let dayEvents = calendarEvents(on: selectedCalendarDate)
+        let holidayTint = Color(red: 0.72, green: 0.43, blue: 0.08)
 
         return VStack(alignment: .leading, spacing: 12) {
             // Month navigation header
@@ -941,16 +1001,19 @@ public struct HomeTabView: View {
                         let isSelected = cal.isDate(date, inSameDayAs: selectedCalendarDate)
                         let isToday = cal.isDate(date, inSameDayAs: env.clock.now)
                         let cellSpecials = specialMarkers(on: date)
+                        let cellHolidays = holidays(on: date)
                         let cellEvents = calendarEvents(on: date)
                         let hasAnnivEvent = cellEvents.contains { $0.eventKind == "anniversary" }
                         let hasUpcoming = cellEvents.contains { $0.eventKind != "anniversary" && $0.startsAt > env.clock.now }
-                        let hasAny = !cellSpecials.isEmpty || !cellEvents.isEmpty
+                        let hasHoliday = !cellHolidays.isEmpty
+                        let hasAny = !cellSpecials.isEmpty || !cellEvents.isEmpty || hasHoliday
 
                         let cellBg: Color = {
                             if isSelected { return UsTwoTheme.accent }
                             if isToday { return UsTwoTheme.accentSoft }
                             if !cellSpecials.isEmpty || hasAnnivEvent { return UsTwoTheme.accentSoft.opacity(0.65) }
                             if hasUpcoming { return UsTwoTheme.sage.opacity(0.14) }
+                            if hasHoliday { return Color(red: 0.96, green: 0.78, blue: 0.34).opacity(0.18) }
                             if !cellEvents.isEmpty { return UsTwoTheme.surfaceElevated }
                             return Color.clear
                         }()
@@ -966,7 +1029,7 @@ public struct HomeTabView: View {
                                         .monospacedDigit()
                                         .foregroundStyle(
                                             isSelected ? UsTwoTheme.onAccent :
-                                            (isToday ? UsTwoTheme.accent : UsTwoTheme.textPrimary)
+                                            (isToday ? UsTwoTheme.accent : (hasHoliday && cellSpecials.isEmpty && cellEvents.isEmpty ? holidayTint : UsTwoTheme.textPrimary))
                                         )
                                     if let firstSp = cellSpecials.first {
                                         Image(systemName: firstSp.symbolName)
@@ -976,6 +1039,10 @@ public struct HomeTabView: View {
                                         Image(systemName: "heart.fill")
                                             .font(.system(size: 7.5, weight: .bold))
                                             .foregroundStyle(isSelected ? Color(red: 1.0, green: 0.90, blue: 0.72) : UsTwoTheme.accent)
+                                    } else if let firstHol = cellHolidays.first {
+                                        Image(systemName: firstHol.symbolName)
+                                            .font(.system(size: 7.0, weight: .bold))
+                                            .foregroundStyle(isSelected ? Color(red: 1.0, green: 0.90, blue: 0.72) : holidayTint)
                                     }
                                 }
 
@@ -1003,6 +1070,11 @@ public struct HomeTabView: View {
                                         .font(.system(size: 8.5, weight: .semibold))
                                         .foregroundStyle(isSelected ? UsTwoTheme.onAccent : UsTwoTheme.accent)
                                         .lineLimit(1)
+                                } else if let firstHol = cellHolidays.first {
+                                    Text(firstHol.shortTag)
+                                        .font(.system(size: 8.0, weight: .semibold))
+                                        .foregroundStyle(isSelected ? UsTwoTheme.onAccent : holidayTint)
+                                        .lineLimit(1)
                                 } else {
                                     Color.clear.frame(height: 12)
                                 }
@@ -1028,12 +1100,18 @@ public struct HomeTabView: View {
                 }
             }
 
-            HStack(spacing: 12) {
+            HStack(spacing: 10) {
                 HStack(spacing: 4) {
                     Image(systemName: "heart.fill")
                         .font(.system(size: 8.5))
                         .foregroundStyle(UsTwoTheme.accent)
-                    Text("Ngày đặc biệt")
+                    Text("Đặc biệt")
+                        .font(.caption2)
+                        .foregroundStyle(UsTwoTheme.textSecondary)
+                }
+                HStack(spacing: 4) {
+                    Circle().fill(holidayTint).frame(width: 6, height: 6)
+                    Text("Lễ VN")
                         .font(.caption2)
                         .foregroundStyle(UsTwoTheme.textSecondary)
                 }
@@ -1056,10 +1134,15 @@ public struct HomeTabView: View {
 
             // Selected Day Events & Quick Add
             VStack(alignment: .leading, spacing: 8) {
-                HStack {
-                    Text(formattedFullDate(for: selectedCalendarDate))
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(UsTwoTheme.textPrimary)
+                HStack(alignment: .firstTextBaseline) {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(formattedFullDate(for: selectedCalendarDate))
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(UsTwoTheme.textPrimary)
+                        Text(lunarLabel(for: selectedCalendarDate))
+                            .font(.caption2)
+                            .foregroundStyle(UsTwoTheme.textSecondary)
+                    }
                     Spacer()
                     Button {
                         UsTwoHaptics.light()
@@ -1077,7 +1160,7 @@ public struct HomeTabView: View {
                     .buttonStyle(.plain)
                 }
 
-                if daySpecials.isEmpty && dayEvents.isEmpty {
+                if daySpecials.isEmpty && dayHolidays.isEmpty && dayEvents.isEmpty {
                     HStack {
                         Text("Chưa có lịch hay ghi chú nào trong ngày này.")
                             .font(.caption)
@@ -1115,6 +1198,43 @@ public struct HomeTabView: View {
                             }
                             .padding(8)
                             .background(UsTwoTheme.surfaceElevated)
+                            .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+                        }
+
+                        ForEach(dayHolidays) { hol in
+                            HStack(spacing: 10) {
+                                Image(systemName: hol.symbolName)
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(holidayTint)
+                                    .frame(width: 28, height: 28)
+                                    .background(Color(red: 0.96, green: 0.78, blue: 0.34).opacity(0.24))
+                                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(hol.title)
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(UsTwoTheme.textPrimary)
+                                    Text(hol.subtitle)
+                                        .font(.caption2)
+                                        .foregroundStyle(UsTwoTheme.textSecondary)
+                                }
+                                Spacer()
+                                Button {
+                                    UsTwoHaptics.light()
+                                    quickAddDefaultsToAnniversary = false
+                                    showQuickAddEventSheet = true
+                                } label: {
+                                    Text("Lên lịch")
+                                        .font(.caption2.weight(.semibold))
+                                        .foregroundStyle(holidayTint)
+                                        .padding(.horizontal, 8)
+                                        .padding(.vertical, 4)
+                                        .background(Color(red: 0.96, green: 0.78, blue: 0.34).opacity(0.20))
+                                        .clipShape(Capsule())
+                                }
+                                .buttonStyle(.plain)
+                            }
+                            .padding(8)
+                            .background(Color(red: 0.99, green: 0.96, blue: 0.89))
                             .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
                         }
 
@@ -1681,10 +1801,20 @@ public struct HomeTabView: View {
                 note: nil
             )
             env.todayMissCount = max(env.todayMissCount + 1, res.todayMissCount)
+            if res.matched, let partnerId = env.couple?.partnerId {
+                env.incomingScreenTouch = TouchEventItem(
+                    id: UUID(),
+                    senderId: partnerId,
+                    kind: "miss",
+                    note: nil,
+                    matchedWithId: UUID(),
+                    createdAt: env.clock.now
+                )
+            }
             withAnimation(UsTwoTheme.quickAnimation) {
                 missToast = res.matched
                     ? "Hai bạn vừa cùng nhớ nhau!"
-                    : "Đã gửi tín hiệu nhớ \(env.partnerDisplayLabel)."
+                    : "Đã gửi nhịp tim lên màn hình \(env.partnerDisplayLabel)."
             }
             UsTwoHaptics.success()
             Task {
@@ -1784,6 +1914,7 @@ public struct MomentImageView: View {
     let moment: MomentItem
     let contentMode: ContentMode
     let autoplayVideo: Bool
+    let isVideoActive: Bool
     let onLoadedChange: ((Bool) -> Void)?
     @State private var loadedData: Data?
     @State private var loadedMediaId: UUID?
@@ -1795,11 +1926,13 @@ public struct MomentImageView: View {
         moment: MomentItem,
         contentMode: ContentMode = .fill,
         autoplayVideo: Bool = false,
+        isVideoActive: Bool = true,
         onLoadedChange: ((Bool) -> Void)? = nil
     ) {
         self.moment = moment
         self.contentMode = contentMode
         self.autoplayVideo = autoplayVideo
+        self.isVideoActive = isVideoActive
         self.onLoadedChange = onLoadedChange
     }
 
@@ -1825,9 +1958,11 @@ public struct MomentImageView: View {
 
                 if let data = activeData {
                     if CameraMediaProcessor.isMP4VideoData(data) {
-                        if autoplayVideo, let url = cachedVideoURL ?? ensureTempVideoURL(for: data) {
+                        let resolvedVideoURL = (loadedMediaId == moment.mediaId ? cachedVideoURL : nil) ?? ensureTempVideoURL(for: data)
+                        if autoplayVideo, let url = resolvedVideoURL {
                             ZStack(alignment: .topLeading) {
-                                SquareVideoLoopView(videoURL: url, isMuted: isVideoMuted)
+                                SquareVideoLoopView(videoURL: url, isMuted: isVideoMuted, isPlayingActive: isVideoActive)
+                                    .id(url)
                                     .frame(width: geo.size.width, height: geo.size.height)
                                     .clipped()
 
@@ -1951,6 +2086,9 @@ public struct MomentFullScreenView: View {
     @Environment(\.dismiss) private var dismiss
     let moment: MomentItem
     @State private var savedToJournal = false
+    @State private var savedToPhotos = false
+    @State private var isSavingToPhotos = false
+    @State private var savePhotosNotice: String?
     @State private var zoomScale: CGFloat = 1.0
     @State private var fullScreenPlayer: AVPlayer?
     @State private var showDeleteConfirm = false
@@ -1968,7 +2106,12 @@ public struct MomentFullScreenView: View {
                 if let player = fullScreenPlayer {
                     VideoPlayer(player: player)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .onAppear { player.play() }
+                        .onAppear {
+                            let session = AVAudioSession.sharedInstance()
+                            try? session.setCategory(.playback, mode: .moviePlayback)
+                            try? session.setActive(true)
+                            player.play()
+                        }
                         .onDisappear { player.pause() }
                 } else {
                     MomentImageView(moment: moment, contentMode: .fit)
@@ -1991,18 +2134,23 @@ public struct MomentFullScreenView: View {
                             .font(styled.fontStyle.swiftUIFont(size: 19))
                             .foregroundStyle(styled.color)
                     }
+                    if let savePhotosNotice {
+                        Text(savePhotosNotice)
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(savedToPhotos ? Color(red: 0.72, green: 0.94, blue: 0.78) : UsTwoTheme.statusDanger)
+                    }
                     if let deleteError {
                         Text(deleteError)
                             .font(.caption)
                             .foregroundStyle(UsTwoTheme.statusDanger)
                     }
-                    HStack(spacing: 12) {
+                    HStack(spacing: 10) {
                         Button {
                             dismiss()
                             env.replyToMoment(moment)
                         } label: {
                             Label("Trả lời", systemImage: "arrowshape.turn.up.left")
-                                .font(.subheadline.weight(.semibold))
+                                .font(.footnote.weight(.semibold))
                                 .frame(maxWidth: .infinity, minHeight: UsTwoTheme.minTouchSize)
                                 .background(UsTwoTheme.accent)
                                 .foregroundStyle(UsTwoTheme.onAccent)
@@ -2012,14 +2160,32 @@ public struct MomentFullScreenView: View {
                         Button {
                             Task { await saveAsJournal() }
                         } label: {
-                            Label(savedToJournal ? "Đã lưu nhật ký" : "Lưu nhật ký", systemImage: savedToJournal ? "checkmark" : "book")
-                                .font(.subheadline.weight(.semibold))
+                            Label(savedToJournal ? "Đã lưu" : "Nhật ký", systemImage: savedToJournal ? "checkmark" : "book")
+                                .font(.footnote.weight(.semibold))
                                 .frame(maxWidth: .infinity, minHeight: UsTwoTheme.minTouchSize)
                                 .background(.white.opacity(0.16))
                                 .foregroundStyle(.white)
                                 .clipShape(RoundedRectangle(cornerRadius: UsTwoTheme.cornerSM))
                         }
                         .disabled(savedToJournal)
+
+                        Button {
+                            Task { await saveToPhotoLibrary() }
+                        } label: {
+                            Group {
+                                if isSavingToPhotos {
+                                    ProgressView().tint(.white).controlSize(.small)
+                                } else {
+                                    Label(savedToPhotos ? "Đã lưu" : "Lưu máy", systemImage: savedToPhotos ? "checkmark" : "arrow.down.to.line")
+                                        .font(.footnote.weight(.semibold))
+                                }
+                            }
+                            .frame(maxWidth: .infinity, minHeight: UsTwoTheme.minTouchSize)
+                            .background(.white.opacity(0.16))
+                            .foregroundStyle(.white)
+                            .clipShape(RoundedRectangle(cornerRadius: UsTwoTheme.cornerSM))
+                        }
+                        .disabled(isSavingToPhotos || savedToPhotos)
                     }
                 }
                 .padding(16)
@@ -2075,6 +2241,52 @@ public struct MomentFullScreenView: View {
                 fullScreenPlayer?.pause()
                 fullScreenPlayer = nil
             }
+        }
+    }
+
+    private func saveToPhotoLibrary() async {
+        isSavingToPhotos = true
+        savePhotosNotice = nil
+        defer { isSavingToPhotos = false }
+
+        let status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
+        guard status == .authorized || status == .limited else {
+            savePhotosNotice = "Hãy cấp quyền Thêm vào Thư viện ảnh trong Cài đặt iPhone."
+            return
+        }
+
+        var data = moment.localThumbnailData ?? env.mediaCache[moment.mediaId]
+        if data == nil {
+            data = await env.loadMediaData(mediaId: moment.mediaId)
+        }
+        guard let mediaBytes = data, !mediaBytes.isEmpty else {
+            savePhotosNotice = "Chưa tải được dữ liệu để lưu."
+            return
+        }
+
+        let isVideo = CameraMediaProcessor.isMP4VideoData(mediaBytes)
+        do {
+            if isVideo {
+                let tmpURL = FileManager.default.temporaryDirectory
+                    .appendingPathComponent("ustwo_save_\(UUID().uuidString.lowercased()).mp4")
+                try mediaBytes.write(to: tmpURL, options: .atomic)
+                defer { try? FileManager.default.removeItem(at: tmpURL) }
+                try await PHPhotoLibrary.shared().performChanges {
+                    PHAssetChangeRequest.creationRequestForAssetFromVideo(atFileURL: tmpURL)
+                }
+            } else if let img = UIImage(data: mediaBytes) {
+                try await PHPhotoLibrary.shared().performChanges {
+                    PHAssetChangeRequest.creationRequestForAsset(from: img)
+                }
+            } else {
+                savePhotosNotice = "Định dạng ảnh không hợp lệ."
+                return
+            }
+            savedToPhotos = true
+            savePhotosNotice = isVideo ? "Đã lưu video vào Thư viện ảnh." : "Đã lưu ảnh vào Thư viện ảnh."
+            UsTwoHaptics.success()
+        } catch {
+            savePhotosNotice = "Không lưu được vào Thư viện ảnh: \(error.localizedDescription)"
         }
     }
 
@@ -2176,7 +2388,7 @@ public struct PartnerQuickDetailSheet: View {
     }
 }
 
-/// Streamlined 1-Tap Status Composer (V11 — removed "Ghi chú ngắn thêm" clutter!).
+/// Streamlined 1-Tap Status Composer + Smart Auto-Status Controls (V12).
 public struct StatusComposerSheet: View {
     @Environment(AppEnvironment.self) private var env
     @Environment(\.dismiss) private var dismiss
@@ -2184,16 +2396,34 @@ public struct StatusComposerSheet: View {
     @State private var customText = ""
     @State private var isSaving = false
     @State private var errorMessage: String?
+    @State private var pinFeedback: String?
 
-    private var quickPresets: [StatusPreset] {
-        StatusPreset.allCases.filter { $0 != .custom }
+    private struct QuickChoice: Identifiable {
+        let id: String
+        let label: String
+        let symbol: String
+        let preset: StatusPreset
+        let customText: String?
+    }
+
+    private var quickChoices: [QuickChoice] {
+        [
+            QuickChoice(id: "free", label: "Đang rảnh", symbol: "sun.max", preset: .free, customText: nil),
+            QuickChoice(id: "working", label: "Đang làm", symbol: "laptopcomputer", preset: .custom, customText: "Đang làm"),
+            QuickChoice(id: "studying", label: "Đang học", symbol: "book.closed", preset: .studying, customText: nil),
+            QuickChoice(id: "busy", label: "Đang bận", symbol: "briefcase", preset: .busy, customText: nil),
+            QuickChoice(id: "heading_home", label: "Đang về", symbol: "figure.walk", preset: .headingHome, customText: nil),
+            QuickChoice(id: "commuting", label: "Đang đi", symbol: "car.fill", preset: .custom, customText: "Đang đi"),
+            QuickChoice(id: "sleeping", label: "Đang ngủ", symbol: "moon.zzz", preset: .sleeping, customText: nil)
+        ]
     }
 
     public init() {}
 
     public var body: some View {
+        @Bindable var auto = env.autoStatus
         NavigationStack {
-            ScrollView {
+            ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 18) {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("Chọn nhanh trạng thái")
@@ -2201,17 +2431,23 @@ public struct StatusComposerSheet: View {
                             .foregroundStyle(UsTwoTheme.textSecondary)
 
                         LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
-                            ForEach(quickPresets) { p in
-                                let isSelected = (env.ownStatus?.preset == p) || (preset == p && env.ownStatus == nil)
+                            ForEach(quickChoices) { choice in
+                                let isSelected: Bool = {
+                                    guard let own = env.ownStatus else { return false }
+                                    if choice.preset == .custom {
+                                        return own.preset == .custom && own.customText == choice.customText
+                                    }
+                                    return own.preset == choice.preset
+                                }()
                                 Button {
-                                    preset = p
-                                    customText = ""
-                                    Task { await saveStatus(chosenPreset: p, customNote: nil) }
+                                    preset = choice.preset
+                                    customText = choice.customText ?? ""
+                                    Task { await saveStatus(chosenPreset: choice.preset, customNote: choice.customText) }
                                 } label: {
                                     HStack(spacing: 8) {
-                                        Image(systemName: p.symbolName)
+                                        Image(systemName: choice.symbol)
                                             .font(.subheadline.weight(.semibold))
-                                        Text(p.labelVi)
+                                        Text(choice.label)
                                             .font(.subheadline.weight(.semibold))
                                             .lineLimit(1)
                                         Spacer(minLength: 0)
@@ -2232,6 +2468,172 @@ public struct StatusComposerSheet: View {
                         }
                     }
 
+                    // Smart Auto-Status Section
+                    VStack(alignment: .leading, spacing: 12) {
+                        Toggle(isOn: $auto.isEnabled) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Tự động cập nhật trạng thái")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(UsTwoTheme.textPrimary)
+                                Text("Tự nhận diện ngủ, rảnh, đang đi, đang về, chỗ làm & chỗ học.")
+                                    .font(.caption)
+                                    .foregroundStyle(UsTwoTheme.textSecondary)
+                            }
+                        }
+                        .tint(UsTwoTheme.accent)
+
+                        if auto.isEnabled {
+                            if let until = auto.manualOverrideUntil, until > env.clock.now {
+                                HStack(spacing: 8) {
+                                    Image(systemName: "pause.circle.fill")
+                                        .font(.caption)
+                                        .foregroundStyle(UsTwoTheme.accent)
+                                    Text("Tạm giữ trạng thái chọn tay đến \(until.formatted(date: .omitted, time: .shortened))")
+                                        .font(.caption)
+                                        .foregroundStyle(UsTwoTheme.textPrimary)
+                                    Spacer()
+                                    Button("Bật lại ngay") {
+                                        UsTwoHaptics.light()
+                                        auto.clearManualOverride()
+                                    }
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(UsTwoTheme.accent)
+                                }
+                                .padding(10)
+                                .background(UsTwoTheme.accentSoft)
+                                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            } else if let detected = auto.lastDetectedStatus {
+                                HStack(spacing: 6) {
+                                    Image(systemName: "sparkles")
+                                        .font(.caption)
+                                        .foregroundStyle(UsTwoTheme.sage)
+                                    Text("Nhận diện gần nhất: \(detected.displayLabel) · \(detected.reasonVi)")
+                                        .font(.caption)
+                                        .foregroundStyle(UsTwoTheme.textSecondary)
+                                }
+                            }
+
+                            Divider().overlay(UsTwoTheme.divider)
+
+                            // Sleep & Free duration selectors
+                            HStack {
+                                Text("Đang ngủ khi không dùng máy")
+                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(UsTwoTheme.textPrimary)
+                                Spacer()
+                                Picker("Ngủ", selection: $auto.inactivitySleepMinutes) {
+                                    Text("30 phút").tag(30)
+                                    Text("45 phút").tag(45)
+                                    Text("60 phút").tag(60)
+                                }
+                                .pickerStyle(.menu)
+                                .tint(UsTwoTheme.accent)
+                            }
+
+                            HStack {
+                                Text("Đang rảnh khi dùng máy liên tục")
+                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(UsTwoTheme.textPrimary)
+                                Spacer()
+                                Picker("Rảnh", selection: $auto.activeUsageFreeMinutes) {
+                                    Text("5 phút").tag(5)
+                                    Text("8 phút").tag(8)
+                                    Text("15 phút").tag(15)
+                                }
+                                .pickerStyle(.menu)
+                                .tint(UsTwoTheme.accent)
+                            }
+
+                            HStack {
+                                Text("Nơi ở ban ngày tự học là")
+                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(UsTwoTheme.textPrimary)
+                                Spacer()
+                                Picker("Ban ngày", selection: $auto.daytimeRole) {
+                                    ForEach(AutoDaytimeRole.allCases) { role in
+                                        Text(role.labelVi).tag(role)
+                                    }
+                                }
+                                .pickerStyle(.segmented)
+                                .frame(width: 170)
+                            }
+
+                            Divider().overlay(UsTwoTheme.divider)
+
+                            // Auto-learned Home / Work / School status + 1-tap Pin Current Location
+                            VStack(alignment: .leading, spacing: 8) {
+                                HStack {
+                                    Text("Vị trí nhận diện tự động")
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(UsTwoTheme.textSecondary)
+                                    Spacer()
+                                    if auto.learnedHome != nil || auto.learnedWork != nil || auto.learnedSchool != nil {
+                                        Button("Học lại") {
+                                            UsTwoHaptics.light()
+                                            auto.resetLearnedPlaces()
+                                            pinFeedback = "Đã đặt lại vị trí tự học."
+                                        }
+                                        .font(.caption2.weight(.semibold))
+                                        .foregroundStyle(UsTwoTheme.statusDanger)
+                                    }
+                                }
+
+                                autoAnchorRow(
+                                    title: "Nhà",
+                                    icon: "house.fill",
+                                    sourceLabel: auto.resolvedHomeAnchor?.sourceLabel
+                                ) {
+                                    guard let loc = env.locationService.lastOwnFix else {
+                                        pinFeedback = "Chưa lấy được vị trí GPS hiện tại."
+                                        return
+                                    }
+                                    auto.pinCurrentLocationAsHome(loc)
+                                    UsTwoHaptics.success()
+                                    pinFeedback = "Đã ghim vị trí hiện tại làm Nhà."
+                                }
+
+                                autoAnchorRow(
+                                    title: "Chỗ làm",
+                                    icon: "building.2.fill",
+                                    sourceLabel: auto.resolvedWorkAnchor?.sourceLabel
+                                ) {
+                                    guard let loc = env.locationService.lastOwnFix else {
+                                        pinFeedback = "Chưa lấy được vị trí GPS hiện tại."
+                                        return
+                                    }
+                                    auto.pinCurrentLocationAsWork(loc)
+                                    UsTwoHaptics.success()
+                                    pinFeedback = "Đã ghim vị trí hiện tại làm Chỗ làm."
+                                }
+
+                                autoAnchorRow(
+                                    title: "Chỗ học",
+                                    icon: "graduationcap.fill",
+                                    sourceLabel: auto.resolvedSchoolAnchor?.sourceLabel
+                                ) {
+                                    guard let loc = env.locationService.lastOwnFix else {
+                                        pinFeedback = "Chưa lấy được vị trí GPS hiện tại."
+                                        return
+                                    }
+                                    auto.pinCurrentLocationAsSchool(loc)
+                                    UsTwoHaptics.success()
+                                    pinFeedback = "Đã ghim vị trí hiện tại làm Chỗ học."
+                                }
+
+                                if let pinFeedback {
+                                    Text(pinFeedback)
+                                        .font(.caption2.weight(.medium))
+                                        .foregroundStyle(UsTwoTheme.sage)
+                                }
+
+                                Text("Mẹo: mở ứng dụng Phím tắt → Tự động hóa → chọn \"Đặt trạng thái UsTwo\" để đổi ngay khi bật Chế độ Ngủ hoặc tắt báo thức sáng.")
+                                    .font(.caption2)
+                                    .foregroundStyle(UsTwoTheme.textSecondary)
+                            }
+                        }
+                    }
+                    .usTwoCard(cornerRadius: 16, padding: 14)
+
                     // Optional custom-only entry (only when user specifically wants to type custom text)
                     VStack(alignment: .leading, spacing: 8) {
                         Text("Hoặc tự viết trạng thái riêng")
@@ -2239,7 +2641,7 @@ public struct StatusComposerSheet: View {
                             .foregroundStyle(UsTwoTheme.textSecondary)
 
                         HStack(spacing: 8) {
-                            TextField("VD: Đang uống trà sữa...", text: $customText)
+                            TextField("VD: Đang uống trà sữa", text: $customText)
                                 .padding(.horizontal, 12)
                                 .padding(.vertical, 10)
                                 .background(UsTwoTheme.surface)
@@ -2301,7 +2703,42 @@ public struct StatusComposerSheet: View {
                 }
             }
         }
-        .presentationDetents([.medium])
+        .presentationDetents([.large])
+    }
+
+    private func autoAnchorRow(
+        title: String,
+        icon: String,
+        sourceLabel: String?,
+        onPinCurrent: @escaping () -> Void
+    ) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: icon)
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(sourceLabel != nil ? UsTwoTheme.sage : UsTwoTheme.textSecondary)
+                .frame(width: 26, height: 26)
+                .background(sourceLabel != nil ? UsTwoTheme.sage.opacity(0.14) : UsTwoTheme.surfaceElevated)
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(UsTwoTheme.textPrimary)
+                Text(sourceLabel ?? "Đang tự học theo thói quen đi lại")
+                    .font(.caption2)
+                    .foregroundStyle(UsTwoTheme.textSecondary)
+            }
+            Spacer()
+            Button("Ghim tại đây") {
+                onPinCurrent()
+            }
+            .font(.caption2.weight(.semibold))
+            .foregroundStyle(UsTwoTheme.accent)
+            .padding(.horizontal, 9)
+            .padding(.vertical, 5)
+            .background(UsTwoTheme.accentSoft)
+            .clipShape(Capsule())
+            .buttonStyle(.plain)
+        }
     }
 
     private func deleteStatus() async {
@@ -2310,6 +2747,8 @@ public struct StatusComposerSheet: View {
         defer { isSaving = false }
         do {
             try await env.clearOwnStatus()
+            env.autoStatus.syncCurrentServerStatus(nil)
+            env.autoStatus.recordManualOverride(now: env.clock.now)
             UsTwoHaptics.success()
             dismiss()
         } catch {
@@ -2343,6 +2782,8 @@ public struct StatusComposerSheet: View {
         do {
             try await env.gateway.updateOwnStatus(coupleId: coupleId, status: dto)
             env.ownStatus = dto
+            env.autoStatus.syncCurrentServerStatus(dto)
+            env.autoStatus.recordManualOverride(now: env.clock.now)
             UsTwoHaptics.success()
             dismiss()
         } catch {

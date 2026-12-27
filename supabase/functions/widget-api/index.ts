@@ -290,13 +290,15 @@ Deno.serve(async (req: Request) => {
     const partnerId: string | null =
       grant.couples.user_a_id === grant.user_id ? grant.couples.user_b_id : grant.couples.user_a_id;
 
-    // Fetch partner's profile name, active status, battery sharing settings, and safe location summary (NEVER raw GPS coords!)
+    // Fetch partner's profile name, active status, battery sharing settings, safe location summary, and recent screen touch (last 2 hours)
+    const twoHoursAgoIso = new Date(Date.now() - 2 * 3600 * 1000).toISOString();
     const [
       { data: partnerProfile },
       { data: partnerStatusRow },
       { data: partnerSharing },
       { data: partnerGrant },
       { data: coupleLocations },
+      { data: latestTouchRow },
     ] = await Promise.all([
       partnerId
         ? admin.from("profiles").select("display_name").eq("id", partnerId).maybeSingle()
@@ -320,6 +322,16 @@ Deno.serve(async (req: Request) => {
         .select("user_id, latitude, longitude, accuracy_meters, speed_mps, place_label, measured_at, expires_at")
         .eq("couple_id", grant.couple_id)
         .eq("pair_version", grant.pair_version),
+      admin
+        .from("touch_events")
+        .select("id, kind, note, created_at")
+        .eq("couple_id", grant.couple_id)
+        .eq("pair_version", grant.pair_version)
+        .neq("sender_id", grant.user_id)
+        .gte("created_at", twoHoursAgoIso)
+        .order("created_at", { ascending: false })
+        .limit(1)
+        .maybeSingle(),
     ]);
 
     const partnerStatusText = formatPartnerStatusText(partnerStatusRow);
@@ -380,10 +392,16 @@ Deno.serve(async (req: Request) => {
     const partnerName = partnerProfile?.display_name ?? "Người ấy";
     const loveDaysCount = computeLoveDaysCount(grant.couples.start_date, grant.couples.timezone);
     const dayCounterLabel = String(grant.couples.day_counter_label ?? "").trim() || "ngày quen nhau";
-    const statusStamp = `${partnerStatusRow?.updated_at ?? "none"}-${partnerLocationUpdatedAt ?? "noloc"}-${approximateDistanceText ?? "nodist"}`;
+    const latestTouchKind: string | null = latestTouchRow?.kind ?? null;
+    const latestTouchNote: string | null =
+      grant.allow_caption && latestTouchRow?.note
+        ? String(latestTouchRow.note).trim().slice(0, 80) || null
+        : null;
+    const latestTouchAt: string | null = latestTouchRow?.created_at ?? null;
+    const statusStamp = `${partnerStatusRow?.updated_at ?? "none"}-${partnerLocationUpdatedAt ?? "noloc"}-${approximateDistanceText ?? "nodist"}-${latestTouchRow?.id ?? "notouch"}`;
 
     if (!latest) {
-      if (!partnerStatusText && loveDaysCount === null && !partnerLocationLabel) {
+      if (!partnerStatusText && loveDaysCount === null && !partnerLocationLabel && !latestTouchKind) {
         return new Response(null, { status: 204, headers: { ...CORS_HEADERS, "Cache-Control": "no-store" } });
       }
       const noPhotoEtag = `"v${grant.pair_version}-nophoto-${statusStamp}-${loveDaysCount ?? 0}-${dayCounterLabel}"`;
@@ -401,12 +419,15 @@ Deno.serve(async (req: Request) => {
         partner_location_label: partnerLocationLabel,
         approximate_distance_text: approximateDistanceText,
         partner_location_updated_at: partnerLocationUpdatedAt,
+        latest_touch_kind: latestTouchKind,
+        latest_touch_note: latestTouchNote,
+        latest_touch_at: latestTouchAt,
         love_days_count: loveDaysCount,
         day_counter_label: dayCounterLabel,
         created_at: null,
         expires_at: expiresAt,
         thumbnail_path: null,
-        deep_link: "ustwo://home",
+        deep_link: latestTouchKind ? `ustwo://touch/${latestTouchKind}` : "ustwo://home",
         couple_name: grant.couples.relationship_name,
       }, {
         status: 200,
@@ -437,6 +458,9 @@ Deno.serve(async (req: Request) => {
       partner_location_label: partnerLocationLabel,
       approximate_distance_text: approximateDistanceText,
       partner_location_updated_at: partnerLocationUpdatedAt,
+      latest_touch_kind: latestTouchKind,
+      latest_touch_note: latestTouchNote,
+      latest_touch_at: latestTouchAt,
       love_days_count: loveDaysCount,
       day_counter_label: dayCounterLabel,
       created_at: latest.created_at,

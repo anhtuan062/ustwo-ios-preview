@@ -565,6 +565,31 @@ public enum BackendError: Error, LocalizedError, Equatable {
 
 // MARK: - Gateway Protocol
 
+public struct TouchEventItem: Codable, Equatable, Sendable, Identifiable {
+    public let id: UUID
+    public let senderId: UUID
+    public let kind: String
+    public let note: String?
+    public let matchedWithId: UUID?
+    public let createdAt: Date
+
+    public init(
+        id: UUID,
+        senderId: UUID,
+        kind: String,
+        note: String? = nil,
+        matchedWithId: UUID? = nil,
+        createdAt: Date
+    ) {
+        self.id = id
+        self.senderId = senderId
+        self.kind = kind
+        self.note = note
+        self.matchedWithId = matchedWithId
+        self.createdAt = createdAt
+    }
+}
+
 public struct CompanionGrantDTO: Codable, Equatable, Sendable, Identifiable {
     public let id: UUID
     public let companionType: String // widgetkit | scriptable | notify
@@ -640,6 +665,7 @@ public protocol BackendGatewayProtocol: Sendable {
 
     // V1.1 Interactions & Drawing
     func sendTouch(coupleId: UUID, clientEventId: String, kind: String, note: String?) async throws -> (matched: Bool, todayMissCount: Int)
+    func fetchRecentTouches(coupleId: UUID, limit: Int) async throws -> [TouchEventItem]
     func syncSimultaneousTouch(coupleId: UUID, holding: Bool) async throws -> TouchPresenceDTO
     func submitDrawingStroke(sessionId: UUID, stroke: DrawingStrokeItem) async throws -> Int64
     func undoDrawingStroke(strokeId: UUID) async throws
@@ -700,4 +726,5 @@ public protocol BackendGatewayProtocol: Sendable {
 
 public extension BackendGatewayProtocol {
     func restoreAuthSession() async -> AuthSessionInfo? { nil }
+    func fetchRecentTouches(coupleId: UUID, limit: Int) async throws -> [TouchEventItem] { [] }
 }

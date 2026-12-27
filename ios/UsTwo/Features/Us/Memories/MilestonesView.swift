@@ -156,7 +156,7 @@ public struct MilestonesView: View {
                                 .clipped()
                                 .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                         }
-                        Text(m.caption ?? "Một khoảnh khắc đáng nhớ")
+                        Text(StyledCaption.parse(m.caption)?.text ?? "Một khoảnh khắc đáng nhớ")
                             .font(UsTwoTheme.editorialBody(17))
                             .foregroundStyle(UsTwoTheme.textPrimary)
                         Text(m.createdAt.formatted(date: .long, time: .shortened))

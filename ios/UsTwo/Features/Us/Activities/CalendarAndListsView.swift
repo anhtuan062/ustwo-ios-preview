@@ -207,6 +207,14 @@ public struct CalendarAndListsView: View {
         return cal
     }
 
+    private func holidays(on day: Date) -> [VietnameseHoliday] {
+        VietnameseCalendarHolidays.holidays(on: day, timeZone: gregorianCal.timeZone)
+    }
+
+    private func lunarLabel(for day: Date) -> String {
+        VietnameseCalendarHolidays.lunarDate(for: day, timeZone: gregorianCal.timeZone).shortLabel
+    }
+
     private func specialMarkers(on day: Date) -> [SpecialCalendarMarker] {
         let cal = gregorianCal
         let dComp = cal.dateComponents([.month, .day], from: day)
@@ -336,7 +344,9 @@ public struct CalendarAndListsView: View {
         let cells = monthGridDays(for: displayedMonth)
         let weekdayLabels = ["T2", "T3", "T4", "T5", "T6", "T7", "CN"]
         let daySpecials = specialMarkers(on: selectedDate)
+        let dayHolidays = holidays(on: selectedDate)
         let dayEvents = events(on: selectedDate)
+        let holidayTint = Color(red: 0.72, green: 0.43, blue: 0.08)
 
         return ScrollView(showsIndicators: false) {
             VStack(alignment: .leading, spacing: 16) {
@@ -383,16 +393,19 @@ public struct CalendarAndListsView: View {
                                 let isSelected = cal.isDate(date, inSameDayAs: selectedDate)
                                 let isToday = cal.isDate(date, inSameDayAs: env.clock.now)
                                 let cellSpecials = specialMarkers(on: date)
+                                let cellHolidays = holidays(on: date)
                                 let cellEvents = events(on: date)
                                 let hasImportantEvent = cellEvents.contains { $0.eventKind == "anniversary" }
                                 let hasUpcomingEvent = cellEvents.contains { $0.eventKind != "anniversary" && $0.startsAt > env.clock.now }
-                                let hasAnyMark = !cellSpecials.isEmpty || !cellEvents.isEmpty
+                                let hasHoliday = !cellHolidays.isEmpty
+                                let hasAnyMark = !cellSpecials.isEmpty || !cellEvents.isEmpty || hasHoliday
 
                                 let cellBg: Color = {
                                     if isSelected { return UsTwoTheme.accent }
                                     if isToday { return UsTwoTheme.accentSoft }
                                     if !cellSpecials.isEmpty || hasImportantEvent { return UsTwoTheme.accentSoft.opacity(0.65) }
                                     if hasUpcomingEvent { return UsTwoTheme.sage.opacity(0.14) }
+                                    if hasHoliday { return Color(red: 0.96, green: 0.78, blue: 0.34).opacity(0.18) }
                                     if !cellEvents.isEmpty { return UsTwoTheme.surfaceElevated }
                                     return Color.clear
                                 }()
@@ -406,7 +419,7 @@ public struct CalendarAndListsView: View {
                                             Text("\(cal.component(.day, from: date))")
                                                 .font(.system(size: 13.5, weight: (isSelected || isToday || hasAnyMark) ? .bold : .regular))
                                                 .monospacedDigit()
-                                                .foregroundStyle(isSelected ? UsTwoTheme.onAccent : (isToday ? UsTwoTheme.accent : UsTwoTheme.textPrimary))
+                                                .foregroundStyle(isSelected ? UsTwoTheme.onAccent : (isToday ? UsTwoTheme.accent : (hasHoliday && cellSpecials.isEmpty && cellEvents.isEmpty ? holidayTint : UsTwoTheme.textPrimary)))
 
                                             if let firstSpecial = cellSpecials.first {
                                                 Image(systemName: firstSpecial.icon)
@@ -416,6 +429,10 @@ public struct CalendarAndListsView: View {
                                                 Image(systemName: "heart.fill")
                                                     .font(.system(size: 7.5, weight: .bold))
                                                     .foregroundStyle(isSelected ? Color(red: 1.0, green: 0.90, blue: 0.72) : UsTwoTheme.accent)
+                                            } else if let firstHol = cellHolidays.first {
+                                                Image(systemName: firstHol.symbolName)
+                                                    .font(.system(size: 7.0, weight: .bold))
+                                                    .foregroundStyle(isSelected ? Color(red: 1.0, green: 0.90, blue: 0.72) : holidayTint)
                                             }
                                         }
 
@@ -441,6 +458,11 @@ public struct CalendarAndListsView: View {
                                             Text(firstSp.id == "anniversary" ? "Kỷ niệm" : "Sinh nhật")
                                                 .font(.system(size: 8.5, weight: .semibold))
                                                 .foregroundStyle(isSelected ? UsTwoTheme.onAccent : UsTwoTheme.accent)
+                                                .lineLimit(1)
+                                        } else if let firstHol = cellHolidays.first {
+                                            Text(firstHol.shortTag)
+                                                .font(.system(size: 8.0, weight: .semibold))
+                                                .foregroundStyle(isSelected ? UsTwoTheme.onAccent : holidayTint)
                                                 .lineLimit(1)
                                         } else {
                                             Color.clear.frame(height: 12)
@@ -468,12 +490,18 @@ public struct CalendarAndListsView: View {
                     }
 
                     // Compact calendar color legend
-                    HStack(spacing: 12) {
+                    HStack(spacing: 10) {
                         HStack(spacing: 4) {
                             Image(systemName: "heart.fill")
                                 .font(.system(size: 8.5))
                                 .foregroundStyle(UsTwoTheme.accent)
-                            Text("Ngày đặc biệt")
+                            Text("Đặc biệt")
+                                .font(.caption2)
+                                .foregroundStyle(UsTwoTheme.textSecondary)
+                        }
+                        HStack(spacing: 4) {
+                            Circle().fill(holidayTint).frame(width: 6, height: 6)
+                            Text("Lễ VN")
                                 .font(.caption2)
                                 .foregroundStyle(UsTwoTheme.textSecondary)
                         }
@@ -497,10 +525,15 @@ public struct CalendarAndListsView: View {
 
                 // Selected Day Notes & Special Dates
                 VStack(alignment: .leading, spacing: 10) {
-                    HStack {
-                        Text(selectedDate.formatted(date: .complete, time: .omitted))
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(UsTwoTheme.textPrimary)
+                    HStack(alignment: .firstTextBaseline) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(selectedDate.formatted(date: .complete, time: .omitted))
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(UsTwoTheme.textPrimary)
+                            Text(lunarLabel(for: selectedDate))
+                                .font(.caption)
+                                .foregroundStyle(UsTwoTheme.textSecondary)
+                        }
                         Spacer()
                         Button {
                             openNewEventEditor(defaultDate: selectedDate)
@@ -533,7 +566,46 @@ public struct CalendarAndListsView: View {
                         .usTwoCard(cornerRadius: 12, padding: 12)
                     }
 
-                    if dayEvents.isEmpty && daySpecials.isEmpty {
+                    ForEach(dayHolidays) { hol in
+                        HStack(spacing: 12) {
+                            Image(systemName: hol.symbolName)
+                                .foregroundStyle(holidayTint)
+                                .frame(width: 28, height: 28)
+                                .background(Color(red: 0.96, green: 0.78, blue: 0.34).opacity(0.24))
+                                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(hol.title)
+                                    .font(.body.weight(.semibold))
+                                    .foregroundStyle(UsTwoTheme.textPrimary)
+                                Text(hol.subtitle)
+                                    .font(.caption)
+                                    .foregroundStyle(UsTwoTheme.textSecondary)
+                            }
+                            Spacer()
+                            Button {
+                                UsTwoHaptics.light()
+                                openNewEventEditor(defaultDate: selectedDate)
+                            } label: {
+                                Text("Lên lịch")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(holidayTint)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 5)
+                                    .background(Color(red: 0.96, green: 0.78, blue: 0.34).opacity(0.20))
+                                    .clipShape(Capsule())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        .padding(12)
+                        .background(Color(red: 0.99, green: 0.96, blue: 0.89))
+                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                .stroke(holidayTint.opacity(0.22), lineWidth: 1)
+                        )
+                    }
+
+                    if dayEvents.isEmpty && daySpecials.isEmpty && dayHolidays.isEmpty {
                         Text("Chưa có ghi chú hay ngày quan trọng nào vào ngày này.")
                             .font(.subheadline)
                             .foregroundStyle(UsTwoTheme.textSecondary)
