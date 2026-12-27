@@ -390,12 +390,13 @@ public final class PreviewBackendGateway: BackendGatewayProtocol, @unchecked Sen
         try await store.spendPreviewCoins(key: idempotencyKey, itemCode: itemCode)
     }
 
-    public func fetchRoomState(coupleId: UUID) async throws -> (placements: [RoomPlacementItem], ownedCodes: Set<String>, catalog: [RoomCatalogItem]) {
-        await store.fetchRoomSnapshot()
+    public func fetchRoomState(coupleId: UUID) async throws -> (placements: [RoomPlacementItem], framedMomentId: UUID?, ownedCodes: Set<String>, catalog: [RoomCatalogItem], isInitialized: Bool) {
+        let snapshot = await store.fetchRoomSnapshot()
+        return (snapshot.placements, snapshot.framedMomentId, snapshot.ownedCodes, snapshot.catalog, true)
     }
 
     public func saveRoomPlacements(coupleId: UUID, placements: [RoomPlacementItem], framedMomentId: UUID?) async throws {
-        await store.saveRoom(placements: placements)
+        await store.saveRoom(placements: placements, framedMomentId: framedMomentId)
     }
 
     public func fetchPet(coupleId: UUID) async throws -> VirtualPetState { await store.pet }
@@ -853,11 +854,14 @@ extension PreviewWorldStore {
         ]
     }
 
-    func fetchRoomSnapshot() -> ([RoomPlacementItem], Set<String>, [RoomCatalogItem]) {
-        (roomPlacements, roomOwned, catalogItems)
+    func fetchRoomSnapshot() -> (placements: [RoomPlacementItem], framedMomentId: UUID?, ownedCodes: Set<String>, catalog: [RoomCatalogItem]) {
+        (roomPlacements, roomFramedMomentId, roomOwned, catalogItems)
     }
 
-    func saveRoom(placements: [RoomPlacementItem]) { self.roomPlacements = placements }
+    func saveRoom(placements: [RoomPlacementItem], framedMomentId: UUID?) {
+        self.roomPlacements = placements
+        self.roomFramedMomentId = framedMomentId
+    }
     func setPet(_ p: VirtualPetState) { self.pet = p }
 
     func fetchDailyQuestionReveal() -> DailyQuestionReveal {

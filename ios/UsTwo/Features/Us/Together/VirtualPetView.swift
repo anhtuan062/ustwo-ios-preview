@@ -132,7 +132,16 @@ public struct VirtualPetView: View {
                                         outfit: pet.equippedOutfit,
                                         stage: pet.stage
                                     ),
-                                    onTap: handleDirectPetTap
+                                    onTap: handleDirectPetTap,
+                                    fallbackView: AnyView(IllustratedPetCanvas(
+                                        species: pet.species,
+                                        isSleeping: pet.isSleeping,
+                                        isHungry: pet.fullness < 55,
+                                        isBlinking: false,
+                                        isHappyBlush: speechBubble != nil,
+                                        outfit: pet.equippedOutfit,
+                                        breathe: breathe
+                                    ))
                                 )
                                 .frame(width: 220, height: 180)
                                 .scaleEffect(

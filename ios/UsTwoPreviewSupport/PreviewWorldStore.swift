@@ -151,6 +151,7 @@ public actor PreviewWorldStore {
     public var coinLedgerKeys: Set<String> = []
     public var coinLedgerEntries: [CoinLedgerEntryItem] = []
     public var roomPlacements: [RoomPlacementItem] = []
+    public var roomFramedMomentId: UUID?
     public var roomOwned: Set<String> = ["bed_linen", "sofa_cream", "table_oak", "frame_wall"]
     public var pet = VirtualPetState(species: "cat", name: "Mơ", stage: 2, xp: 145, happiness: 88, fullness: 82, cleanliness: 90, isSleeping: true, equippedOutfit: "outfit_scarf")
     public var loveTree = LoveTreeState(level: 3, growthPoints: 240, isBlooming: true, attachedMomentIds: [])
@@ -483,11 +484,12 @@ public actor PreviewWorldStore {
         ]
 
         roomPlacements = [
-            RoomPlacementItem(itemCode: "bed_linen", x: 0.22, y: 0.68),
-            RoomPlacementItem(itemCode: "sofa_cream", x: 0.56, y: 0.72),
-            RoomPlacementItem(itemCode: "table_oak", x: 0.56, y: 0.85),
-            RoomPlacementItem(itemCode: "frame_wall", x: 0.50, y: 0.28)
+            RoomPlacementItem(itemCode: "bed_linen", x: 0.76, y: 0.68),
+            RoomPlacementItem(itemCode: "sofa_cream", x: 0.30, y: 0.68),
+            RoomPlacementItem(itemCode: "table_oak", x: 0.54, y: 0.88),
+            RoomPlacementItem(itemCode: "frame_wall", x: 0.80, y: 0.30)
         ]
+        roomFramedMomentId = moments.first?.id
         coinBalance = 160
         coinLedgerKeys = []
         coinLedgerEntries = [

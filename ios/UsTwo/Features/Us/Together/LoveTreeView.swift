@@ -112,7 +112,14 @@ public struct LoveTreeView: View {
                                 )
                                 Interactive3DCompanionView(
                                     scene: .tree(level: tree.level, isBlooming: tree.isBlooming || tree.level >= 4),
-                                    onTap: handleTreeTouch
+                                    onTap: handleTreeTouch,
+                                    fallbackView: AnyView(LivingBotanicalTreeScene(
+                                        level: tree.level,
+                                        isBlooming: tree.isBlooming || tree.level >= 4,
+                                        isEvening: isEvening,
+                                        sway: swayPhase,
+                                        showWaterDrops: waterShowerActive
+                                    ))
                                 )
                                 .accessibilityLabel("Cây tình yêu cấp \(tree.level)")
                                 .accessibilityHint("Chạm cây để làm lá rung. Kéo để xoay, chụm hai ngón tay để phóng to.")

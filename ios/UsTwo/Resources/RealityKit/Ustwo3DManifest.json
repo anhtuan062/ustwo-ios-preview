@@ -1,0 +1,839 @@
+{
+  "schemaVersion": 1,
+  "coordinateSystem": {
+    "runtimeUpAxis": "Y",
+    "runtimeUnits": "meter",
+    "blenderAuthoredUpAxis": "Z",
+    "conversion": "Blender USD exporter convert_orientation once; global up Y; forward -Z"
+  },
+  "blenderVersion": "5.2.5 LTS",
+  "assets": [
+    {
+      "file": "UstwoLoveTreeStage1.usdz",
+      "root": "LoveTreeStage1",
+      "vertices": 3139,
+      "faces": 3098,
+      "triangles": 5566,
+      "zeroAreaFaces": 0,
+      "boundsBlenderZUpMeters": [
+        0.7,
+        0.7,
+        0.755
+      ],
+      "armatures": 0,
+      "bones": 0,
+      "skinWeightAudit": [],
+      "bytes": 328201,
+      "zipEntries": 4,
+      "stage": 1,
+      "embeddedImages": 3,
+      "sha256": "36553cbee17152ed24aa3b1a7ed5e3db01069377b638261ec0ced708ae9951a5",
+      "roundTripObjects": 15,
+      "verifiedNodes": 4,
+      "verifiedClips": 0,
+      "kind": "love-tree",
+      "scaleMeters": "authored in meters",
+      "nodes": [
+        "TreeTrunk_YoungStem",
+        "TreeCrown_SeedlingLeaves",
+        "TreeCrown",
+        "Pot_TwoLobedLeafMakerMark"
+      ],
+      "runtimeAnimations": [
+        "ustwo_tree_soft_canopy_sway"
+      ]
+    },
+    {
+      "file": "UstwoLoveTreeStage2.usdz",
+      "root": "LoveTreeStage2",
+      "vertices": 7950,
+      "faces": 7504,
+      "triangles": 13584,
+      "zeroAreaFaces": 0,
+      "boundsBlenderZUpMeters": [
+        1.0656,
+        0.8596,
+        1.4493
+      ],
+      "armatures": 0,
+      "bones": 0,
+      "skinWeightAudit": [],
+      "bytes": 752616,
+      "zipEntries": 3,
+      "stage": 2,
+      "embeddedImages": 2,
+      "sha256": "2a43f13a1390ee5c4a5bd3eafabbf33c3019dcb8682506d9c65f185baafde540",
+      "roundTripObjects": 17,
+      "verifiedNodes": 4,
+      "verifiedClips": 0,
+      "kind": "love-tree",
+      "scaleMeters": "authored in meters",
+      "nodes": [
+        "TreeTrunk_SculptedSBranches",
+        "TreeCrown_LayeredHandShapedLeaves",
+        "TreeCrown",
+        "Pot_TwoLobedLeafMakerMark"
+      ],
+      "runtimeAnimations": [
+        "ustwo_tree_soft_canopy_sway"
+      ]
+    },
+    {
+      "file": "UstwoLoveTreeStage3.usdz",
+      "root": "LoveTreeStage3",
+      "vertices": 9636,
+      "faces": 8950,
+      "triangles": 16152,
+      "zeroAreaFaces": 0,
+      "boundsBlenderZUpMeters": [
+        1.2148,
+        0.9926,
+        1.5576
+      ],
+      "armatures": 0,
+      "bones": 0,
+      "skinWeightAudit": [],
+      "bytes": 891608,
+      "zipEntries": 3,
+      "stage": 3,
+      "embeddedImages": 2,
+      "sha256": "50e33c6b6aa83050594cc0337b4f282e0e0fe5e09a979f0efc35718072517dfa",
+      "roundTripObjects": 17,
+      "verifiedNodes": 4,
+      "verifiedClips": 0,
+      "kind": "love-tree",
+      "scaleMeters": "authored in meters",
+      "nodes": [
+        "TreeTrunk_SculptedSBranches",
+        "TreeCrown_LayeredHandShapedLeaves",
+        "TreeCrown",
+        "Pot_TwoLobedLeafMakerMark"
+      ],
+      "runtimeAnimations": [
+        "ustwo_tree_soft_canopy_sway"
+      ]
+    },
+    {
+      "file": "UstwoLoveTreeStage4.usdz",
+      "root": "LoveTreeStage4",
+      "vertices": 12222,
+      "faces": 11411,
+      "triangles": 20460,
+      "zeroAreaFaces": 0,
+      "boundsBlenderZUpMeters": [
+        1.3426,
+        1.0481,
+        1.6309
+      ],
+      "armatures": 0,
+      "bones": 0,
+      "skinWeightAudit": [],
+      "bytes": 1132770,
+      "zipEntries": 4,
+      "stage": 4,
+      "embeddedImages": 3,
+      "sha256": "1de81e9bbaed05f408d41a84de5fbb1ccbbfd7d94e0a1280caa604f5f78f9b51",
+      "roundTripObjects": 20,
+      "verifiedNodes": 4,
+      "verifiedClips": 0,
+      "kind": "love-tree",
+      "scaleMeters": "authored in meters",
+      "nodes": [
+        "TreeTrunk_SculptedSBranches",
+        "TreeCrown_LayeredHandShapedLeaves",
+        "TreeCrown",
+        "Pot_TwoLobedLeafMakerMark"
+      ],
+      "runtimeAnimations": [
+        "ustwo_tree_soft_canopy_sway"
+      ]
+    },
+    {
+      "file": "UstwoLoveTree.usdz",
+      "root": "LoveTreeStage5",
+      "vertices": 17256,
+      "faces": 16179,
+      "triangles": 28812,
+      "zeroAreaFaces": 0,
+      "boundsBlenderZUpMeters": [
+        1.4489,
+        1.1207,
+        1.688
+      ],
+      "armatures": 0,
+      "bones": 0,
+      "skinWeightAudit": [],
+      "bytes": 1572841,
+      "zipEntries": 4,
+      "stage": 5,
+      "embeddedImages": 3,
+      "sha256": "084822422ada19a1eeeb4a26f720195d26fbce7a4b9d378798c6c9df0d3d26af",
+      "roundTripObjects": 19,
+      "verifiedNodes": 4,
+      "verifiedClips": 0,
+      "kind": "love-tree",
+      "scaleMeters": "authored in meters",
+      "nodes": [
+        "TreeTrunk_SculptedSBranches",
+        "TreeCrown_LayeredHandShapedLeaves",
+        "TreeCrown",
+        "Pot_TwoLobedLeafMakerMark"
+      ],
+      "runtimeAnimations": [
+        "ustwo_tree_soft_canopy_sway"
+      ]
+    },
+    {
+      "file": "UstwoPetCatAwake.usdz",
+      "root": "PetCatAwake",
+      "vertices": 4571,
+      "faces": 4773,
+      "triangles": 8818,
+      "zeroAreaFaces": 0,
+      "boundsBlenderZUpMeters": [
+        0.6714,
+        1.1096,
+        0.9381
+      ],
+      "armatures": 1,
+      "bones": 12,
+      "skinWeightAudit": [
+        {
+          "name": "PetRig",
+          "deformBones": 12,
+          "verticesWithWeight": 4571,
+          "boundVertices": 4571,
+          "action": "ustwo_pet_idle_breathe_tail.010"
+        }
+      ],
+      "bytes": 489670,
+      "zipEntries": 3,
+      "stage": "UstwoPetCatAwake.usdc",
+      "embeddedImages": 2,
+      "sha256": "34b8257ffb859ffd3fa3198f7560da747ca269cd5d0f89270ce57587fb435daf",
+      "roundTripObjects": 22,
+      "verifiedNodes": 14,
+      "verifiedClips": 1,
+      "kind": "pet",
+      "species": "cat",
+      "pose": "awake",
+      "rigNodes": [
+        "Root",
+        "Body",
+        "Neck",
+        "Head",
+        "Ear_L",
+        "Ear_R",
+        "Leg_F_L",
+        "Leg_F_R",
+        "Leg_B_L",
+        "Leg_B_R",
+        "TailBase",
+        "TailTip"
+      ],
+      "sockets": [
+        "HeadSocket",
+        "NeckSocket"
+      ],
+      "clips": [
+        "ustwo_pet_idle_breathe"
+      ]
+    },
+    {
+      "file": "UstwoPetCatSleep.usdz",
+      "root": "PetCatSleep",
+      "vertices": 4051,
+      "faces": 4205,
+      "triangles": 7794,
+      "zeroAreaFaces": 0,
+      "boundsBlenderZUpMeters": [
+        0.5706,
+        1.0051,
+        0.9381
+      ],
+      "armatures": 1,
+      "bones": 12,
+      "skinWeightAudit": [
+        {
+          "name": "PetRig",
+          "deformBones": 12,
+          "verticesWithWeight": 4051,
+          "boundVertices": 4051,
+          "action": "ustwo_pet_sleep_breathe"
+        }
+      ],
+      "bytes": 438433,
+      "zipEntries": 3,
+      "stage": "UstwoPetCatSleep.usdc",
+      "embeddedImages": 2,
+      "sha256": "d2117f75cccce5dc8ecf8bc6bf7f41e091008abd7a812f39d3feac8ac4558578",
+      "roundTripObjects": 21,
+      "verifiedNodes": 14,
+      "verifiedClips": 1,
+      "kind": "pet",
+      "species": "cat",
+      "pose": "sleep",
+      "rigNodes": [
+        "Root",
+        "Body",
+        "Neck",
+        "Head",
+        "Ear_L",
+        "Ear_R",
+        "Leg_F_L",
+        "Leg_F_R",
+        "Leg_B_L",
+        "Leg_B_R",
+        "TailBase",
+        "TailTip"
+      ],
+      "sockets": [
+        "HeadSocket",
+        "NeckSocket"
+      ],
+      "clips": [
+        "ustwo_pet_sleep_breathe"
+      ]
+    },
+    {
+      "file": "UstwoPetDogAwake.usdz",
+      "root": "PetDogAwake",
+      "vertices": 4069,
+      "faces": 4317,
+      "triangles": 7948,
+      "zeroAreaFaces": 0,
+      "boundsBlenderZUpMeters": [
+        0.5885,
+        1.0638,
+        0.813
+      ],
+      "armatures": 1,
+      "bones": 12,
+      "skinWeightAudit": [
+        {
+          "name": "PetRig",
+          "deformBones": 12,
+          "verticesWithWeight": 4069,
+          "boundVertices": 4069,
+          "action": "ustwo_pet_idle_breathe_tail.011"
+        }
+      ],
+      "bytes": 440990,
+      "zipEntries": 3,
+      "stage": "UstwoPetDogAwake.usdc",
+      "embeddedImages": 2,
+      "sha256": "6424a421ae35982e547c8a2ad8a0309d2a632419b662e824bfd2cae8f2ef6e2c",
+      "roundTripObjects": 20,
+      "verifiedNodes": 14,
+      "verifiedClips": 1,
+      "kind": "pet",
+      "species": "dog",
+      "pose": "awake",
+      "rigNodes": [
+        "Root",
+        "Body",
+        "Neck",
+        "Head",
+        "Ear_L",
+        "Ear_R",
+        "Leg_F_L",
+        "Leg_F_R",
+        "Leg_B_L",
+        "Leg_B_R",
+        "TailBase",
+        "TailTip"
+      ],
+      "sockets": [
+        "HeadSocket",
+        "NeckSocket"
+      ],
+      "clips": [
+        "ustwo_pet_idle_breathe"
+      ]
+    },
+    {
+      "file": "UstwoPetDogSleep.usdz",
+      "root": "PetDogSleep",
+      "vertices": 3566,
+      "faces": 3766,
+      "triangles": 6958,
+      "zeroAreaFaces": 0,
+      "boundsBlenderZUpMeters": [
+        0.5885,
+        1.0218,
+        0.813
+      ],
+      "armatures": 1,
+      "bones": 12,
+      "skinWeightAudit": [
+        {
+          "name": "PetRig",
+          "deformBones": 12,
+          "verticesWithWeight": 3566,
+          "boundVertices": 3566,
+          "action": "ustwo_pet_sleep_breathe.002"
+        }
+      ],
+      "bytes": 391014,
+      "zipEntries": 3,
+      "stage": "UstwoPetDogSleep.usdc",
+      "embeddedImages": 2,
+      "sha256": "7c20bf1fab1a48259726253473ae2a65651ead1190c4053623082c4df6ae0f0f",
+      "roundTripObjects": 19,
+      "verifiedNodes": 14,
+      "verifiedClips": 1,
+      "kind": "pet",
+      "species": "dog",
+      "pose": "sleep",
+      "rigNodes": [
+        "Root",
+        "Body",
+        "Neck",
+        "Head",
+        "Ear_L",
+        "Ear_R",
+        "Leg_F_L",
+        "Leg_F_R",
+        "Leg_B_L",
+        "Leg_B_R",
+        "TailBase",
+        "TailTip"
+      ],
+      "sockets": [
+        "HeadSocket",
+        "NeckSocket"
+      ],
+      "clips": [
+        "ustwo_pet_sleep_breathe"
+      ]
+    },
+    {
+      "file": "UstwoPetRabbitAwake.usdz",
+      "root": "PetRabbitAwake",
+      "vertices": 3794,
+      "faces": 3982,
+      "triangles": 7340,
+      "zeroAreaFaces": 0,
+      "boundsBlenderZUpMeters": [
+        0.5396,
+        0.9279,
+        1.1415
+      ],
+      "armatures": 1,
+      "bones": 12,
+      "skinWeightAudit": [
+        {
+          "name": "PetRig",
+          "deformBones": 12,
+          "verticesWithWeight": 3794,
+          "boundVertices": 3794,
+          "action": "ustwo_pet_idle_breathe_tail.012"
+        }
+      ],
+      "bytes": 414409,
+      "zipEntries": 3,
+      "stage": "UstwoPetRabbitAwake.usdc",
+      "embeddedImages": 2,
+      "sha256": "4e675e55caaaf86dd3d902fab76d3baae13be264b50187cc4352b0aa543f42f2",
+      "roundTripObjects": 20,
+      "verifiedNodes": 14,
+      "verifiedClips": 1,
+      "kind": "pet",
+      "species": "rabbit",
+      "pose": "awake",
+      "rigNodes": [
+        "Root",
+        "Body",
+        "Neck",
+        "Head",
+        "Ear_L",
+        "Ear_R",
+        "Leg_F_L",
+        "Leg_F_R",
+        "Leg_B_L",
+        "Leg_B_R",
+        "TailBase",
+        "TailTip"
+      ],
+      "sockets": [
+        "HeadSocket",
+        "NeckSocket"
+      ],
+      "clips": [
+        "ustwo_pet_idle_breathe"
+      ]
+    },
+    {
+      "file": "UstwoPetRabbitSleep.usdz",
+      "root": "PetRabbitSleep",
+      "vertices": 3346,
+      "faces": 3486,
+      "triangles": 6460,
+      "zeroAreaFaces": 0,
+      "boundsBlenderZUpMeters": [
+        0.5396,
+        0.9279,
+        1.1415
+      ],
+      "armatures": 1,
+      "bones": 12,
+      "skinWeightAudit": [
+        {
+          "name": "PetRig",
+          "deformBones": 12,
+          "verticesWithWeight": 3346,
+          "boundVertices": 3346,
+          "action": "ustwo_pet_sleep_breathe.003"
+        }
+      ],
+      "bytes": 369857,
+      "zipEntries": 3,
+      "stage": "UstwoPetRabbitSleep.usdc",
+      "embeddedImages": 2,
+      "sha256": "369f47f639969d45bd3ad0dd20864d27e2a55f555dbd49cb053113873a1cb296",
+      "roundTripObjects": 19,
+      "verifiedNodes": 14,
+      "verifiedClips": 1,
+      "kind": "pet",
+      "species": "rabbit",
+      "pose": "sleep",
+      "rigNodes": [
+        "Root",
+        "Body",
+        "Neck",
+        "Head",
+        "Ear_L",
+        "Ear_R",
+        "Leg_F_L",
+        "Leg_F_R",
+        "Leg_B_L",
+        "Leg_B_R",
+        "TailBase",
+        "TailTip"
+      ],
+      "sockets": [
+        "HeadSocket",
+        "NeckSocket"
+      ],
+      "clips": [
+        "ustwo_pet_sleep_breathe"
+      ]
+    },
+    {
+      "file": "UstwoPetOutfitHat.usdz",
+      "root": "PetOutfitHat",
+      "vertices": 603,
+      "faces": 670,
+      "triangles": 1190,
+      "zeroAreaFaces": 0,
+      "boundsBlenderZUpMeters": [
+        0.25,
+        0.25,
+        0.156
+      ],
+      "armatures": 0,
+      "bones": 0,
+      "skinWeightAudit": [],
+      "bytes": 78266,
+      "zipEntries": 2,
+      "stage": "UstwoPetOutfitHat.usdc",
+      "embeddedImages": 1,
+      "sha256": "26f30b096e096b5bd78c9e4d8439b96b59593dfb8572922d73b7220c598e886f",
+      "roundTripObjects": 6,
+      "verifiedNodes": 0,
+      "verifiedClips": 0,
+      "kind": "pet-outfit",
+      "itemCode": "outfit_hat",
+      "compatibleSpecies": [
+        "cat",
+        "dog",
+        "rabbit"
+      ],
+      "compatiblePose": "awake-and-sleep"
+    },
+    {
+      "file": "UstwoPetOutfitScarf.usdz",
+      "root": "PetOutfitScarf",
+      "vertices": 884,
+      "faces": 904,
+      "triangles": 1720,
+      "zeroAreaFaces": 0,
+      "boundsBlenderZUpMeters": [
+        0.298,
+        0.333,
+        0.242
+      ],
+      "armatures": 0,
+      "bones": 0,
+      "skinWeightAudit": [],
+      "bytes": 103757,
+      "zipEntries": 2,
+      "stage": "UstwoPetOutfitScarf.usdc",
+      "embeddedImages": 1,
+      "sha256": "1dd6257d4ae048f044e935fe996ac05d4b3439e249871812497523081dca04ab",
+      "roundTripObjects": 4,
+      "verifiedNodes": 0,
+      "verifiedClips": 0,
+      "kind": "pet-outfit",
+      "itemCode": "outfit_scarf",
+      "compatibleSpecies": [
+        "cat",
+        "dog",
+        "rabbit"
+      ],
+      "compatiblePose": "awake-and-sleep"
+    },
+    {
+      "file": "UstwoRoomShellDay.usdz",
+      "root": "RoomShellDay",
+      "vertices": 421,
+      "faces": 332,
+      "triangles": 650,
+      "zeroAreaFaces": 0,
+      "boundsBlenderZUpMeters": [
+        2.355,
+        1.7143,
+        1.785
+      ],
+      "armatures": 0,
+      "bones": 0,
+      "skinWeightAudit": [],
+      "bytes": 228017,
+      "zipEntries": 4,
+      "stage": "UstwoRoomShellDay.usdc",
+      "embeddedImages": 3,
+      "sha256": "c1ba605f6e86ea00167fbc9b951c8a5a6a08ea0f3a66ad529ebff9d9013e3809",
+      "roundTripObjects": 29,
+      "verifiedNodes": 0,
+      "verifiedClips": 0,
+      "kind": "room-shell",
+      "time": "day",
+      "units": "meter",
+      "upAxis": "Y"
+    },
+    {
+      "file": "UstwoRoomShellEvening.usdz",
+      "root": "RoomShellEvening",
+      "vertices": 421,
+      "faces": 332,
+      "triangles": 650,
+      "zeroAreaFaces": 0,
+      "boundsBlenderZUpMeters": [
+        2.355,
+        1.7143,
+        1.785
+      ],
+      "armatures": 0,
+      "bones": 0,
+      "skinWeightAudit": [],
+      "bytes": 239522,
+      "zipEntries": 5,
+      "stage": "UstwoRoomShellEvening.usdc",
+      "embeddedImages": 4,
+      "sha256": "043ad275c03097ab556c7f15f07e506b8ab2288c2d45ff9a3b3e296753e77c05",
+      "roundTripObjects": 29,
+      "verifiedNodes": 0,
+      "verifiedClips": 0,
+      "kind": "room-shell",
+      "time": "evening",
+      "units": "meter",
+      "upAxis": "Y"
+    },
+    {
+      "file": "UstwoRoomItemSofaCream.usdz",
+      "root": "ItemSofaCream",
+      "vertices": 389,
+      "faces": 316,
+      "triangles": 710,
+      "zeroAreaFaces": 0,
+      "boundsBlenderZUpMeters": [
+        1.35,
+        0.76,
+        0.7392
+      ],
+      "armatures": 0,
+      "bones": 0,
+      "skinWeightAudit": [],
+      "bytes": 275876,
+      "zipEntries": 5,
+      "stage": "UstwoRoomItemSofaCream.usdc",
+      "embeddedImages": 4,
+      "sha256": "6c8f301818b4cd5d591aec717f51a8642dd2397b05a1860e40f86da2aff4c493",
+      "roundTripObjects": 15,
+      "verifiedNodes": 0,
+      "verifiedClips": 0,
+      "kind": "room-item",
+      "itemCode": "sofa_cream",
+      "origin": "floor contact / object pivot",
+      "units": "meter"
+    },
+    {
+      "file": "UstwoRoomItemBedLinen.usdz",
+      "root": "ItemBedLinen",
+      "vertices": 1865,
+      "faces": 1911,
+      "triangles": 3670,
+      "zeroAreaFaces": 0,
+      "boundsBlenderZUpMeters": [
+        1.4321,
+        0.9796,
+        0.9758
+      ],
+      "armatures": 0,
+      "bones": 0,
+      "skinWeightAudit": [],
+      "bytes": 266836,
+      "zipEntries": 5,
+      "stage": "UstwoRoomItemBedLinen.usdc",
+      "embeddedImages": 4,
+      "sha256": "3781e7c3cc9072853149ade84bf75e2a671c1cd568f7dd4b17c223bead5ebae7",
+      "roundTripObjects": 12,
+      "verifiedNodes": 0,
+      "verifiedClips": 0,
+      "kind": "room-item",
+      "itemCode": "bed_linen",
+      "origin": "floor contact / object pivot",
+      "units": "meter"
+    },
+    {
+      "file": "UstwoRoomItemTableOak.usdz",
+      "root": "ItemTableOak",
+      "vertices": 518,
+      "faces": 413,
+      "triangles": 980,
+      "zeroAreaFaces": 0,
+      "boundsBlenderZUpMeters": [
+        1.08,
+        0.72,
+        0.6841
+      ],
+      "armatures": 0,
+      "bones": 0,
+      "skinWeightAudit": [],
+      "bytes": 179808,
+      "zipEntries": 3,
+      "stage": "UstwoRoomItemTableOak.usdc",
+      "embeddedImages": 2,
+      "sha256": "13185b1ae2664ea3b93bf222d6afa9d9cd1e3b198c8a5bd29cff27583d5c9efd",
+      "roundTripObjects": 14,
+      "verifiedNodes": 0,
+      "verifiedClips": 0,
+      "kind": "room-item",
+      "itemCode": "table_oak",
+      "origin": "floor contact / object pivot",
+      "units": "meter"
+    },
+    {
+      "file": "UstwoRoomItemBookshelfMini.usdz",
+      "root": "ItemBookshelfMini",
+      "vertices": 272,
+      "faces": 192,
+      "triangles": 432,
+      "zeroAreaFaces": 0,
+      "boundsBlenderZUpMeters": [
+        0.785,
+        0.26,
+        1.34
+      ],
+      "armatures": 0,
+      "bones": 0,
+      "skinWeightAudit": [],
+      "bytes": 279522,
+      "zipEntries": 4,
+      "stage": "UstwoRoomItemBookshelfMini.usdc",
+      "embeddedImages": 3,
+      "sha256": "de00bf2b569ab31053bff6f3ccfd005be2f731d79f56a50a26c0a06e9abb38e6",
+      "roundTripObjects": 30,
+      "verifiedNodes": 0,
+      "verifiedClips": 0,
+      "kind": "room-item",
+      "itemCode": "bookshelf_mini",
+      "origin": "floor contact / object pivot",
+      "units": "meter"
+    },
+    {
+      "file": "UstwoRoomItemLampWarm.usdz",
+      "root": "ItemLampWarm",
+      "vertices": 2382,
+      "faces": 2360,
+      "triangles": 4484,
+      "zeroAreaFaces": 0,
+      "boundsBlenderZUpMeters": [
+        0.5,
+        0.5,
+        1.155
+      ],
+      "armatures": 0,
+      "bones": 0,
+      "skinWeightAudit": [],
+      "bytes": 285195,
+      "zipEntries": 4,
+      "stage": "UstwoRoomItemLampWarm.usdc",
+      "embeddedImages": 3,
+      "sha256": "562936bcd46ffa0a6ede786045eb2c6a12cdd29528e4cf0564857f518eaf52c1",
+      "roundTripObjects": 8,
+      "verifiedNodes": 0,
+      "verifiedClips": 0,
+      "kind": "room-item",
+      "itemCode": "lamp_warm",
+      "origin": "floor contact / object pivot",
+      "units": "meter"
+    },
+    {
+      "file": "UstwoRoomItemRugRose.usdz",
+      "root": "ItemRugRose",
+      "vertices": 1600,
+      "faces": 1706,
+      "triangles": 3052,
+      "zeroAreaFaces": 0,
+      "boundsBlenderZUpMeters": [
+        1.28,
+        1.0004,
+        0.0526
+      ],
+      "armatures": 0,
+      "bones": 0,
+      "skinWeightAudit": [],
+      "bytes": 229442,
+      "zipEntries": 3,
+      "stage": "UstwoRoomItemRugRose.usdc",
+      "embeddedImages": 2,
+      "sha256": "02fed947525ac7344aaa5dc56176373f81bc4dea48ae11d7f56d41a45baa0d55",
+      "roundTripObjects": 5,
+      "verifiedNodes": 0,
+      "verifiedClips": 0,
+      "kind": "room-item",
+      "itemCode": "rug_rose",
+      "origin": "floor contact / object pivot",
+      "units": "meter"
+    },
+    {
+      "file": "UstwoRoomItemFrameWall.usdz",
+      "root": "ItemFrameWall",
+      "vertices": 87,
+      "faces": 64,
+      "triangles": 130,
+      "zeroAreaFaces": 0,
+      "boundsBlenderZUpMeters": [
+        0.6,
+        0.09,
+        0.56
+      ],
+      "armatures": 0,
+      "bones": 0,
+      "skinWeightAudit": [],
+      "bytes": 94994,
+      "zipEntries": 3,
+      "stage": "UstwoRoomItemFrameWall.usdc",
+      "embeddedImages": 2,
+      "sha256": "401c09159b319efa08b53ab90e2d29c977e30e69755ae1ccf067ed4d68df50f1",
+      "roundTripObjects": 10,
+      "verifiedNodes": 0,
+      "verifiedClips": 0,
+      "kind": "room-item",
+      "itemCode": "frame_wall",
+      "origin": "floor contact / object pivot",
+      "units": "meter"
+    }
+  ]
+}

@@ -1,0 +1,286 @@
+﻿<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>UsTwo · Nhóm 01 · Hôm nay</title>
+  <style>
+    :root {
+      --paper: #fcf8f3;
+      --paper-2: #f5ede6;
+      --paper-3: #f1e5de;
+      --ink: #301a16;
+      --muted: #685f5b;
+      --wine: #8b1125;
+      --line: rgba(48, 26, 22, .13);
+      --sage: #58715c;
+      --gold: #a36c22;
+      --serif: Georgia, "Times New Roman", serif;
+      --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; padding: 34px 30px 60px; background: #e9e2dc; color: var(--ink); font-family: var(--sans); }
+    h1, h2, h3, p { margin: 0; }
+    .page-head { max-width: 1160px; margin: 0 auto 28px; }
+    .eyebrow { color: var(--wine); font-size: 12px; font-weight: 700; letter-spacing: .1em; text-transform: uppercase; }
+    .page-head h1 { margin-top: 6px; font: 700 34px/1.08 var(--serif); }
+    .page-head p { margin-top: 10px; max-width: 760px; color: #665c57; font-size: 14px; line-height: 1.55; }
+    .token-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+    .token { padding: 7px 10px; border: 1px solid rgba(48,26,22,.12); border-radius: 999px; background: rgba(255,255,255,.55); color: #544943; font-size: 11px; }
+    .board { display: grid; grid-template-columns: repeat(6, 375px); gap: 22px; width: max-content; margin: 0 auto; }
+    .board-wrap { overflow-x: auto; padding: 0 4px 26px; scrollbar-color: #b3a69c transparent; }
+    .screen-label { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin: 0 0 10px; color: #463833; font-size: 12px; font-weight: 700; }
+    .screen-label span:last-child { color: #766b64; font-weight: 500; }
+    .device { position: relative; width: 375px; height: 812px; overflow: hidden; border: 1px solid rgba(48,26,22,.15); border-radius: 43px; background: var(--paper); box-shadow: 0 18px 45px rgba(54,39,32,.16), 0 2px 5px rgba(54,39,32,.1); }
+    .device:after { content:""; position:absolute; z-index:20; bottom:7px; left:50%; transform:translateX(-50%); width:108px; height:4px; border-radius:4px; background:#211b19; pointer-events:none; }
+    .status { position: absolute; z-index: 8; top: 0; left: 0; right: 0; height: 45px; padding: 14px 27px 0; display: flex; justify-content: space-between; align-items: flex-start; font-size: 12px; font-weight: 700; }
+    .island { position: absolute; top: 8px; left: 50%; transform: translateX(-50%); width: 104px; height: 25px; border-radius: 18px; background: #191615; }
+    .sys { display: flex; align-items: center; gap: 5px; }
+    .bars { height: 10px; display: flex; align-items: end; gap: 2px; }
+    .bars i { display: block; width: 2px; border-radius: 2px; background: var(--ink); }
+    .bars i:nth-child(1) { height: 4px; } .bars i:nth-child(2) { height: 6px; } .bars i:nth-child(3) { height: 8px; } .bars i:nth-child(4) { height: 10px; }
+    .wifi { width: 14px; height: 10px; border-top: 2px solid var(--ink); border-radius: 50%; position: relative; }
+    .wifi:before { content: ""; position: absolute; top: 3px; left: 3px; width: 8px; height: 6px; border-top: 2px solid var(--ink); border-radius: 50%; }
+    .battery { width: 19px; height: 9px; border: 1.5px solid var(--ink); border-radius: 3px; position: relative; }
+    .battery:before { content: ""; position: absolute; left: 2px; top: 2px; width: 11px; height: 3px; background: var(--ink); border-radius: 1px; }
+    .battery:after { content: ""; position: absolute; right: -3px; top: 2px; width: 2px; height: 3px; border-radius: 0 2px 2px 0; background: var(--ink); }
+    .scroll { position: absolute; top: 45px; bottom: 81px; left: 0; right: 0; overflow: hidden; padding: 14px 16px 16px; }
+    .scroll.long { overflow-y: auto; scrollbar-width: none; }
+    .scroll.long::-webkit-scrollbar { display: none; }
+    .home-head { height: 56px; display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
+    .date-line { font: 600 12px/1.3 var(--serif); color: var(--ink); }
+    .home-title { margin-top: 2px; font: 700 34px/.96 var(--serif); letter-spacing: -.035em; color: var(--wine); }
+    .icon-button { width: 44px; height: 44px; display: grid; place-items: center; color: var(--ink); border: 0; border-radius: 50%; background: transparent; }
+    .icon-button svg { width: 23px; height: 23px; }
+    .hero { height: 235px; border-radius: 23px; overflow: hidden; background: var(--paper-2); position: relative; box-shadow: inset 0 0 0 1px rgba(48,26,22,.08); }
+    .cover-scene { height: 145px; position: relative; overflow: hidden; background: linear-gradient(180deg, #efc6ae 0%, #f7d6b9 52%, #b18d70 100%); }
+    .cover-scene svg.landscape { position: absolute; width: 100%; height: 100%; inset: 0; }
+    .sample-tag { position: absolute; z-index: 3; top: 8px; right: 8px; padding: 4px 7px; border: 1px solid rgba(255,255,255,.7); border-radius: 999px; background: rgba(48,26,22,.43); color: white; font-size: 8px; font-weight: 700; letter-spacing: .04em; }
+    .cover-edit { position: absolute; z-index: 4; bottom: 8px; right: 8px; display: grid; place-items: center; width: 30px; height: 30px; border: 1px solid rgba(255,255,255,.75); border-radius: 50%; color: white; background: rgba(48,26,22,.42); }
+    .cover-edit svg { width: 16px; height: 16px; }
+    .portrait { position: absolute; z-index: 2; bottom: 7px; width: 82px; height: 94px; padding: 5px 5px 12px; background: #fffaf4; box-shadow: 0 5px 9px rgba(41,25,19,.22); }
+    .portrait.left { left: 34px; transform: rotate(-7deg); }
+    .portrait.right { right: 34px; transform: rotate(7deg); }
+    .portrait-art { position: relative; height: 100%; overflow: hidden; background: linear-gradient(155deg,#dcc1a9,#bfaa9a 55%,#7b6557); }
+    .portrait.right .portrait-art { background: linear-gradient(155deg,#cab49e,#b78d78 55%,#67483e); }
+    .portrait-art .body { position: absolute; bottom: -12px; left: 12px; width: 46px; height: 47px; border-radius: 24px 24px 3px 3px; background: #f3e6d2; }
+    .portrait.right .body { background: #793e3f; }
+    .portrait-art .neck { position: absolute; left: 32px; bottom: 29px; width: 14px; height: 19px; background: #d6a986; }
+    .portrait-art .face { position: absolute; left: 22px; bottom: 40px; width: 33px; height: 39px; border-radius: 48% 48% 46% 46%; background: #e6b999; box-shadow: inset -4px -2px rgba(120,70,45,.12); }
+    .portrait-art .hair { position: absolute; left: 18px; bottom: 65px; width: 41px; height: 28px; border-radius: 55% 58% 27% 22%; background: #3a2a25; transform: rotate(-7deg); }
+    .portrait.right .portrait-art .hair { background: #2c2826; transform: rotate(6deg); }
+    .portrait-art .hair:after { content: ""; position: absolute; right: 0; bottom: -16px; width: 11px; height: 28px; border-radius: 0 0 12px 12px; background: inherit; }
+    .portrait-art .smile { position: absolute; left: 32px; bottom: 48px; width: 12px; height: 5px; border-bottom: 1.3px solid #713d37; border-radius: 50%; }
+    .paper-counter { position: absolute; z-index: 3; left: 50%; bottom: 5px; transform: translateX(-50%) rotate(-2deg); width: 108px; height: 92px; display: flex; align-items: center; justify-content: center; flex-direction: column; border-radius: 48% 51% 47% 54% / 45% 50% 49% 54%; background: #fbf5e9; box-shadow: 0 4px 8px rgba(55,32,25,.2); }
+    .paper-counter:before { content: ""; position: absolute; inset: 4px; border: 1px solid rgba(116,78,61,.12); border-radius: inherit; }
+    .counter-num { font: italic 48px/.8 var(--serif); color: var(--wine); letter-spacing: -.06em; }
+    .counter-label { margin-top: 7px; font: italic 12px/1.1 var(--serif); color: var(--ink); }
+    .weather { height: 68px; display: grid; grid-template-columns: 1fr 1fr; padding: 8px 11px 4px; background: #fbf7f1; }
+    .weather-col { min-width: 0; padding-left: 2px; }
+    .weather-col + .weather-col { padding-left: 12px; border-left: 1px solid var(--line); }
+    .person-label { margin-bottom: 2px; font: 700 12px/1.1 var(--serif); color: var(--wine); }
+    .weather-main { display: flex; gap: 5px; align-items: center; white-space: nowrap; font-size: 11px; font-weight: 700; }
+    .weather-main svg { width: 15px; height: 15px; color: #7b4b32; }
+    .weather-place { margin: 2px 0 0 19px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 9px; }
+    .weather-time { margin: 1px 0 0 19px; color: #857b75; font-size: 8px; }
+    .distance { height: 22px; display: flex; align-items: center; justify-content: center; gap: 9px; color: var(--ink); font: 600 11px var(--serif); }
+    .distance:before, .distance:after { content: ""; width: 43px; height: 1px; background: var(--line); }
+    .distance svg { width: 14px; height: 14px; color: var(--wine); }
+    .agenda { min-height: 64px; display: flex; align-items: center; gap: 12px; margin-top: 13px; padding: 9px 12px; border:0; color:inherit; text-align:left; font:inherit; border-radius: 17px; background: #f4e8e1; }
+    .agenda.empty { background: #f5ede6; }
+    .agenda-icon { display: grid; place-items: center; width: 40px; height: 40px; flex: 0 0 40px; border-right: 1px solid rgba(48,26,22,.18); padding-right: 10px; color: var(--wine); }
+    .agenda-icon svg { width: 27px; height: 27px; }
+    .agenda-copy { display:block; min-width: 0; flex: 1; }
+    .agenda-copy > span { display:block; }
+    .agenda-kicker { display: flex!important; gap: 5px; align-items: center; color: var(--wine); font-size: 9px; font-weight: 700; }
+    .agenda-title { margin-top: 2px; font: 700 15px/1.16 var(--serif); color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .agenda-sub { margin-top: 2px; color: var(--muted); font-size: 9px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .agenda-cta { margin-top: 3px; color: var(--wine); font: 600 10px var(--serif); }
+    .chev { width: 13px; height: 13px; flex: 0 0 13px; color: var(--ink); }
+    .cal-head { display: flex; justify-content: space-between; align-items: baseline; margin: 17px 1px 7px; }
+    .section-title { font: 700 21px/1 var(--serif); color: var(--wine); letter-spacing: -.02em; }
+    .month-button { min-height: 36px; display: flex; align-items: center; gap: 5px; color: var(--ink); font: 600 12px var(--serif); }
+    .week { display: grid; grid-template-columns: repeat(7, 1fr); gap: 3px; }
+    .day { height: 58px; display: flex; align-items: center; flex-direction: column; padding-top: 5px; border-radius: 20px; }
+    .day .dow { color: #746a64; font: 600 10px var(--serif); }
+    .day .num { margin-top: 6px; color: var(--ink); font: 600 15px var(--serif); }
+    .day .dot { width: 4px; height: 4px; margin-top: 3px; border-radius: 50%; background: transparent; }
+    .day.event .dot { background: var(--sage); }
+    .day.selected { background: var(--wine); }
+    .day.selected .dow, .day.selected .num { color: #fffaf8; }
+    .day.selected .dot { background: #f5b7be; }
+    .day.today:not(.selected) .num { color: var(--wine); }
+    .moments { height: 61px; display: flex; align-items: center; gap: 11px; margin-top: 13px; padding: 9px 1px; border:0; color:inherit; text-align:left; font:inherit; border-top: 1px solid var(--line); background:transparent; }
+    .thumb { width: 53px; height: 43px; overflow: hidden; flex: 0 0 53px; border-radius: 11px; background: linear-gradient(160deg,#e4b09a,#cc8064 47%,#3a4747 48%,#222f31); position: relative; }
+    .thumb:before { content: ""; position: absolute; width: 44px; height: 1px; left: 5px; top: 25px; background: rgba(255,238,211,.9); transform: rotate(-9deg); }
+    .thumb:after { content: ""; position: absolute; right: 6px; top: 9px; width: 1px; height: 27px; background: #35271f; box-shadow: -16px 7px 0 #35271f; transform: rotate(26deg); }
+    .moment-copy { min-width: 0; flex: 1; font: 600 13px/1.3 var(--serif); color: var(--ink); }
+    .moment-copy span { color: var(--muted); font-weight: 400; }
+    .tabbar { position: absolute; bottom: 0; left: 0; right: 0; height: 81px; display: grid; grid-template-columns: repeat(5, 1fr); padding: 8px 6px 12px; border-top: 1px solid var(--line); background: rgba(252,248,243,.98); }
+    .tab { display: flex; align-items: center; flex-direction: column; gap: 4px; color: #655b56; font: 10px var(--serif); }
+    .tab svg { width: 21px; height: 21px; stroke-width: 1.8; }
+    .tab.active { color: var(--wine); font-weight: 700; }
+    .tab.active svg { fill: var(--wine); stroke: var(--wine); }
+    .home-event-detail { margin-top: 11px; padding: 11px; border: 1px solid var(--line); border-radius: 15px; background: #f7f0ea; }
+    .day-summary { display: flex; align-items: center; gap: 8px; }
+    .day-mark { width: 29px; height: 29px; display: grid; place-items: center; border-radius: 9px; background: #f2e2e0; color: var(--wine); }
+    .day-mark svg { width: 15px; height: 15px; }
+    .day-label { display:block; font-size: 10px; font-weight: 700; }
+    .day-lunar { display:block; margin-top: 2px; color: var(--muted); font-size: 8px; }
+    .small-cta { margin-left: auto; padding: 8px 10px; border-radius: 999px; background: #f2e2e0; color: var(--wine); font-size: 9px; font-weight: 700; }
+    .event-inline { display: flex; align-items: flex-start; gap: 8px; margin-top: 10px; padding-top: 9px; border-top: 1px solid var(--line); }
+    .event-inline svg { width: 14px; height: 14px; color: var(--sage); flex: 0 0 14px; }
+    .event-inline b { display: block; font: 700 11px var(--serif); }
+    .event-inline small { display: block; margin-top: 3px; color: var(--muted); font-size: 9px; }
+    .scrim { position: absolute; z-index: 9; inset: 0; background: rgba(35,24,21,.34); }
+    .sheet { position: absolute; z-index: 10; left: 0; right: 0; bottom: 0; max-height: 90%; overflow: hidden; padding: 9px 18px 20px; border-radius: 25px 25px 0 0; background: var(--paper); box-shadow: 0 -12px 38px rgba(32,21,18,.14); }
+    .handle { width: 38px; height: 4px; margin: 0 auto 13px; border-radius: 4px; background: #c9bdb4; }
+    .sheet-top { display: flex; align-items: center; justify-content: space-between; min-height: 42px; }
+    .sheet-top h3 { font: 700 20px var(--serif); }
+    .text-button { color: var(--wine); font: 600 12px var(--serif); }
+    .month-nav { display: flex; justify-content: space-between; align-items: center; margin-top: 10px; }
+    .month-nav strong { font: 700 21px var(--serif); }
+    .round { width: 38px; height: 38px; display: grid; place-items: center; border-radius: 50%; background: #f2e8e1; color: var(--wine); font-size: 18px; }
+    .month-grid { display: grid; grid-template-columns: repeat(7, 1fr); row-gap: 7px; margin-top: 11px; text-align: center; }
+    .month-grid .wd { color: var(--muted); font: 600 10px var(--serif); }
+    .month-grid .date { width: 34px; height: 34px; display: grid; place-items: center; margin: 0 auto; border-radius: 12px; color: var(--ink); font: 500 12px var(--serif); position: relative; }
+    .month-grid .date.mark:after { content: ""; position: absolute; bottom: 3px; width: 4px; height: 4px; border-radius: 50%; background: var(--sage); }
+    .month-grid .date.sel { background: var(--wine); color: white; font-weight: 700; }
+    .month-grid .date.sel:after { background: #fff; }
+    .legend { display: flex; gap: 13px; margin-top: 15px; color: var(--muted); font-size: 9px; }
+    .legend i { display: inline-block; width: 5px; height: 5px; margin-right: 4px; border-radius: 50%; background: var(--wine); vertical-align: 1px; }
+    .legend span:nth-child(2) i { background: var(--sage); } .legend span:nth-child(3) i { background: var(--gold); }
+    .detail-body { margin-top: 12px; padding: 12px; border-radius: 15px; background: #f4ece5; }
+    .detail-event { display: flex; gap: 9px; align-items: flex-start; margin-top: 11px; }
+    .detail-event svg { width: 17px; height: 17px; color: var(--wine); }
+    .detail-event b { font: 700 12px var(--serif); }
+    .detail-event small { display: block; margin-top: 3px; color: var(--muted); font-size: 9px; }
+    .form-sheet { padding-bottom: 15px; }
+    .form-cover { height: 96px; border-radius: 14px; overflow: hidden; position: relative; background: linear-gradient(130deg,#eac4ac,#f2d9bd 48%,#ad8a73); }
+    .form-cover:before { content:""; position:absolute; left:-8%; right:-8%; bottom:-19px; height:58px; background:#786c50; border-radius:50% 50% 0 0; }
+    .couple-row { display:flex; align-items:center; gap:10px; padding:12px 0; border-bottom:1px solid var(--line); }
+    .avatar { width:34px;height:34px;display:grid;place-items:center;border-radius:50%;background:#dbc2ad;color:#51382d;font:700 13px var(--serif); }
+    .avatar.b { background:#ac776a;color:#fff8ef; }
+    .row-copy { flex:1; min-width:0; }
+    .row-copy b { display:block; font:700 12px var(--serif); }
+    .row-copy small { display:block; margin-top:3px; color:var(--muted); font-size:9px; }
+    .row-end { color:var(--muted); font-size:10px; }
+    .info-date { display:flex; gap:9px; align-items:center; padding:11px 0; border-bottom:1px solid var(--line); }
+    .info-date svg { width:18px;height:18px;color:var(--wine); }
+    .info-date b { display:block;font:700 12px var(--serif); }
+    .info-date small { display:block;margin-top:2px;color:var(--muted);font-size:9px; }
+    .edit-card { margin-top:12px; padding:11px; border-radius:14px; background:#f4ece5; }
+    .field-label { display:block; margin:7px 0 4px; color:var(--muted); font-size:9px; font-weight:700; }
+    .field { min-height:35px; padding:9px 10px; border:1px solid var(--line); border-radius:9px; background:#fffdf9; color:var(--ink); font:12px var(--serif); }
+    .seg { display:flex; justify-content:space-between; gap:8px; margin-top:8px; }
+    .seg span { flex:1; padding:7px 4px; border-radius:999px; background:#eee2db; color:#695851; text-align:center; font-size:8px; }
+    .seg span.on { background:var(--wine); color:#fff; }
+    .primary { width:100%; min-height:43px; margin-top:13px; border:0; border-radius:12px; background:var(--wine); color:white; font:700 13px var(--serif); }
+    .form { margin-top:13px; }
+    .form .field { min-height:39px; margin-bottom:8px; }
+    .form .field.tall { min-height:57px; }
+    .form-row { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+    .danger { margin-top:11px; padding-top:10px; border-top:1px solid var(--line); color:#a22a34; font-size:10px; text-align:center; }
+    .state-section { max-width:1160px; margin:12px auto 0; }
+    .state-section h2 { margin:3px 0 12px; font:700 24px var(--serif); color:var(--wine); }
+    .states { display:grid; grid-template-columns:repeat(4,1fr); gap:12px; }
+    .state { min-height:112px; padding:14px; border:1px solid rgba(48,26,22,.1); border-radius:15px; background:rgba(252,248,243,.83); }
+    .state b { font:700 13px var(--serif); }
+    .state p { margin-top:7px; color:var(--muted); font-size:11px; line-height:1.45; }
+    .notice { max-width:1160px; margin:17px auto 0; padding:14px 16px; border-left:3px solid var(--wine); border-radius:4px 13px 13px 4px; background:#f4e8e1; font-size:12px; line-height:1.5; }
+    @media (max-width:700px) { body { padding:20px 12px 40px; } .states { grid-template-columns:1fr 1fr; } .page-head h1 { font-size:29px; } }
+  </style>
+</head>
+<body>
+  <header class="page-head">
+    <div class="eyebrow">UsTwo · nhóm 01 · thiết kế đề xuất</div>
+    <h1>Hôm nay, dành riêng cho hai đứa</h1>
+    <p>Board mockup sáng cho iPhone 375 × 812 pt. Artwork phong cảnh và chân dung trong màn mẫu là minh họa; khi duyệt, ảnh thật của cặp đôi sẽ lấy từ nguồn hiện có trong ứng dụng.</p>
+    <div class="token-row"><span class="token">Ivory · #FCF8F3</span><span class="token">Burgundy · #8B1125</span><span class="token">Serif editorial + SF</span><span class="token">Lề 16 pt</span><span class="token">Không hiện trạng thái hoạt động</span></div>
+  </header>
+  <div class="board-wrap">
+    <main class="board">
+      <section class="artboard">
+        <div class="screen-label"><span>01 · Hôm nay</span><span>Có lịch hẹn</span></div>
+        <div class="device">
+          <div class="status"><span>9:41</span><i class="island"></i><span class="sys"><i class="bars"><i></i><i></i><i></i><i></i></i><i class="wifi"></i><i class="battery"></i></span></div>
+          <div class="scroll">
+            <header class="home-head"><div><div class="date-line">Chủ nhật, 27 tháng 12</div><div class="home-title">Hôm nay</div></div><button class="icon-button" aria-label="Thông báo"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M18 9a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/></svg></button></header>
+            <section class="hero" aria-label="Ảnh bìa minh họa và thông tin thời tiết">
+              <div class="cover-scene">
+                <svg class="landscape" viewBox="0 0 343 145" preserveAspectRatio="xMidYMid slice" aria-hidden="true"><defs><linearGradient id="sky" x2="0" y2="1"><stop stop-color="#edc2a9"/><stop offset=".64" stop-color="#f6d9b9"/><stop offset="1" stop-color="#c49d79"/></linearGradient><linearGradient id="hill" x2="0" y2="1"><stop stop-color="#84765e"/><stop offset="1" stop-color="#493d35"/></linearGradient></defs><rect width="343" height="145" fill="url(#sky)"/><circle cx="181" cy="48" r="9" fill="#fff1cd" opacity=".95"/><path d="M0 89 Q66 47 117 76T235 66Q284 41 343 64V145H0Z" fill="#837562" opacity=".82"/><path d="M0 101Q49 74 104 99T216 92Q287 72 343 94V145H0Z" fill="url(#hill)"/><path d="M0 119Q88 102 171 114T343 108V145H0Z" fill="#4b5040"/><g fill="#f8e3bb" opacity=".9"><circle cx="19" cy="120" r="3"/><circle cx="29" cy="111" r="2.5"/><circle cx="310" cy="118" r="3"/><circle cx="324" cy="108" r="2.5"/><circle cx="53" cy="132" r="2"/><circle cx="288" cy="133" r="2"/></g><path d="M20 145Q19 123 29 110M28 145Q33 126 43 117M319 145Q310 123 305 112M329 145Q332 128 338 121" fill="none" stroke="#d5c29c" stroke-width="1.2"/></svg>
+                <span class="sample-tag">ẢNH MẪU</span>
+                <div class="portrait left"><div class="portrait-art"><i class="body"></i><i class="neck"></i><i class="face"></i><i class="hair"></i><i class="smile"></i></div></div>
+                <div class="portrait right"><div class="portrait-art"><i class="body"></i><i class="neck"></i><i class="face"></i><i class="hair"></i><i class="smile"></i></div></div>
+                <div class="paper-counter"><div class="counter-num">46</div><div class="counter-label">ngày bên nhau</div></div>
+                <button class="cover-edit" aria-label="Đổi ảnh bìa"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9" r="1.5"/><path d="m21 15-5-5L5 20"/></svg></button>
+              </div>
+              <div class="weather">
+                <div class="weather-col"><div class="person-label">Bạn</div><div class="weather-main"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="8" cy="8" r="3.2"/><path d="M8 1v2M1 8h2m10 0h1M3 3l1.5 1.5m7-1.5L10 4.5M5 18h12a4 4 0 0 0 0-8 5 5 0 0 0-9.5 1A3.5 3.5 0 0 0 5 18Z"/></svg>22° · Có mây</div><div class="weather-place">⌖ Cầu Giấy, Hà Nội</div><div class="weather-time">Cập nhật 1 phút trước</div></div>
+                <div class="weather-col"><div class="person-label">Người ấy</div><div class="weather-main"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M5 18h13a4 4 0 0 0 0-8 5.5 5.5 0 0 0-10.2 1A3.5 3.5 0 0 0 5 18Z"/></svg>21° · Nhiều mây</div><div class="weather-place">⌖ Đống Đa, Hà Nội</div><div class="weather-time">Cập nhật 2 phút trước</div></div>
+              </div>
+              <div class="distance"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="2.5"/></svg>Cách nhau 3,2 km</div>
+            </section>
+            <button class="agenda" aria-label="Mở chi tiết Hẹn cà phê">
+              <span class="agenda-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 9h14v6a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5V9Zm14 2h1a3 3 0 1 1 0 6h-2M8 5c0-1 1-1.5 1-2.5M13 5c0-1 1-1.5 1-2.5"/></svg></span>
+              <span class="agenda-copy"><span class="agenda-kicker">Hôm nay · 18:30</span><span class="agenda-title">Hẹn cà phê</span><span class="agenda-sub">Cầu Giấy · Chạm để xem chi tiết</span></span>
+              <svg class="chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7"><path d="m5 3 5 5-5 5"/></svg>
+            </button>
+            <div class="cal-head"><h2 class="section-title">Lịch hai đứa</h2><div class="month-button">Tháng 12 <span>⌄</span></div></div>
+            <div class="week"><div class="day"><span class="dow">T2</span><span class="num">21</span><i class="dot"></i></div><div class="day"><span class="dow">T3</span><span class="num">22</span><i class="dot"></i></div><div class="day"><span class="dow">T4</span><span class="num">23</span><i class="dot"></i></div><div class="day"><span class="dow">T5</span><span class="num">24</span><i class="dot"></i></div><div class="day"><span class="dow">T6</span><span class="num">25</span><i class="dot"></i></div><div class="day event"><span class="dow">T7</span><span class="num">26</span><i class="dot"></i></div><div class="day selected"><span class="dow">CN</span><span class="num">27</span><i class="dot"></i></div></div>
+            <button class="moments"><span class="thumb"></span><span class="moment-copy">Khoảnh khắc mới <span>· 3 chưa xem</span></span><svg class="chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7"><path d="m5 3 5 5-5 5"/></svg></button>
+          </div>
+          <nav class="tabbar"><div class="tab active"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1Z"/></svg><span>Hôm nay</span></div><div class="tab"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="2.5"/></svg><span>Bản đồ</span></div><div class="tab"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8" cy="8" r="1.5"/><path d="m21 15-5-5L5 21"/></svg><span>Khoảnh khắc</span></div><div class="tab"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M21 11.5a8.5 8.5 0 0 1-9 8.5 10 10 0 0 1-4-.8L3 21l1.8-4.4A8 8 0 0 1 3 11.5 8.5 8.5 0 0 1 12 3a8.5 8.5 0 0 1 9 8.5Z"/></svg><span>Chat</span></div><div class="tab"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="8" cy="7" r="3"/><circle cx="17" cy="8" r="2.5"/><path d="M2 20v-1a6 6 0 0 1 12 0v1m1-5a5 5 0 0 1 7 4v1"/></svg><span>Hai đứa</span></div></nav>
+        </div>
+      </section>
+
+      <section class="artboard">
+        <div class="screen-label"><span>02 · Hôm nay</span><span>Trống gọn</span></div>
+        <div class="device">
+          <div class="status"><span>9:41</span><i class="island"></i><span class="sys"><i class="bars"><i></i><i></i><i></i><i></i></i><i class="wifi"></i><i class="battery"></i></span></div>
+          <div class="scroll">
+            <header class="home-head"><div><div class="date-line">Chủ nhật, 27 tháng 12</div><div class="home-title">Hôm nay</div></div><button class="icon-button" aria-label="Thông báo"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M18 9a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"/></svg></button></header>
+            <section class="hero"><div class="cover-scene"><svg class="landscape" viewBox="0 0 343 145" preserveAspectRatio="xMidYMid slice"><rect width="343" height="145" fill="#ecd0bd"/><circle cx="181" cy="48" r="9" fill="#fff1cd"/><path d="M0 89Q66 47 117 76T235 66Q284 41 343 64V145H0Z" fill="#837562"/><path d="M0 101Q49 74 104 99T216 92Q287 72 343 94V145H0Z" fill="#504d3e"/><path d="M0 119Q88 102 171 114T343 108V145H0Z" fill="#4b5040"/></svg><span class="sample-tag">ẢNH MẪU</span><div class="portrait left"><div class="portrait-art"><i class="body"></i><i class="neck"></i><i class="face"></i><i class="hair"></i><i class="smile"></i></div></div><div class="portrait right"><div class="portrait-art"><i class="body"></i><i class="neck"></i><i class="face"></i><i class="hair"></i><i class="smile"></i></div></div><div class="paper-counter"><div class="counter-num">46</div><div class="counter-label">ngày bên nhau</div></div><button class="cover-edit"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9" r="1.5"/><path d="m21 15-5-5L5 20"/></svg></button></div><div class="weather"><div class="weather-col"><div class="person-label">Bạn</div><div class="weather-main">☼ 22° · Có mây</div><div class="weather-place">⌖ Cầu Giấy, Hà Nội</div><div class="weather-time">Cập nhật 1 phút trước</div></div><div class="weather-col"><div class="person-label">Người ấy</div><div class="weather-main">☁ 21° · Nhiều mây</div><div class="weather-place">⌖ Đống Đa, Hà Nội</div><div class="weather-time">Cập nhật 2 phút trước</div></div></div><div class="distance"><span style="color:var(--wine)">⌖</span>Cách nhau 3,2 km</div></section>
+            <div class="agenda empty"><span class="agenda-icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></span><span class="agenda-copy"><span class="agenda-kicker">Hôm nay</span><span class="agenda-title">Tối nay chưa có hẹn</span><span class="agenda-cta">+ Thêm cuộc hẹn</span></span><span class="round" style="width:34px;height:34px;font-size:15px">⌑</span></div>
+            <div class="cal-head"><h2 class="section-title">Lịch hai đứa</h2><div class="month-button">Tháng 12 <span>⌄</span></div></div><div class="week"><div class="day"><span class="dow">T2</span><span class="num">21</span><i class="dot"></i></div><div class="day"><span class="dow">T3</span><span class="num">22</span><i class="dot"></i></div><div class="day"><span class="dow">T4</span><span class="num">23</span><i class="dot"></i></div><div class="day"><span class="dow">T5</span><span class="num">24</span><i class="dot"></i></div><div class="day"><span class="dow">T6</span><span class="num">25</span><i class="dot"></i></div><div class="day event"><span class="dow">T7</span><span class="num">26</span><i class="dot"></i></div><div class="day selected"><span class="dow">CN</span><span class="num">27</span><i class="dot"></i></div></div>
+            <div class="home-event-detail"><div class="day-summary"><span class="day-mark">◷</span><span><span class="day-label">Chủ nhật, 27 tháng 12</span><span class="day-lunar">Ngày này chưa có lịch hẹn</span></span><span class="small-cta">+ Ghi chú</span></div></div>
+            <button class="moments"><span class="thumb" style="display:grid;place-items:center;background:#f0e3dc;color:var(--wine)">⌑</span><span class="moment-copy">Khoảnh khắc <span>· Chưa có khoảnh khắc mới</span></span><svg class="chev" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7"><path d="m5 3 5 5-5 5"/></svg></button>
+          </div>
+          <nav class="tabbar"><div class="tab active"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1Z"/></svg><span>Hôm nay</span></div><div class="tab"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="2.5"/></svg><span>Bản đồ</span></div><div class="tab"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8" cy="8" r="1.5"/><path d="m21 15-5-5L5 21"/></svg><span>Khoảnh khắc</span></div><div class="tab"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M21 11.5a8.5 8.5 0 0 1-9 8.5 10 10 0 0 1-4-.8L3 21l1.8-4.4A8 8 0 0 1 3 11.5 8.5 8.5 0 0 1 12 3a8.5 8.5 0 0 1 9 8.5Z"/></svg><span>Chat</span></div><div class="tab"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="8" cy="7" r="3"/><circle cx="17" cy="8" r="2.5"/><path d="M2 20v-1a6 6 0 0 1 12 0v1m1-5a5 5 0 0 1 7 4v1"/></svg><span>Hai đứa</span></div></nav>
+        </div>
+      </section>
+
+      <section class="artboard">
+        <div class="screen-label"><span>03 · Lịch</span><span>Chọn tháng</span></div>
+        <div class="device"><div class="status"><span>9:41</span><i class="island"></i><span class="sys"><i class="bars"><i></i><i></i><i></i><i></i></i><i class="wifi"></i><i class="battery"></i></span></div><div class="scroll"><header class="home-head"><div><div class="date-line">Chủ nhật, 27 tháng 12</div><div class="home-title">Hôm nay</div></div></header><section class="hero"><div class="cover-scene"></div><div class="weather" style="height:90px"></div><div class="distance"></div></section><div class="agenda"></div><div class="cal-head"><h2 class="section-title">Lịch hai đứa</h2><div class="month-button">Tháng 12⌄</div></div><div class="week"></div><div class="moments"></div></div><div class="scrim"></div><div class="sheet"><div class="handle"></div><div class="sheet-top"><h3>Chọn ngày</h3><span class="text-button">Xong</span></div><div class="month-nav"><span class="round">‹</span><strong>Tháng 12, 2026</strong><span class="round">›</span></div><div class="month-grid"><span class="wd">T2</span><span class="wd">T3</span><span class="wd">T4</span><span class="wd">T5</span><span class="wd">T6</span><span class="wd">T7</span><span class="wd">CN</span><span></span><span class="date">1</span><span class="date">2</span><span class="date">3</span><span class="date">4</span><span class="date">5</span><span class="date mark">6</span><span class="date">7</span><span class="date">8</span><span class="date">9</span><span class="date">10</span><span class="date">11</span><span class="date">12</span><span class="date">13</span><span class="date">14</span><span class="date">15</span><span class="date">16</span><span class="date">17</span><span class="date">18</span><span class="date">19</span><span class="date">20</span><span class="date">21</span><span class="date">22</span><span class="date">23</span><span class="date">24</span><span class="date">25</span><span class="date mark">26</span><span class="date sel mark">27</span><span class="date">28</span><span class="date">29</span><span class="date">30</span><span class="date">31</span></div><div class="legend"><span><i></i>Ngày đặc biệt</span><span><i></i>Hoạt động</span><span><i></i>Ngày lễ</span></div><div class="detail-body"><div class="day-summary"><span class="day-mark">◷</span><span><span class="day-label">Chủ nhật, 27 tháng 12</span><span class="day-lunar">Ngày 18 tháng Mười âm lịch</span></span></div><div class="detail-event"><span>♡</span><span><b>Ngày bắt đầu</b><small>46 ngày bên nhau · Ngày đặc biệt của hai bạn</small></span></div><div class="detail-event"><span>☕</span><span><b>Hẹn cà phê</b><small>18:30 · Cầu Giấy, Hà Nội</small></span></div></div></div></div>
+      </section>
+
+      <section class="artboard">
+        <div class="screen-label"><span>04 · Sự kiện</span><span>Chi tiết</span></div>
+        <div class="device"><div class="status"><span>9:41</span><i class="island"></i><span class="sys"><i class="bars"><i></i><i></i><i></i><i></i></i><i class="wifi"></i><i class="battery"></i></span></div><div class="scroll"><header class="home-head"><div><div class="date-line">Lịch hai đứa</div><div class="home-title" style="font-size:29px">Hẹn cà phê</div></div><button class="icon-button" aria-label="Đóng">×</button></header><div style="height:144px;border-radius:20px;background:linear-gradient(155deg,#f1d4c3,#eddfca);display:grid;place-items:center;color:#7b4b32"><svg width="58" height="58" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.3"><path d="M4 9h14v6a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5V9Zm14 2h1a3 3 0 1 1 0 6h-2M8 5c0-1 1-1.5 1-2.5M13 5c0-1 1-1.5 1-2.5"/></svg></div><div class="info-date" style="margin-top:12px"><span>◷</span><span><b>Chủ nhật, 27 tháng 12</b><small>18:30 · Asia/Ho_Chi_Minh</small></span></div><div class="info-date"><span>⌖</span><span><b>Cầu Giấy, Hà Nội</b><small>Địa điểm cho hai đứa</small></span></div><div class="info-date"><span>▤</span><span><b>Ghi chú</b><small>Gặp nhau ở quán quen nhé.</small></span></div><button class="primary">Chỉnh sửa sự kiện</button><div class="danger">Xóa sự kiện…</div></div></div>
+      </section>
+
+      <section class="artboard">
+        <div class="screen-label"><span>05 · Sự kiện</span><span>Thêm / chỉnh sửa</span></div>
+        <div class="device"><div class="status"><span>9:41</span><i class="island"></i><span class="sys"><i class="bars"><i></i><i></i><i></i><i></i></i><i class="wifi"></i><i class="battery"></i></span></div><div class="scroll"><header class="home-head"><div><div class="date-line">Lịch hai đứa</div><div class="home-title" style="font-size:29px">Sự kiện</div></div><span class="text-button">Hủy</span></header><div class="form"><label class="field-label">Tên sự kiện</label><div class="field">Hẹn cà phê</div><label class="field-label">Loại</label><div class="seg"><span class="on">Sự kiện</span><span>Kỷ niệm</span></div><div class="form-row"><div><label class="field-label">Ngày</label><div class="field">27 thg 12</div></div><div><label class="field-label">Giờ</label><div class="field">18:30</div></div></div><label class="field-label">Địa điểm</label><div class="field">Cầu Giấy, Hà Nội</div><label class="field-label">Ghi chú</label><div class="field tall">Gặp nhau ở quán quen nhé.</div><div style="color:var(--muted);font-size:9px;line-height:1.45;margin-top:2px">Nhắc trước 15 phút nếu thông báo được bật trên iPhone.</div><button class="primary">Lưu</button></div></div></div>
+      </section>
+
+      <section class="artboard">
+        <div class="screen-label"><span>06 · Hai đứa</span><span>Thông tin / chỉnh sửa</span></div>
+        <div class="device"><div class="status"><span>9:41</span><i class="island"></i><span class="sys"><i class="bars"><i></i><i></i><i></i><i></i></i><i class="wifi"></i><i class="battery"></i></span></div><div class="scroll"><div style="height:25px"></div><div class="scrim" style="inset:0;position:absolute;background:rgba(35,24,21,.25)"></div><div class="sheet form-sheet"><div class="handle"></div><div class="sheet-top"><span class="text-button">Đóng</span><h3>Thông tin hai đứa</h3><span style="width:30px"></span></div><div class="form-cover"></div><div class="couple-row"><span class="avatar">A</span><span class="avatar b" style="margin-left:-19px;border:2px solid var(--paper)">B</span><span class="row-copy"><b>Tên cặp đôi</b><small>An & Bình</small></span><span class="row-end">Sửa ›</span></div><div class="info-date"><span>♡</span><span><b>Ngày bắt đầu</b><small>12/11/2026 · Đếm ngày đang bật</small></span><span class="row-end">›</span></div><div class="info-date"><span>⌁</span><span><b>Nhãn bộ đếm</b><small>ngày bên nhau</small></span><span class="row-end">›</span></div><div class="edit-card"><label class="field-label">Tên cặp đôi</label><div class="field">An & Bình</div><label class="field-label">Nhãn bộ đếm ngày</label><div class="field">ngày bên nhau</div><div class="seg"><span class="on">ngày bên nhau</span><span>ngày yêu</span><span>ngày quen nhau</span></div><label class="field-label">Ngày bắt đầu</label><div class="field">12 tháng 11, 2026　⌄</div><button class="primary">Lưu thay đổi</button></div><div style="margin:9px 2px 0;color:var(--muted);font-size:8px;line-height:1.4">Tên riêng chỉ đọc tại đây. Mỗi người chỉ cập nhật ảnh đại diện của chính mình; tên cặp đôi, ngày bắt đầu và nhãn đếm là dữ liệu chung.</div></div></div></div>
+      </section>
+    </main>
+  </div>
+  <section class="state-section"><div class="eyebrow">Hành vi trạng thái</div><h2>Khi dữ liệu chưa sẵn sàng</h2><div class="states">
+    <article class="state"><b>Đang tải</b><p>Giữ kích thước hero và các hàng. Dùng skeleton ảnh/thời tiết/lịch, không làm tab bar di chuyển.</p></article>
+    <article class="state"><b>Offline / cache cũ</b><p>Giữ banner offline hiện có và thời điểm đồng bộ; có thao tác thử lại. Không đổi dữ liệu cũ thành mới.</p></article>
+    <article class="state"><b>Vị trí chưa chia sẻ</b><p>Hiện “Chưa chia sẻ vị trí” trong đúng cột; ẩn thời tiết và khoảng cách của người kia.</p></article>
+    <article class="state"><b>Thời tiết lỗi</b><p>Hiện “Chưa lấy được thời tiết”. Không thay bằng thành phố hay nhiệt độ mẫu.</p></article>
+    <article class="state"><b>Không có ảnh</b><p>Artwork giấy có chữ “Thêm ảnh”; ảnh minh họa không được trình bày như ảnh thật của cặp đôi.</p></article>
+    <article class="state"><b>Không có khoảng cách</b><p>Ẩn dòng khoảng cách; không dùng 0 km hoặc ước lượng khi vị trí không đủ mới.</p></article>
+    <article class="state"><b>Lưu lỗi</b><p>Giữ nội dung đang nhập, nêu lỗi ngay trong sheet và cho thử lại.</p></article>
+    <article class="state"><b>Reduce Motion / chữ lớn</b><p>Bỏ pulse; cho phép nội dung dãn chiều cao và cuộn, chạm tối thiểu 44 pt.</p></article>
+  </div></section>
+  <aside class="notice"><b>Phạm vi board:</b> đây là mockup/đặc tả thiết kế, chưa thay mã SwiftUI. Hai route cần bạn duyệt trước khi triển khai là sheet chi tiết sự kiện mới và đích của chuông (trong source hiện chưa có inbox, chỉ có cài đặt Widget & Thông báo).</aside>
+</body>
+</html>

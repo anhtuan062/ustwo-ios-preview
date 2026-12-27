@@ -16,12 +16,9 @@ public struct SharedRoomView: View {
         happiness: 85, fullness: 75, cleanliness: 85, isSleeping: true, equippedOutfit: nil
     )
     @State private var loveTree = LoveTreeState(level: 1, growthPoints: 30, isBlooming: false, attachedMomentIds: [])
-    @State private var placements: [RoomPlacementItem] = [
-        RoomPlacementItem(itemCode: "sofa_cream", x: 0.35, y: 0.69),
-        RoomPlacementItem(itemCode: "frame_wall", x: 0.80, y: 0.32),
-        RoomPlacementItem(itemCode: "plant_monstera", x: 0.80, y: 0.68)
-    ]
+    @State private var placements: [RoomPlacementItem] = []
     @State private var savedPlacementsSnapshot: [RoomPlacementItem] = []
+    @State private var roomLoadError: String?
     @State private var dragOrigins: [String: CGPoint] = [:]
     @State private var ownedCodes: Set<String> = ["bed_linen", "sofa_cream", "table_oak", "frame_wall"]
     @State private var catalog: [RoomCatalogItem] = []
@@ -29,7 +26,6 @@ public struct SharedRoomView: View {
 
     @State private var isLampOn = true
     @State private var isEditingRoom = false
-    @State private var isRoomAtDefaultAngle = true
     @State private var showShop = false
     @State private var showFramePicker = false
     @State private var selectedEditingItemCode: String?
@@ -47,10 +43,16 @@ public struct SharedRoomView: View {
     }
 
     private var activeFramedMoment: MomentItem? {
-        if let sid = selectedFramedMomentId, let found = env.moments.first(where: { $0.id == sid }) {
+        let availableMoments = env.moments.filter { $0.recalledAt == nil }
+        if let sid = selectedFramedMomentId, let found = availableMoments.first(where: { $0.id == sid }) {
             return found
         }
-        return env.moments.first
+        return availableMoments.first
+    }
+
+    private var activeFramedPhotoData: Data? {
+        guard let moment = activeFramedMoment else { return nil }
+        return moment.localThumbnailData ?? env.mediaCache[moment.mediaId]
     }
 
     public var body: some View {
@@ -114,6 +116,16 @@ public struct SharedRoomView: View {
 
                     // Illustrated Cozy Room Scene (Dynamic Furniture + Live Pet + Love Tree + Wall Frame)
                     roomSceneCard
+                    if let roomLoadError {
+                        HStack(spacing: 10) {
+                            Text("Không tải được dữ liệu phòng: \(roomLoadError)")
+                                .font(.footnote)
+                                .foregroundStyle(UsTwoTheme.statusDanger)
+                            Spacer(minLength: 0)
+                            Button("Thử lại") { Task { await loadRoom() } }
+                                .font(.footnote.weight(.semibold))
+                        }
+                    }
 
                     // Live Room Summary Strip
                     HStack(spacing: 8) {
@@ -224,57 +236,39 @@ public struct SharedRoomView: View {
     // MARK: - Living Interactive Room Canvas
 
     private var roomSceneCard: some View {
-        let framePos = placements.first(where: { $0.itemCode == "frame_wall" })
-
         return GeometryReader { geo in
             ZStack {
-                if isEditingRoom {
-                    CozyEditorialRoomCanvas(
+                LinearGradient(
+                    colors: isEvening
+                        ? [Color(red: 0.20, green: 0.22, blue: 0.31), Color(red: 0.46, green: 0.39, blue: 0.36)]
+                        : [Color(red: 0.88, green: 0.93, blue: 0.94), Color(red: 0.82, green: 0.75, blue: 0.66)],
+                    startPoint: .top,
+                    endPoint: .bottom
+                )
+                Interactive3DCompanionView(
+                    scene: .room(
+                        placements: placements,
+                        petSpecies: pet.species,
+                        petSleeping: pet.isSleeping,
+                        petStage: pet.stage,
+                        petHungry: pet.fullness < 55,
+                        petHappy: pet.happiness >= 70 && !pet.isSleeping,
+                        petOutfit: pet.equippedOutfit,
+                        treeLevel: loveTree.level,
+                        treeBlooming: loveTree.isBlooming || loveTree.level >= 4,
+                        isEvening: isEvening,
+                        isLampOn: isLampOn,
+                        framedPhotoData: activeFramedPhotoData
+                    ),
+                    fallbackView: AnyView(CozyEditorialRoomCanvas(
                         placements: placements,
                         pet: pet,
                         treeLevel: loveTree.level,
                         treeBlooming: loveTree.isBlooming || loveTree.level >= 4,
                         isEvening: isEvening,
                         isLampOn: isLampOn
-                    )
-                } else {
-                    LinearGradient(
-                        colors: isEvening
-                            ? [Color(red: 0.20, green: 0.22, blue: 0.31), Color(red: 0.46, green: 0.39, blue: 0.36)]
-                            : [Color(red: 0.88, green: 0.93, blue: 0.94), Color(red: 0.82, green: 0.75, blue: 0.66)],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                    Interactive3DCompanionView(
-                        scene: .room(
-                            placements: placements,
-                            petSpecies: pet.species,
-                            petSleeping: pet.isSleeping,
-                            petOutfit: pet.equippedOutfit,
-                            treeLevel: loveTree.level,
-                            treeBlooming: loveTree.isBlooming || loveTree.level >= 4,
-                            isEvening: isEvening,
-                            isLampOn: isLampOn
-                        ),
-                        onOrbitChange: { isRoomAtDefaultAngle = $0 }
-                    )
-                }
-
-                // Real framed Moment thumbnail positioned right inside the wall frame
-                if (isEditingRoom || isRoomAtDefaultAngle),
-                   let framePos,
-                   let moment = activeFramedMoment,
-                   let data = moment.localThumbnailData ?? env.mediaCache[moment.mediaId],
-                   let img = UIImage(data: data) {
-                    Image(uiImage: img)
-                        .resizable()
-                        .scaledToFill()
-                        .frame(width: 44, height: 54)
-                        .clipped()
-                        .overlay(Rectangle().stroke(Color(red: 0.45, green: 0.34, blue: 0.26), lineWidth: 3))
-                        .position(x: geo.size.width * framePos.x, y: geo.size.height * framePos.y)
-                        .allowsHitTesting(false)
-                }
+                    ))
+                )
 
                 if isEditingRoom {
                     // Draggable placement handles in Edit Mode
@@ -486,9 +480,19 @@ public struct SharedRoomView: View {
                             let isChosen = activeFramedMoment?.id == moment.id
                             Button {
                                 UsTwoHaptics.light()
+                                let closeEditor = !isEditingRoom
                                 selectedFramedMomentId = moment.id
+                                if !placements.contains(where: { $0.itemCode == "frame_wall" }) {
+                                    let position = defaultPosition(for: "frame_wall")
+                                    placements.append(RoomPlacementItem(itemCode: "frame_wall", x: position.x, y: position.y))
+                                }
                                 showFramePicker = false
-                                Task { await saveRoom() }
+                                Task {
+                                    if moment.localThumbnailData == nil && env.mediaCache[moment.mediaId] == nil {
+                                        _ = await env.loadMediaData(mediaId: moment.mediaId)
+                                    }
+                                    await saveRoom(closeEditor: closeEditor)
+                                }
                             } label: {
                                 ZStack(alignment: .topTrailing) {
                                     Group {
@@ -652,14 +656,14 @@ public struct SharedRoomView: View {
     private func defaultPosition(for code: String) -> (x: Double, y: Double) {
         let preferred: (x: Double, y: Double)
         switch code {
-        case "sofa_cream": preferred = (0.35, 0.69)
-        case "bed_linen": preferred = (0.75, 0.76)
-        case "table_oak": preferred = (0.52, 0.52)
-        case "frame_wall": preferred = (0.80, 0.32)
-        case "lamp_warm": preferred = (0.65, 0.83)
-        case "plant_monstera": preferred = (0.80, 0.68)
-        case "rug_rose": preferred = (0.50, 0.84)
-        case "bookshelf_mini": preferred = (0.14, 0.55)
+        case "sofa_cream": preferred = (0.30, 0.68)
+        case "bed_linen": preferred = (0.76, 0.68)
+        case "table_oak": preferred = (0.54, 0.88)
+        case "frame_wall": preferred = (0.82, 0.30)
+        case "lamp_warm": preferred = (0.16, 0.84)
+        case "plant_monstera": preferred = (0.86, 0.50)
+        case "rug_rose": preferred = (0.50, 0.76)
+        case "bookshelf_mini": preferred = (0.15, 0.55)
         default: preferred = (0.50, 0.70)
         }
         return nearestOpenPosition(for: code, around: preferred, among: placements)
@@ -667,13 +671,13 @@ public struct SharedRoomView: View {
 
     private func footprint(for code: String) -> (width: Double, height: Double)? {
         switch code {
-        case "sofa_cream": return (0.58, 0.15)
-        case "bed_linen": return (0.42, 0.20)
-        case "table_oak": return (0.32, 0.14)
+        case "sofa_cream": return (0.48, 0.13)
+        case "bed_linen": return (0.36, 0.16)
+        case "table_oak": return (0.25, 0.10)
         case "frame_wall": return (0.15, 0.18)
-        case "lamp_warm": return (0.18, 0.12)
-        case "plant_monstera": return (0.30, 0.15)
-        case "bookshelf_mini": return (0.20, 0.08)
+        case "lamp_warm": return (0.13, 0.10)
+        case "plant_monstera": return (0.22, 0.18)
+        case "bookshelf_mini": return (0.16, 0.08)
         case "rug_rose": return nil // Rugs intentionally sit under furniture.
         default: return (0.18, 0.18)
         }
@@ -683,8 +687,8 @@ public struct SharedRoomView: View {
         let size = footprint(for: code) ?? (0.08, 0.08)
         let halfWidth = size.width / 2 + 0.02
         let halfHeight = size.height / 2 + 0.02
-        let minY = code == "frame_wall" ? 0.16 : 0.44
-        let maxY = code == "frame_wall" ? 0.50 : 0.88
+        let minY = code == "frame_wall" ? 0.16 : 0.50
+        let maxY = code == "frame_wall" ? 0.46 : 0.88
         return (
             min(0.96 - halfWidth, max(0.04 + halfWidth, x)),
             min(maxY, max(minY, y))
@@ -699,6 +703,7 @@ public struct SharedRoomView: View {
     ) -> Bool {
         guard let size = footprint(for: code) else { return true }
         for other in existing where other.itemCode != excludedCode {
+            if (code == "frame_wall") != (other.itemCode == "frame_wall") { continue }
             guard let otherSize = footprint(for: other.itemCode) else { continue }
             let overlapsX = abs(position.x - other.x) < (size.width + otherSize.width) / 2 + 0.006
             let overlapsY = abs(position.y - other.y) < (size.height + otherSize.height) / 2 + 0.006
@@ -714,7 +719,7 @@ public struct SharedRoomView: View {
     ) -> (x: Double, y: Double) {
         let origin = clampedPlacement(for: code, x: preferred.x, y: preferred.y)
         var candidates = [origin]
-        let yRange: ClosedRange<Double> = code == "frame_wall" ? 0.22...0.46 : 0.48...0.88
+        let yRange: ClosedRange<Double> = code == "frame_wall" ? 0.18...0.44 : 0.52...0.88
         for x in stride(from: 0.14, through: 0.86, by: 0.08) {
             for y in stride(from: yRange.lowerBound, through: yRange.upperBound, by: 0.08) {
                 candidates.append(clampedPlacement(for: code, x: x, y: y))
@@ -741,6 +746,12 @@ public struct SharedRoomView: View {
         }
         var resolved: [RoomPlacementItem] = []
         for var item in ordered {
+            if item.itemCode == "rug_rose",
+               abs(item.x - 0.50) < 0.01,
+               abs(item.y - 0.84) < 0.01 {
+                item.x = 0.50
+                item.y = 0.76
+            }
             let preferred = clampedPlacement(for: item.itemCode, x: item.x, y: item.y)
             let position = nearestOpenPosition(for: item.itemCode, around: preferred, among: resolved)
             item.x = position.x
@@ -772,16 +783,36 @@ public struct SharedRoomView: View {
         if let bal = try? await env.gateway.fetchCoinBalance(coupleId: cid) { coinBalance = bal }
         if let loadedPet = try? await env.gateway.fetchPet(coupleId: cid) { pet = loadedPet }
         if let loadedTree = try? await env.gateway.fetchLoveTree(coupleId: cid) { loveTree = loadedTree }
-        if let state = try? await env.gateway.fetchRoomState(coupleId: cid) {
-            let source = state.placements.isEmpty ? placements : state.placements
-            let arranged = resolveOverlappingPlacements(source)
-            placements = arranged
-            savedPlacementsSnapshot = arranged
-            if !state.placements.isEmpty && arranged != state.placements {
-                feedbackMessage = "Đã tách các món đang chồng lấn. Lưu phòng để đồng bộ bố trí mới."
+        roomLoadError = nil
+        let state: (placements: [RoomPlacementItem], framedMomentId: UUID?, ownedCodes: Set<String>, catalog: [RoomCatalogItem], isInitialized: Bool)
+        do {
+            state = try await env.gateway.fetchRoomState(coupleId: cid)
+        } catch {
+            roomLoadError = error.localizedDescription
+            return
+        }
+        let starter: [RoomPlacementItem] = [
+            RoomPlacementItem(itemCode: "sofa_cream", x: 0.30, y: 0.68),
+            RoomPlacementItem(itemCode: "frame_wall", x: 0.82, y: 0.30),
+            RoomPlacementItem(itemCode: "plant_monstera", x: 0.86, y: 0.50)
+        ]
+        let source = state.isInitialized ? state.placements : starter
+        let arranged = resolveOverlappingPlacements(source)
+        placements = arranged
+        selectedFramedMomentId = state.framedMomentId
+        savedPlacementsSnapshot = arranged
+        if state.isInitialized && arranged != state.placements {
+            feedbackMessage = "Đã tách các món đang chồng lấn. Lưu phòng để đồng bộ bố trí mới."
+        }
+        if !state.ownedCodes.isEmpty { ownedCodes.formUnion(state.ownedCodes) }
+        catalog = state.catalog
+        if !state.isInitialized {
+            do {
+                try await env.gateway.saveRoomPlacements(coupleId: cid, placements: arranged, framedMomentId: state.framedMomentId)
+                savedPlacementsSnapshot = arranged
+            } catch {
+                feedbackMessage = "Phòng chưa đồng bộ được: \(error.localizedDescription)"
             }
-            if !state.ownedCodes.isEmpty { ownedCodes.formUnion(state.ownedCodes) }
-            catalog = state.catalog
         }
         if let latest = activeFramedMoment, latest.localThumbnailData == nil && env.mediaCache[latest.mediaId] == nil {
             _ = await env.loadMediaData(mediaId: latest.mediaId)
@@ -795,13 +826,18 @@ public struct SharedRoomView: View {
         if let bal = try? await env.gateway.fetchCoinBalance(coupleId: cid) { coinBalance = bal }
     }
 
-    private func saveRoom() async {
+    private func saveRoom(closeEditor: Bool = true) async {
         guard let cid = env.couple?.id else { return }
         do {
             try await env.gateway.saveRoomPlacements(coupleId: cid, placements: placements, framedMomentId: activeFramedMoment?.id)
-            isEditingRoom = false
-            selectedEditingItemCode = nil
-            feedbackMessage = "Đã lưu bố trí phòng chung."
+            savedPlacementsSnapshot = placements
+            if closeEditor {
+                isEditingRoom = false
+                selectedEditingItemCode = nil
+            }
+            feedbackMessage = activeFramedMoment == nil
+                ? "Đã lưu bố trí phòng chung."
+                : "Đã lưu bố trí và ảnh khung tường."
             UsTwoHaptics.success()
         } catch {
             feedbackMessage = error.localizedDescription
@@ -865,7 +901,7 @@ private struct CozyEditorialRoomCanvas: View {
         Canvas { ctx, size in
             let w = size.width
             let h = size.height
-            let wallH = h * 0.68
+            let wallH = h * 0.50
 
             // 1. Wall & Warm Oak Floorboards
             let wallColor = isEvening ? Color(red: 0.87, green: 0.82, blue: 0.76) : Color(red: 0.96, green: 0.93, blue: 0.88)

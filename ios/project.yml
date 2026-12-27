@@ -48,6 +48,10 @@ targets:
     deploymentTarget: "18.0"
     sources:
       - path: UsTwo
+        excludes:
+          - Resources/RealityKit
+      - path: UsTwo/Resources/RealityKit
+        buildPhase: resources
       - path: Shared
     settings:
       base:
@@ -67,6 +71,10 @@ targets:
     deploymentTarget: "18.0"
     sources:
       - path: UsTwo
+        excludes:
+          - Resources/RealityKit
+      - path: UsTwo/Resources/RealityKit
+        buildPhase: resources
       - path: Shared
     settings:
       base:
@@ -104,6 +112,10 @@ targets:
     deploymentTarget: "18.0"
     sources:
       - path: UsTwo
+        excludes:
+          - Resources/RealityKit
+      - path: UsTwo/Resources/RealityKit
+        buildPhase: resources
       - path: Shared
       - path: UsTwoPreviewSupport
     settings:

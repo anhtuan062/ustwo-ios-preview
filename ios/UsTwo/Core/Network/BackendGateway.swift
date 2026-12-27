@@ -708,7 +708,7 @@ public protocol BackendGatewayProtocol: Sendable {
     func fetchCoinLedger(coupleId: UUID) async throws -> [CoinLedgerEntryItem]
     func awardCoins(coupleId: UUID, idempotencyKey: String, amount: Int, reason: String) async throws -> Int
     func spendCoins(coupleId: UUID, idempotencyKey: String, itemCode: String) async throws -> Int
-    func fetchRoomState(coupleId: UUID) async throws -> (placements: [RoomPlacementItem], ownedCodes: Set<String>, catalog: [RoomCatalogItem])
+    func fetchRoomState(coupleId: UUID) async throws -> (placements: [RoomPlacementItem], framedMomentId: UUID?, ownedCodes: Set<String>, catalog: [RoomCatalogItem], isInitialized: Bool)
     func saveRoomPlacements(coupleId: UUID, placements: [RoomPlacementItem], framedMomentId: UUID?) async throws
     func fetchPet(coupleId: UUID) async throws -> VirtualPetState
     func updatePet(coupleId: UUID, pet: VirtualPetState) async throws

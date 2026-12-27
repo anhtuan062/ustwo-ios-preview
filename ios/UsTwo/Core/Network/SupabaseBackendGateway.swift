@@ -1490,18 +1490,20 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
         return res.balance
     }
 
-    public func fetchRoomState(coupleId: UUID) async throws -> (placements: [RoomPlacementItem], ownedCodes: Set<String>, catalog: [RoomCatalogItem]) {
-        struct RoomRow: Decodable { let placements: [RoomPlacementItem] }
+    public func fetchRoomState(coupleId: UUID) async throws -> (placements: [RoomPlacementItem], framedMomentId: UUID?, ownedCodes: Set<String>, catalog: [RoomCatalogItem], isInitialized: Bool) {
+        struct RoomRow: Decodable { let placements: [RoomPlacementItem]; let framed_moment_id: UUID? }
         struct InvRow: Decodable { let item_code: String }
         struct CatRow: Decodable { let item_code: String; let title_vi: String; let category: String; let price_coins: Int }
         let supa = try client()
-        let rooms: [RoomRow] = (try? await supa.from("rooms").select("placements").eq("couple_id", value: coupleId.uuidString).execute().value) ?? []
+        let rooms: [RoomRow] = try await supa.from("rooms").select("placements,framed_moment_id").eq("couple_id", value: coupleId.uuidString).execute().value
         let inv: [InvRow] = (try? await supa.from("room_inventory").select("item_code").eq("couple_id", value: coupleId.uuidString).execute().value) ?? []
         let cat: [CatRow] = (try? await supa.from("room_catalog").select().execute().value) ?? []
         return (
             rooms.first?.placements ?? [],
+            rooms.first?.framed_moment_id,
             Set(inv.map(\.item_code)),
-            cat.map { RoomCatalogItem(itemCode: $0.item_code, titleVi: $0.title_vi, category: $0.category, priceCoins: $0.price_coins) }
+            cat.map { RoomCatalogItem(itemCode: $0.item_code, titleVi: $0.title_vi, category: $0.category, priceCoins: $0.price_coins) },
+            rooms.first != nil
         )
     }
 
