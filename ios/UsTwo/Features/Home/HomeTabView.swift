@@ -244,10 +244,6 @@ public struct HomeTabView: View {
         let loveDays = start.flatMap { CoupleCalendarMath.loveDayCount(startDate: $0, now: env.clock.now, timeZoneIdentifier: tz) }
         let counterLabel = CoupleCalendarMath.normalizedCounterLabel(env.couple?.dayCounterLabel)
         let breakdown = start.flatMap { formatDurationBreakdown(from: $0, to: env.clock.now, tzId: tz) }
-        let coupleDisplayName = env.couple?.relationshipName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
-            ? env.couple!.relationshipName
-            : "\(env.selfDisplayLabel) & \(env.partnerDisplayLabel)"
-
         let distText: String? = {
             guard let meters = LocationPrivacyService.safeDistanceMeters(
                 ownLocation: env.locationService.lastOwnFix,
@@ -259,31 +255,9 @@ public struct HomeTabView: View {
 
         return VStack(alignment: .leading, spacing: 6) {
             VStack(spacing: 14) {
-                    // Top Row: Couple Name Pill + Real Distance (or Start Date) Pill
-                    HStack(spacing: 8) {
-                        Button {
-                            UsTwoHaptics.light()
-                            showCoupleEditSheet = true
-                        } label: {
-                            HStack(spacing: 5) {
-                                Text(coupleDisplayName)
-                                    .font(.caption.weight(.semibold))
-                                    .lineLimit(1)
-                                Image(systemName: "pencil")
-                                    .font(.system(size: 10, weight: .semibold))
-                                    .opacity(0.8)
-                            }
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 11)
-                            .padding(.vertical, 5.5)
-                            .background(Color.black.opacity(0.32))
-                            .clipShape(Capsule())
-                            .overlay(Capsule().stroke(Color.white.opacity(0.22), lineWidth: 0.8))
-                        }
-                        .buttonStyle(.plain)
-
+                    // Keep distance or relationship start date; hide the couple name.
+                    HStack {
                         Spacer(minLength: 4)
-
                         if let distText {
                             HStack(spacing: 4) {
                                 Image(systemName: "location.fill")
