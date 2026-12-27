@@ -66,6 +66,7 @@ public struct ChatTabView: View {
     @State private var hasUnreadBelow = false
     @State private var hasScrolledInitially = false
     @State private var scrollToBottomTrigger = 0
+    @State private var chatScrollPosition = ScrollPosition(edge: .bottom)
     @State private var isSendingVoice = false
     @FocusState private var isComposerFocused: Bool
     @FocusState private var isSearchFocused: Bool
@@ -202,19 +203,24 @@ public struct ChatTabView: View {
                                     Color.clear
                                         .frame(height: 6)
                                         .id("chat_bottom_anchor")
-                                        .onAppear {
-                                            isNearBottom = true
-                                            hasUnreadBelow = false
-                                        }
-                                        .onDisappear {
-                                            isNearBottom = false
-                                        }
                                 }
                                 .padding(.horizontal, 12)
                                 .padding(.vertical, 8)
                             }
+                            .scrollPosition($chatScrollPosition)
                             .defaultScrollAnchor(.bottom)
                             .scrollDismissesKeyboard(.interactively)
+                            .onScrollGeometryChange(for: Bool.self) { geo in
+                                let distanceFromBottom = geo.contentSize.height - geo.visibleRect.maxY
+                                return distanceFromBottom <= 100
+                            } action: { _, nearBottom in
+                                withAnimation(.easeOut(duration: 0.16)) {
+                                    isNearBottom = nearBottom
+                                }
+                                if nearBottom {
+                                    hasUnreadBelow = false
+                                }
+                            }
                             .contentShape(Rectangle())
                             .onTapGesture {
                                 if isComposerFocused || isSearchFocused {
@@ -252,12 +258,10 @@ public struct ChatTabView: View {
                             }
                             .onChange(of: scrollToBottomTrigger) { _, _ in
                                 Task { @MainActor in
-                                    if let lastId = displayedMessages.last?.id {
-                                        withAnimation(.easeOut(duration: 0.22)) {
-                                            proxy.scrollTo(lastId, anchor: .bottom)
-                                        }
+                                    withAnimation(.easeOut(duration: 0.25)) {
+                                        chatScrollPosition.scrollTo(edge: .bottom)
                                     }
-                                    try? await Task.sleep(for: .milliseconds(90))
+                                    try? await Task.sleep(for: .milliseconds(60))
                                     withAnimation(.easeOut(duration: 0.16)) {
                                         proxy.scrollTo("chat_bottom_anchor", anchor: .bottom)
                                     }
@@ -1191,8 +1195,18 @@ public struct ChatTabView: View {
                 let remaining = max(0, env.voiceHaptic.playbackDuration * (1.0 - progress))
                 return formatDuration(remaining)
             }
-            if let raw = msg.body, !raw.isEmpty { return raw }
-            return "0:08"
+            if let cached = env.voiceHaptic.cachedDurations[msg.id], cached > 0 {
+                return formatDuration(max(1, cached.rounded()))
+            }
+            if let raw = msg.body?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty {
+                return raw
+            }
+            if let mid = msg.mediaId,
+               let data = env.mediaCache[mid],
+               let measured = VoiceAndHapticService.audioDuration(for: data) {
+                return formatDuration(max(1, measured.rounded()))
+            }
+            return "--:--"
         }()
 
         return HStack(spacing: 10) {
@@ -1232,6 +1246,17 @@ public struct ChatTabView: View {
                 .clipShape(Capsule())
         }
         .frame(minWidth: 196)
+        .task(id: msg.mediaId) {
+            let hasBody = !(msg.body?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+            guard !hasBody,
+                  env.voiceHaptic.cachedDurations[msg.id] == nil,
+                  let mid = msg.mediaId else { return }
+            if let cached = env.mediaCache[mid] {
+                env.voiceHaptic.cacheDuration(for: msg.id, data: cached)
+            } else if let fetched = await env.loadMediaData(mediaId: mid) {
+                env.voiceHaptic.cacheDuration(for: msg.id, data: fetched)
+            }
+        }
     }
 
     // MARK: - V6 Composer Dock (04-Chat.png)
@@ -2119,10 +2144,12 @@ public struct ChatTabView: View {
               let url = env.voiceHaptic.recordedFileURL,
               let data = try? Data(contentsOf: url) else { return }
         oneTimeError = nil
+        let actualSeconds = VoiceAndHapticService.audioDuration(for: data) ?? env.voiceHaptic.recordedDuration
+        let durationBody = formatDuration(max(1, actualSeconds.rounded()))
         let name = "voice_\(UUID().uuidString.lowercased()).m4a"
         _ = try? env.mediaStore.writeProtectedData(data, filename: name)
         env.voiceHaptic.cancelRecording()
-        let outbox = env.syncEngine.enqueueMessage(coupleId: couple.id, senderId: uid, kind: "voice", body: nil, localMediaFilename: name)
+        let outbox = env.syncEngine.enqueueMessage(coupleId: couple.id, senderId: uid, kind: "voice", body: durationBody, localMediaFilename: name)
         let outcome = await env.syncEngine.flushItem(clientId: outbox.clientId, activeSenderId: uid)
         if case .failed(let reason) = outcome {
             oneTimeError = "Chưa gửi được tin nhắn thoại: \(reason)"

@@ -109,21 +109,23 @@ public enum CameraMediaProcessor {
         return encodeCleanJPEG(cgImage: cg, quality: 0.90)
     }
 
-    /// Extracts a clean square JPEG poster frame from an MP4 file URL (used for Widget, Album & film-strip thumbnails).
-    public static func extractVideoThumbnailData(from fileURL: URL, maxDimension: CGFloat = 480) -> Data? {
+    /// Extracts a crisp square JPEG poster frame from an MP4 file URL (used for Widget, Album & film-strip thumbnails).
+    public static func extractVideoThumbnailData(from fileURL: URL, maxDimension: CGFloat = 1080) -> Data? {
         let asset = AVURLAsset(url: fileURL)
         let generator = AVAssetImageGenerator(asset: asset)
         generator.appliesPreferredTrackTransform = true
+        generator.requestedTimeToleranceBefore = .zero
+        generator.requestedTimeToleranceAfter = .zero
         generator.maximumSize = CGSize(width: maxDimension, height: maxDimension)
         let time = CMTime(seconds: 0.1, preferredTimescale: 600)
         guard let cgImage = try? generator.copyCGImage(at: time, actualTime: nil) else { return nil }
         let ui = UIImage(cgImage: cgImage)
-        guard let raw = ui.jpegData(compressionQuality: 0.85) else { return nil }
+        guard let raw = ui.jpegData(compressionQuality: 0.92) else { return nil }
         return cropToSquare(imageData: raw, maxDimension: maxDimension) ?? raw
     }
 
     /// Extracts a thumbnail from in-memory MP4 bytes by writing a temporary file.
-    public static func extractVideoThumbnailData(fromMP4Data data: Data, maxDimension: CGFloat = 480) -> Data? {
+    public static func extractVideoThumbnailData(fromMP4Data data: Data, maxDimension: CGFloat = 1080) -> Data? {
         let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("ustwo_thumb_\(UUID().uuidString).mp4")
         do {
             try data.write(to: tmp, options: .atomic)
@@ -134,7 +136,8 @@ public enum CameraMediaProcessor {
         }
     }
 
-    /// Transcodes & trims a recorded or library video to clean network-optimized MP4 (max 15s, <= 24 MiB) + JPEG poster thumbnail.
+    /// Remuxes or transcodes a recorded/library video to maximum-sharpness MP4 (max 15s, <= 24.5 MB) + crisp 1080px JPEG poster.
+    /// Order: Zero-loss Passthrough (preserves native 4K/1080p HEVC) -> 4K HEVC -> 1080p HEVC -> HighestQuality -> 1080p H.264 -> 720p fallback.
     public static func processVideo(inputURL: URL, maxDurationSeconds: Double = 15.0) async -> ProcessedVideo? {
         let asset = AVURLAsset(url: inputURL)
         guard let durationCM = try? await asset.load(.duration) else { return nil }
@@ -142,20 +145,22 @@ public enum CameraMediaProcessor {
         let clampedSeconds = min(rawSeconds, maxDurationSeconds)
 
         let compatible = AVAssetExportSession.exportPresets(compatibleWith: asset)
-        // Prefer crisp 1080p HD -> 720p HD -> HighestQuality -> MediumQuality fallback so 15s clips stay razor sharp under 25MB
         let candidatePresets: [String] = [
+            AVAssetExportPresetPassthrough,
+            AVAssetExportPresetHEVC3840x2160,
+            AVAssetExportPresetHEVC1920x1080,
+            AVAssetExportPresetHighestQuality,
             AVAssetExportPreset1920x1080,
             AVAssetExportPreset1280x720,
-            AVAssetExportPresetHighestQuality,
-            AVAssetExportPresetMediumQuality,
-            AVAssetExportPresetPassthrough
+            AVAssetExportPresetMediumQuality
         ].filter { compatible.contains($0) }
 
-        let maxBytes = 24_500_000
+        let maxBytes = 24_800_000
         for preset in candidatePresets {
             let outURL = FileManager.default.temporaryDirectory.appendingPathComponent("ustwo_vid_\(UUID().uuidString).mp4")
             try? FileManager.default.removeItem(at: outURL)
-            guard let exporter = AVAssetExportSession(asset: asset, presetName: preset) else { continue }
+            guard let exporter = AVAssetExportSession(asset: asset, presetName: preset),
+                  exporter.supportedFileTypes.contains(.mp4) else { continue }
             exporter.outputURL = outURL
             exporter.outputFileType = .mp4
             exporter.shouldOptimizeForNetworkUse = true
@@ -176,7 +181,7 @@ public enum CameraMediaProcessor {
                let mp4Data = try? Data(contentsOf: outURL),
                !mp4Data.isEmpty,
                mp4Data.count <= maxBytes {
-                let thumbData = extractVideoThumbnailData(from: outURL, maxDimension: 960) ?? Data()
+                let thumbData = extractVideoThumbnailData(from: outURL, maxDimension: 1080) ?? Data()
                 try? FileManager.default.removeItem(at: outURL)
                 return ProcessedVideo(mp4Data: mp4Data, thumbnailJpegData: thumbData, durationSeconds: clampedSeconds)
             }
@@ -573,8 +578,17 @@ public final class LiveCameraController: NSObject, ObservableObject {
                         session.commitConfiguration()
                     }
                 }
-                if let conn = movieOutput.connection(with: .video), conn.isVideoMirroringSupported {
-                    conn.isVideoMirrored = wantFront
+                if let conn = movieOutput.connection(with: .video) {
+                    if conn.isVideoMirroringSupported {
+                        conn.isVideoMirrored = wantFront
+                    }
+                    if conn.isVideoStabilizationSupported {
+                        conn.preferredVideoStabilizationMode = .cinematic
+                    }
+                    // Record native hardware HEVC (H.265) for 2x sharpness per MB -> enables zero-loss Passthrough MP4 export!
+                    if movieOutput.availableVideoCodecTypes.contains(.hevc) {
+                        movieOutput.setOutputSettings([AVVideoCodecKey: AVVideoCodecType.hevc], for: conn)
+                    }
                 }
                 movieOutput.maxRecordedDuration = CMTime(seconds: maxSec, preferredTimescale: 600)
                 movieOutput.startRecording(to: tempURL, recordingDelegate: self)
@@ -626,6 +640,9 @@ public final class LiveCameraController: NSObject, ObservableObject {
                     }
                     if device.isExposureModeSupported(.continuousAutoExposure) {
                         device.exposureMode = .continuousAutoExposure
+                    }
+                    if device.isLowLightBoostSupported {
+                        device.automaticallyEnablesLowLightBoostWhenAvailable = true
                     }
                     device.unlockForConfiguration()
                 } catch {

@@ -487,11 +487,14 @@ private struct JournalPhotoView: View {
     var body: some View {
         Group {
             if let imgData = data ?? env.mediaCache[mediaId], let uiImage = UIImage(data: imgData) {
-                Image(uiImage: uiImage)
-                    .resizable()
-                    .scaledToFill()
+                Color.clear
                     .frame(maxWidth: .infinity)
                     .frame(height: height)
+                    .overlay {
+                        Image(uiImage: uiImage)
+                            .resizable()
+                            .scaledToFill()
+                    }
                     .clipped()
                     .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
             }

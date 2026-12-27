@@ -107,26 +107,49 @@ public final class NotificationService: NSObject {
         }
 
         cancelCalendarEventReminder(eventId: event.id)
-        let now = Date()
-        guard event.startsAt > now.addingTimeInterval(5) else {
-            return false
-        }
-
         let center = UNUserNotificationCenter.current()
-        var scheduledCount = 0
-
         let detailParts = [event.placeName, event.notes]
             .compactMap { raw -> String? in
                 guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else { return nil }
                 return trimmed
             }
-        let bodySummary = detailParts.isEmpty ? "Đến lịch chung của hai bạn rồi." : detailParts.joined(separator: " · ")
+        let bodySummary = detailParts.isEmpty ? "Đến ngày đặc biệt của hai bạn rồi." : detailParts.joined(separator: " · ")
+
+        // Annual recurring anniversary reminder (09:00 every year on that month/day)
+        if event.eventKind == "anniversary" {
+            let md = Calendar.current.dateComponents([.month, .day], from: event.startsAt)
+            var yearlyComps = DateComponents()
+            yearlyComps.month = md.month
+            yearlyComps.day = md.day
+            yearlyComps.hour = 9
+            yearlyComps.minute = 0
+
+            let yearlyContent = UNMutableNotificationContent()
+            yearlyContent.title = "Kỷ niệm: \(event.title)"
+            yearlyContent.body = bodySummary
+            yearlyContent.sound = .default
+
+            let yearlyReq = UNNotificationRequest(
+                identifier: "\(calendarReminderPrefix)\(event.id.uuidString).yearly",
+                content: yearlyContent,
+                trigger: UNCalendarNotificationTrigger(dateMatching: yearlyComps, repeats: true)
+            )
+            return (try? await center.add(yearlyReq)) != nil
+        }
+
+        let now = Date()
+        guard event.startsAt > now.addingTimeInterval(5) else {
+            return false
+        }
+
+        var scheduledCount = 0
+        let eventBody = detailParts.isEmpty ? "Đến lịch chung của hai bạn rồi." : detailParts.joined(separator: " · ")
 
         let preDate = event.startsAt.addingTimeInterval(-15 * 60)
         if preDate > now.addingTimeInterval(30) {
             let preContent = UNMutableNotificationContent()
             preContent.title = "Sắp đến: \(event.title)"
-            preContent.body = detailParts.isEmpty ? "Còn 15 phút nữa là đến giờ." : "Còn 15 phút · \(bodySummary)"
+            preContent.body = detailParts.isEmpty ? "Còn 15 phút nữa là đến giờ." : "Còn 15 phút · \(eventBody)"
             preContent.sound = .default
             let preComps = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute, .second], from: preDate)
             let preReq = UNNotificationRequest(
@@ -141,7 +164,7 @@ public final class NotificationService: NSObject {
 
         let atContent = UNMutableNotificationContent()
         atContent.title = event.title
-        atContent.body = bodySummary
+        atContent.body = eventBody
         atContent.sound = .default
         let atComps = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute, .second], from: event.startsAt)
         let atReq = UNNotificationRequest(
@@ -158,12 +181,13 @@ public final class NotificationService: NSObject {
     public func cancelCalendarEventReminder(eventId: UUID) {
         let ids = [
             "\(calendarReminderPrefix)\(eventId.uuidString).pre15",
-            "\(calendarReminderPrefix)\(eventId.uuidString).at"
+            "\(calendarReminderPrefix)\(eventId.uuidString).at",
+            "\(calendarReminderPrefix)\(eventId.uuidString).yearly"
         ]
         UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: ids)
     }
 
-    /// Reconciles local reminders for all upcoming shared calendar events (silent if permission not yet granted).
+    /// Reconciles local reminders for all upcoming shared calendar events and annual anniversaries.
     public func syncCalendarEventReminders(_ events: [CalendarEventItem]) async {
         await refreshStatus()
         guard authorizationStatus == .authorized || authorizationStatus == .provisional else { return }
@@ -171,7 +195,7 @@ public final class NotificationService: NSObject {
         let center = UNUserNotificationCenter.current()
         let now = Date()
         let upcoming = events
-            .filter { $0.startsAt > now.addingTimeInterval(5) }
+            .filter { $0.eventKind == "anniversary" || $0.startsAt > now.addingTimeInterval(5) }
             .sorted { $0.startsAt < $1.startsAt }
             .prefix(25)
         let activeIds = Set(upcoming.map { $0.id.uuidString })
@@ -219,6 +243,20 @@ public final class VoiceAndHapticService: NSObject {
     public private(set) var playbackDuration: TimeInterval = 0
     public private(set) var playbackError: String?
     public private(set) var micDenied = false
+    public private(set) var cachedDurations: [UUID: TimeInterval] = [:]
+
+    public static func audioDuration(for data: Data) -> TimeInterval? {
+        guard !data.isEmpty, let player = try? AVAudioPlayer(data: data), player.duration > 0 else {
+            return nil
+        }
+        return player.duration
+    }
+
+    public func cacheDuration(for messageId: UUID, data: Data) {
+        if let dur = Self.audioDuration(for: data) {
+            cachedDurations[messageId] = dur
+        }
+    }
 
     private var recorder: AVAudioRecorder?
     private var player: AVAudioPlayer?
@@ -297,6 +335,11 @@ public final class VoiceAndHapticService: NSObject {
         recordTimer?.invalidate()
         recordTimer = nil
         recorder?.stop()
+        if let url = recordedFileURL,
+           let p = try? AVAudioPlayer(contentsOf: url),
+           p.duration > 0 {
+            recordedDuration = p.duration
+        }
         isRecording = false
         isRecordingPaused = false
     }
@@ -344,6 +387,9 @@ public final class VoiceAndHapticService: NSObject {
             player = audioPlayer
             playingMessageId = messageId
             playbackDuration = max(audioPlayer.duration, 0.5)
+            if let mid = messageId, audioPlayer.duration > 0 {
+                cachedDurations[mid] = audioPlayer.duration
+            }
             playbackProgress = 0
             isPlaying = true
             playbackTimer = Timer.scheduledTimer(withTimeInterval: 0.06, repeats: true) { [weak self] _ in

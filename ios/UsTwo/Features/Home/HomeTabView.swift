@@ -23,6 +23,7 @@ public struct HomeTabView: View {
     @State private var showPartnerDetailSheet = false
     @State private var showCoupleEditSheet = false
     @State private var showQuickAddEventSheet = false
+    @State private var quickAddDefaultsToAnniversary = false
     @State private var coverPickerItem: PhotosPickerItem?
     @State private var isUpdatingCover = false
     @State private var coverError: String?
@@ -120,12 +121,20 @@ public struct HomeTabView: View {
                 CoupleHeroEditSheet()
             }
             .sheet(isPresented: $showQuickAddEventSheet) {
-                QuickAddCalendarEventSheet(initialDate: selectedCalendarDate, editingEvent: nil) { created, reminderScheduled in
+                QuickAddCalendarEventSheet(
+                    initialDate: selectedCalendarDate,
+                    editingEvent: nil,
+                    defaultIsAnniversary: quickAddDefaultsToAnniversary
+                ) { created, reminderScheduled in
                     handleSavedCalendarEvent(created, isEdit: false, reminderScheduled: reminderScheduled)
                 }
             }
             .sheet(item: $editingCalendarEvent) { target in
-                QuickAddCalendarEventSheet(initialDate: target.startsAt, editingEvent: target) { updated, reminderScheduled in
+                QuickAddCalendarEventSheet(
+                    initialDate: target.startsAt,
+                    editingEvent: target,
+                    defaultIsAnniversary: target.eventKind == "anniversary"
+                ) { updated, reminderScheduled in
                     handleSavedCalendarEvent(updated, isEdit: true, reminderScheduled: reminderScheduled)
                 }
             }
@@ -275,7 +284,7 @@ public struct HomeTabView: View {
         let ownSt = env.activeOwnStatus
         let partnerSt = env.activePartnerStatus
         let ownStatusText = AppEnvironment.formatStatusDisplay(ownSt) ?? "Đặt trạng thái"
-        let partnerStatusText = AppEnvironment.formatStatusDisplay(partnerSt) ?? "Chưa cập nhật"
+        let partnerStatusText = AppEnvironment.formatStatusDisplay(partnerSt) ?? "Chưa đặt"
 
         let distText: String? = {
             guard let meters = LocationPrivacyService.safeDistanceMeters(
@@ -287,65 +296,7 @@ public struct HomeTabView: View {
         }()
 
         return VStack(alignment: .leading, spacing: 6) {
-            ZStack {
-                // Background: Couple Cover Photo OR rich warm editorial burgundy-espresso gradient
-                if let coverData = env.resolvedCoupleCoverData, let coverImg = UIImage(data: coverData) {
-                    Image(uiImage: coverImg)
-                        .resizable()
-                        .scaledToFill()
-                        .frame(maxWidth: .infinity, minHeight: 288, maxHeight: 316)
-                        .clipped()
-                        .overlay(
-                            LinearGradient(
-                                colors: [
-                                    Color.black.opacity(0.28),
-                                    Color.black.opacity(0.42),
-                                    Color.black.opacity(0.68)
-                                ],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            )
-                        )
-                } else {
-                    LinearGradient(
-                        colors: [
-                            Color(red: 0.45, green: 0.14, blue: 0.20),
-                            Color(red: 0.30, green: 0.14, blue: 0.19),
-                            Color(red: 0.19, green: 0.11, blue: 0.14)
-                        ],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    )
-                    .frame(maxWidth: .infinity, minHeight: 288)
-                }
-
-                // Subtle Ambient Bokeh Glow Spots (respects Reduce Motion)
-                GeometryReader { geo in
-                    ZStack {
-                        Circle()
-                            .fill(Color(red: 1.0, green: 0.87, blue: 0.72).opacity(heroPulseActive ? 0.36 : 0.14))
-                            .frame(width: 9, height: 9)
-                            .blur(radius: 1.2)
-                            .position(x: geo.size.width * 0.18, y: heroPulseActive ? 38 : 46)
-                        Circle()
-                            .fill(Color(red: 1.0, green: 0.82, blue: 0.86).opacity(heroPulseActive ? 0.42 : 0.18))
-                            .frame(width: 7, height: 7)
-                            .blur(radius: 0.8)
-                            .position(x: geo.size.width * 0.82, y: heroPulseActive ? 54 : 44)
-                        Circle()
-                            .fill(Color(red: 1.0, green: 0.90, blue: 0.76).opacity(heroPulseActive ? 0.30 : 0.12))
-                            .frame(width: 8, height: 8)
-                            .blur(radius: 1.5)
-                            .position(x: geo.size.width * 0.48, y: heroPulseActive ? 24 : 32)
-                    }
-                }
-                .allowsHitTesting(false)
-
-                // Floating Heart Burst overlay on "Nhớ bạn"
-                HeroHeartBurstOverlay(trigger: heartBurstTrigger)
-                    .allowsHitTesting(false)
-
-                VStack(spacing: 14) {
+            VStack(spacing: 14) {
                     // Top Row: Couple Name Pill + Real Distance (or Start Date) Pill
                     HStack(spacing: 8) {
                         Button {
@@ -444,15 +395,16 @@ public struct HomeTabView: View {
                                     .shadow(color: .black.opacity(0.45), radius: 2, y: 1)
 
                                 // 1-Tap Status Glass Pill
-                                HStack(spacing: 4) {
+                                HStack(spacing: 3.5) {
                                     Image(systemName: ownSt?.preset.symbolName ?? "plus.circle")
                                         .font(.system(size: 10, weight: .semibold))
                                     Text(ownStatusText)
-                                        .font(.caption2.weight(.semibold))
+                                        .font(.system(size: 11, weight: .semibold))
                                         .lineLimit(1)
+                                        .minimumScaleFactor(0.76)
                                 }
                                 .foregroundStyle(.white)
-                                .padding(.horizontal, 8)
+                                .padding(.horizontal, 7)
                                 .padding(.vertical, 4)
                                 .background(Color.white.opacity(0.20))
                                 .clipShape(Capsule())
@@ -535,7 +487,7 @@ public struct HomeTabView: View {
                                         .multilineTextAlignment(.center)
                                 }
                             }
-                            .frame(width: 96)
+                            .frame(width: 84)
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel("Chỉnh sửa bộ đếm ngày \(counterLabel)")
@@ -590,15 +542,16 @@ public struct HomeTabView: View {
                                     .shadow(color: .black.opacity(0.45), radius: 2, y: 1)
 
                                 // Partner Live Status Glass Pill
-                                HStack(spacing: 4) {
+                                HStack(spacing: 3.5) {
                                     Image(systemName: partnerSt?.preset.symbolName ?? "circle.dashed")
                                         .font(.system(size: 10, weight: .semibold))
                                     Text(partnerStatusText)
-                                        .font(.caption2.weight(.semibold))
+                                        .font(.system(size: 11, weight: .semibold))
                                         .lineLimit(1)
+                                        .minimumScaleFactor(0.76)
                                 }
                                 .foregroundStyle(.white)
-                                .padding(.horizontal, 8)
+                                .padding(.horizontal, 7)
                                 .padding(.vertical, 4)
                                 .background(Color.white.opacity(0.20))
                                 .clipShape(Capsule())
@@ -606,7 +559,7 @@ public struct HomeTabView: View {
 
                                 heroWeatherBadge(
                                     weather: weatherService.partnerCurrent,
-                                    placeholder: partnerCoordinate != nil ? "Đang định vị..." : "Chưa có vị trí"
+                                    placeholder: partnerCoordinate != nil ? "Đang định vị" : "Chưa có vị trí"
                                 )
                             }
                             .frame(maxWidth: .infinity)
@@ -668,8 +621,70 @@ public struct HomeTabView: View {
                         }
                         .buttonStyle(.plain)
                     }
-                }
-                .padding(16)
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, minHeight: 288)
+            .background {
+                Color.clear
+                    .overlay {
+                        if let coverData = env.resolvedCoupleCoverData, let coverImg = UIImage(data: coverData) {
+                            Image(uiImage: coverImg)
+                                .resizable()
+                                .scaledToFill()
+                        } else {
+                            LinearGradient(
+                                colors: [
+                                    Color(red: 0.45, green: 0.14, blue: 0.20),
+                                    Color(red: 0.30, green: 0.14, blue: 0.19),
+                                    Color(red: 0.19, green: 0.11, blue: 0.14)
+                                ],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                        }
+                    }
+                    .clipped()
+                    .overlay {
+                        if env.resolvedCoupleCoverData != nil {
+                            LinearGradient(
+                                colors: [
+                                    Color.black.opacity(0.28),
+                                    Color.black.opacity(0.44),
+                                    Color.black.opacity(0.70)
+                                ],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                        }
+                    }
+                    .overlay {
+                        // Subtle Ambient Bokeh Glow Spots (respects Reduce Motion)
+                        GeometryReader { geo in
+                            ZStack {
+                                Circle()
+                                    .fill(Color(red: 1.0, green: 0.87, blue: 0.72).opacity(heroPulseActive ? 0.36 : 0.14))
+                                    .frame(width: 9, height: 9)
+                                    .blur(radius: 1.2)
+                                    .position(x: geo.size.width * 0.18, y: heroPulseActive ? 38 : 46)
+                                Circle()
+                                    .fill(Color(red: 1.0, green: 0.82, blue: 0.86).opacity(heroPulseActive ? 0.42 : 0.18))
+                                    .frame(width: 7, height: 7)
+                                    .blur(radius: 0.8)
+                                    .position(x: geo.size.width * 0.82, y: heroPulseActive ? 54 : 44)
+                                Circle()
+                                    .fill(Color(red: 1.0, green: 0.90, blue: 0.76).opacity(heroPulseActive ? 0.30 : 0.12))
+                                    .frame(width: 8, height: 8)
+                                    .blur(radius: 1.5)
+                                    .position(x: geo.size.width * 0.48, y: heroPulseActive ? 24 : 32)
+                            }
+                        }
+                        .allowsHitTesting(false)
+                    }
+            }
+            .overlay {
+                // Floating Heart Burst overlay on "Nhớ bạn"
+                HeroHeartBurstOverlay(trigger: heartBurstTrigger)
+                    .allowsHitTesting(false)
             }
             .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
             .overlay(
@@ -704,12 +719,14 @@ public struct HomeTabView: View {
                     .font(.system(size: 10, weight: .medium))
                     .foregroundStyle(.white.opacity(0.80))
                     .lineLimit(1)
+                    .minimumScaleFactor(0.8)
             }
         } else {
             Text(placeholder)
                 .font(.system(size: 10, weight: .medium))
                 .foregroundStyle(.white.opacity(0.72))
                 .lineLimit(1)
+                .minimumScaleFactor(0.8)
         }
     }
 
@@ -771,8 +788,55 @@ public struct HomeTabView: View {
 
     private func calendarEvents(on day: Date) -> [CalendarEventItem] {
         let cal = homeGregorianCal
-        return upcomingEvents.filter { cal.isDate($0.startsAt, inSameDayAs: day) }
-            .sorted { $0.startsAt < $1.startsAt }
+        let targetMD = cal.dateComponents([.month, .day], from: day)
+        return upcomingEvents.filter { ev in
+            if ev.eventKind == "anniversary" {
+                let evMD = cal.dateComponents([.month, .day], from: ev.startsAt)
+                return evMD.month == targetMD.month && evMD.day == targetMD.day
+            }
+            return cal.isDate(ev.startsAt, inSameDayAs: day)
+        }
+        .sorted { lhs, rhs in
+            if (lhs.eventKind == "anniversary") != (rhs.eventKind == "anniversary") {
+                return lhs.eventKind == "anniversary"
+            }
+            return lhs.startsAt < rhs.startsAt
+        }
+    }
+
+    private func daysUntilNextAnnual(of origin: Date) -> Int {
+        let cal = homeGregorianCal
+        let today = cal.startOfDay(for: env.clock.now)
+        let md = cal.dateComponents([.month, .day], from: origin)
+        let year = cal.component(.year, from: today)
+        var comps = DateComponents(year: year, month: md.month, day: md.day)
+        if let candidate = cal.date(from: comps), candidate >= today {
+            return max(0, cal.dateComponents([.day], from: today, to: candidate).day ?? 0)
+        }
+        comps.year = year + 1
+        if let nextYear = cal.date(from: comps) {
+            return max(0, cal.dateComponents([.day], from: today, to: nextYear).day ?? 0)
+        }
+        return 0
+    }
+
+    private func annualAnniversarySummary(for ev: CalendarEventItem) -> String {
+        let cal = homeGregorianCal
+        let today = cal.startOfDay(for: env.clock.now)
+        let origin = cal.startOfDay(for: ev.startsAt)
+        var parts: [String] = [formattedShortDayMonthYear(ev.startsAt)]
+        if origin <= today {
+            let days = (cal.dateComponents([.day], from: origin, to: today).day ?? 0) + 1
+            parts.append("Đã qua \(days) ngày")
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    private func annualCountdownBadge(for origin: Date) -> String {
+        let left = daysUntilNextAnnual(of: origin)
+        if left == 0 { return "Hôm nay" }
+        if left == 1 { return "Ngày mai" }
+        return "Còn \(left) ngày"
     }
 
     private func homeMonthGridDays(for monthDate: Date) -> [Date?] {
@@ -878,13 +942,14 @@ public struct HomeTabView: View {
                         let isToday = cal.isDate(date, inSameDayAs: env.clock.now)
                         let cellSpecials = specialMarkers(on: date)
                         let cellEvents = calendarEvents(on: date)
-                        let hasUpcoming = cellEvents.contains { $0.startsAt > env.clock.now }
+                        let hasAnnivEvent = cellEvents.contains { $0.eventKind == "anniversary" }
+                        let hasUpcoming = cellEvents.contains { $0.eventKind != "anniversary" && $0.startsAt > env.clock.now }
                         let hasAny = !cellSpecials.isEmpty || !cellEvents.isEmpty
 
                         let cellBg: Color = {
                             if isSelected { return UsTwoTheme.accent }
                             if isToday { return UsTwoTheme.accentSoft }
-                            if !cellSpecials.isEmpty { return UsTwoTheme.accentSoft.opacity(0.65) }
+                            if !cellSpecials.isEmpty || hasAnnivEvent { return UsTwoTheme.accentSoft.opacity(0.65) }
                             if hasUpcoming { return UsTwoTheme.sage.opacity(0.14) }
                             if !cellEvents.isEmpty { return UsTwoTheme.surfaceElevated }
                             return Color.clear
@@ -907,17 +972,23 @@ public struct HomeTabView: View {
                                         Image(systemName: firstSp.symbolName)
                                             .font(.system(size: 7.5, weight: .bold))
                                             .foregroundStyle(isSelected ? Color(red: 1.0, green: 0.90, blue: 0.72) : UsTwoTheme.accent)
+                                    } else if hasAnnivEvent {
+                                        Image(systemName: "heart.fill")
+                                            .font(.system(size: 7.5, weight: .bold))
+                                            .foregroundStyle(isSelected ? Color(red: 1.0, green: 0.90, blue: 0.72) : UsTwoTheme.accent)
                                     }
                                 }
 
                                 if let firstEv = cellEvents.first {
-                                    let evUpcoming = firstEv.startsAt > env.clock.now
+                                    let isAnniv = firstEv.eventKind == "anniversary"
+                                    let evUpcoming = isAnniv || firstEv.startsAt > env.clock.now
                                     let shortTitle = firstEv.title.trimmingCharacters(in: .whitespacesAndNewlines)
                                     Text(shortTitle.count <= 7 ? shortTitle : String(shortTitle.prefix(6)))
                                         .font(.system(size: 8.5, weight: .semibold))
                                         .foregroundStyle(
                                             isSelected ? UsTwoTheme.onAccent :
-                                            (evUpcoming ? UsTwoTheme.sage : UsTwoTheme.textSecondary)
+                                            (isAnniv ? UsTwoTheme.accent :
+                                             (evUpcoming ? UsTwoTheme.sage : UsTwoTheme.textSecondary))
                                         )
                                         .lineLimit(1)
                                         .padding(.horizontal, 3)
@@ -992,12 +1063,13 @@ public struct HomeTabView: View {
                     Spacer()
                     Button {
                         UsTwoHaptics.light()
+                        quickAddDefaultsToAnniversary = false
                         showQuickAddEventSheet = true
                     } label: {
                         HStack(spacing: 3) {
                             Image(systemName: "plus")
                                 .font(.caption2.weight(.bold))
-                            Text("Thêm sự kiện")
+                            Text("Thêm")
                                 .font(.caption.weight(.semibold))
                         }
                         .foregroundStyle(UsTwoTheme.accent)
@@ -1047,18 +1119,19 @@ public struct HomeTabView: View {
                         }
 
                         ForEach(dayEvents) { ev in
-                            let isPast = ev.startsAt <= env.clock.now
+                            let isAnniv = ev.eventKind == "anniversary"
+                            let isPast = !isAnniv && ev.startsAt <= env.clock.now
                             HStack(spacing: 8) {
                                 Button {
                                     UsTwoHaptics.light()
                                     editingCalendarEvent = ev
                                 } label: {
                                     HStack(spacing: 10) {
-                                        Image(systemName: "calendar")
+                                        Image(systemName: isAnniv ? "heart.fill" : "calendar")
                                             .font(.caption.weight(.semibold))
-                                            .foregroundStyle(isPast ? UsTwoTheme.textSecondary : UsTwoTheme.sage)
+                                            .foregroundStyle(isAnniv ? UsTwoTheme.accent : (isPast ? UsTwoTheme.textSecondary : UsTwoTheme.sage))
                                             .frame(width: 28, height: 28)
-                                            .background(UsTwoTheme.surface)
+                                            .background(isAnniv ? UsTwoTheme.accentSoft : UsTwoTheme.surface)
                                             .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                                         VStack(alignment: .leading, spacing: 1) {
                                             HStack(spacing: 6) {
@@ -1066,7 +1139,15 @@ public struct HomeTabView: View {
                                                     .font(.caption.weight(.semibold))
                                                     .foregroundStyle(isPast ? UsTwoTheme.textSecondary : UsTwoTheme.textPrimary)
                                                     .lineLimit(1)
-                                                if isPast {
+                                                if isAnniv {
+                                                    Text("Hằng năm")
+                                                        .font(.system(size: 9.5, weight: .semibold))
+                                                        .foregroundStyle(UsTwoTheme.accent)
+                                                        .padding(.horizontal, 5)
+                                                        .padding(.vertical, 1.5)
+                                                        .background(UsTwoTheme.accentSoft)
+                                                        .clipShape(Capsule())
+                                                } else if isPast {
                                                     Text("Đã qua")
                                                         .font(.system(size: 9.5, weight: .semibold))
                                                         .foregroundStyle(UsTwoTheme.textSecondary)
@@ -1076,12 +1157,22 @@ public struct HomeTabView: View {
                                                         .clipShape(Capsule())
                                                 }
                                             }
-                                            let sub = [formatTimeHHmm(ev.startsAt), ev.placeName, ev.notes]
-                                                .compactMap { s -> String? in
-                                                    guard let t = s?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty else { return nil }
-                                                    return t
+                                            let sub: String = {
+                                                if isAnniv {
+                                                    return [annualAnniversarySummary(for: ev), ev.placeName, ev.notes]
+                                                        .compactMap { s -> String? in
+                                                            guard let t = s?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty else { return nil }
+                                                            return t
+                                                        }
+                                                        .joined(separator: " · ")
                                                 }
-                                                .joined(separator: " · ")
+                                                return [formatTimeHHmm(ev.startsAt), ev.placeName, ev.notes]
+                                                    .compactMap { s -> String? in
+                                                        guard let t = s?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty else { return nil }
+                                                        return t
+                                                    }
+                                                    .joined(separator: " · ")
+                                            }()
                                             Text(sub)
                                                 .font(.caption2)
                                                 .foregroundStyle(UsTwoTheme.textSecondary)
@@ -1117,6 +1208,98 @@ public struct HomeTabView: View {
                                 .accessibilityLabel("Xóa \(ev.title)")
                             }
                             .padding(8)
+                            .background(UsTwoTheme.surfaceElevated)
+                            .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+                        }
+                    }
+                }
+            }
+
+            // Annual Anniversaries Strip (Quick add + countdown + elapsed days)
+            let annualAnniversaries = upcomingEvents
+                .filter { $0.eventKind == "anniversary" }
+                .sorted { daysUntilNextAnnual(of: $0.startsAt) < daysUntilNextAnnual(of: $1.startsAt) }
+
+            Divider().overlay(UsTwoTheme.divider)
+
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Label("Các ngày kỷ niệm", systemImage: "heart.text.square")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(UsTwoTheme.textPrimary)
+                    Spacer()
+                    Button {
+                        UsTwoHaptics.light()
+                        quickAddDefaultsToAnniversary = true
+                        showQuickAddEventSheet = true
+                    } label: {
+                        HStack(spacing: 3) {
+                            Image(systemName: "plus")
+                                .font(.caption2.weight(.bold))
+                            Text("Thêm kỷ niệm")
+                                .font(.caption.weight(.semibold))
+                        }
+                        .foregroundStyle(UsTwoTheme.accent)
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                if annualAnniversaries.isEmpty {
+                    Text("Lưu thêm ngày tỏ tình, ngày chính thức yêu hay chuyến đi đầu tiên để tự đếm ngày và nhắc mỗi năm.")
+                        .font(.caption2)
+                        .foregroundStyle(UsTwoTheme.textSecondary)
+                } else {
+                    VStack(spacing: 6) {
+                        ForEach(annualAnniversaries) { ev in
+                            HStack(spacing: 8) {
+                                Button {
+                                    UsTwoHaptics.light()
+                                    editingCalendarEvent = ev
+                                } label: {
+                                    HStack(spacing: 9) {
+                                        Image(systemName: "heart.fill")
+                                            .font(.caption2.weight(.bold))
+                                            .foregroundStyle(UsTwoTheme.accent)
+                                            .frame(width: 26, height: 26)
+                                            .background(UsTwoTheme.accentSoft)
+                                            .clipShape(Circle())
+                                        VStack(alignment: .leading, spacing: 1) {
+                                            Text(ev.title)
+                                                .font(.caption.weight(.semibold))
+                                                .foregroundStyle(UsTwoTheme.textPrimary)
+                                                .lineLimit(1)
+                                            Text(annualAnniversarySummary(for: ev))
+                                                .font(.caption2)
+                                                .foregroundStyle(UsTwoTheme.textSecondary)
+                                                .lineLimit(1)
+                                        }
+                                        Spacer()
+                                        Text(annualCountdownBadge(for: ev.startsAt))
+                                            .font(.caption2.weight(.semibold))
+                                            .monospacedDigit()
+                                            .foregroundStyle(UsTwoTheme.accent)
+                                            .padding(.horizontal, 8)
+                                            .padding(.vertical, 3.5)
+                                            .background(UsTwoTheme.accentSoft)
+                                            .clipShape(Capsule())
+                                    }
+                                }
+                                .buttonStyle(.plain)
+
+                                Button {
+                                    UsTwoHaptics.light()
+                                    pendingDeleteCalendarEvent = ev
+                                } label: {
+                                    Image(systemName: "trash")
+                                        .font(.caption2)
+                                        .foregroundStyle(UsTwoTheme.statusDanger)
+                                        .frame(width: 24, height: 26)
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("Xóa \(ev.title)")
+                            }
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 7)
                             .background(UsTwoTheme.surfaceElevated)
                             .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
                         }
@@ -1387,9 +1570,9 @@ public struct HomeTabView: View {
     private var ownWeatherPlaceholder: String {
         switch env.locationService.authorizationStatus {
         case .denied, .restricted:
-            return "Chưa cấp quyền vị trí"
+            return "Chưa bật vị trí"
         default:
-            return "Đang định vị..."
+            return "Đang định vị"
         }
     }
 
@@ -1439,7 +1622,11 @@ public struct HomeTabView: View {
         displayedMonth = ev.startsAt
 
         let msg: String
-        if reminderScheduled {
+        if ev.eventKind == "anniversary" {
+            msg = reminderScheduled
+                ? "Đã lưu ngày kỷ niệm và bật nhắc tự động mỗi năm."
+                : "Đã lưu ngày kỷ niệm lặp hằng năm lên lịch."
+        } else if reminderScheduled {
             msg = isEdit
                 ? "Đã cập nhật lịch và hẹn nhắc lúc \(formatTimeHHmm(ev.startsAt))."
                 : "Đã lưu lịch và hẹn thông báo nhắc lúc \(formatTimeHHmm(ev.startsAt))."
@@ -1578,10 +1765,15 @@ public struct HomeTabView: View {
         let n = cal.startOfDay(for: now)
         guard n >= s else { return nil }
         let comps = cal.dateComponents([.year, .month, .day], from: s, to: n)
+        let y = comps.year ?? 0
+        let m = comps.month ?? 0
+        let d = comps.day ?? 0
+        // Only show breakdown when >= 1 month so it never repeats or conflicts with inclusive day count
+        guard y > 0 || m > 0 else { return nil }
         var parts: [String] = []
-        if let y = comps.year, y > 0 { parts.append("\(y) năm") }
-        if let m = comps.month, m > 0 { parts.append("\(m) tháng") }
-        if let d = comps.day, d > 0 || parts.isEmpty { parts.append("\(d) ngày") }
+        if y > 0 { parts.append("\(y) năm") }
+        if m > 0 { parts.append("\(m) tháng") }
+        if d > 0 { parts.append("\(d) ngày") }
         return parts.joined(separator: " · ")
     }
 }
@@ -2195,15 +2387,17 @@ private struct HeroHeartBurstOverlay: View {
     }
 }
 
-/// Inline Quick-Add Calendar Event sheet launched right from Tab 1's Month Calendar.
+/// Inline Quick-Add Calendar Event & Annual Anniversary sheet launched right from Tab 1's Month Calendar.
 private struct QuickAddCalendarEventSheet: View {
     @Environment(AppEnvironment.self) private var env
     @Environment(\.dismiss) private var dismiss
 
     let initialDate: Date
     let editingEvent: CalendarEventItem?
+    let defaultIsAnniversary: Bool
     let onCreated: (CalendarEventItem, Bool) -> Void
 
+    @State private var isAnniversary = false
     @State private var title = ""
     @State private var placeName = ""
     @State private var notes = ""
@@ -2211,12 +2405,57 @@ private struct QuickAddCalendarEventSheet: View {
     @State private var isSaving = false
     @State private var errorMessage: String?
 
+    private let anniversarySuggestions = [
+        "Ngày chính thức yêu",
+        "Lần đầu gặp nhau",
+        "Ngày tỏ tình",
+        "Chuyến đi đầu tiên",
+        "Ngày cầu hôn"
+    ]
+
     var body: some View {
         NavigationStack {
             Form {
-                Section(editingEvent == nil ? "Sự kiện hoặc ghi chú mới" : "Chỉnh sửa sự kiện") {
-                    TextField("Tiêu đề sự kiện", text: $title)
-                    DatePicker("Thời gian", selection: $startsAt, displayedComponents: [.date, .hourAndMinute])
+                Section("Loại sự kiện") {
+                    Picker("Loại", selection: $isAnniversary) {
+                        Text("Ghi chú lịch").tag(false)
+                        Text("Ngày kỷ niệm").tag(true)
+                    }
+                    .pickerStyle(.segmented)
+                }
+
+                Section(
+                    header: Text(isAnniversary ? "Thông tin ngày kỷ niệm" : (editingEvent == nil ? "Sự kiện hoặc ghi chú mới" : "Chỉnh sửa sự kiện")),
+                    footer: Text(isAnniversary
+                        ? "Tự động lặp lại mỗi năm trên lịch, tự đếm số ngày đã qua và nhắc vào 9:00 sáng hằng năm."
+                        : "Hiển thị trên lịch chung và nhắc trước 15 phút.")
+                ) {
+                    TextField(isAnniversary ? "VD: Ngày chính thức yêu" : "Tiêu đề sự kiện", text: $title)
+
+                    if isAnniversary {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 6) {
+                                ForEach(anniversarySuggestions, id: \.self) { chip in
+                                    Button(chip) {
+                                        UsTwoHaptics.light()
+                                        title = chip
+                                    }
+                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(title == chip ? UsTwoTheme.onAccent : UsTwoTheme.accent)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 5)
+                                    .background(title == chip ? UsTwoTheme.accent : UsTwoTheme.accentSoft)
+                                    .clipShape(Capsule())
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                            .padding(.vertical, 2)
+                        }
+                        DatePicker("Ngày kỷ niệm", selection: $startsAt, displayedComponents: .date)
+                    } else {
+                        DatePicker("Thời gian", selection: $startsAt, displayedComponents: [.date, .hourAndMinute])
+                    }
+
                     TextField("Địa điểm", text: $placeName)
                     TextField("Ghi chú", text: $notes, axis: .vertical)
                         .lineLimit(2...4)
@@ -2228,7 +2467,7 @@ private struct QuickAddCalendarEventSheet: View {
                     }
                 }
             }
-            .navigationTitle(editingEvent == nil ? "Thêm sự kiện" : "Sửa sự kiện")
+            .navigationTitle(editingEvent == nil ? (isAnniversary ? "Thêm ngày kỷ niệm" : "Thêm sự kiện") : "Chỉnh sửa")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Đóng") { dismiss() } }
@@ -2241,16 +2480,18 @@ private struct QuickAddCalendarEventSheet: View {
             }
             .onAppear {
                 if let existing = editingEvent {
+                    isAnniversary = (existing.eventKind == "anniversary")
                     title = existing.title
                     placeName = existing.placeName ?? ""
                     notes = existing.notes ?? ""
                     startsAt = existing.startsAt
                 } else {
+                    isAnniversary = defaultIsAnniversary
                     startsAt = initialDate
                 }
             }
         }
-        .presentationDetents([.medium])
+        .presentationDetents([.medium, .large])
     }
 
     private func save() async {
@@ -2270,7 +2511,7 @@ private struct QuickAddCalendarEventSheet: View {
             placeName: place.isEmpty ? nil : place,
             startsAt: startsAt,
             endsAt: startsAt.addingTimeInterval(3600),
-            eventKind: editingEvent?.eventKind ?? "date",
+            eventKind: isAnniversary ? "anniversary" : "date",
             rsvpStatus: editingEvent?.rsvpStatus ?? "accepted"
         )
         do {

@@ -788,11 +788,14 @@ private struct MemoryPinDetailSheet: View {
                 ScrollView(showsIndicators: false) {
                     VStack(alignment: .leading, spacing: 16) {
                         if let data = fullPhotoData ?? initialPhotoData, let img = UIImage(data: data) {
-                            Image(uiImage: img)
-                                .resizable()
-                                .scaledToFill()
+                            Color.clear
                                 .frame(maxWidth: .infinity)
                                 .frame(height: 280)
+                                .overlay {
+                                    Image(uiImage: img)
+                                        .resizable()
+                                        .scaledToFill()
+                                }
                                 .clipped()
                                 .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                         } else {

@@ -76,6 +76,7 @@ private struct SquareAVPlayerLayerView: UIViewRepresentable {
         let view = PlayerContainerView()
         view.playerLayer.player = player
         view.playerLayer.videoGravity = .resizeAspectFill
+        view.playerLayer.contentsScale = UIScreen.main.scale
         return view
     }
 

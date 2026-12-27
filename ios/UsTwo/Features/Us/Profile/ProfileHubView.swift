@@ -139,32 +139,33 @@ public struct ProfileHubView: View {
 
         return VStack(spacing: 0) {
             ZStack(alignment: .topTrailing) {
-                Group {
-                    if let coverData = env.resolvedCoupleCoverData, let uiImg = UIImage(data: coverData) {
-                        Image(uiImage: uiImg)
-                            .resizable()
-                            .scaledToFill()
-                    } else {
-                        LinearGradient(
-                            colors: [
-                                Color(red: 0.42, green: 0.14, blue: 0.19),
-                                Color(red: 0.25, green: 0.11, blue: 0.13)
-                            ],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
+                Color.clear
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 152)
+                    .overlay {
+                        if let coverData = env.resolvedCoupleCoverData, let uiImg = UIImage(data: coverData) {
+                            Image(uiImage: uiImg)
+                                .resizable()
+                                .scaledToFill()
+                        } else {
+                            LinearGradient(
+                                colors: [
+                                    Color(red: 0.42, green: 0.14, blue: 0.19),
+                                    Color(red: 0.25, green: 0.11, blue: 0.13)
+                                ],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                        }
                     }
-                }
-                .frame(height: 152)
-                .frame(maxWidth: .infinity)
-                .clipped()
-                .overlay(
-                    LinearGradient(
-                        colors: [Color.black.opacity(0.18), Color.clear, Color.black.opacity(0.45)],
-                        startPoint: .top,
-                        endPoint: .bottom
+                    .clipped()
+                    .overlay(
+                        LinearGradient(
+                            colors: [Color.black.opacity(0.18), Color.clear, Color.black.opacity(0.45)],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
                     )
-                )
 
                 PhotosPicker(selection: $coverPickerItem, matching: .images) {
                     HStack(spacing: 5) {
@@ -231,31 +232,25 @@ public struct ProfileHubView: View {
                     .font(UsTwoTheme.editorialDisplay(25))
                     .foregroundStyle(UsTwoTheme.textPrimary)
                     .multilineTextAlignment(.center)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
 
-                HStack(spacing: 8) {
-                    if let days = previewLoveDays {
-                        HStack(spacing: 4) {
-                            Image(systemName: "heart.fill")
-                                .font(.caption2)
-                                .foregroundStyle(UsTwoTheme.accent)
-                            Text("\(days) \(displayLabel)")
-                                .font(.caption.weight(.semibold))
-                                .monospacedDigit()
-                                .foregroundStyle(UsTwoTheme.accent)
-                        }
-                        .padding(.horizontal, 11)
-                        .padding(.vertical, 5)
-                        .background(UsTwoTheme.accentSoft)
-                        .clipShape(Capsule())
+                if let days = previewLoveDays {
+                    HStack(spacing: 5) {
+                        Image(systemName: "heart.fill")
+                            .font(.caption2)
+                            .foregroundStyle(UsTwoTheme.accent)
+                        Text("\(days) \(displayLabel)")
+                            .font(.caption.weight(.semibold))
+                            .monospacedDigit()
+                            .foregroundStyle(UsTwoTheme.accent)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.85)
                     }
-
-                    Text("\(env.selfDisplayLabel) · \(env.partnerDisplayLabel)")
-                        .font(.caption)
-                        .foregroundStyle(UsTwoTheme.textSecondary)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 5)
-                        .background(UsTwoTheme.surfaceElevated)
-                        .clipShape(Capsule())
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 5)
+                    .background(UsTwoTheme.accentSoft)
+                    .clipShape(Capsule())
                 }
             }
             .padding(.horizontal, 16)

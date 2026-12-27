@@ -145,11 +145,14 @@ public struct MilestonesView: View {
                     if let m = randomMoment ?? env.moments.first {
                         if let data = m.localThumbnailData ?? env.mediaCache[m.mediaId],
                            let img = UIImage(data: data) {
-                            Image(uiImage: img)
-                                .resizable()
-                                .scaledToFill()
+                            Color.clear
                                 .frame(maxWidth: .infinity)
                                 .frame(height: 190)
+                                .overlay {
+                                    Image(uiImage: img)
+                                        .resizable()
+                                        .scaledToFill()
+                                }
                                 .clipped()
                                 .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                         }

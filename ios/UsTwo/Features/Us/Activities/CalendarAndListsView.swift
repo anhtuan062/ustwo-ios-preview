@@ -253,8 +253,58 @@ public struct CalendarAndListsView: View {
 
     private func events(on day: Date) -> [CalendarEventItem] {
         let cal = gregorianCal
-        return events.filter { cal.isDate($0.startsAt, inSameDayAs: day) }
-            .sorted { $0.startsAt < $1.startsAt }
+        let targetMD = cal.dateComponents([.month, .day], from: day)
+        return events.filter { ev in
+            if ev.eventKind == "anniversary" {
+                let evMD = cal.dateComponents([.month, .day], from: ev.startsAt)
+                return evMD.month == targetMD.month && evMD.day == targetMD.day
+            }
+            return cal.isDate(ev.startsAt, inSameDayAs: day)
+        }
+        .sorted { lhs, rhs in
+            if (lhs.eventKind == "anniversary") != (rhs.eventKind == "anniversary") {
+                return lhs.eventKind == "anniversary"
+            }
+            return lhs.startsAt < rhs.startsAt
+        }
+    }
+
+    private func daysUntilNextAnnual(of origin: Date) -> Int {
+        let cal = gregorianCal
+        let today = cal.startOfDay(for: env.clock.now)
+        let md = cal.dateComponents([.month, .day], from: origin)
+        let year = cal.component(.year, from: today)
+        var comps = DateComponents(year: year, month: md.month, day: md.day)
+        if let candidate = cal.date(from: comps), candidate >= today {
+            return max(0, cal.dateComponents([.day], from: today, to: candidate).day ?? 0)
+        }
+        comps.year = year + 1
+        if let nextYear = cal.date(from: comps) {
+            return max(0, cal.dateComponents([.day], from: today, to: nextYear).day ?? 0)
+        }
+        return 0
+    }
+
+    private func annualSubtitle(for ev: CalendarEventItem) -> String {
+        let cal = gregorianCal
+        let today = cal.startOfDay(for: env.clock.now)
+        let origin = cal.startOfDay(for: ev.startsAt)
+        let fmt = DateFormatter()
+        fmt.locale = Locale(identifier: "vi_VN")
+        fmt.dateFormat = "dd/MM/yyyy"
+        var parts = [fmt.string(from: ev.startsAt)]
+        if origin <= today {
+            let days = (cal.dateComponents([.day], from: origin, to: today).day ?? 0) + 1
+            parts.append("Đã qua \(days) ngày")
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    private func annualCountdownLabel(for origin: Date) -> String {
+        let left = daysUntilNextAnnual(of: origin)
+        if left == 0 { return "Hôm nay" }
+        if left == 1 { return "Ngày mai" }
+        return "Còn \(left) ngày"
     }
 
     private func monthGridDays(for monthDate: Date) -> [Date?] {
@@ -334,14 +384,14 @@ public struct CalendarAndListsView: View {
                                 let isToday = cal.isDate(date, inSameDayAs: env.clock.now)
                                 let cellSpecials = specialMarkers(on: date)
                                 let cellEvents = events(on: date)
-                                let hasUpcomingEvent = cellEvents.contains { $0.startsAt > env.clock.now }
                                 let hasImportantEvent = cellEvents.contains { $0.eventKind == "anniversary" }
+                                let hasUpcomingEvent = cellEvents.contains { $0.eventKind != "anniversary" && $0.startsAt > env.clock.now }
                                 let hasAnyMark = !cellSpecials.isEmpty || !cellEvents.isEmpty
 
                                 let cellBg: Color = {
                                     if isSelected { return UsTwoTheme.accent }
                                     if isToday { return UsTwoTheme.accentSoft }
-                                    if !cellSpecials.isEmpty { return UsTwoTheme.accentSoft.opacity(0.65) }
+                                    if !cellSpecials.isEmpty || hasImportantEvent { return UsTwoTheme.accentSoft.opacity(0.65) }
                                     if hasUpcomingEvent { return UsTwoTheme.sage.opacity(0.14) }
                                     if !cellEvents.isEmpty { return UsTwoTheme.surfaceElevated }
                                     return Color.clear
@@ -362,16 +412,21 @@ public struct CalendarAndListsView: View {
                                                 Image(systemName: firstSpecial.icon)
                                                     .font(.system(size: 7.5, weight: .bold))
                                                     .foregroundStyle(isSelected ? Color(red: 1.0, green: 0.90, blue: 0.72) : firstSpecial.tint)
+                                            } else if hasImportantEvent {
+                                                Image(systemName: "heart.fill")
+                                                    .font(.system(size: 7.5, weight: .bold))
+                                                    .foregroundStyle(isSelected ? Color(red: 1.0, green: 0.90, blue: 0.72) : UsTwoTheme.accent)
                                             }
                                         }
 
                                         if let firstEv = cellEvents.first {
-                                            let isEvUpcoming = firstEv.startsAt > env.clock.now
+                                            let isAnniv = firstEv.eventKind == "anniversary"
+                                            let isEvUpcoming = isAnniv || firstEv.startsAt > env.clock.now
                                             Text(shortCalendarTag(firstEv.title))
                                                 .font(.system(size: 8.5, weight: .semibold))
                                                 .foregroundStyle(
                                                     isSelected ? UsTwoTheme.onAccent :
-                                                    (hasImportantEvent && isEvUpcoming ? UsTwoTheme.accent :
+                                                    (isAnniv ? UsTwoTheme.accent :
                                                      (isEvUpcoming ? UsTwoTheme.sage : UsTwoTheme.textSecondary))
                                                 )
                                                 .lineLimit(1)
@@ -485,29 +540,40 @@ public struct CalendarAndListsView: View {
                             .padding(.vertical, 8)
                     } else {
                         ForEach(dayEvents) { ev in
-                            let isPast = ev.startsAt <= env.clock.now
+                            let isAnniv = ev.eventKind == "anniversary"
+                            let isPast = !isAnniv && ev.startsAt <= env.clock.now
                             VStack(alignment: .leading, spacing: 6) {
                                 HStack(spacing: 6) {
-                                    if ev.eventKind == "anniversary" {
-                                        Image(systemName: "star.fill")
+                                    if isAnniv {
+                                        Image(systemName: "heart.fill")
                                             .font(.caption)
-                                            .foregroundStyle(isPast ? UsTwoTheme.textSecondary : UsTwoTheme.accent)
+                                            .foregroundStyle(UsTwoTheme.accent)
                                     }
                                     Text(ev.title)
                                         .font(UsTwoTheme.editorialTitle(18))
                                         .foregroundStyle(isPast ? UsTwoTheme.textSecondary : UsTwoTheme.textPrimary)
                                     Spacer()
-                                    Text(isPast ? "Đã qua" : "Sắp tới")
-                                        .font(.caption2.weight(.semibold))
-                                        .foregroundStyle(isPast ? UsTwoTheme.textSecondary : UsTwoTheme.sage)
-                                        .padding(.horizontal, 7)
-                                        .padding(.vertical, 2.5)
-                                        .background(isPast ? UsTwoTheme.surfaceElevated : UsTwoTheme.sage.opacity(0.14))
-                                        .clipShape(Capsule())
-                                    Text(ev.startsAt.formatted(date: .omitted, time: .shortened))
-                                        .font(.caption)
-                                        .monospacedDigit()
-                                        .foregroundStyle(UsTwoTheme.textSecondary)
+                                    if isAnniv {
+                                        Text("Hằng năm")
+                                            .font(.caption2.weight(.semibold))
+                                            .foregroundStyle(UsTwoTheme.accent)
+                                            .padding(.horizontal, 7)
+                                            .padding(.vertical, 2.5)
+                                            .background(UsTwoTheme.accentSoft)
+                                            .clipShape(Capsule())
+                                    } else {
+                                        Text(isPast ? "Đã qua" : "Sắp tới")
+                                            .font(.caption2.weight(.semibold))
+                                            .foregroundStyle(isPast ? UsTwoTheme.textSecondary : UsTwoTheme.sage)
+                                            .padding(.horizontal, 7)
+                                            .padding(.vertical, 2.5)
+                                            .background(isPast ? UsTwoTheme.surfaceElevated : UsTwoTheme.sage.opacity(0.14))
+                                            .clipShape(Capsule())
+                                        Text(ev.startsAt.formatted(date: .omitted, time: .shortened))
+                                            .font(.caption)
+                                            .monospacedDigit()
+                                            .foregroundStyle(UsTwoTheme.textSecondary)
+                                    }
                                     Button {
                                         UsTwoHaptics.light()
                                         openEditEventEditor(ev)
@@ -531,6 +597,11 @@ public struct CalendarAndListsView: View {
                                     .buttonStyle(.plain)
                                     .accessibilityLabel("Xóa \(ev.title)")
                                 }
+                                if isAnniv {
+                                    Text("\(annualSubtitle(for: ev)) · \(annualCountdownLabel(for: ev.startsAt))")
+                                        .font(.caption)
+                                        .foregroundStyle(UsTwoTheme.accent)
+                                }
                                 if let notes = ev.notes, !notes.isEmpty {
                                     Text(notes)
                                         .font(.subheadline)
@@ -547,8 +618,93 @@ public struct CalendarAndListsView: View {
                     }
                 }
 
-                // Strictly future events only (never shows events whose time has already passed!)
-                let upcomingEvents = events.filter { $0.startsAt > env.clock.now }.sorted { $0.startsAt < $1.startsAt }
+                // Dedicated Annual Anniversaries Section
+                let annualAnniversaries = events
+                    .filter { $0.eventKind == "anniversary" }
+                    .sorted { daysUntilNextAnnual(of: $0.startsAt) < daysUntilNextAnnual(of: $1.startsAt) }
+
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        Text("Các ngày kỷ niệm")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(UsTwoTheme.textSecondary)
+                            .textCase(.uppercase)
+                        Spacer()
+                        Button {
+                            openNewEventEditor(defaultDate: selectedDate, isAnniversary: true)
+                        } label: {
+                            Label("Thêm kỷ niệm", systemImage: "plus")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(UsTwoTheme.accent)
+                        }
+                        .buttonStyle(.plain)
+                    }
+
+                    if annualAnniversaries.isEmpty {
+                        Text("Thêm ngày tỏ tình, ngày chính thức yêu hoặc chuyến đi đầu tiên để tự lặp hằng năm và đếm ngày.")
+                            .font(.caption)
+                            .foregroundStyle(UsTwoTheme.textSecondary)
+                            .padding(12)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(UsTwoTheme.surface)
+                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    } else {
+                        ForEach(annualAnniversaries) { ev in
+                            HStack(spacing: 10) {
+                                Image(systemName: "heart.fill")
+                                    .font(.caption)
+                                    .foregroundStyle(UsTwoTheme.accent)
+                                    .frame(width: 28, height: 28)
+                                    .background(UsTwoTheme.accentSoft)
+                                    .clipShape(Circle())
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(ev.title)
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(UsTwoTheme.textPrimary)
+                                        .lineLimit(1)
+                                    Text(annualSubtitle(for: ev))
+                                        .font(.caption2)
+                                        .foregroundStyle(UsTwoTheme.textSecondary)
+                                        .lineLimit(1)
+                                }
+                                Spacer()
+                                Text(annualCountdownLabel(for: ev.startsAt))
+                                    .font(.caption2.weight(.semibold))
+                                    .monospacedDigit()
+                                    .foregroundStyle(UsTwoTheme.accent)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 4)
+                                    .background(UsTwoTheme.accentSoft)
+                                    .clipShape(Capsule())
+                                Button {
+                                    UsTwoHaptics.light()
+                                    openEditEventEditor(ev)
+                                } label: {
+                                    Image(systemName: "pencil")
+                                        .font(.caption)
+                                        .foregroundStyle(UsTwoTheme.accent)
+                                        .frame(width: 26, height: 26)
+                                }
+                                .buttonStyle(.plain)
+                                Button {
+                                    UsTwoHaptics.light()
+                                    pendingDeleteEvent = ev
+                                } label: {
+                                    Image(systemName: "trash")
+                                        .font(.caption)
+                                        .foregroundStyle(UsTwoTheme.statusDanger)
+                                        .frame(width: 26, height: 26)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                            .usTwoCard(cornerRadius: 12, padding: 11)
+                        }
+                    }
+                }
+                .padding(.top, 4)
+
+                // Strictly future one-time events only (never shows past regular events)
+                let upcomingEvents = events.filter { $0.eventKind != "anniversary" && $0.startsAt > env.clock.now }.sorted { $0.startsAt < $1.startsAt }
                 if !upcomingEvents.isEmpty {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("Sắp tới")
@@ -610,13 +766,13 @@ public struct CalendarAndListsView: View {
         }
     }
 
-    private func openNewEventEditor(defaultDate: Date) {
+    private func openNewEventEditor(defaultDate: Date, isAnniversary: Bool = false) {
         editingEvent = nil
         newEventTitle = ""
         newEventNote = ""
         newEventPlace = ""
         newEventDate = defaultDate
-        newEventIsImportant = true
+        newEventIsImportant = isAnniversary
         showAddEventSheet = true
     }
 
@@ -655,20 +811,62 @@ public struct CalendarAndListsView: View {
 
     private var addEventSheet: some View {
         let isEditing = editingEvent != nil
+        let suggestions = [
+            "Ngày chính thức yêu",
+            "Lần đầu gặp nhau",
+            "Ngày tỏ tình",
+            "Chuyến đi đầu tiên",
+            "Ngày cầu hôn"
+        ]
         return NavigationStack {
             Form {
-                Section("Ngày & Nội dung") {
-                    TextField("Tên ngày quan trọng hoặc sự kiện", text: $newEventTitle)
+                Section("Loại sự kiện") {
+                    Picker("Loại", selection: $newEventIsImportant) {
+                        Text("Ghi chú lịch").tag(false)
+                        Text("Ngày kỷ niệm").tag(true)
+                    }
+                    .pickerStyle(.segmented)
+                }
+
+                Section(
+                    header: Text(newEventIsImportant ? "Thông tin ngày kỷ niệm" : "Ngày & Nội dung"),
+                    footer: Text(newEventIsImportant
+                        ? "Tự động lặp lại mỗi năm trên lịch, tự đếm số ngày đã qua và nhắc lúc 9:00 sáng hằng năm."
+                        : "Hiển thị trên lịch chung và nhắc trước 15 phút.")
+                ) {
+                    TextField(newEventIsImportant ? "VD: Ngày chính thức yêu" : "Tên sự kiện hoặc ghi chú", text: $newEventTitle)
+
+                    if newEventIsImportant {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 6) {
+                                ForEach(suggestions, id: \.self) { chip in
+                                    Button(chip) {
+                                        UsTwoHaptics.light()
+                                        newEventTitle = chip
+                                    }
+                                    .font(.caption.weight(.medium))
+                                    .foregroundStyle(newEventTitle == chip ? UsTwoTheme.onAccent : UsTwoTheme.accent)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 5)
+                                    .background(newEventTitle == chip ? UsTwoTheme.accent : UsTwoTheme.accentSoft)
+                                    .clipShape(Capsule())
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                            .padding(.vertical, 2)
+                        }
+                        DatePicker("Ngày kỷ niệm", selection: $newEventDate, displayedComponents: .date)
+                    } else {
+                        DatePicker("Thời gian", selection: $newEventDate)
+                    }
+
+                    TextField("Địa điểm", text: $newEventPlace)
                     TextField("Ghi chú", text: $newEventNote, axis: .vertical)
                         .lineLimit(2...5)
-                    TextField("Địa điểm", text: $newEventPlace)
-                    DatePicker("Thời gian", selection: $newEventDate)
-                    Toggle("Đánh dấu ngày quan trọng", isOn: $newEventIsImportant)
-                        .tint(UsTwoTheme.accent)
                 }
             }
             .scrollDismissesKeyboard(.interactively)
-            .navigationTitle(isEditing ? "Sửa ghi chú ngày" : "Ghi chú ngày")
+            .navigationTitle(isEditing ? "Chỉnh sửa" : (newEventIsImportant ? "Thêm ngày kỷ niệm" : "Ghi chú ngày"))
             .navigationBarTitleDisplayMode(.inline)
             .usTwoKeyboardDismissToolbar(label: "Xong")
             .toolbar {
@@ -710,7 +908,11 @@ public struct CalendarAndListsView: View {
                                 try await env.gateway.addCalendarEvent(coupleId: cid, event: ev)
                                 env.notificationService.cancelCalendarEventReminder(eventId: ev.id)
                                 let scheduled = await env.notificationService.scheduleCalendarEventReminder(event: ev)
-                                if scheduled {
+                                if ev.eventKind == "anniversary" {
+                                    bannerMessage = scheduled
+                                        ? "Đã lưu ngày kỷ niệm và bật nhắc tự động mỗi năm."
+                                        : "Đã lưu ngày kỷ niệm lặp hằng năm lên lịch."
+                                } else if scheduled {
                                     bannerMessage = isEditing
                                         ? "Đã cập nhật và hẹn nhắc lúc \(ev.startsAt.formatted(date: .omitted, time: .shortened))."
                                         : "Đã lưu và hẹn thông báo nhắc lúc \(ev.startsAt.formatted(date: .omitted, time: .shortened))."
