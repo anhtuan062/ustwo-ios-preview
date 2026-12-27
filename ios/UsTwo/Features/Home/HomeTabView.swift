@@ -83,7 +83,7 @@ public struct HomeTabView: View {
                             .transition(.opacity)
                         }
 
-                        homeMonthCalendarCard
+                        homeCalendarActivitiesCard
 
                         petAndTreeCard
 
@@ -570,515 +570,111 @@ public struct HomeTabView: View {
         return fmt.string(from: date)
     }
 
-    private var homeMonthCalendarCard: some View {
+    private var homeCalendarActivities: [CountdownItem] {
         let cal = homeGregorianCal
-        let cells = homeMonthGridDays(for: displayedMonth)
-        let weekdays = ["T2", "T3", "T4", "T5", "T6", "T7", "CN"]
-        let daySpecials = specialMarkers(on: selectedCalendarDate)
-        let dayHolidays = holidays(on: selectedCalendarDate)
-        let dayEvents = calendarEvents(on: selectedCalendarDate)
-        let holidayTint = Color(red: 0.72, green: 0.43, blue: 0.08)
+        let todayStart = cal.startOfDay(for: env.clock.now)
+        var activities: [CountdownItem] = []
 
-        return VStack(alignment: .leading, spacing: 12) {
-            // Month navigation header
-            HStack(spacing: 8) {
-                Button {
-                    UsTwoHaptics.light()
-                    if let prev = cal.date(byAdding: .month, value: -1, to: displayedMonth) {
-                        displayedMonth = prev
-                    }
-                } label: {
-                    Image(systemName: "chevron.left")
-                        .font(.caption.weight(.bold))
-                        .foregroundStyle(UsTwoTheme.textPrimary)
-                        .frame(width: 30, height: 30)
-                        .background(UsTwoTheme.surfaceElevated)
-                        .clipShape(Circle())
-                }
-                .buttonStyle(.plain)
+        for event in upcomingEvents {
+            let displayDate: Date
+            if event.eventKind == "anniversary" {
+                guard let nextDate = nextAnnualOccurrence(of: event.startsAt, from: todayStart, cal: cal) else { continue }
+                displayDate = nextDate
+            } else {
+                guard event.startsAt >= todayStart else { continue }
+                displayDate = event.startsAt
+            }
 
-                Text(homeMonthTitle(displayedMonth))
-                    .font(UsTwoTheme.editorialTitle(18))
+            let days = max(0, cal.dateComponents([.day], from: todayStart, to: cal.startOfDay(for: displayDate)).day ?? 0)
+            let detail = event.eventKind == "anniversary" ? "Kỷ niệm hằng năm" : (event.placeName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "")
+            activities.append(CountdownItem(
+                id: "home-event-\(event.id.uuidString)",
+                title: event.title,
+                subtitle: detail,
+                date: displayDate,
+                daysRemaining: days,
+                symbolName: event.eventKind == "anniversary" ? "heart.fill" : "calendar",
+                isSpecial: event.eventKind == "anniversary"
+            ))
+        }
+
+        return Array(activities.sorted { $0.date < $1.date }.prefix(3))
+    }
+
+    private var homeCalendarActivitiesCard: some View {
+        let cal = homeGregorianCal
+        let activities = homeCalendarActivities
+
+        return VStack(alignment: .leading, spacing: 11) {
+            HStack {
+                Label("Hôm nay & sắp tới", systemImage: "calendar")
+                    .font(UsTwoTheme.editorialTitle(17))
                     .foregroundStyle(UsTwoTheme.textPrimary)
-
-                Button {
-                    UsTwoHaptics.light()
-                    if let next = cal.date(byAdding: .month, value: 1, to: displayedMonth) {
-                        displayedMonth = next
-                    }
-                } label: {
-                    Image(systemName: "chevron.right")
-                        .font(.caption.weight(.bold))
-                        .foregroundStyle(UsTwoTheme.textPrimary)
-                        .frame(width: 30, height: 30)
-                        .background(UsTwoTheme.surfaceElevated)
-                        .clipShape(Circle())
-                }
-                .buttonStyle(.plain)
-
                 Spacer()
-
                 Button {
                     UsTwoHaptics.light()
-                    displayedMonth = env.clock.now
-                    selectedCalendarDate = env.clock.now
+                    env.navigateToUs(.calendarAndLists)
                 } label: {
-                    Text("Hôm nay")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(UsTwoTheme.accent)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 5)
-                        .background(UsTwoTheme.accentSoft)
-                        .clipShape(Capsule())
+                    HStack(spacing: 4) {
+                        Text("Xem & thêm")
+                        Image(systemName: "arrow.up.right")
+                    }
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(UsTwoTheme.accent)
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel("Mở Lịch chung để xem hoặc thêm hoạt động")
             }
 
-            // Weekday header row
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 2), count: 7), spacing: 4) {
-                ForEach(weekdays, id: \.self) { label in
-                    Text(label)
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(UsTwoTheme.textSecondary)
-                        .frame(maxWidth: .infinity)
-                }
-            }
-
-            // Month Day Cells (Editorial rounded cards with icons & short event tags)
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 3), count: 7), spacing: 5) {
-                ForEach(Array(cells.enumerated()), id: \.offset) { _, optDate in
-                    if let date = optDate {
-                        let isSelected = cal.isDate(date, inSameDayAs: selectedCalendarDate)
-                        let isToday = cal.isDate(date, inSameDayAs: env.clock.now)
-                        let cellSpecials = specialMarkers(on: date)
-                        let cellHolidays = holidays(on: date)
-                        let cellEvents = calendarEvents(on: date)
-                        let hasAnnivEvent = cellEvents.contains { $0.eventKind == "anniversary" }
-                        let hasUpcoming = cellEvents.contains { $0.eventKind != "anniversary" && $0.startsAt > env.clock.now }
-                        let hasHoliday = !cellHolidays.isEmpty
-                        let hasAny = !cellSpecials.isEmpty || !cellEvents.isEmpty || hasHoliday
-
-                        let cellBg: Color = {
-                            if isSelected { return UsTwoTheme.accent }
-                            if isToday { return UsTwoTheme.accentSoft }
-                            if !cellSpecials.isEmpty || hasAnnivEvent { return UsTwoTheme.accentSoft.opacity(0.65) }
-                            if hasUpcoming { return UsTwoTheme.sage.opacity(0.14) }
-                            if hasHoliday { return Color(red: 0.96, green: 0.78, blue: 0.34).opacity(0.18) }
-                            if !cellEvents.isEmpty { return UsTwoTheme.surfaceElevated }
-                            return Color.clear
+            if activities.isEmpty {
+                Text("Chưa có hoạt động hôm nay hoặc sắp tới.")
+                    .font(.caption)
+                    .foregroundStyle(UsTwoTheme.textSecondary)
+                    .padding(.vertical, 3)
+            } else {
+                VStack(spacing: 7) {
+                    ForEach(activities) { activity in
+                        let isToday = cal.isDate(activity.date, inSameDayAs: env.clock.now)
+                        let dateText: String = {
+                            if isToday { return "Hôm nay" }
+                            if activity.daysRemaining == 1 { return "Ngày mai" }
+                            let formatter = DateFormatter()
+                            formatter.locale = Locale(identifier: "vi_VN")
+                            formatter.timeZone = cal.timeZone
+                            formatter.dateFormat = "dd/MM"
+                            return formatter.string(from: activity.date)
                         }()
-
-                        Button {
-                            UsTwoHaptics.light()
-                            selectedCalendarDate = date
-                        } label: {
-                            VStack(spacing: 2) {
-                                HStack(spacing: 1.5) {
-                                    Text("\(cal.component(.day, from: date))")
-                                        .font(.system(size: 13, weight: (isSelected || isToday || hasAny) ? .bold : .medium))
-                                        .monospacedDigit()
-                                        .foregroundStyle(
-                                            isSelected ? UsTwoTheme.onAccent :
-                                            (isToday ? UsTwoTheme.accent : (hasHoliday && cellSpecials.isEmpty && cellEvents.isEmpty ? holidayTint : UsTwoTheme.textPrimary))
-                                        )
-                                    if let firstSp = cellSpecials.first {
-                                        Image(systemName: firstSp.symbolName)
-                                            .font(.system(size: 7.5, weight: .bold))
-                                            .foregroundStyle(isSelected ? Color(red: 1.0, green: 0.90, blue: 0.72) : UsTwoTheme.accent)
-                                    } else if hasAnnivEvent {
-                                        Image(systemName: "heart.fill")
-                                            .font(.system(size: 7.5, weight: .bold))
-                                            .foregroundStyle(isSelected ? Color(red: 1.0, green: 0.90, blue: 0.72) : UsTwoTheme.accent)
-                                    } else if let firstHol = cellHolidays.first {
-                                        Image(systemName: firstHol.symbolName)
-                                            .font(.system(size: 7.0, weight: .bold))
-                                            .foregroundStyle(isSelected ? Color(red: 1.0, green: 0.90, blue: 0.72) : holidayTint)
-                                    }
-                                }
-
-                                if let firstEv = cellEvents.first {
-                                    let isAnniv = firstEv.eventKind == "anniversary"
-                                    let evUpcoming = isAnniv || firstEv.startsAt > env.clock.now
-                                    let shortTitle = firstEv.title.trimmingCharacters(in: .whitespacesAndNewlines)
-                                    Text(shortTitle.count <= 7 ? shortTitle : String(shortTitle.prefix(6)))
-                                        .font(.system(size: 8.5, weight: .semibold))
-                                        .foregroundStyle(
-                                            isSelected ? UsTwoTheme.onAccent :
-                                            (isAnniv ? UsTwoTheme.accent :
-                                             (evUpcoming ? UsTwoTheme.sage : UsTwoTheme.textSecondary))
-                                        )
-                                        .lineLimit(1)
-                                        .padding(.horizontal, 3)
-                                        .padding(.vertical, 1)
-                                        .background(
-                                            isSelected ? Color.white.opacity(0.18) :
-                                            (evUpcoming ? UsTwoTheme.surface.opacity(0.88) : UsTwoTheme.background.opacity(0.75))
-                                        )
-                                        .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
-                                } else if let firstSp = cellSpecials.first {
-                                    Text(firstSp.id == "anniv" ? "Kỷ niệm" : "Sinh nhật")
-                                        .font(.system(size: 8.5, weight: .semibold))
-                                        .foregroundStyle(isSelected ? UsTwoTheme.onAccent : UsTwoTheme.accent)
-                                        .lineLimit(1)
-                                } else if let firstHol = cellHolidays.first {
-                                    Text(firstHol.shortTag)
-                                        .font(.system(size: 8.0, weight: .semibold))
-                                        .foregroundStyle(isSelected ? UsTwoTheme.onAccent : holidayTint)
-                                        .lineLimit(1)
-                                } else {
-                                    Color.clear.frame(height: 12)
-                                }
-                            }
-                            .frame(maxWidth: .infinity)
-                            .frame(height: 46)
-                            .padding(.horizontal, 2)
-                            .background(cellBg)
-                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                    .stroke(
-                                        isToday && !isSelected ? UsTwoTheme.accent.opacity(0.6) :
-                                        (hasAny && !isSelected ? UsTwoTheme.divider : Color.clear),
-                                        lineWidth: isToday && !isSelected ? 1.2 : 0.6
-                                    )
-                            )
-                        }
-                        .buttonStyle(.plain)
-                    } else {
-                        Color.clear.frame(height: 46)
-                    }
-                }
-            }
-
-            HStack(spacing: 10) {
-                HStack(spacing: 4) {
-                    Image(systemName: "heart.fill")
-                        .font(.system(size: 8.5))
-                        .foregroundStyle(UsTwoTheme.accent)
-                    Text("Đặc biệt")
-                        .font(.caption2)
-                        .foregroundStyle(UsTwoTheme.textSecondary)
-                }
-                HStack(spacing: 4) {
-                    Circle().fill(holidayTint).frame(width: 6, height: 6)
-                    Text("Lễ VN")
-                        .font(.caption2)
-                        .foregroundStyle(UsTwoTheme.textSecondary)
-                }
-                HStack(spacing: 4) {
-                    Circle().fill(UsTwoTheme.sage).frame(width: 6, height: 6)
-                    Text("Sắp tới")
-                        .font(.caption2)
-                        .foregroundStyle(UsTwoTheme.textSecondary)
-                }
-                HStack(spacing: 4) {
-                    Circle().fill(UsTwoTheme.textSecondary.opacity(0.45)).frame(width: 6, height: 6)
-                    Text("Đã qua")
-                        .font(.caption2)
-                        .foregroundStyle(UsTwoTheme.textSecondary)
-                }
-                Spacer()
-            }
-
-            Divider().overlay(UsTwoTheme.divider)
-
-            // Selected Day Events & Quick Add
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(alignment: .firstTextBaseline) {
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(formattedFullDate(for: selectedCalendarDate))
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(UsTwoTheme.textPrimary)
-                        Text(lunarLabel(for: selectedCalendarDate))
-                            .font(.caption2)
-                            .foregroundStyle(UsTwoTheme.textSecondary)
-                    }
-                    Spacer()
-                    Button {
-                        UsTwoHaptics.light()
-                        quickAddDefaultsToAnniversary = false
-                        showQuickAddEventSheet = true
-                    } label: {
-                        HStack(spacing: 3) {
-                            Image(systemName: "plus")
-                                .font(.caption2.weight(.bold))
-                            Text("Thêm")
+                        let timeText = activity.isSpecial ? "" : " · \(formatTimeHHmm(activity.date))"
+                        HStack(spacing: 9) {
+                            Image(systemName: activity.symbolName)
                                 .font(.caption.weight(.semibold))
-                        }
-                        .foregroundStyle(UsTwoTheme.accent)
-                    }
-                    .buttonStyle(.plain)
-                }
-
-                if daySpecials.isEmpty && dayHolidays.isEmpty && dayEvents.isEmpty {
-                    HStack {
-                        Text("Chưa có lịch hay ghi chú nào trong ngày này.")
-                            .font(.caption)
-                            .foregroundStyle(UsTwoTheme.textSecondary)
-                        Spacer()
-                        Button {
-                            UsTwoHaptics.light()
-                            env.navigateToUs(.calendarAndLists)
-                        } label: {
-                            Text("Lịch chung ›")
-                                .font(.caption2.weight(.semibold))
-                                .foregroundStyle(UsTwoTheme.accent)
-                        }
-                        .buttonStyle(.plain)
-                    }
-                } else {
-                    VStack(spacing: 6) {
-                        ForEach(daySpecials) { sp in
-                            HStack(spacing: 10) {
-                                Image(systemName: sp.symbolName)
+                                .foregroundStyle(activity.isSpecial ? UsTwoTheme.accent : UsTwoTheme.sage)
+                                .frame(width: 30, height: 30)
+                                .background(activity.isSpecial ? UsTwoTheme.accentSoft : UsTwoTheme.surface)
+                                .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(activity.title)
                                     .font(.caption.weight(.semibold))
-                                    .foregroundStyle(UsTwoTheme.accent)
-                                    .frame(width: 28, height: 28)
-                                    .background(UsTwoTheme.accentSoft)
-                                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                                VStack(alignment: .leading, spacing: 1) {
-                                    Text(sp.title)
-                                        .font(.caption.weight(.semibold))
-                                        .foregroundStyle(UsTwoTheme.textPrimary)
-                                    Text(sp.subtitle)
-                                        .font(.caption2)
-                                        .foregroundStyle(UsTwoTheme.textSecondary)
-                                }
-                                Spacer()
+                                    .foregroundStyle(UsTwoTheme.textPrimary)
+                                    .lineLimit(1)
+                                Text(dateText + timeText + (activity.subtitle.isEmpty ? "" : " · \(activity.subtitle)"))
+                                    .font(.caption2)
+                                    .foregroundStyle(UsTwoTheme.textSecondary)
+                                    .lineLimit(1)
                             }
-                            .padding(8)
-                            .background(UsTwoTheme.surfaceElevated)
-                            .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+                            Spacer(minLength: 0)
                         }
-
-                        ForEach(dayHolidays) { hol in
-                            HStack(spacing: 10) {
-                                Image(systemName: hol.symbolName)
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(holidayTint)
-                                    .frame(width: 28, height: 28)
-                                    .background(Color(red: 0.96, green: 0.78, blue: 0.34).opacity(0.24))
-                                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                                VStack(alignment: .leading, spacing: 1) {
-                                    Text(hol.title)
-                                        .font(.caption.weight(.semibold))
-                                        .foregroundStyle(UsTwoTheme.textPrimary)
-                                    Text(hol.subtitle)
-                                        .font(.caption2)
-                                        .foregroundStyle(UsTwoTheme.textSecondary)
-                                }
-                                Spacer()
-                                Button {
-                                    UsTwoHaptics.light()
-                                    quickAddDefaultsToAnniversary = false
-                                    showQuickAddEventSheet = true
-                                } label: {
-                                    Text("Lên lịch")
-                                        .font(.caption2.weight(.semibold))
-                                        .foregroundStyle(holidayTint)
-                                        .padding(.horizontal, 8)
-                                        .padding(.vertical, 4)
-                                        .background(Color(red: 0.96, green: 0.78, blue: 0.34).opacity(0.20))
-                                        .clipShape(Capsule())
-                                }
-                                .buttonStyle(.plain)
-                            }
-                            .padding(8)
-                            .background(Color(red: 0.99, green: 0.96, blue: 0.89))
-                            .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
-                        }
-
-                        ForEach(dayEvents) { ev in
-                            let isAnniv = ev.eventKind == "anniversary"
-                            let isPast = !isAnniv && ev.startsAt <= env.clock.now
-                            HStack(spacing: 8) {
-                                Button {
-                                    UsTwoHaptics.light()
-                                    editingCalendarEvent = ev
-                                } label: {
-                                    HStack(spacing: 10) {
-                                        Image(systemName: isAnniv ? "heart.fill" : "calendar")
-                                            .font(.caption.weight(.semibold))
-                                            .foregroundStyle(isAnniv ? UsTwoTheme.accent : (isPast ? UsTwoTheme.textSecondary : UsTwoTheme.sage))
-                                            .frame(width: 28, height: 28)
-                                            .background(isAnniv ? UsTwoTheme.accentSoft : UsTwoTheme.surface)
-                                            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                                        VStack(alignment: .leading, spacing: 1) {
-                                            HStack(spacing: 6) {
-                                                Text(ev.title)
-                                                    .font(.caption.weight(.semibold))
-                                                    .foregroundStyle(isPast ? UsTwoTheme.textSecondary : UsTwoTheme.textPrimary)
-                                                    .lineLimit(1)
-                                                if isAnniv {
-                                                    Text("Hằng năm")
-                                                        .font(.system(size: 9.5, weight: .semibold))
-                                                        .foregroundStyle(UsTwoTheme.accent)
-                                                        .padding(.horizontal, 5)
-                                                        .padding(.vertical, 1.5)
-                                                        .background(UsTwoTheme.accentSoft)
-                                                        .clipShape(Capsule())
-                                                } else if isPast {
-                                                    Text("Đã qua")
-                                                        .font(.system(size: 9.5, weight: .semibold))
-                                                        .foregroundStyle(UsTwoTheme.textSecondary)
-                                                        .padding(.horizontal, 5)
-                                                        .padding(.vertical, 1.5)
-                                                        .background(UsTwoTheme.surface)
-                                                        .clipShape(Capsule())
-                                                }
-                                            }
-                                            let sub: String = {
-                                                if isAnniv {
-                                                    return [annualAnniversarySummary(for: ev), ev.placeName, ev.notes]
-                                                        .compactMap { s -> String? in
-                                                            guard let t = s?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty else { return nil }
-                                                            return t
-                                                        }
-                                                        .joined(separator: " · ")
-                                                }
-                                                return [formatTimeHHmm(ev.startsAt), ev.placeName, ev.notes]
-                                                    .compactMap { s -> String? in
-                                                        guard let t = s?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty else { return nil }
-                                                        return t
-                                                    }
-                                                    .joined(separator: " · ")
-                                            }()
-                                            Text(sub)
-                                                .font(.caption2)
-                                                .foregroundStyle(UsTwoTheme.textSecondary)
-                                                .lineLimit(1)
-                                        }
-                                        Spacer()
-                                    }
-                                }
-                                .buttonStyle(.plain)
-
-                                Button {
-                                    UsTwoHaptics.light()
-                                    editingCalendarEvent = ev
-                                } label: {
-                                    Image(systemName: "pencil")
-                                        .font(.caption)
-                                        .foregroundStyle(UsTwoTheme.accent)
-                                        .frame(width: 26, height: 28)
-                                }
-                                .buttonStyle(.plain)
-                                .accessibilityLabel("Sửa \(ev.title)")
-
-                                Button {
-                                    UsTwoHaptics.light()
-                                    pendingDeleteCalendarEvent = ev
-                                } label: {
-                                    Image(systemName: "trash")
-                                        .font(.caption)
-                                        .foregroundStyle(UsTwoTheme.statusDanger)
-                                        .frame(width: 26, height: 28)
-                                }
-                                .buttonStyle(.plain)
-                                .accessibilityLabel("Xóa \(ev.title)")
-                            }
-                            .padding(8)
-                            .background(UsTwoTheme.surfaceElevated)
-                            .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
-                        }
-                    }
-                }
-            }
-
-            // Annual Anniversaries Strip (Quick add + countdown + elapsed days)
-            let annualAnniversaries = upcomingEvents
-                .filter { $0.eventKind == "anniversary" }
-                .sorted { daysUntilNextAnnual(of: $0.startsAt) < daysUntilNextAnnual(of: $1.startsAt) }
-
-            Divider().overlay(UsTwoTheme.divider)
-
-            VStack(alignment: .leading, spacing: 8) {
-                HStack {
-                    Label("Các ngày kỷ niệm", systemImage: "heart.text.square")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(UsTwoTheme.textPrimary)
-                    Spacer()
-                    Button {
-                        UsTwoHaptics.light()
-                        quickAddDefaultsToAnniversary = true
-                        showQuickAddEventSheet = true
-                    } label: {
-                        HStack(spacing: 3) {
-                            Image(systemName: "plus")
-                                .font(.caption2.weight(.bold))
-                            Text("Thêm kỷ niệm")
-                                .font(.caption.weight(.semibold))
-                        }
-                        .foregroundStyle(UsTwoTheme.accent)
-                    }
-                    .buttonStyle(.plain)
-                }
-
-                if annualAnniversaries.isEmpty {
-                    Text("Lưu thêm ngày tỏ tình, ngày chính thức yêu hay chuyến đi đầu tiên để tự đếm ngày và nhắc mỗi năm.")
-                        .font(.caption2)
-                        .foregroundStyle(UsTwoTheme.textSecondary)
-                } else {
-                    VStack(spacing: 6) {
-                        ForEach(annualAnniversaries) { ev in
-                            HStack(spacing: 8) {
-                                Button {
-                                    UsTwoHaptics.light()
-                                    editingCalendarEvent = ev
-                                } label: {
-                                    HStack(spacing: 9) {
-                                        Image(systemName: "heart.fill")
-                                            .font(.caption2.weight(.bold))
-                                            .foregroundStyle(UsTwoTheme.accent)
-                                            .frame(width: 26, height: 26)
-                                            .background(UsTwoTheme.accentSoft)
-                                            .clipShape(Circle())
-                                        VStack(alignment: .leading, spacing: 1) {
-                                            Text(ev.title)
-                                                .font(.caption.weight(.semibold))
-                                                .foregroundStyle(UsTwoTheme.textPrimary)
-                                                .lineLimit(1)
-                                            Text(annualAnniversarySummary(for: ev))
-                                                .font(.caption2)
-                                                .foregroundStyle(UsTwoTheme.textSecondary)
-                                                .lineLimit(1)
-                                        }
-                                        Spacer()
-                                        Text(annualCountdownBadge(for: ev.startsAt))
-                                            .font(.caption2.weight(.semibold))
-                                            .monospacedDigit()
-                                            .foregroundStyle(UsTwoTheme.accent)
-                                            .padding(.horizontal, 8)
-                                            .padding(.vertical, 3.5)
-                                            .background(UsTwoTheme.accentSoft)
-                                            .clipShape(Capsule())
-                                    }
-                                }
-                                .buttonStyle(.plain)
-
-                                Button {
-                                    UsTwoHaptics.light()
-                                    pendingDeleteCalendarEvent = ev
-                                } label: {
-                                    Image(systemName: "trash")
-                                        .font(.caption2)
-                                        .foregroundStyle(UsTwoTheme.statusDanger)
-                                        .frame(width: 24, height: 26)
-                                }
-                                .buttonStyle(.plain)
-                                .accessibilityLabel("Xóa \(ev.title)")
-                            }
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 7)
-                            .background(UsTwoTheme.surfaceElevated)
-                            .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
-                        }
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 7)
+                        .background(UsTwoTheme.surfaceElevated)
+                        .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
                     }
                 }
             }
         }
-        .usTwoCard(cornerRadius: 20, padding: 15)
+        .usTwoCard(cornerRadius: 20, padding: 14)
     }
+
 
     // MARK: - 5. Shared pet and love tree shortcuts
 
