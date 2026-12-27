@@ -406,6 +406,7 @@ public struct HomeTabView: View {
                             .frame(width: geo.size.width * 0.326)
                         }
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
                 }
                 .frame(height: 150 * heroClusterScale)
                 .offset(y: -7 * heroClusterScale)
