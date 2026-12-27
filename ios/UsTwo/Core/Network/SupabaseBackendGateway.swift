@@ -1430,6 +1430,7 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
                 starts_at: event.startsAt,
                 ends_at: event.endsAt,
                 event_kind: event.eventKind,
+                rsvp_status: event.rsvpStatus,
                 timezone: timeZone
             )).execute()
         } else {

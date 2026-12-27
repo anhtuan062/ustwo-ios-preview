@@ -2532,7 +2532,6 @@ private struct CoupleHeroEditSheet: View {
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .padding(14)
                                 .background(UsTwoTheme.statusDanger.opacity(0.1), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                                .accessibilityLiveRegion(.assertive)
                         }
                     }
                     .padding(.horizontal, 18)
@@ -3130,4 +3129,4 @@ private struct CoverCropEditorSheet: View {
         }
         return croppedImage.jpegData(compressionQuality: 0.9)
     }
-}\n
+}
