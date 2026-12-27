@@ -1180,6 +1180,8 @@ private struct MemoryPinPickerSheet: View {
     @State private var status = "visited"
     @State private var searchQuery = ""
     @State private var searchResults: [MKMapItem] = []
+    @State private var searchTask: Task<Void, Never>?
+    @State private var isSearching = false
     @State private var pickedCoordinate: CLLocationCoordinate2D?
     @State private var pickedAddress: String?
     @State private var searchError: String?
@@ -1271,11 +1273,27 @@ private struct MemoryPinPickerSheet: View {
                 Section(header: Text("Chọn tọa độ trên bản đồ"), footer: Text("Địa điểm kỷ niệm chỉ do bạn chủ động chọn, không tự suy ra từ lịch sử vị trí.")) {
                     HStack {
                         TextField("Tìm tên quán, đường, quận...", text: $searchQuery)
-                            .submitLabel(.search)
-                            .onSubmit { Task { await performSearch() } }
-                        Button("Tìm") { Task { await performSearch() } }
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(UsTwoTheme.accent)
+                            .textInputAutocapitalization(.words)
+                            .autocorrectionDisabled()
+                            .accessibilityLabel("Nhập địa điểm để xem gợi ý")
+                        if isSearching {
+                            ProgressView()
+                                .controlSize(.small)
+                        } else if !searchQuery.isEmpty {
+                            Button {
+                                searchQuery = ""
+                            } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .foregroundStyle(UsTwoTheme.textSecondary)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Xóa địa điểm đang tìm")
+                        }
+                    }
+                    if searchResults.isEmpty && searchError == nil && searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).count < 2 {
+                        Text("Gợi ý sẽ hiện khi bạn nhập ít nhất 2 ký tự.")
+                            .font(.caption)
+                            .foregroundStyle(UsTwoTheme.textSecondary)
                     }
 
                     if let ownCoordinate {
@@ -1351,6 +1369,12 @@ private struct MemoryPinPickerSheet: View {
                     photoPickerItem = nil
                 }
             }
+            .onChange(of: searchQuery) { _, query in
+                schedulePlaceSearch(for: query)
+            }
+            .onDisappear {
+                searchTask?.cancel()
+            }
         }
     }
 
@@ -1392,20 +1416,44 @@ private struct MemoryPinPickerSheet: View {
         dismiss()
     }
 
-    private func performSearch() async {
-        let q = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !q.isEmpty else { return }
+    private func schedulePlaceSearch(for rawQuery: String) {
+        searchTask?.cancel()
+        searchResults = []
         searchError = nil
+        pickedCoordinate = nil
+        pickedAddress = nil
+
+        let query = rawQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard query.count >= 2 else {
+            isSearching = false
+            return
+        }
+
+        isSearching = true
+        searchTask = Task {
+            try? await Task.sleep(for: .milliseconds(350))
+            guard !Task.isCancelled,
+                  query == searchQuery.trimmingCharacters(in: .whitespacesAndNewlines) else { return }
+            await performSearch(query)
+        }
+    }
+
+    private func performSearch(_ query: String) async {
         let req = MKLocalSearch.Request()
-        req.naturalLanguageQuery = q
+        req.naturalLanguageQuery = query
         do {
             let resp = try await MKLocalSearch(request: req).start()
+            guard !Task.isCancelled,
+                  query == searchQuery.trimmingCharacters(in: .whitespacesAndNewlines) else { return }
             searchResults = Array(resp.mapItems.prefix(5))
             if searchResults.isEmpty {
                 searchError = "Không tìm thấy địa điểm khớp từ khóa."
             }
         } catch {
+            guard !Task.isCancelled,
+                  query == searchQuery.trimmingCharacters(in: .whitespacesAndNewlines) else { return }
             searchError = "Không tìm được lúc này. Bạn có thể chọn vị trí hiện tại."
         }
+        isSearching = false
     }
 }
