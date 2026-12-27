@@ -3,10 +3,10 @@ import SwiftUI
 import UIKit
 import simd
 
-/// A small, fully virtual RealityKit diorama that can be inspected from every side.
-/// The current scenes are built from native meshes so they work without downloading assets.
+/// A RealityKit diorama using bundled USDZ models with a procedural fallback for every scene.
+/// Pet, tree, and room assets load asynchronously so scene changes don't stall the main actor.
 enum Interactive3DScene: Equatable {
-    case pet(species: String, isSleeping: Bool, isHungry: Bool, isBlinking: Bool, isHappy: Bool, outfit: String?, stage: Int)
+    case pet(species: String, isSleeping: Bool, isHungry: Bool, isHappy: Bool, outfit: String?, stage: Int)
     case tree(level: Int, isBlooming: Bool)
     case room(
         placements: [RoomPlacementItem],
@@ -24,9 +24,12 @@ enum Interactive3DScene: Equatable {
 struct Interactive3DCompanionView: View {
     let scene: Interactive3DScene
     var onTap: (() -> Void)? = nil
+    var onOrbitChange: ((Bool) -> Void)? = nil
 
     @State private var sceneRoot = Entity()
+    @State private var orbitRoot = Entity()
     @State private var renderedScene: Interactive3DScene?
+    @State private var sceneBuildGeneration = 0
     @State private var yaw: Float = -0.32
     @State private var pitch: Float = -0.12
     @State private var zoom: Float = 1
@@ -35,13 +38,14 @@ struct Interactive3DCompanionView: View {
     @State private var zoomAtPinchStart: Float = 1
     @State private var isDragging = false
     @State private var isPinching = false
+    @State private var isAtDefaultAngle = true
 
     var body: some View {
         ZStack {
             RealityView { content in
                 content.camera = .virtual
-                syncScene()
                 content.add(sceneRoot)
+                await syncScene()
             }
             .gesture(
                 DragGesture(minimumDistance: 3)
@@ -75,6 +79,7 @@ struct Interactive3DCompanionView: View {
             .simultaneousGesture(
                 TapGesture().onEnded { onTap?() }
             )
+            .contentShape(Rectangle())
 
             VStack {
                 HStack {
@@ -92,7 +97,7 @@ struct Interactive3DCompanionView: View {
                 Spacer()
                 HStack(spacing: 5) {
                     Image(systemName: "hand.draw")
-                    Text("Kéo để xoay · Chụm để thu phóng")
+                    Text("Kéo để xoay · Chụm hai ngón để phóng")
                 }
                 .font(.system(size: 10, weight: .medium))
                 .foregroundStyle(Color(red: 0.31, green: 0.27, blue: 0.23))
@@ -100,28 +105,42 @@ struct Interactive3DCompanionView: View {
                 .padding(.vertical, 6)
                 .background(.regularMaterial, in: Capsule())
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .allowsHitTesting(false)
             }
             .padding(10)
-            .allowsHitTesting(true)
         }
-        .onChange(of: scene) { _, _ in syncScene() }
-        .accessibilityHint("Kéo để xem mô hình từ nhiều góc. Chụm hai ngón tay để thu phóng.")
+        .onChange(of: scene) { _, _ in
+            Task { await syncScene() }
+        }
+        .onAppear { onOrbitChange?(isAtDefaultAngle) }
+        .accessibilityHint("Kéo để xem mô hình từ nhiều góc. Chụm hai ngón tay để phóng to hoặc thu nhỏ.")
         .accessibilityAction { onTap?() }
     }
 
-    private func syncScene() {
-        guard renderedScene != scene else { return }
+    private func syncScene() async {
+        sceneBuildGeneration += 1
+        let generation = sceneBuildGeneration
+        let requestedScene = scene
+        guard renderedScene != requestedScene else { return }
+        let builtScene = await Companion3DSceneBuilder.build(requestedScene)
+        guard generation == sceneBuildGeneration else { return }
         for child in Array(sceneRoot.children) { child.removeFromParent() }
-        sceneRoot.addChild(Companion3DSceneBuilder.build(scene))
-        renderedScene = scene
+        sceneRoot.addChild(builtScene.world)
+        orbitRoot = builtScene.model
+        renderedScene = requestedScene
         applyCameraOrbit()
     }
 
     private func applyCameraOrbit() {
         let horizontal = simd_quatf(angle: yaw, axis: SIMD3<Float>(0, 1, 0))
         let vertical = simd_quatf(angle: pitch, axis: SIMD3<Float>(1, 0, 0))
-        sceneRoot.orientation = horizontal * vertical
-        sceneRoot.scale = SIMD3<Float>(repeating: zoom)
+        orbitRoot.orientation = horizontal * vertical
+        orbitRoot.scale = SIMD3<Float>(repeating: zoom)
+        let atDefault = abs(yaw + 0.32) < 0.015 && abs(pitch + 0.12) < 0.015 && abs(zoom - 1) < 0.02
+        if atDefault != isAtDefaultAngle {
+            isAtDefaultAngle = atDefault
+            onOrbitChange?(atDefault)
+        }
     }
 
     private func resetView() {
@@ -135,25 +154,27 @@ struct Interactive3DCompanionView: View {
 
 @MainActor
 private enum Companion3DSceneBuilder {
-    static func build(_ scene: Interactive3DScene) -> Entity {
-        let root = Entity()
-        addLighting(to: root)
+    static func build(_ scene: Interactive3DScene) async -> (world: Entity, model: Entity) {
+        let world = Entity()
+        addLighting(to: world)
+        let model = Entity()
         switch scene {
-        case let .pet(species, isSleeping, isHungry, isBlinking, isHappy, outfit, stage):
-            buildPet(
-                in: root,
+        case let .pet(species, isSleeping, isHungry, isHappy, outfit, stage):
+            await addPetModel(
+                in: model,
                 species: species,
-                sleeping: isSleeping || isBlinking,
+                sleeping: isSleeping,
                 hungry: isHungry,
                 happy: isHappy,
                 outfit: outfit,
-                stage: stage
+                stage: stage,
+                sizeMultiplier: 1
             )
         case let .tree(level, isBlooming):
-            buildTree(in: root, level: level, blooming: isBlooming)
+            await addTreeModel(in: model, level: level, blooming: isBlooming)
         case let .room(placements, petSpecies, petSleeping, petOutfit, treeLevel, treeBlooming, isEvening, isLampOn):
-            buildRoom(
-                in: root,
+            await buildRoom(
+                in: model,
                 placements: placements,
                 petSpecies: petSpecies,
                 petSleeping: petSleeping,
@@ -164,7 +185,74 @@ private enum Companion3DSceneBuilder {
                 isLampOn: isLampOn
             )
         }
-        return root
+        world.addChild(model)
+        return (world, model)
+    }
+
+    private static func addPetModel(
+        in parent: Entity,
+        species: String,
+        sleeping: Bool,
+        hungry: Bool,
+        happy: Bool,
+        outfit: String?,
+        stage: Int,
+        sizeMultiplier: Float
+    ) async {
+        let speciesName: String
+        switch species {
+        case "dog": speciesName = "Dog"
+        case "rabbit": speciesName = "Rabbit"
+        default: speciesName = "Cat"
+        }
+        let assetName = "UstwoPet\(speciesName)\(sleeping ? "Sleep" : "Awake")"
+        if let asset = try? await Entity(named: assetName, in: .main) {
+            let clampedStage = min(4, max(1, stage))
+            let size = (0.82 + Float(clampedStage - 1) * 0.035) * sizeMultiplier
+            asset.scale = SIMD3<Float>(repeating: size)
+            asset.position.y = -0.35 * (1 - size)
+            addPetAccessories(to: asset, hungry: hungry, happy: happy, outfit: outfit)
+            parent.addChild(asset)
+            return
+        }
+        buildPet(in: parent, species: species, sleeping: sleeping, hungry: hungry, happy: happy, outfit: outfit, stage: stage)
+    }
+
+    private static func addPetAccessories(to parent: Entity, hungry: Bool, happy: Bool, outfit: String?) {
+        let blush = UIColor(red: 0.96, green: 0.48, blue: 0.50, alpha: hungry || happy ? 0.78 : 0.22)
+        for side in [Float(-1), Float(1)] {
+            sphere(SIMD3<Float>(0.041, 0.027, 0.012), color: blush, at: SIMD3<Float>(side * 0.18, 0.124, 0.236), in: parent)
+        }
+        if outfit == "outfit_scarf" {
+            cylinder(height: 0.045, radius: 0.14, color: UIColor(red: 0.77, green: 0.28, blue: 0.32, alpha: 1), at: SIMD3<Float>(0, 0.005, 0), in: parent)
+            box(SIMD3<Float>(0.055, 0.12, 0.035), color: UIColor(red: 0.83, green: 0.34, blue: 0.37, alpha: 1), at: SIMD3<Float>(0.10, -0.045, 0.13), in: parent)
+        } else if outfit == "outfit_hat" {
+            sphere(SIMD3<Float>(0.15, 0.055, 0.12), color: UIColor(red: 0.57, green: 0.35, blue: 0.40, alpha: 1), at: SIMD3<Float>(0, 0.43, 0), in: parent)
+            sphere(SIMD3<Float>(0.035, 0.035, 0.035), color: UIColor(red: 0.98, green: 0.91, blue: 0.80, alpha: 1), at: SIMD3<Float>(0.07, 0.47, 0.025), in: parent)
+        }
+    }
+
+    private static func addTreeModel(in parent: Entity, level: Int, blooming: Bool) async {
+        if let asset = try? await Entity(named: "UstwoLoveTree", in: .main) {
+            let clampedLevel = min(4, max(1, level))
+            let size = min(1.06, 0.84 + Float(clampedLevel) * 0.055)
+            asset.scale = SIMD3<Float>(repeating: size)
+            asset.position.y = -0.37 * (1 - size)
+            if blooming || clampedLevel >= 4 {
+                let petals = UIColor(red: 0.93, green: 0.58, blue: 0.63, alpha: 1)
+                let centers = UIColor(red: 1, green: 0.84, blue: 0.47, alpha: 1)
+                for point in [
+                    SIMD3<Float>(-0.16, 0.23, 0.08), SIMD3<Float>(0.12, 0.31, 0.08),
+                    SIMD3<Float>(0.02, 0.17, 0.13), SIMD3<Float>(0.17, 0.24, 0.08)
+                ] {
+                    sphere(SIMD3<Float>(0.032, 0.032, 0.028), color: petals, at: point, in: asset)
+                    sphere(SIMD3<Float>(0.012, 0.012, 0.012), color: centers, at: point + SIMD3<Float>(0, 0, 0.025), in: asset)
+                }
+            }
+            parent.addChild(asset)
+            return
+        }
+        buildTree(in: parent, level: level, blooming: blooming)
     }
 
     private static func addLighting(to parent: Entity) {
@@ -178,6 +266,11 @@ private enum Companion3DSceneBuilder {
         fill.light.intensity = 650
         fill.orientation = simd_quatf(angle: .pi / 4, axis: SIMD3<Float>(0, 1, 0))
         parent.addChild(fill)
+
+        let rim = DirectionalLight()
+        rim.light.intensity = 420
+        rim.orientation = simd_quatf(angle: .pi / 2.8, axis: SIMD3<Float>(1, 0, 0))
+        parent.addChild(rim)
     }
 
     private static func material(_ color: UIColor) -> SimpleMaterial {
@@ -191,7 +284,8 @@ private enum Companion3DSceneBuilder {
         at position: SIMD3<Float>,
         in parent: Entity
     ) -> ModelEntity {
-        let entity = ModelEntity(mesh: .generateBox(size: size), materials: [material(color)])
+        let cornerRadius = min(0.035, min(size.x, min(size.y, size.z)) * 0.18)
+        let entity = ModelEntity(mesh: .generateBox(size: size, cornerRadius: cornerRadius), materials: [material(color)])
         entity.position = position
         parent.addChild(entity)
         return entity
@@ -254,6 +348,7 @@ private enum Companion3DSceneBuilder {
         sphere(SIMD3<Float>(0.25, 0.055, 0.16), color: cream, at: SIMD3<Float>(0, -0.27, 0.01), in: parent)
         sphere(SIMD3<Float>(0.22 * size, 0.16 * size, 0.18), color: fur, at: SIMD3<Float>(0, -0.08, 0), in: parent)
         sphere(SIMD3<Float>(0.115, 0.095, 0.12), color: UIColor(white: 1, alpha: 0.72), at: SIMD3<Float>(0, -0.10, 0.13), in: parent)
+        sphere(SIMD3<Float>(0.075, 0.065, 0.085), color: shadow, at: SIMD3<Float>(-0.25, -0.12, -0.015), in: parent)
 
         // Paws, tail, ears, and cheeks give the character a rounded toy silhouette.
         for side in [Float(-1), Float(1)] {
@@ -286,6 +381,13 @@ private enum Companion3DSceneBuilder {
             sphere(SIMD3<Float>(0.035, 0.022, 0.012), color: UIColor(red: 0.95, green: 0.61, blue: 0.58, alpha: hungry || happy ? 0.78 : 0.38), at: SIMD3<Float>(side * 0.12, 0.10, 0.14), in: parent)
         }
         sphere(SIMD3<Float>(0.025, 0.018, 0.018), color: UIColor(red: 0.36, green: 0.22, blue: 0.20, alpha: 1), at: SIMD3<Float>(0, 0.115, 0.16), in: parent)
+        if species != "rabbit" && species != "dog" {
+            let whisker = UIColor(red: 0.40, green: 0.30, blue: 0.25, alpha: 0.74)
+            for side in [Float(-1), Float(1)] {
+                box(SIMD3<Float>(0.065, 0.004, 0.004), color: whisker, at: SIMD3<Float>(side * 0.19, 0.105, 0.148), in: parent)
+                box(SIMD3<Float>(0.055, 0.004, 0.004), color: whisker, at: SIMD3<Float>(side * 0.185, 0.085, 0.148), in: parent)
+            }
+        }
 
         if outfit == "outfit_scarf" {
             cylinder(height: 0.045, radius: 0.14, color: UIColor(red: 0.77, green: 0.28, blue: 0.32, alpha: 1), at: SIMD3<Float>(0, 0.005, 0), in: parent)
@@ -308,6 +410,10 @@ private enum Companion3DSceneBuilder {
         cylinder(height: 0.025, radius: 0.165, color: UIColor(red: 0.78, green: 0.44, blue: 0.31, alpha: 1), at: SIMD3<Float>(0, -0.205, 0), in: parent)
         cylinder(height: 0.012, radius: 0.12, color: soil, at: SIMD3<Float>(0, -0.19, 0), in: parent)
         cylinder(height: 0.37 * growth, radius: 0.035, color: trunk, at: SIMD3<Float>(0, -0.015 + 0.18 * growth, 0), in: parent)
+        let leftBranch = cylinder(height: 0.20 * growth, radius: 0.018, color: trunk, at: SIMD3<Float>(-0.07, 0.12 * growth, 0), in: parent)
+        leftBranch.orientation = simd_quatf(angle: -.pi / 3.2, axis: SIMD3<Float>(0, 0, 1))
+        let rightBranch = cylinder(height: 0.18 * growth, radius: 0.016, color: trunk, at: SIMD3<Float>(0.07, 0.15 * growth, 0), in: parent)
+        rightBranch.orientation = simd_quatf(angle: .pi / 3.4, axis: SIMD3<Float>(0, 0, 1))
 
         let canopyY: Float = level <= 1 ? 0.20 : 0.28
         sphere(SIMD3<Float>(0.19 * growth, 0.22 * growth, 0.17 * growth), color: green, at: SIMD3<Float>(0, canopyY, 0), in: parent)
@@ -344,20 +450,14 @@ private enum Companion3DSceneBuilder {
         treeBlooming: Bool,
         isEvening: Bool,
         isLampOn: Bool
-    ) {
-        let wall = isEvening
-            ? UIColor(red: 0.42, green: 0.39, blue: 0.46, alpha: 1)
-            : UIColor(red: 0.91, green: 0.86, blue: 0.78, alpha: 1)
+    ) async {
+        let shellName = isEvening ? "UstwoRoomShellEvening" : "UstwoRoomShellDay"
+        if let shell = try? await Entity(named: shellName, in: .main) {
+            parent.addChild(shell)
+        } else {
+            buildRoomShell(in: parent, isEvening: isEvening)
+        }
         let wood = UIColor(red: 0.59, green: 0.42, blue: 0.29, alpha: 1)
-        box(SIMD3<Float>(1.25, 0.035, 1.05), color: UIColor(red: 0.70, green: 0.52, blue: 0.37, alpha: 1), at: SIMD3<Float>(0, -0.34, 0.02), in: parent)
-        box(SIMD3<Float>(1.25, 0.72, 0.035), color: wall, at: SIMD3<Float>(0, 0.02, -0.50), in: parent)
-        box(SIMD3<Float>(0.035, 0.72, 1.05), color: wall.withAlphaComponent(0.82), at: SIMD3<Float>(-0.61, 0.02, 0.02), in: parent)
-        box(SIMD3<Float>(1.20, 0.035, 0.035), color: wood, at: SIMD3<Float>(0, -0.30, -0.47), in: parent)
-
-        // Recessed window on the back wall with a crossbar and a soft sky panel.
-        box(SIMD3<Float>(0.39, 0.30, 0.018), color: UIColor(red: 0.34, green: 0.48, blue: 0.59, alpha: 1), at: SIMD3<Float>(-0.27, 0.20, -0.475), in: parent)
-        box(SIMD3<Float>(0.025, 0.31, 0.025), color: wood, at: SIMD3<Float>(-0.27, 0.20, -0.45), in: parent)
-        box(SIMD3<Float>(0.40, 0.025, 0.025), color: wood, at: SIMD3<Float>(-0.27, 0.20, -0.45), in: parent)
 
         for item in placements {
             let x = Float((item.x - 0.5) * 0.92)
@@ -368,7 +468,7 @@ private enum Companion3DSceneBuilder {
                 let pet = Entity()
                 pet.position = SIMD3<Float>(x, 0.04, z + 0.10)
                 parent.addChild(pet)
-                buildPet(in: pet, species: petSpecies, sleeping: petSleeping, hungry: false, outfit: petOutfit, stage: 2)
+                await addPetModel(in: pet, species: petSpecies, sleeping: petSleeping, hungry: false, happy: false, outfit: petOutfit, stage: 2, sizeMultiplier: 0.58)
             case "frame_wall":
                 let wallY = Float((0.50 - item.y) * 0.60)
                 box(SIMD3<Float>(0.19, 0.23, 0.035), color: wood, at: SIMD3<Float>(x, wallY, -0.465), in: parent)
@@ -377,7 +477,7 @@ private enum Companion3DSceneBuilder {
                 let plant = Entity()
                 plant.position = SIMD3<Float>(x, 0.05, z)
                 parent.addChild(plant)
-                buildTree(in: plant, level: treeLevel, blooming: treeBlooming)
+                await addTreeModel(in: plant, level: treeLevel, blooming: treeBlooming)
             case "rug_rose":
                 let rug = sphere(SIMD3<Float>(0.35, 0.025, 0.23), color: UIColor(red: 0.77, green: 0.50, blue: 0.48, alpha: 1), at: SIMD3<Float>(x, -0.315, z), in: parent)
                 rug.orientation = simd_quatf(angle: .pi / 2, axis: SIMD3<Float>(1, 0, 0))
@@ -393,10 +493,25 @@ private enum Companion3DSceneBuilder {
                 }
             case "bookshelf_mini":
                 box(SIMD3<Float>(0.20, 0.31, 0.10), color: wood, at: SIMD3<Float>(x, -0.13, z), in: parent)
-                for row in [Float(-0.21), Float(-0.13), Float(-0.05)] {
+                let bookColors = [
+                    UIColor(red: 0.75, green: 0.35, blue: 0.38, alpha: 1),
+                    UIColor(red: 0.39, green: 0.55, blue: 0.47, alpha: 1),
+                    UIColor(red: 0.80, green: 0.66, blue: 0.42, alpha: 1)
+                ]
+                for (rowIndex, row) in [Float(-0.21), Float(-0.13), Float(-0.05)].enumerated() {
                     box(SIMD3<Float>(0.17, 0.012, 0.09), color: UIColor(red: 0.76, green: 0.59, blue: 0.42, alpha: 1), at: SIMD3<Float>(x, row, z + 0.055), in: parent)
+                    for slot in 0..<3 {
+                        let bookHeight = 0.045 + Float((slot + rowIndex) % 2) * 0.012
+                        box(
+                            SIMD3<Float>(0.026, bookHeight, 0.045),
+                            color: bookColors[(slot + rowIndex) % bookColors.count],
+                            at: SIMD3<Float>(x + Float(slot - 1) * 0.043, row + bookHeight * 0.5 + 0.008, z + 0.052),
+                            in: parent
+                        )
+                    }
                 }
             case "lamp_warm":
+                cylinder(height: 0.018, radius: 0.065, color: wood, at: SIMD3<Float>(x, -0.285, z), in: parent)
                 cylinder(height: 0.22, radius: 0.012, color: wood, at: SIMD3<Float>(x, -0.18, z), in: parent)
                 sphere(SIMD3<Float>(0.09, 0.075, 0.09), color: isLampOn ? UIColor(red: 1, green: 0.81, blue: 0.47, alpha: 1) : UIColor(red: 0.72, green: 0.65, blue: 0.54, alpha: 1), at: SIMD3<Float>(x, -0.04, z), in: parent)
             default:
@@ -408,14 +523,37 @@ private enum Companion3DSceneBuilder {
             let plant = Entity()
             plant.position = SIMD3<Float>(0.39, 0.05, 0.18)
             parent.addChild(plant)
-            buildTree(in: plant, level: treeLevel, blooming: treeBlooming)
+            await addTreeModel(in: plant, level: treeLevel, blooming: treeBlooming)
         }
         if !placements.contains(where: { $0.itemCode == "sofa_cream" }) {
             let pet = Entity()
             pet.position = SIMD3<Float>(0, 0.04, 0.08)
             parent.addChild(pet)
-            buildPet(in: pet, species: petSpecies, sleeping: petSleeping, hungry: false, outfit: petOutfit, stage: 2)
+            await addPetModel(in: pet, species: petSpecies, sleeping: petSleeping, hungry: false, happy: false, outfit: petOutfit, stage: 2, sizeMultiplier: 0.58)
         }
+    }
+
+    private static func buildRoomShell(in parent: Entity, isEvening: Bool) {
+        let wall = isEvening
+            ? UIColor(red: 0.42, green: 0.39, blue: 0.46, alpha: 1)
+            : UIColor(red: 0.91, green: 0.86, blue: 0.78, alpha: 1)
+        let wood = UIColor(red: 0.59, green: 0.42, blue: 0.29, alpha: 1)
+        box(SIMD3<Float>(1.25, 0.035, 1.05), color: UIColor(red: 0.70, green: 0.52, blue: 0.37, alpha: 1), at: SIMD3<Float>(0, -0.34, 0.02), in: parent)
+        for index in -2...2 {
+            box(SIMD3<Float>(1.20, 0.004, 0.006), color: UIColor(red: 0.54, green: 0.38, blue: 0.27, alpha: 1), at: SIMD3<Float>(0, -0.320, Float(index) * 0.17), in: parent)
+        }
+        box(SIMD3<Float>(1.25, 0.72, 0.035), color: wall, at: SIMD3<Float>(0, 0.02, -0.50), in: parent)
+        box(SIMD3<Float>(0.035, 0.72, 1.05), color: wall.withAlphaComponent(0.82), at: SIMD3<Float>(-0.61, 0.02, 0.02), in: parent)
+        box(SIMD3<Float>(1.20, 0.055, 0.035), color: wood, at: SIMD3<Float>(0, -0.285, -0.465), in: parent)
+        let windowSky = isEvening
+            ? UIColor(red: 0.22, green: 0.29, blue: 0.42, alpha: 1)
+            : UIColor(red: 0.49, green: 0.69, blue: 0.78, alpha: 1)
+        box(SIMD3<Float>(0.39, 0.30, 0.018), color: windowSky, at: SIMD3<Float>(-0.27, 0.20, -0.475), in: parent)
+        box(SIMD3<Float>(0.025, 0.31, 0.025), color: wood, at: SIMD3<Float>(-0.27, 0.20, -0.45), in: parent)
+        box(SIMD3<Float>(0.40, 0.025, 0.025), color: wood, at: SIMD3<Float>(-0.27, 0.20, -0.45), in: parent)
+        let curtain = UIColor(red: 0.78, green: 0.52, blue: 0.48, alpha: 1)
+        box(SIMD3<Float>(0.055, 0.34, 0.028), color: curtain, at: SIMD3<Float>(-0.50, 0.20, -0.445), in: parent)
+        box(SIMD3<Float>(0.055, 0.34, 0.028), color: curtain, at: SIMD3<Float>(-0.04, 0.20, -0.445), in: parent)
     }
 
     private static func buildSofa(in parent: Entity, at origin: SIMD3<Float>) {

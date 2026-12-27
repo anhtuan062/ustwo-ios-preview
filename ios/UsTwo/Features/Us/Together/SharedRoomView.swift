@@ -28,6 +28,7 @@ public struct SharedRoomView: View {
 
     @State private var isLampOn = true
     @State private var isEditingRoom = false
+    @State private var isRoomAtDefaultAngle = true
     @State private var showShop = false
     @State private var showFramePicker = false
     @State private var selectedEditingItemCode: String?
@@ -223,8 +224,6 @@ public struct SharedRoomView: View {
 
     private var roomSceneCard: some View {
         let framePos = placements.first(where: { $0.itemCode == "frame_wall" })
-        let sofaPos = placements.first(where: { $0.itemCode == "sofa_cream" })
-        let treePos = placements.first(where: { $0.itemCode == "plant_monstera" })
 
         return GeometryReader { geo in
             ZStack {
@@ -255,12 +254,14 @@ public struct SharedRoomView: View {
                             treeBlooming: loveTree.isBlooming || loveTree.level >= 4,
                             isEvening: isEvening,
                             isLampOn: isLampOn
-                        )
+                        ),
+                        onOrbitChange: { isRoomAtDefaultAngle = $0 }
                     )
                 }
 
                 // Real framed Moment thumbnail positioned right inside the wall frame
-                if let framePos,
+                if (isEditingRoom || isRoomAtDefaultAngle),
+                   let framePos,
                    let moment = activeFramedMoment,
                    let data = moment.localThumbnailData ?? env.mediaCache[moment.mediaId],
                    let img = UIImage(data: data) {
@@ -271,12 +272,7 @@ public struct SharedRoomView: View {
                         .clipped()
                         .overlay(Rectangle().stroke(Color(red: 0.45, green: 0.34, blue: 0.26), lineWidth: 3))
                         .position(x: geo.size.width * framePos.x, y: geo.size.height * framePos.y)
-                        .onTapGesture {
-                            if !isEditingRoom {
-                                UsTwoHaptics.light()
-                                showFramePicker = true
-                            }
-                        }
+                        .allowsHitTesting(false)
                 }
 
                 if isEditingRoom {
@@ -316,30 +312,22 @@ public struct SharedRoomView: View {
                                 }
                         )
                     }
-                } else {
-                    // Tappable hotspot on Pet -> VirtualPetView
-                    let petX = (sofaPos?.x ?? 0.42) + 0.04
-                    let petY = (sofaPos?.y ?? 0.69) - 0.05
+                } else if placements.contains(where: { $0.itemCode == "frame_wall" }) {
                     Button {
                         UsTwoHaptics.light()
-                        env.navigateToUs(.virtualPet)
+                        showFramePicker = true
                     } label: {
-                        Color.clear.frame(width: 84, height: 68)
+                        Label("Ảnh tường", systemImage: "photo")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(UsTwoTheme.textPrimary)
+                            .padding(.horizontal, 10)
+                            .frame(height: 30)
+                            .background(.regularMaterial, in: Capsule())
+                            .overlay(Capsule().stroke(UsTwoTheme.divider, lineWidth: 0.8))
                     }
-                    .position(x: geo.size.width * petX, y: geo.size.height * petY)
-                    .accessibilityLabel("Chăm \(pet.name)")
-
-                    // Tappable hotspot on Love Tree -> LoveTreeView
-                    let tx = treePos?.x ?? 0.84
-                    let ty = (treePos?.y ?? 0.68) - 0.06
-                    Button {
-                        UsTwoHaptics.light()
-                        env.navigateToUs(.loveTree)
-                    } label: {
-                        Color.clear.frame(width: 72, height: 110)
-                    }
-                    .position(x: geo.size.width * tx, y: geo.size.height * ty)
-                    .accessibilityLabel("Tưới cây tình yêu")
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Đổi ảnh trong khung tường")
+                    .position(x: geo.size.width - 55, y: geo.size.height - 27)
                 }
             }
             .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))

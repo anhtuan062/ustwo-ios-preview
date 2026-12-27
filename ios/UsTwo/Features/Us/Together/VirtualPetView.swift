@@ -127,7 +127,6 @@ public struct VirtualPetView: View {
                                         species: pet.species,
                                         isSleeping: pet.isSleeping,
                                         isHungry: pet.fullness < 55,
-                                        isBlinking: isBlinking,
                                         isHappy: speechBubble != nil,
                                         outfit: pet.equippedOutfit,
                                         stage: pet.stage
