@@ -14,14 +14,13 @@ public enum MainTab: Int, Hashable, CaseIterable {
     case us = 4
 }
 
-/// Complete typed route registry for all 18 destinations (R01–R18) + deep-linked details (U05 / B06).
+/// Typed route registry for the available destinations + deep-linked details (U05 / B06).
 public enum UsRoute: Hashable {
     case albumAndMemoryMap       // R01
     case journal                 // R02
     case letters                 // R03
     case letterDetail(UUID)      // R03 deep link target
     case milestones              // R04
-    case quickInteractions       // R05
     case sharedDrawing           // R06
     case duoPhoto                // R07
     case savedPlaces             // R08
@@ -36,7 +35,7 @@ public enum UsRoute: Hashable {
     case widgetAndNotify         // R17
     case privacySettings         // R18
     case settingsHub             // Gear from Hai đứa (contains R08, R16, R17, R18)
-    case funHub                  // Góc vui (contains R05, R06, R11, R12, R13, R14, R15)
+    case funHub                  // Góc vui (contains R06, R11, R12, R13, R14, R15)
 }
 
 public enum AppAuthRoute: Equatable {
@@ -101,12 +100,7 @@ public final class AppEnvironment {
     public var focusedMessageId: UUID?
     public var focusedLetterId: UUID?
     public var lastSeq: Int64 = 0
-    public var todayMissCount: Int = 0
-    public var mutualMissBanner: String?
     public var recentTouches: [TouchEventItem] = []
-    public var incomingScreenTouch: TouchEventItem?
-    public var showScreenTouchComposer: Bool = false
-    public var screenTouchComposerInitialTab: Int = 0
     public var savedMomentIds: Set<UUID> = []
     public var momentReactions: [UUID: [UUID: String]] = [:]
     public var unreadLettersCount: Int = 0
@@ -600,7 +594,7 @@ public final class AppEnvironment {
                 self.momentReactions = fetchedMomentReactions
             }
             self.unreadLettersCount = fetchedLetters.filter { $0.recipientId == activeUserId && $0.openedAt == nil && $0.status != "draft" && $0.status != "cancelled" }.count
-            processFetchedTouches(fetchedTouches, couple: couple)
+            processFetchedTouches(fetchedTouches)
             autoStatus.updateCalendarEvents(fetchedCalendar)
             autoStatus.updateSavedPlaces(fetchedPlaces)
             await flushPendingShortcutStatusIfAny()
@@ -1052,23 +1046,9 @@ public final class AppEnvironment {
             cameraReplyContext = nil
             pendingOpenCameraSheet = true
             selectedTab = .capture
-        case .touch(let kind):
-            selectedTab = .us
-            usPath = [.funHub, .quickInteractions]
-            if let recent = latestRecentPartnerTouch(withinSeconds: 2 * 3600) {
-                incomingScreenTouch = recent
-            } else if let cid = couple?.id {
-                Task { @MainActor in
-                    let fetched = (try? await gateway.fetchRecentTouches(coupleId: cid, limit: 10)) ?? []
-                    if let couple {
-                        processFetchedTouches(fetched, couple: couple, forceReplayLatest: true)
-                    }
-                    if incomingScreenTouch == nil {
-                        screenTouchComposerInitialTab = (kind == "note") ? 1 : 0
-                        showScreenTouchComposer = true
-                    }
-                }
-            }
+        case .touch(kind: _):
+            // Older touch notifications can still open the app, but the touch UI has been removed.
+            selectedTab = .home
         case .letter(let id):
             focusedLetterId = id
             selectedTab = .us
@@ -1101,10 +1081,6 @@ public final class AppEnvironment {
 
     // MARK: - Quick Actions & Partner Screen Takeover
 
-    private func lastSeenTouchStorageKey(coupleId: UUID) -> String {
-        "ustwo.last_screen_touch.\(coupleId.uuidString.lowercased()).\(activeUserId?.uuidString.lowercased() ?? "u")"
-    }
-
     public func latestRecentPartnerTouch(withinSeconds window: TimeInterval = 2 * 3600) -> TouchEventItem? {
         guard let uid = activeUserId else { return nil }
         return recentTouches.first {
@@ -1112,50 +1088,8 @@ public final class AppEnvironment {
         }
     }
 
-    private func processFetchedTouches(
-        _ fetched: [TouchEventItem],
-        couple: CoupleSummary,
-        forceReplayLatest: Bool = false
-    ) {
+    private func processFetchedTouches(_ fetched: [TouchEventItem]) {
         self.recentTouches = fetched
-
-        // Compute real today's miss count in couple timezone
-        var cal = Calendar(identifier: .gregorian)
-        cal.timeZone = TimeZone(identifier: couple.timezone) ?? .current
-        let serverTodayMiss = fetched.filter {
-            $0.kind == "miss" && cal.isDate($0.createdAt, inSameDayAs: clock.now)
-        }.count
-        self.todayMissCount = serverTodayMiss
-
-        guard let uid = activeUserId else { return }
-        guard let latestPartner = fetched.first(where: { $0.senderId != uid }) else { return }
-
-        let key = lastSeenTouchStorageKey(coupleId: couple.id)
-        let lastSeenId = UserDefaults.standard.string(forKey: key)
-        let age = clock.now.timeIntervalSince(latestPartner.createdAt)
-
-        if forceReplayLatest && age <= 2 * 3600 {
-            UserDefaults.standard.set(latestPartner.id.uuidString, forKey: key)
-            self.incomingScreenTouch = latestPartner
-            return
-        }
-
-        // Auto-pop full screen on partner's iPhone for fresh incoming touches within 15 minutes
-        if latestPartner.id.uuidString != lastSeenId && age <= 15 * 60 && age >= -120 {
-            UserDefaults.standard.set(latestPartner.id.uuidString, forKey: key)
-            if self.incomingScreenTouch?.id != latestPartner.id {
-                self.incomingScreenTouch = latestPartner
-            }
-        }
-    }
-
-    public func dismissIncomingScreenTouch() {
-        incomingScreenTouch = nil
-    }
-
-    public func openScreenTouchComposer(initialTab: Int = 0) {
-        screenTouchComposerInitialTab = initialTab
-        showScreenTouchComposer = true
     }
 
     public func sendQuickTouch(kind: String, note: String? = nil) async {
@@ -1166,28 +1100,13 @@ public final class AppEnvironment {
     public func sendQuickTouchAndReport(kind: String, note: String? = nil) async -> Bool {
         guard let couple else { return false }
         do {
-            let res = try await gateway.sendTouch(
+            _ = try await gateway.sendTouch(
                 coupleId: couple.id,
                 clientEventId: "touch-\(UUID().uuidString.lowercased())",
                 kind: kind,
                 note: note
             )
             voiceHaptic.triggerSoftHaptic()
-            if kind == "miss" {
-                todayMissCount = max(todayMissCount + 1, res.todayMissCount)
-                if res.matched {
-                    mutualMissBanner = "Hai bạn vừa cùng nhớ nhau!"
-                    // Show celebratory mutual miss screen overlay immediately
-                    incomingScreenTouch = TouchEventItem(
-                        id: UUID(),
-                        senderId: couple.partnerId,
-                        kind: "miss",
-                        note: nil,
-                        matchedWithId: UUID(),
-                        createdAt: clock.now
-                    )
-                }
-            }
             return true
         } catch {
             globalBannerMessage = error.localizedDescription

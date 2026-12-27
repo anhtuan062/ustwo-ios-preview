@@ -4,7 +4,6 @@ public struct RootView: View {
     @Environment(AppEnvironment.self) private var env
 
     public var body: some View {
-        @Bindable var bindableEnv = env
         ZStack {
             Group {
                 switch env.authRoute {
@@ -22,22 +21,6 @@ public struct RootView: View {
                     MainFiveTabView()
                 }
             }
-
-            // Full-screen Partner Screen-Takeover Interaction Overlay (above tabs, below AppLock)
-            if env.authRoute == .ready, env.appLock.isUnlocked, let incomingTouch = env.incomingScreenTouch {
-                PartnerScreenTouchOverlay(
-                    touch: incomingTouch,
-                    onDismiss: {
-                        env.dismissIncomingScreenTouch()
-                    },
-                    onOpenNoteReply: {
-                        env.openScreenTouchComposer(initialTab: 1)
-                    }
-                )
-                .zIndex(50)
-                .transition(.opacity)
-            }
-
             // Lock overlay (Face ID or device passcode — U49 / AC08)
             if env.authRoute == .ready && !env.appLock.isUnlocked {
                 AppLockOverlayView()
@@ -68,9 +51,6 @@ public struct RootView: View {
             if !unlocked {
                 env.voiceHaptic.stopAllPlayback()
             }
-        }
-        .sheet(isPresented: $bindableEnv.showScreenTouchComposer) {
-            ScreenTouchComposerSheet(initialTab: env.screenTouchComposerInitialTab)
         }
         .alert("Thông báo", isPresented: Binding(
             get: { env.globalBannerMessage != nil },

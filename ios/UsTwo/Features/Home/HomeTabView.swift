@@ -10,7 +10,7 @@ import UIKit
 /// Inspired by flagship couple apps (Been Together, Paired, SumOne, Cozy Couples) in UsTwo's warm paper palette:
 /// - Real-time greeting, clock, date & live weather based on current location.
 /// - Hero Couple Card: couple cover / warm linen, overlapping avatars, love day counter + year/month/day breakdown + nearest countdown.
-/// - Dual Live Status (2 side-by-side cards: self 1-tap edit & partner live status/battery) + 1-tap "Nhớ bạn" / Chat / Camera strip.
+/// - Dual Live Status (2 side-by-side cards: self 1-tap edit & partner live status/battery).
 /// - Upcoming Calendar & Special Dates (real calendar events merged with anniversary & birthdays).
 /// - Today's Question pulse card (Paired / SumOne style) + compact Latest Moment preview routing straight to Tab 3 (Khoảnh khắc / Locket).
 public struct HomeTabView: View {
@@ -29,13 +29,11 @@ public struct HomeTabView: View {
     @State private var coverPickerItem: PhotosPickerItem?
     @State private var isUpdatingCover = false
     @State private var coverError: String?
-    @State private var isSendingMiss = false
-    @State private var missToast: String?
+    @State private var homeToast: String?
     @State private var isLoadingDashboard = false
 
     // V11 Interactive Hero Animation & Month Calendar state
     @State private var heroPulseActive = false
-    @State private var heartBurstTrigger = 0
     @State private var displayedMonth: Date = Date()
     @State private var selectedCalendarDate: Date = Date()
     @State private var editingCalendarEvent: CalendarEventItem?
@@ -75,59 +73,12 @@ public struct HomeTabView: View {
 
                         coupleHeroCard
 
-                        if let recentTouch = env.latestRecentPartnerTouch(withinSeconds: 2 * 3600) {
-                            let desc = ScreenTouchDescriptor.descriptor(for: recentTouch.kind)
-                            let trimmedNote = recentTouch.note?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                            Button {
-                                UsTwoHaptics.light()
-                                env.incomingScreenTouch = recentTouch
-                            } label: {
-                                HStack(spacing: 10) {
-                                    Image(systemName: desc.symbolName)
-                                        .font(.subheadline.weight(.semibold))
-                                        .foregroundStyle(UsTwoTheme.accent)
-                                        .frame(width: 34, height: 34)
-                                        .background(UsTwoTheme.accentSoft)
-                                        .clipShape(Circle())
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text(trimmedNote.isEmpty
-                                             ? "\(env.partnerDisplayLabel) \(desc.incomingHeadline)"
-                                             : "\(env.partnerDisplayLabel) dán giấy nhớ lên màn hình")
-                                            .font(.caption.weight(.semibold))
-                                            .foregroundStyle(UsTwoTheme.textPrimary)
-                                            .lineLimit(1)
-                                        Text(trimmedNote.isEmpty ? "Chạm để xem lại hiệu ứng" : "“\(trimmedNote)”")
-                                            .font(.caption2)
-                                            .foregroundStyle(UsTwoTheme.textSecondary)
-                                            .lineLimit(1)
-                                    }
-                                    Spacer(minLength: 4)
-                                    Text("Xem lại")
-                                        .font(.caption2.weight(.semibold))
-                                        .foregroundStyle(UsTwoTheme.accent)
-                                        .padding(.horizontal, 9)
-                                        .padding(.vertical, 5)
-                                        .background(UsTwoTheme.accentSoft)
-                                        .clipShape(Capsule())
-                                }
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 10)
-                                .background(Color(red: 0.99, green: 0.96, blue: 0.89))
-                                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                        .stroke(UsTwoTheme.accent.opacity(0.24), lineWidth: 1)
-                                )
-                            }
-                            .buttonStyle(.plain)
-                        }
-
-                        if let missToast {
+                        if let homeToast {
                             HStack(spacing: 8) {
-                                Image(systemName: "heart.fill")
+                                Image(systemName: "info.circle.fill")
                                     .font(.caption)
                                     .foregroundStyle(UsTwoTheme.accent)
-                                Text(missToast)
+                                Text(homeToast)
                                     .font(.footnote.weight(.medium))
                                     .foregroundStyle(UsTwoTheme.textPrimary)
                                 Spacer()
@@ -617,63 +568,9 @@ public struct HomeTabView: View {
                         .accessibilityLabel("Trạng thái của \(env.partnerDisplayLabel): \(partnerStatusText)")
                     }
 
-                    // Bottom Glass Action Bar inside Hero (Heartbeat + Send to Partner Screen)
-                    HStack(spacing: 8) {
-                        Button {
-                            heartBurstTrigger += 1
-                            Task { await triggerMissPartner() }
-                        } label: {
-                            HStack(spacing: 6) {
-                                if isSendingMiss {
-                                    ProgressView()
-                                        .controlSize(.small)
-                                        .tint(.white)
-                                } else {
-                                    Image(systemName: "heart.fill")
-                                        .font(.caption.weight(.semibold))
-                                }
-                                Text(env.todayMissCount > 0 ? "Nhịp tim (\(env.todayMissCount))" : "Nhịp tim")
-                                    .font(.footnote.weight(.semibold))
-                                    .lineLimit(1)
-                            }
-                            .foregroundStyle(.white)
-                            .frame(maxWidth: .infinity, minHeight: 38)
-                            .background(UsTwoTheme.accent.opacity(0.92))
-                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                    .stroke(Color.white.opacity(0.20), lineWidth: 0.8)
-                            )
-                        }
-                        .buttonStyle(UsTwoTactileButtonStyle())
-                        .disabled(isSendingMiss)
-
-                        Button {
-                            UsTwoHaptics.light()
-                            env.openScreenTouchComposer(initialTab: 0)
-                        } label: {
-                            HStack(spacing: 5) {
-                                Image(systemName: "sparkles")
-                                    .font(.caption.weight(.semibold))
-                                Text("Gửi lên màn hình")
-                                    .font(.footnote.weight(.semibold))
-                                    .lineLimit(1)
-                                    .minimumScaleFactor(0.86)
-                            }
-                            .foregroundStyle(.white)
-                            .frame(maxWidth: .infinity, minHeight: 38)
-                            .background(Color.white.opacity(0.20))
-                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                    .stroke(Color.white.opacity(0.26), lineWidth: 0.8)
-                            )
-                        }
-                        .buttonStyle(.plain)
-                    }
             }
             .padding(14)
-            .frame(maxWidth: .infinity, minHeight: 288)
+            .frame(maxWidth: .infinity, minHeight: 244)
             .background {
                 Color.clear
                     .overlay {
@@ -730,11 +627,6 @@ public struct HomeTabView: View {
                         }
                         .allowsHitTesting(false)
                     }
-            }
-            .overlay {
-                // Floating Heart Burst overlay on "Nhớ bạn"
-                HeroHeartBurstOverlay(trigger: heartBurstTrigger)
-                    .allowsHitTesting(false)
             }
             .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
             .overlay(
@@ -1755,11 +1647,11 @@ public struct HomeTabView: View {
         } else {
             msg = isEdit ? "Đã cập nhật ghi chú lịch." : "Đã lưu ghi chú lên lịch chung."
         }
-        withAnimation(UsTwoTheme.quickAnimation) { missToast = msg }
+        withAnimation(UsTwoTheme.quickAnimation) { homeToast = msg }
         Task {
             try? await Task.sleep(for: .seconds(3.5))
-            if missToast == msg {
-                withAnimation(.easeOut(duration: 0.25)) { missToast = nil }
+            if homeToast == msg {
+                withAnimation(.easeOut(duration: 0.25)) { homeToast = nil }
             }
         }
     }
@@ -1772,60 +1664,18 @@ public struct HomeTabView: View {
             try await env.gateway.deleteCalendarEvent(id: ev.id)
             UsTwoHaptics.light()
             withAnimation(UsTwoTheme.quickAnimation) {
-                missToast = "Đã xóa \"\(ev.title)\"."
+                homeToast = "Đã xóa \"\(ev.title)\"."
             }
             Task {
                 try? await Task.sleep(for: .seconds(2.5))
-                if missToast == "Đã xóa \"\(ev.title)\"." {
-                    withAnimation(.easeOut(duration: 0.25)) { missToast = nil }
+                if homeToast == "Đã xóa \"\(ev.title)\"." {
+                    withAnimation(.easeOut(duration: 0.25)) { homeToast = nil }
                 }
             }
         } catch {
             upcomingEvents = backup
             withAnimation(UsTwoTheme.quickAnimation) {
-                missToast = "Chưa xóa được sự kiện: \(error.localizedDescription)"
-            }
-        }
-    }
-
-    private func triggerMissPartner() async {
-        guard let cid = env.couple?.id else { return }
-        isSendingMiss = true
-        defer { isSendingMiss = false }
-        UsTwoHaptics.medium()
-        do {
-            let res = try await env.gateway.sendTouch(
-                coupleId: cid,
-                clientEventId: "miss-\(UUID().uuidString.lowercased())",
-                kind: "miss",
-                note: nil
-            )
-            env.todayMissCount = max(env.todayMissCount + 1, res.todayMissCount)
-            if res.matched, let partnerId = env.couple?.partnerId {
-                env.incomingScreenTouch = TouchEventItem(
-                    id: UUID(),
-                    senderId: partnerId,
-                    kind: "miss",
-                    note: nil,
-                    matchedWithId: UUID(),
-                    createdAt: env.clock.now
-                )
-            }
-            withAnimation(UsTwoTheme.quickAnimation) {
-                missToast = res.matched
-                    ? "Hai bạn vừa cùng nhớ nhau!"
-                    : "Đã gửi nhịp tim lên màn hình \(env.partnerDisplayLabel)."
-            }
-            UsTwoHaptics.success()
-            Task {
-                try? await Task.sleep(for: .seconds(3.0))
-                withAnimation(.easeOut(duration: 0.25)) {
-                    missToast = nil
-                }
-            }
-        } catch {
-            withAnimation(UsTwoTheme.quickAnimation) {
-                missToast = "Chưa gửi được lúc này: \(error.localizedDescription)"
+                homeToast = "Chưa xóa được sự kiện: \(error.localizedDescription)"
             }
         }
     }
@@ -2369,12 +2219,6 @@ public struct PartnerQuickDetailSheet: View {
                     } label: {
                         Label("Mở hồ sơ của \(env.partnerDisplayLabel)", systemImage: "person.text.rectangle")
                     }
-                    Button {
-                        dismiss()
-                        env.navigateToUs(.quickInteractions)
-                    } label: {
-                        Label("Gửi tương tác & Chạm đồng thời", systemImage: "hand.tap")
-                    }
                 }
             }
             .navigationTitle(env.partnerDisplayLabel)
@@ -2788,42 +2632,6 @@ public struct StatusComposerSheet: View {
             dismiss()
         } catch {
             errorMessage = error.localizedDescription
-        }
-    }
-}
-
-/// Subtle floating hearts animation triggered on the Hero card when tapping "Nhớ bạn".
-private struct HeroHeartBurstOverlay: View {
-    let trigger: Int
-    @State private var visible = false
-    @State private var risen = false
-
-    var body: some View {
-        ZStack {
-            if visible {
-                ForEach(0..<4, id: \.self) { idx in
-                    Image(systemName: "heart.fill")
-                        .font(.system(size: CGFloat(14 + idx * 3)))
-                        .foregroundStyle(Color(red: 1.0, green: 0.72, blue: 0.78))
-                        .offset(
-                            x: CGFloat([-28, 22, -10, 32][idx]),
-                            y: risen ? -82 - CGFloat(idx * 10) : 12
-                        )
-                        .opacity(risen ? 0.0 : 0.95)
-                        .animation(.easeOut(duration: 0.95).delay(Double(idx) * 0.07), value: risen)
-                }
-            }
-        }
-        .onChange(of: trigger) { _, _ in
-            risen = false
-            visible = true
-            Task { @MainActor in
-                try? await Task.sleep(for: .milliseconds(25))
-                risen = true
-                try? await Task.sleep(for: .milliseconds(1200))
-                visible = false
-                risen = false
-            }
         }
     }
 }

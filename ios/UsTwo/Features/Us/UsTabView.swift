@@ -153,8 +153,6 @@ public struct UsTabView: View {
                 .onAppear { env.focusedLetterId = id }
         case .milestones:
             CalendarAndListsView()
-        case .quickInteractions:
-            QuickInteractionsView()
         case .sharedDrawing:
             SharedDrawingView()
         case .duoPhoto:
@@ -224,11 +222,6 @@ public struct FunHubView: View {
                     }
 
                     sectionGroup(title: "Kết nối & Thư giãn") {
-                        NavigationLink(value: UsRoute.quickInteractions) {
-                            UsTwoHairlineRow(title: "Tương tác nhanh", systemImage: "hand.tap")
-                        }
-                        .buttonStyle(.plain)
-
                         if !env.viewerOverrides.hideV2World {
                             Divider().overlay(UsTwoTheme.divider)
                             NavigationLink(value: UsRoute.sharedRoom) {
