@@ -22,6 +22,7 @@ public struct VirtualPetView: View {
     // Live animation & interactive effect state
     @State private var breathe = false
     @State private var isBlinking = false
+    @State private var petHop = false
     @State private var speechBubble: String?
     @State private var activeEffectSymbol: String?
     @State private var effectBurstTrigger = 0
@@ -134,6 +135,13 @@ public struct VirtualPetView: View {
                                     onTap: handleDirectPetTap
                                 )
                                 .frame(width: 220, height: 180)
+                                .scaleEffect(
+                                    pet.isSleeping
+                                        ? (breathe ? 1.012 : 0.988)
+                                        : (petHop ? 1.035 : (breathe ? 1.005 : 0.995))
+                                )
+                                .offset(y: pet.isSleeping ? (breathe ? -1.5 : 1.5) : (petHop ? -7 : 0))
+                                .animation(.spring(response: 0.28, dampingFraction: 0.48), value: petHop)
                                 .accessibilityLabel("Thú cưng 3D của \(pet.name). Kéo để xoay, chụm để thu phóng, chạm để vuốt ve.")
                             }
 
@@ -385,8 +393,16 @@ public struct VirtualPetView: View {
     private func triggerEffect(symbol: String, speech: String) {
         activeEffectSymbol = symbol
         effectBurstTrigger += 1
+        petHop = true
         withAnimation(.spring(response: 0.3, dampingFraction: 0.72)) {
             speechBubble = speech
+        }
+        let currentTrigger = effectBurstTrigger
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(0.42))
+            if effectBurstTrigger == currentTrigger {
+                petHop = false
+            }
         }
         Task { @MainActor in
             try? await Task.sleep(for: .seconds(2.4))

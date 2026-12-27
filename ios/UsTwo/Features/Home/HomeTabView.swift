@@ -15,6 +15,7 @@ import UIKit
 public struct HomeTabView: View {
     @Environment(AppEnvironment.self) private var env
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.scenePhase) private var scenePhase
 
     @ScaledMetric(relativeTo: .title2) private var homeDateFontSize: CGFloat = 25
@@ -183,7 +184,7 @@ public struct HomeTabView: View {
                 displayedMonth = env.clock.now
                 selectedCalendarDate = env.clock.now
                 if !reduceMotion {
-                    withAnimation(.easeInOut(duration: 2.2).repeatForever(autoreverses: true)) {
+                    withAnimation(.easeInOut(duration: 5.8).repeatForever(autoreverses: true)) {
                         heroPulseActive = true
                     }
                 }
@@ -315,6 +316,44 @@ public struct HomeTabView: View {
                             .shadow(color: Color(red: 1.0, green: 0.58, blue: 0.68).opacity(0.68), radius: heroPulseActive ? 5 : 2)
                             .allowsHitTesting(false)
 
+                        let beadProgress: CGFloat = reduceMotion ? 0.5 : (heroPulseActive ? 0.88 : 0.12)
+                        let beadPoint = HeroHeartConnectorShape().leftConnectorPoint(
+                            in: geo.frame(in: .local),
+                            progress: beadProgress
+                        )
+                        let partnerBeadPoint = HeroHeartConnectorShape().rightConnectorPoint(
+                            in: geo.frame(in: .local),
+                            progress: beadProgress
+                        )
+                        Circle()
+                            .fill(
+                                RadialGradient(
+                                    colors: [.white, Color(red: 1.0, green: 0.78, blue: 0.62).opacity(0.96), .clear],
+                                    center: .center,
+                                    startRadius: 0,
+                                    endRadius: 7
+                                )
+                            )
+                            .frame(width: 14, height: 14)
+                            .overlay(Circle().fill(.white).frame(width: 3, height: 3))
+                            .shadow(color: Color(red: 1.0, green: 0.68, blue: 0.53).opacity(0.76), radius: 5)
+                            .position(beadPoint)
+                            .allowsHitTesting(false)
+                        Circle()
+                            .fill(
+                                RadialGradient(
+                                    colors: [.white, Color(red: 1.0, green: 0.78, blue: 0.62).opacity(0.96), .clear],
+                                    center: .center,
+                                    startRadius: 0,
+                                    endRadius: 6
+                                )
+                            )
+                            .frame(width: 12, height: 12)
+                            .overlay(Circle().fill(.white).frame(width: 2.5, height: 2.5))
+                            .shadow(color: Color(red: 1.0, green: 0.68, blue: 0.53).opacity(0.70), radius: 4)
+                            .position(partnerBeadPoint)
+                            .allowsHitTesting(false)
+
                         Image(systemName: "sparkle")
                             .font(.system(size: 9, weight: .semibold))
                             .foregroundStyle(.white.opacity(heroPulseActive ? 0.95 : 0.38))
@@ -352,6 +391,29 @@ public struct HomeTabView: View {
                                 Image(systemName: "heart.fill")
                                     .font(.system(size: 19, weight: .semibold))
                                     .foregroundStyle(Color(red: 1.0, green: 0.714, blue: 0.741))
+                                    .background {
+                                        ZStack {
+                                            Circle()
+                                                .fill(Color(red: 1.0, green: 0.62, blue: 0.66).opacity(0.34))
+                                                .frame(width: 42, height: 42)
+                                                .blur(radius: 7)
+                                            Circle()
+                                                .fill(
+                                                    LinearGradient(
+                                                        colors: [Color(red: 1.0, green: 0.76, blue: 0.71).opacity(0.38), Color(red: 0.62, green: 0.20, blue: 0.30).opacity(0.62)],
+                                                        startPoint: .topLeading,
+                                                        endPoint: .bottomTrailing
+                                                    )
+                                                )
+                                                .frame(width: 32, height: 32)
+                                            Circle()
+                                                .stroke(Color.white.opacity(0.54), lineWidth: 0.8)
+                                                .frame(width: 32, height: 32)
+                                            Circle()
+                                                .stroke(Color(red: 1.0, green: 0.86, blue: 0.76).opacity(0.38), lineWidth: 0.7)
+                                                .frame(width: 25, height: 25)
+                                        }
+                                    }
                                     .scaleEffect(heroPulseActive ? 1.10 : 0.96)
                                 if let days = loveDays {
                                     Text("\(days)")
@@ -447,31 +509,92 @@ public struct HomeTabView: View {
                     .overlay {
                         GeometryReader { geo in
                             ZStack {
+                                Rectangle()
+                                    .fill(
+                                        LinearGradient(
+                                            colors: [.clear, .white.opacity(0.035), .white.opacity(0.24), Color(red: 1.0, green: 0.79, blue: 0.62).opacity(0.12), .clear],
+                                            startPoint: .leading,
+                                            endPoint: .trailing
+                                        )
+                                    )
+                                    .frame(width: geo.size.width * 0.48, height: geo.size.height * 1.35)
+                                    .rotationEffect(.degrees(16))
+                                    .blur(radius: 9)
+                                    .blendMode(.screen)
+                                    .offset(
+                                        x: reduceMotion ? 0 : (heroPulseActive ? geo.size.width * 0.68 : -geo.size.width * 0.68),
+                                        y: reduceMotion ? 0 : (heroPulseActive ? 5 : -5)
+                                    )
+                                    .opacity(reduceMotion ? 0.12 : 0.34)
+                                    .allowsHitTesting(false)
+
                                 Circle()
-                                    .fill(Color(red: 1.0, green: 0.87, blue: 0.72).opacity(heroPulseActive ? 0.36 : 0.14))
-                                    .frame(width: 9, height: 9)
-                                    .blur(radius: 1.2)
+                                    .fill(
+                                        RadialGradient(
+                                            colors: [.white.opacity(heroPulseActive ? 0.82 : 0.38), Color(red: 1.0, green: 0.82, blue: 0.68).opacity(heroPulseActive ? 0.52 : 0.22), .clear],
+                                            center: .center,
+                                            startRadius: 0,
+                                            endRadius: 7
+                                        )
+                                    )
+                                    .frame(width: 14, height: 14)
                                     .position(x: geo.size.width * 0.18, y: heroPulseActive ? 38 : 46)
                                 Circle()
-                                    .fill(Color(red: 1.0, green: 0.82, blue: 0.86).opacity(heroPulseActive ? 0.42 : 0.18))
-                                    .frame(width: 7, height: 7)
-                                    .blur(radius: 0.8)
+                                    .fill(
+                                        RadialGradient(
+                                            colors: [.white.opacity(heroPulseActive ? 0.78 : 0.34), Color(red: 1.0, green: 0.74, blue: 0.80).opacity(heroPulseActive ? 0.56 : 0.24), .clear],
+                                            center: .center,
+                                            startRadius: 0,
+                                            endRadius: 6
+                                        )
+                                    )
+                                    .frame(width: 12, height: 12)
                                     .position(x: geo.size.width * 0.82, y: heroPulseActive ? 54 : 44)
                                 Circle()
-                                    .fill(Color(red: 1.0, green: 0.90, blue: 0.76).opacity(heroPulseActive ? 0.30 : 0.12))
-                                    .frame(width: 8, height: 8)
-                                    .blur(radius: 1.5)
+                                    .fill(
+                                        RadialGradient(
+                                            colors: [.white.opacity(heroPulseActive ? 0.74 : 0.30), Color(red: 1.0, green: 0.88, blue: 0.68).opacity(heroPulseActive ? 0.48 : 0.20), .clear],
+                                            center: .center,
+                                            startRadius: 0,
+                                            endRadius: 7
+                                        )
+                                    )
+                                    .frame(width: 14, height: 14)
                                     .position(x: geo.size.width * 0.48, y: heroPulseActive ? 24 : 32)
+                                Circle()
+                                    .fill(Color(red: 1.0, green: 0.82, blue: 0.68).opacity(heroPulseActive ? 0.28 : 0.14))
+                                    .frame(width: 5, height: 5)
+                                    .blur(radius: 1)
+                                    .position(x: geo.size.width * 0.27, y: geo.size.height * 0.78)
+                                Circle()
+                                    .fill(Color(red: 1.0, green: 0.78, blue: 0.82).opacity(heroPulseActive ? 0.26 : 0.12))
+                                    .frame(width: 6, height: 6)
+                                    .blur(radius: 1.1)
+                                    .position(x: geo.size.width * 0.76, y: geo.size.height * 0.84)
                             }
                         }
                         .allowsHitTesting(false)
                     }
             }
             .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
-            .overlay(
+            .overlay {
                 RoundedRectangle(cornerRadius: 24, style: .continuous)
-                    .stroke(Color.white.opacity(0.18), lineWidth: 1)
-            )
+                    .stroke(
+                        LinearGradient(
+                            colors: [Color(red: 1.0, green: 0.84, blue: 0.69).opacity(0.74), .white.opacity(0.38), Color(red: 1.0, green: 0.70, blue: 0.76).opacity(0.34), .white.opacity(0.20)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        ),
+                        lineWidth: 1.15
+                    )
+            }
+            .overlay {
+                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    .stroke(LinearGradient(colors: [.white.opacity(0.20), .clear, Color(red: 1.0, green: 0.83, blue: 0.68).opacity(0.16)], startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 0.7)
+                    .padding(3)
+                    .allowsHitTesting(false)
+            }
+            .shadow(color: Color(red: 1.0, green: 0.66, blue: 0.56).opacity(0.16), radius: 18, y: 7)
             .shadow(color: Color.black.opacity(0.10), radius: 14, y: 6)
 
             if let coverError {
@@ -771,149 +894,175 @@ public struct HomeTabView: View {
     }
 
     private var homeUpcomingActivitiesSection: some View {
-        let activities = homeCalendarActivities
-
-        return VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 9) {
-                Image(systemName: "calendar.badge.clock")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(UsTwoTheme.accent)
-                    .frame(width: 32, height: 32)
-                    .background(UsTwoTheme.accentSoft, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                Text("Hôm nay & sắp tới")
-                    .font(UsTwoTheme.editorialTitle(19))
-                    .foregroundStyle(UsTwoTheme.textPrimary)
-                Spacer(minLength: 4)
-                Button {
-                    UsTwoHaptics.light()
-                    env.navigateToUs(.calendarAndLists)
-                } label: {
-                    HStack(spacing: 4) {
-                        Text("Xem & thêm")
-                        Image(systemName: "arrow.up.right")
-                    }
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(UsTwoTheme.accent)
-                    .frame(minHeight: 44)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Mở Lịch chung để xem hoặc thêm hoạt động")
-            }
-
-            if let next = activities.first {
+        Group {
+            if let next = homeCalendarActivities.first {
                 Button {
                     selectHomeCalendarDate(next.date)
                 } label: {
-                    HStack(spacing: 12) {
-                        Image(systemName: next.symbolName)
-                            .font(.system(size: 18, weight: .semibold))
-                            .foregroundStyle(UsTwoTheme.accent)
-                            .frame(width: 44, height: 44)
-                            .background(UsTwoTheme.surface.opacity(0.86), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-
-                        VStack(alignment: .leading, spacing: 5) {
-                            HStack(spacing: 6) {
-                                Text(homeActivityDateLabel(next))
-                                    .font(.caption.weight(.bold))
-                                    .foregroundStyle(UsTwoTheme.accent)
-                                if !next.isSpecial {
-                                    Text(formatTimeHHmm(next.date))
-                                        .font(.caption.weight(.semibold))
-                                        .monospacedDigit()
-                                        .foregroundStyle(UsTwoTheme.textSecondary)
-                                }
-                            }
-                            Text(next.title)
-                                .font(UsTwoTheme.editorialTitle(17))
-                                .foregroundStyle(UsTwoTheme.textPrimary)
-                                .lineLimit(2)
-                            if !next.subtitle.isEmpty {
-                                Text(next.subtitle)
-                                    .font(.caption)
-                                    .foregroundStyle(UsTwoTheme.textSecondary)
-                                    .lineLimit(1)
-                            }
-                        }
-                        Spacer(minLength: 0)
-                        Image(systemName: "chevron.right")
-                            .font(.caption.weight(.bold))
-                            .foregroundStyle(UsTwoTheme.textSecondary)
-                    }
-                    .padding(12)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background {
-                        LinearGradient(
-                            colors: [UsTwoTheme.accentSoft, UsTwoTheme.surface],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
-                    }
-                    .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 15, style: .continuous)
-                            .stroke(UsTwoTheme.accent.opacity(0.16), lineWidth: 1)
-                    }
+                    homeUpcomingActivityCard(next)
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("\(homeActivityDateLabel(next)), \(next.title)\(next.subtitle.isEmpty ? "" : ", \(next.subtitle)"). Chạm để xem ngày này trong lịch hai đứa.")
-
-                ForEach(Array(activities.dropFirst())) { activity in
-                    Button {
-                        selectHomeCalendarDate(activity.date)
-                    } label: {
-                        HStack(spacing: 9) {
-                            Circle()
-                                .fill(activity.isSpecial ? UsTwoTheme.accent : UsTwoTheme.sage)
-                                .frame(width: 7, height: 7)
-                            Text(activity.title)
-                                .font(.subheadline.weight(.medium))
-                                .foregroundStyle(UsTwoTheme.textPrimary)
-                                .lineLimit(1)
-                            Spacer(minLength: 4)
-                            Text(homeActivityDateLabel(activity))
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(UsTwoTheme.textSecondary)
-                                .lineLimit(1)
-                        }
-                        .frame(minHeight: 34)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("\(activity.title), \(homeActivityDateLabel(activity)). Chạm để xem ngày này trong lịch hai đứa.")
-                }
+                .accessibilityLabel("\(homeActivityStatusLabel(next)), \(next.title). Chạm để xem ngày này trong lịch hai đứa.")
             } else {
-                HStack(spacing: 10) {
-                    Image(systemName: "sun.max")
-                        .font(.system(size: 17, weight: .medium))
-                        .foregroundStyle(UsTwoTheme.honey)
-                        .frame(width: 42, height: 42)
-                        .background(UsTwoTheme.surface, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("Lịch đang thong thả")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(UsTwoTheme.textPrimary)
-                        Text("Chưa có hoạt động hôm nay hoặc sắp tới.")
-                            .font(.caption)
-                            .foregroundStyle(UsTwoTheme.textSecondary)
-                    }
-                    Spacer(minLength: 0)
+                Button {
+                    selectHomeCalendarDate(env.clock.now)
+                    quickAddDefaultsToAnniversary = false
+                    showQuickAddEventSheet = true
+                } label: {
+                    homeEmptyTodayCard
                 }
-                .padding(11)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(UsTwoTheme.surfaceElevated, in: RoundedRectangle(cornerRadius: 15, style: .continuous))
+                .buttonStyle(.plain)
+                .accessibilityLabel("Hôm nay chưa có hẹn. Thêm cuộc hẹn.")
             }
         }
-        .usTwoCard(cornerRadius: 18, padding: 14)
     }
 
-    private func homeActivityDateLabel(_ activity: CountdownItem) -> String {
-        if activity.daysRemaining == 0 { return "Hôm nay" }
-        if activity.daysRemaining == 1 { return "Ngày mai" }
+    private func homeUpcomingActivityCard(_ activity: CountdownItem) -> some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(spacing: 5) {
+                    Circle()
+                        .fill(UsTwoTheme.accent)
+                        .frame(width: 5, height: 5)
+                    Text(homeActivityStatusLabel(activity))
+                        .font(.caption2.weight(.semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(UsTwoTheme.accent)
+                        .lineLimit(1)
+                }
+
+                Text(activity.title)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(UsTwoTheme.textPrimary)
+                    .lineLimit(1)
+
+                if !activity.isSpecial,
+                   !activity.subtitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    Label(activity.subtitle, systemImage: "mappin")
+                        .font(.caption2)
+                        .foregroundStyle(UsTwoTheme.textSecondary)
+                        .lineLimit(1)
+                }
+            }
+
+            Spacer(minLength: 4)
+            homeUpcomingArtwork(symbol: homeActivityArtworkSymbol(activity), isEmpty: false)
+        }
+        .padding(.horizontal, 13)
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, minHeight: 82, alignment: .leading)
+        .background(homeAgendaCardBackground, in: RoundedRectangle(cornerRadius: 17, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 17, style: .continuous)
+                .stroke(homeAgendaCardBorder, lineWidth: 1)
+        }
+        .contentShape(RoundedRectangle(cornerRadius: 17, style: .continuous))
+    }
+
+    private var homeEmptyTodayCard: some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(spacing: 5) {
+                    Circle()
+                        .fill(UsTwoTheme.accent)
+                        .frame(width: 5, height: 5)
+                    Text("Hôm nay")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(UsTwoTheme.accent)
+                }
+                Text("Tối nay chưa có hẹn")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(UsTwoTheme.textPrimary)
+                    .lineLimit(1)
+                Label("Thêm cuộc hẹn", systemImage: "plus")
+                    .font(.caption2.weight(.medium))
+                    .foregroundStyle(UsTwoTheme.accent)
+            }
+
+            Spacer(minLength: 4)
+            homeUpcomingArtwork(symbol: "calendar", isEmpty: true)
+        }
+        .padding(.horizontal, 13)
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, minHeight: 82, alignment: .leading)
+        .background(homeAgendaCardBackground, in: RoundedRectangle(cornerRadius: 17, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 17, style: .continuous)
+                .stroke(homeAgendaCardBorder, lineWidth: 1)
+        }
+        .contentShape(RoundedRectangle(cornerRadius: 17, style: .continuous))
+    }
+
+    private func homeUpcomingArtwork(symbol: String, isEmpty: Bool) -> some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 15, style: .continuous)
+                .fill(isEmpty ? UsTwoTheme.surface.opacity(colorScheme == .dark ? 0.45 : 0.72) : homeAgendaArtworkBackground)
+            Image(systemName: symbol)
+                .font(.system(size: symbol == "cup.and.saucer.fill" ? 29 : 25, weight: .regular))
+                .symbolRenderingMode(.palette)
+                .foregroundStyle(colorScheme == .dark ? Color(red: 0.94, green: 0.79, blue: 0.72) : Color(red: 0.62, green: 0.34, blue: 0.24))
+            if symbol == "cup.and.saucer.fill" {
+                Image(systemName: "sparkle")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(UsTwoTheme.accent.opacity(0.75))
+                    .offset(x: 17, y: -16)
+            }
+        }
+        .frame(width: 58, height: 58)
+        .accessibilityHidden(true)
+    }
+
+    private var homeAgendaCardBackground: Color {
+        colorScheme == .dark
+            ? Color(red: 0.20, green: 0.15, blue: 0.16)
+            : Color(red: 0.96, green: 0.91, blue: 0.86)
+    }
+
+    private var homeAgendaCardBorder: Color {
+        colorScheme == .dark ? Color.white.opacity(0.06) : Color(red: 0.75, green: 0.61, blue: 0.51).opacity(0.18)
+    }
+
+    private var homeAgendaArtworkBackground: Color {
+        colorScheme == .dark
+            ? Color.white.opacity(0.045)
+            : Color(red: 1.0, green: 0.97, blue: 0.93).opacity(0.82)
+    }
+
+    private func homeActivityArtworkSymbol(_ activity: CountdownItem) -> String {
+        if activity.isSpecial { return "heart.fill" }
+        let title = activity.title.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: Locale(identifier: "vi_VN"))
+        if title.contains("ca phe") || title.contains("coffee") || title.contains("cafe") || title.contains("tra ") {
+            return "cup.and.saucer.fill"
+        }
+        if title.contains("phim") { return "film.fill" }
+        if title.contains("an ") || title.contains("bua") || title.contains("nha hang") { return "fork.knife" }
+        return "calendar"
+    }
+
+    private func homeActivityStatusLabel(_ activity: CountdownItem) -> String {
+        if activity.isSpecial {
+            if activity.daysRemaining == 0 { return "Hôm nay" }
+            if activity.daysRemaining == 1 { return "Ngày mai" }
+            return "Còn \(activity.daysRemaining) ngày"
+        }
+
+        let time = formatTimeHHmm(activity.date)
+        if activity.daysRemaining == 0 {
+            let secondsRemaining = activity.date.timeIntervalSince(env.clock.now)
+            if secondsRemaining >= 3600 {
+                return "Còn \(Int((secondsRemaining / 3600).rounded(.up))) giờ · \(time)"
+            }
+            if secondsRemaining >= 60 {
+                return "Còn \(Int((secondsRemaining / 60).rounded(.up))) phút · \(time)"
+            }
+            return "Hôm nay · \(time)"
+        }
+        if activity.daysRemaining == 1 { return "Ngày mai · \(time)" }
+
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "vi_VN")
         formatter.timeZone = homeGregorianCal.timeZone
-        formatter.dateFormat = "EEE, dd/MM"
+        formatter.dateFormat = "EEE, dd/MM · HH:mm"
         return formatter.string(from: activity.date)
     }
 
@@ -1663,24 +1812,72 @@ public struct HomeTabView: View {
 private struct HeroHeartConnectorShape: Shape {
     func path(in rect: CGRect) -> Path {
         var path = Path()
-        let leftStart = CGPoint(x: max(8, rect.width * 0.326 - 22), y: rect.height * 0.52)
-        let leftHeart = CGPoint(x: rect.width * 0.5 - 15, y: rect.height * 0.15)
-        path.move(to: leftStart)
+        let left = leftCurve(in: rect)
+        path.move(to: left.start)
         path.addCurve(
-            to: leftHeart,
-            control1: CGPoint(x: rect.width * 0.39, y: rect.height * 0.52),
-            control2: CGPoint(x: rect.width * 0.41, y: rect.height * 0.15)
+            to: left.end,
+            control1: left.control1,
+            control2: left.control2
         )
 
-        let rightStart = CGPoint(x: min(rect.width - 8, rect.width * 0.674 + 22), y: rect.height * 0.52)
-        let rightHeart = CGPoint(x: rect.width * 0.5 + 15, y: rect.height * 0.15)
-        path.move(to: rightStart)
+        let right = rightCurve(in: rect)
+        path.move(to: right.start)
         path.addCurve(
-            to: rightHeart,
-            control1: CGPoint(x: rect.width * 0.61, y: rect.height * 0.52),
-            control2: CGPoint(x: rect.width * 0.59, y: rect.height * 0.15)
+            to: right.end,
+            control1: right.control1,
+            control2: right.control2
         )
         return path
+    }
+
+    func leftConnectorPoint(in rect: CGRect, progress: CGFloat) -> CGPoint {
+        point(on: leftCurve(in: rect), progress: progress)
+    }
+
+    func rightConnectorPoint(in rect: CGRect, progress: CGFloat) -> CGPoint {
+        point(on: rightCurve(in: rect), progress: progress)
+    }
+
+    private func leftCurve(in rect: CGRect) -> (start: CGPoint, control1: CGPoint, control2: CGPoint, end: CGPoint) {
+        (
+            CGPoint(x: max(8, rect.width * 0.326 - 22), y: rect.height * 0.52),
+            CGPoint(x: rect.width * 0.39, y: rect.height * 0.52),
+            CGPoint(x: rect.width * 0.41, y: rect.height * 0.15),
+            CGPoint(x: rect.width * 0.5 - 15, y: rect.height * 0.15)
+        )
+    }
+
+    private func rightCurve(in rect: CGRect) -> (start: CGPoint, control1: CGPoint, control2: CGPoint, end: CGPoint) {
+        (
+            CGPoint(x: min(rect.width - 8, rect.width * 0.674 + 22), y: rect.height * 0.52),
+            CGPoint(x: rect.width * 0.61, y: rect.height * 0.52),
+            CGPoint(x: rect.width * 0.59, y: rect.height * 0.15),
+            CGPoint(x: rect.width * 0.5 + 15, y: rect.height * 0.15)
+        )
+    }
+
+    private func point(
+        on curve: (start: CGPoint, control1: CGPoint, control2: CGPoint, end: CGPoint),
+        progress: CGFloat
+    ) -> CGPoint {
+        let t = min(1, max(0, progress))
+        let inverse = 1 - t
+        let inverseSquared = inverse * inverse
+        let tSquared = t * t
+        let startWeight = inverseSquared * inverse
+        let control1Weight = 3 * inverseSquared * t
+        let control2Weight = 3 * inverse * tSquared
+        let endWeight = tSquared * t
+        return CGPoint(
+            x: startWeight * curve.start.x
+                + control1Weight * curve.control1.x
+                + control2Weight * curve.control2.x
+                + endWeight * curve.end.x,
+            y: startWeight * curve.start.y
+                + control1Weight * curve.control1.y
+                + control2Weight * curve.control2.y
+                + endWeight * curve.end.y
+        )
     }
 }
 

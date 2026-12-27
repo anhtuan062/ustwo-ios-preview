@@ -325,11 +325,16 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
 
     public func updateCoupleInfo(coupleId: UUID, name: String, startDate: Date?, timezone: String, dayCounterLabel: String?) async throws {
         let normalizedLabel = CoupleCalendarMath.normalizedCounterLabel(dayCounterLabel)
-        UserDefaults.standard.set(normalizedLabel, forKey: "ustwo.counterLabel.\(coupleId.uuidString)")
+        var dateFormatter = DateFormatter()
+        dateFormatter.calendar = Calendar(identifier: .gregorian)
+        dateFormatter.locale = Locale(identifier: "en_US_POSIX")
+        dateFormatter.timeZone = TimeZone(identifier: timezone) ?? .current
+        dateFormatter.dateFormat = "yyyy-MM-dd"
+        let startDateValue = startDate.map { dateFormatter.string(from: $0) }
 
         struct FullUpdate: Encodable {
             let relationship_name: String
-            let start_date: Date?
+            let start_date: String?
             let timezone: String
             let day_counter_label: String
 
@@ -347,7 +352,7 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
         }
         struct LegacyUpdate: Encodable {
             let relationship_name: String
-            let start_date: Date?
+            let start_date: String?
             let timezone: String
 
             enum CodingKeys: String, CodingKey {
@@ -361,28 +366,54 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
                 try c.encode(timezone, forKey: .timezone)
             }
         }
+        struct UpdatedCouple: Decodable {
+            let id: UUID
+            let start_date: Date?
+        }
+
         let supa = try client()
+        let updated: UpdatedCouple
         do {
-            try await supa.from("couples")
-                .update(FullUpdate(relationship_name: name, start_date: startDate, timezone: timezone, day_counter_label: normalizedLabel))
+            updated = try await supa.from("couples")
+                .update(FullUpdate(relationship_name: name, start_date: startDateValue, timezone: timezone, day_counter_label: normalizedLabel))
                 .eq("id", value: coupleId.uuidString)
+                .select("id,start_date")
+                .single()
                 .execute()
+                .value
         } catch {
             // Backward compatibility if Supabase migration 000019 has not been pushed yet
             let lower = error.localizedDescription.lowercased()
             if lower.contains("day_counter_label") || lower.contains("column") {
                 do {
-                    try await supa.from("couples")
-                        .update(LegacyUpdate(relationship_name: name, start_date: startDate, timezone: timezone))
+                    updated = try await supa.from("couples")
+                        .update(LegacyUpdate(relationship_name: name, start_date: startDateValue, timezone: timezone))
                         .eq("id", value: coupleId.uuidString)
+                        .select("id,start_date")
+                        .single()
                         .execute()
-                    return
+                        .value
                 } catch {
                     throw mapError(error)
                 }
+            } else {
+                throw mapError(error)
             }
-            throw mapError(error)
         }
+
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: timezone) ?? .current
+        let startDateMatches: Bool
+        if let startDate, let persistedDate = updated.start_date {
+            startDateMatches = calendar.isDate(startDate, inSameDayAs: persistedDate)
+        } else {
+            startDateMatches = startDate == nil && updated.start_date == nil
+        }
+        guard updated.id == coupleId, startDateMatches else {
+            throw BackendError.serverError("Máy chủ chưa xác nhận ngày bắt đầu đã lưu. Hãy thử lưu lại.")
+        }
+
+        UserDefaults.standard.set(normalizedLabel, forKey: "ustwo.counterLabel.\(coupleId.uuidString)")
     }
 
     public func fetchSharingSettings(coupleId: UUID) async throws -> SharingSettingsDTO {

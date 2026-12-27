@@ -1059,6 +1059,9 @@ public final class AppEnvironment {
         case .pet:
             selectedTab = .us
             usPath = [.funHub, .sharedRoom, .virtualPet]
+        case .widgetSettings:
+            selectedTab = .us
+            usPath = [.settingsHub, .widgetAndNotify]
         case .pair(let purpose, let code):
             selectedTab = .us
             usPath = [.settingsHub, .widgetAndNotify]

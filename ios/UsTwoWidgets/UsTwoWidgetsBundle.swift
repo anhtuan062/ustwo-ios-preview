@@ -329,7 +329,8 @@ private enum WidgetHTTPSClient {
             return .noPhoto(nil)
         case 401, 403:
             ExtensionKeychain.clearPairing()
-            return .unpaired(shortCode: nil, errorHint: nil)
+            let code = await startPairingIfNeeded(forceNew: false, overrideServerURL: overrideServerURL)
+            return .unpaired(shortCode: code, errorHint: ExtensionKeychain.get("last_error"))
         case 429:
             return .discreetFallback(message: "Đang chờ làm mới")
         default:
@@ -586,12 +587,12 @@ struct UnifiedUsTwoWidgetView: View {
                 message: "Nhấn giữ Widget → Sửa tiện ích → dán URL máy chủ Supabase.",
                 actionTitle: nil
             )
-            .widgetURL(UsTwoDeepLink.home.url)
+            .widgetURL(UsTwoDeepLink.widgetSettings.url)
         } else if !entry.isPaired {
             unpairedCard
                 .widgetURL(
                     entry.pairingCode.map { UsTwoDeepLink.pair(purpose: "widgetkit", code: $0).url }
-                        ?? UsTwoDeepLink.home.url
+                        ?? UsTwoDeepLink.widgetSettings.url
                 )
         } else if family == .systemMedium {
             mediumUnifiedLayout

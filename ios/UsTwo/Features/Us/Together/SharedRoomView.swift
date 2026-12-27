@@ -17,11 +17,12 @@ public struct SharedRoomView: View {
     )
     @State private var loveTree = LoveTreeState(level: 1, growthPoints: 30, isBlooming: false, attachedMomentIds: [])
     @State private var placements: [RoomPlacementItem] = [
-        RoomPlacementItem(itemCode: "sofa_cream", x: 0.42, y: 0.69),
+        RoomPlacementItem(itemCode: "sofa_cream", x: 0.35, y: 0.69),
         RoomPlacementItem(itemCode: "frame_wall", x: 0.80, y: 0.32),
-        RoomPlacementItem(itemCode: "plant_monstera", x: 0.84, y: 0.68)
+        RoomPlacementItem(itemCode: "plant_monstera", x: 0.80, y: 0.68)
     ]
     @State private var savedPlacementsSnapshot: [RoomPlacementItem] = []
+    @State private var dragOrigins: [String: CGPoint] = [:]
     @State private var ownedCodes: Set<String> = ["bed_linen", "sofa_cream", "table_oak", "frame_wall"]
     @State private var catalog: [RoomCatalogItem] = []
     @State private var selectedFramedMomentId: UUID?
@@ -305,11 +306,21 @@ public struct SharedRoomView: View {
                             DragGesture()
                                 .onChanged { val in
                                     selectedEditingItemCode = item.itemCode
-                                    let minY: Double = (item.itemCode == "frame_wall") ? 0.16 : 0.44
-                                    let maxY: Double = (item.itemCode == "frame_wall") ? 0.50 : 0.88
-                                    item.x = max(0.10, min(0.90, val.location.x / max(geo.size.width, 1)))
-                                    item.y = max(minY, min(maxY, val.location.y / max(geo.size.height, 1)))
+                                    if dragOrigins[item.itemCode] == nil {
+                                        dragOrigins[item.itemCode] = CGPoint(x: CGFloat(item.x), y: CGFloat(item.y))
+                                    }
+                                    guard let origin = dragOrigins[item.itemCode] else { return }
+                                    let proposed = clampedPlacement(
+                                        for: item.itemCode,
+                                        x: Double(origin.x) + Double(val.translation.width / max(geo.size.width, 1)),
+                                        y: Double(origin.y) + Double(val.translation.height / max(geo.size.height, 1))
+                                    )
+                                    if canPlace(item.itemCode, at: proposed, among: placements, excluding: item.itemCode) {
+                                        item.x = proposed.x
+                                        item.y = proposed.y
+                                    }
                                 }
+                                .onEnded { _ in dragOrigins[item.itemCode] = nil }
                         )
                     }
                 } else if placements.contains(where: { $0.itemCode == "frame_wall" }) {
@@ -639,17 +650,105 @@ public struct SharedRoomView: View {
     }
 
     private func defaultPosition(for code: String) -> (x: Double, y: Double) {
+        let preferred: (x: Double, y: Double)
         switch code {
-        case "sofa_cream": return (0.42, 0.69)
-        case "bed_linen": return (0.24, 0.72)
-        case "table_oak": return (0.50, 0.82)
-        case "frame_wall": return (0.80, 0.32)
-        case "lamp_warm": return (0.14, 0.68)
-        case "plant_monstera": return (0.84, 0.72)
-        case "rug_rose": return (0.48, 0.84)
-        case "bookshelf_mini": return (0.14, 0.56)
-        default: return (0.50, 0.70)
+        case "sofa_cream": preferred = (0.35, 0.69)
+        case "bed_linen": preferred = (0.75, 0.76)
+        case "table_oak": preferred = (0.52, 0.52)
+        case "frame_wall": preferred = (0.80, 0.32)
+        case "lamp_warm": preferred = (0.65, 0.83)
+        case "plant_monstera": preferred = (0.80, 0.68)
+        case "rug_rose": preferred = (0.50, 0.84)
+        case "bookshelf_mini": preferred = (0.14, 0.55)
+        default: preferred = (0.50, 0.70)
         }
+        return nearestOpenPosition(for: code, around: preferred, among: placements)
+    }
+
+    private func footprint(for code: String) -> (width: Double, height: Double)? {
+        switch code {
+        case "sofa_cream": return (0.58, 0.15)
+        case "bed_linen": return (0.42, 0.20)
+        case "table_oak": return (0.32, 0.14)
+        case "frame_wall": return (0.15, 0.18)
+        case "lamp_warm": return (0.18, 0.12)
+        case "plant_monstera": return (0.30, 0.15)
+        case "bookshelf_mini": return (0.20, 0.08)
+        case "rug_rose": return nil // Rugs intentionally sit under furniture.
+        default: return (0.18, 0.18)
+        }
+    }
+
+    private func clampedPlacement(for code: String, x: Double, y: Double) -> (x: Double, y: Double) {
+        let size = footprint(for: code) ?? (0.08, 0.08)
+        let halfWidth = size.width / 2 + 0.02
+        let halfHeight = size.height / 2 + 0.02
+        let minY = code == "frame_wall" ? 0.16 : 0.44
+        let maxY = code == "frame_wall" ? 0.50 : 0.88
+        return (
+            min(0.96 - halfWidth, max(0.04 + halfWidth, x)),
+            min(maxY, max(minY, y))
+        )
+    }
+
+    private func canPlace(
+        _ code: String,
+        at position: (x: Double, y: Double),
+        among existing: [RoomPlacementItem],
+        excluding excludedCode: String? = nil
+    ) -> Bool {
+        guard let size = footprint(for: code) else { return true }
+        for other in existing where other.itemCode != excludedCode {
+            guard let otherSize = footprint(for: other.itemCode) else { continue }
+            let overlapsX = abs(position.x - other.x) < (size.width + otherSize.width) / 2 + 0.006
+            let overlapsY = abs(position.y - other.y) < (size.height + otherSize.height) / 2 + 0.006
+            if overlapsX && overlapsY { return false }
+        }
+        return true
+    }
+
+    private func nearestOpenPosition(
+        for code: String,
+        around preferred: (x: Double, y: Double),
+        among existing: [RoomPlacementItem]
+    ) -> (x: Double, y: Double) {
+        let origin = clampedPlacement(for: code, x: preferred.x, y: preferred.y)
+        var candidates = [origin]
+        let yRange: ClosedRange<Double> = code == "frame_wall" ? 0.22...0.46 : 0.48...0.88
+        for x in stride(from: 0.14, through: 0.86, by: 0.08) {
+            for y in stride(from: yRange.lowerBound, through: yRange.upperBound, by: 0.08) {
+                candidates.append(clampedPlacement(for: code, x: x, y: y))
+            }
+        }
+        return candidates
+            .sorted {
+                pow($0.x - origin.x, 2) + pow($0.y - origin.y, 2)
+                    < pow($1.x - origin.x, 2) + pow($1.y - origin.y, 2)
+            }
+            .first(where: { canPlace(code, at: $0, among: existing) }) ?? origin
+    }
+
+    private func resolveOverlappingPlacements(_ source: [RoomPlacementItem]) -> [RoomPlacementItem] {
+        var seenCodes = Set<String>()
+        let uniqueSource = source.filter { seenCodes.insert($0.itemCode).inserted }
+        let priority: [String: Int] = [
+            "plant_monstera": 0, "sofa_cream": 1, "bed_linen": 2,
+            "bookshelf_mini": 3, "table_oak": 4, "lamp_warm": 5,
+            "rug_rose": 6, "frame_wall": 7
+        ]
+        let ordered = uniqueSource.sorted {
+            (priority[$0.itemCode] ?? 8) < (priority[$1.itemCode] ?? 8)
+        }
+        var resolved: [RoomPlacementItem] = []
+        for var item in ordered {
+            let preferred = clampedPlacement(for: item.itemCode, x: item.x, y: item.y)
+            let position = nearestOpenPosition(for: item.itemCode, around: preferred, among: resolved)
+            item.x = position.x
+            item.y = position.y
+            resolved.append(item)
+        }
+        let byCode = Dictionary(uniqueKeysWithValues: resolved.map { ($0.itemCode, $0) })
+        return uniqueSource.compactMap { byCode[$0.itemCode] }
     }
 
     private func shortItemTitle(_ code: String) -> String {
@@ -674,7 +773,13 @@ public struct SharedRoomView: View {
         if let loadedPet = try? await env.gateway.fetchPet(coupleId: cid) { pet = loadedPet }
         if let loadedTree = try? await env.gateway.fetchLoveTree(coupleId: cid) { loveTree = loadedTree }
         if let state = try? await env.gateway.fetchRoomState(coupleId: cid) {
-            if !state.placements.isEmpty { placements = state.placements }
+            let source = state.placements.isEmpty ? placements : state.placements
+            let arranged = resolveOverlappingPlacements(source)
+            placements = arranged
+            savedPlacementsSnapshot = arranged
+            if !state.placements.isEmpty && arranged != state.placements {
+                feedbackMessage = "Đã tách các món đang chồng lấn. Lưu phòng để đồng bộ bố trí mới."
+            }
             if !state.ownedCodes.isEmpty { ownedCodes.formUnion(state.ownedCodes) }
             catalog = state.catalog
         }

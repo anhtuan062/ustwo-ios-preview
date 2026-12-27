@@ -212,10 +212,29 @@ private enum Companion3DSceneBuilder {
             asset.scale = SIMD3<Float>(repeating: size)
             asset.position.y = -0.35 * (1 - size)
             addPetAccessories(to: asset, hungry: hungry, happy: happy, outfit: outfit)
+            if happy { addPetCelebration(in: asset) }
             parent.addChild(asset)
             return
         }
         buildPet(in: parent, species: species, sleeping: sleeping, hungry: hungry, happy: happy, outfit: outfit, stage: stage)
+        if happy { addPetCelebration(in: parent) }
+    }
+
+    private static func addPetCelebration(in parent: Entity) {
+        let rose = UIColor(red: 0.96, green: 0.43, blue: 0.54, alpha: 1)
+        let honey = UIColor(red: 1.0, green: 0.77, blue: 0.34, alpha: 1)
+        for (index, point) in [
+            SIMD3<Float>(-0.33, 0.48, 0.10),
+            SIMD3<Float>(0.33, 0.52, 0.08),
+            SIMD3<Float>(0.02, 0.62, -0.03)
+        ].enumerated() {
+            let tint = index == 1 ? honey : rose
+            sphere(SIMD3<Float>(0.018, 0.018, 0.018), color: tint, at: point, in: parent)
+            let vertical = box(SIMD3<Float>(0.008, 0.055, 0.008), color: tint, at: point, in: parent)
+            vertical.orientation = simd_quatf(angle: .pi / 4, axis: SIMD3<Float>(0, 0, 1))
+            let horizontal = box(SIMD3<Float>(0.055, 0.008, 0.008), color: tint, at: point, in: parent)
+            horizontal.orientation = simd_quatf(angle: .pi / 4, axis: SIMD3<Float>(0, 0, 1))
+        }
     }
 
     private static func addPetAccessories(to parent: Entity, hungry: Bool, happy: Bool, outfit: String?) {
@@ -232,27 +251,80 @@ private enum Companion3DSceneBuilder {
         }
     }
 
-    private static func addTreeModel(in parent: Entity, level: Int, blooming: Bool) async {
+    private static func addTreeModel(in parent: Entity, level: Int, blooming: Bool, sizeMultiplier: Float = 1) async {
         if let asset = try? await Entity(named: "UstwoLoveTree", in: .main) {
             let clampedLevel = min(4, max(1, level))
-            let size = min(1.06, 0.84 + Float(clampedLevel) * 0.055)
+            let size = min(1.06, 0.84 + Float(clampedLevel) * 0.055) * sizeMultiplier
             asset.scale = SIMD3<Float>(repeating: size)
             asset.position.y = -0.37 * (1 - size)
             if blooming || clampedLevel >= 4 {
-                let petals = UIColor(red: 0.93, green: 0.58, blue: 0.63, alpha: 1)
-                let centers = UIColor(red: 1, green: 0.84, blue: 0.47, alpha: 1)
-                for point in [
-                    SIMD3<Float>(-0.16, 0.23, 0.08), SIMD3<Float>(0.12, 0.31, 0.08),
-                    SIMD3<Float>(0.02, 0.17, 0.13), SIMD3<Float>(0.17, 0.24, 0.08)
-                ] {
-                    sphere(SIMD3<Float>(0.032, 0.032, 0.028), color: petals, at: point, in: asset)
-                    sphere(SIMD3<Float>(0.012, 0.012, 0.012), color: centers, at: point + SIMD3<Float>(0, 0, 0.025), in: asset)
-                }
+                addTreeFlowers(to: asset)
             }
+            addTreeCanopyAccents(to: asset)
             parent.addChild(asset)
             return
         }
-        buildTree(in: parent, level: level, blooming: blooming)
+        let fallback = Entity()
+        fallback.scale = SIMD3<Float>(repeating: sizeMultiplier)
+        fallback.position.y = -0.37 * (1 - sizeMultiplier)
+        parent.addChild(fallback)
+        buildTree(in: fallback, level: level, blooming: blooming)
+        if blooming || level >= 4 { addTreeFlowers(to: fallback) }
+        addTreeCanopyAccents(to: fallback)
+    }
+
+    private static func addTreeFlowers(to parent: Entity) {
+        let petals = UIColor(red: 0.93, green: 0.58, blue: 0.63, alpha: 1)
+        let centers = UIColor(red: 1, green: 0.84, blue: 0.47, alpha: 1)
+        let points = [
+            SIMD3<Float>(-0.16, 0.23, 0.08), SIMD3<Float>(0.12, 0.31, 0.08),
+            SIMD3<Float>(0.02, 0.17, 0.13), SIMD3<Float>(0.17, 0.24, 0.08)
+        ]
+        let offsets = [
+            SIMD3<Float>(0.024, 0, 0), SIMD3<Float>(0.008, 0.022, 0),
+            SIMD3<Float>(-0.019, 0.014, 0), SIMD3<Float>(-0.019, -0.014, 0),
+            SIMD3<Float>(0.008, -0.022, 0)
+        ]
+        for point in points {
+            for offset in offsets {
+                sphere(SIMD3<Float>(0.018, 0.013, 0.010), color: petals, at: point + offset, in: parent)
+            }
+            sphere(SIMD3<Float>(0.011, 0.011, 0.011), color: centers, at: point + SIMD3<Float>(0, 0, 0.018), in: parent)
+        }
+    }
+
+    private static func addTreeCanopyAccents(to parent: Entity) {
+        let veins = UIColor(red: 0.13, green: 0.31, blue: 0.18, alpha: 0.78)
+        let leafDetails: [(SIMD3<Float>, Float)] = [
+            (SIMD3<Float>(-0.23, 0.24, 0.09), -0.72),
+            (SIMD3<Float>(-0.15, 0.37, 0.10), -0.38),
+            (SIMD3<Float>(-0.02, 0.41, 0.10), -0.10),
+            (SIMD3<Float>(0.13, 0.37, 0.10), 0.34),
+            (SIMD3<Float>(0.23, 0.25, 0.09), 0.68),
+            (SIMD3<Float>(0.12, 0.15, 0.11), 0.50),
+            (SIMD3<Float>(-0.12, 0.15, 0.11), -0.50)
+        ]
+        let greens = [
+            UIColor(red: 0.30, green: 0.61, blue: 0.34, alpha: 1),
+            UIColor(red: 0.43, green: 0.70, blue: 0.40, alpha: 1),
+            UIColor(red: 0.24, green: 0.52, blue: 0.29, alpha: 1)
+        ]
+        for (index, detail) in leafDetails.enumerated() {
+            let leaf = sphere(
+                SIMD3<Float>(0.072, 0.036, 0.018),
+                color: greens[index % greens.count],
+                at: detail.0,
+                in: parent
+            )
+            leaf.orientation = simd_quatf(angle: detail.1, axis: SIMD3<Float>(0, 0, 1))
+            let vein = box(
+                SIMD3<Float>(0.004, 0.052, 0.003),
+                color: veins,
+                at: detail.0,
+                in: parent
+            )
+            vein.orientation = simd_quatf(angle: detail.1, axis: SIMD3<Float>(0, 0, 1))
+        }
     }
 
     private static func addLighting(to parent: Entity) {
@@ -460,8 +532,8 @@ private enum Companion3DSceneBuilder {
         let wood = UIColor(red: 0.59, green: 0.42, blue: 0.29, alpha: 1)
 
         for item in placements {
-            let x = Float((item.x - 0.5) * 0.92)
-            let z = Float((item.y - 0.66) * 0.72)
+            let x = Float((item.x - 0.5) * 1.08)
+            let z = Float((item.y - 0.66) * 1.65)
             switch item.itemCode {
             case "sofa_cream":
                 buildSofa(in: parent, at: SIMD3<Float>(x, -0.18, z))
@@ -477,7 +549,7 @@ private enum Companion3DSceneBuilder {
                 let plant = Entity()
                 plant.position = SIMD3<Float>(x, 0.05, z)
                 parent.addChild(plant)
-                await addTreeModel(in: plant, level: treeLevel, blooming: treeBlooming)
+                await addTreeModel(in: plant, level: treeLevel, blooming: treeBlooming, sizeMultiplier: 0.50)
             case "rug_rose":
                 let rug = sphere(SIMD3<Float>(0.35, 0.025, 0.23), color: UIColor(red: 0.77, green: 0.50, blue: 0.48, alpha: 1), at: SIMD3<Float>(x, -0.315, z), in: parent)
                 rug.orientation = simd_quatf(angle: .pi / 2, axis: SIMD3<Float>(1, 0, 0))
@@ -521,9 +593,9 @@ private enum Companion3DSceneBuilder {
 
         if !placements.contains(where: { $0.itemCode == "plant_monstera" }) {
             let plant = Entity()
-            plant.position = SIMD3<Float>(0.39, 0.05, 0.18)
+            plant.position = SIMD3<Float>(0.41, 0.05, -0.13)
             parent.addChild(plant)
-            await addTreeModel(in: plant, level: treeLevel, blooming: treeBlooming)
+            await addTreeModel(in: plant, level: treeLevel, blooming: treeBlooming, sizeMultiplier: 0.50)
         }
         if !placements.contains(where: { $0.itemCode == "sofa_cream" }) {
             let pet = Entity()

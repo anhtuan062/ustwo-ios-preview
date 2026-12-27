@@ -18,6 +18,8 @@ public struct LoveTreeView: View {
     @State private var isWatering = false
     @State private var waterShowerActive = false
     @State private var swayPhase = false
+    @State private var treeRustleActive = false
+    @State private var treeTouchTrigger = 0
     @State private var statusMessage: String?
     @State private var errorMessage: String?
 
@@ -109,10 +111,19 @@ public struct LoveTreeView: View {
                                     endPoint: .bottom
                                 )
                                 Interactive3DCompanionView(
-                                    scene: .tree(level: tree.level, isBlooming: tree.isBlooming || tree.level >= 4)
+                                    scene: .tree(level: tree.level, isBlooming: tree.isBlooming || tree.level >= 4),
+                                    onTap: handleTreeTouch
                                 )
+                                .accessibilityLabel("Cây tình yêu cấp \(tree.level)")
+                                .accessibilityHint("Chạm cây để làm lá rung. Kéo để xoay, chụm hai ngón tay để phóng to.")
+                                .rotationEffect(.degrees(swayPhase ? -0.9 : 0.9), anchor: .bottom)
+                                .animation(.easeInOut(duration: 2.8).repeatForever(autoreverses: true), value: swayPhase)
                                 if waterShowerActive && !reduceMotion {
                                     WaterDropletShowerView()
+                                        .allowsHitTesting(false)
+                                }
+                                if treeRustleActive && !reduceMotion {
+                                    TreeRustleParticleBurstView(trigger: treeTouchTrigger)
                                         .allowsHitTesting(false)
                                 }
                             }
@@ -214,9 +225,7 @@ public struct LoveTreeView: View {
         .sheet(isPresented: $showLedgerSheet) { ledgerSheet }
         .task {
             if !reduceMotion {
-                withAnimation(.easeInOut(duration: 2.8).repeatForever(autoreverses: true)) {
-                    swayPhase = true
-                }
+                swayPhase = true
             }
             await loadState()
         }
@@ -367,6 +376,19 @@ public struct LoveTreeView: View {
             }
         } catch {
             errorMessage = "Chưa kết nối được máy chủ: \(error.localizedDescription)"
+        }
+    }
+
+    private func handleTreeTouch() {
+        treeTouchTrigger += 1
+        treeRustleActive = true
+        UsTwoHaptics.light()
+        let trigger = treeTouchTrigger
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(1.15))
+            if treeTouchTrigger == trigger {
+                treeRustleActive = false
+            }
         }
     }
 }
@@ -579,5 +601,29 @@ private struct WaterDropletShowerView: View {
             }
         }
         .onAppear { fall = true }
+    }
+}
+
+private struct TreeRustleParticleBurstView: View {
+    @State private var rise = false
+    let trigger: Int
+    private let particles: [(x: CGFloat, delay: Double)] = [
+        (-56, 0.00), (-34, 0.08), (-12, 0.16), (12, 0.04), (36, 0.12), (58, 0.20)
+    ]
+
+    var body: some View {
+        ZStack {
+            ForEach(Array(particles.enumerated()), id: \.offset) { index, particle in
+                Image(systemName: index.isMultiple(of: 3) ? "sparkle" : "leaf.fill")
+                    .font(.system(size: index.isMultiple(of: 3) ? 12 : 15, weight: .medium))
+                    .foregroundStyle(index.isMultiple(of: 2) ? UsTwoTheme.sage : UsTwoTheme.honey)
+                    .rotationEffect(.degrees(rise ? Double(index * 28 - 50) : 0))
+                    .offset(x: particle.x, y: rise ? -70 - CGFloat(index % 3) * 10 : 20)
+                    .opacity(rise ? 0 : 0.95)
+                    .animation(.easeOut(duration: 0.95).delay(particle.delay), value: rise)
+            }
+        }
+        .id(trigger)
+        .onAppear { rise = true }
     }
 }
