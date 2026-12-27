@@ -141,40 +141,48 @@ public enum CameraMediaProcessor {
         let rawSeconds = max(0.2, CMTimeGetSeconds(durationCM))
         let clampedSeconds = min(rawSeconds, maxDurationSeconds)
 
-        let outURL = FileManager.default.temporaryDirectory.appendingPathComponent("ustwo_vid_\(UUID().uuidString).mp4")
-        try? FileManager.default.removeItem(at: outURL)
+        let compatible = AVAssetExportSession.exportPresets(compatibleWith: asset)
+        // Prefer crisp 1080p HD -> 720p HD -> HighestQuality -> MediumQuality fallback so 15s clips stay razor sharp under 25MB
+        let candidatePresets: [String] = [
+            AVAssetExportPreset1920x1080,
+            AVAssetExportPreset1280x720,
+            AVAssetExportPresetHighestQuality,
+            AVAssetExportPresetMediumQuality,
+            AVAssetExportPresetPassthrough
+        ].filter { compatible.contains($0) }
 
-        let preset = AVAssetExportSession.exportPresets(compatibleWith: asset).contains(AVAssetExportPresetMediumQuality)
-            ? AVAssetExportPresetMediumQuality
-            : AVAssetExportPresetPassthrough
-
-        guard let exporter = AVAssetExportSession(asset: asset, presetName: preset) else { return nil }
-        exporter.outputURL = outURL
-        exporter.outputFileType = .mp4
-        exporter.shouldOptimizeForNetworkUse = true
-        if rawSeconds > maxDurationSeconds {
-            exporter.timeRange = CMTimeRange(
-                start: .zero,
-                duration: CMTime(seconds: maxDurationSeconds, preferredTimescale: 600)
-            )
-        }
-
-        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
-            exporter.exportAsynchronously {
-                cont.resume()
+        let maxBytes = 24_500_000
+        for preset in candidatePresets {
+            let outURL = FileManager.default.temporaryDirectory.appendingPathComponent("ustwo_vid_\(UUID().uuidString).mp4")
+            try? FileManager.default.removeItem(at: outURL)
+            guard let exporter = AVAssetExportSession(asset: asset, presetName: preset) else { continue }
+            exporter.outputURL = outURL
+            exporter.outputFileType = .mp4
+            exporter.shouldOptimizeForNetworkUse = true
+            if rawSeconds > maxDurationSeconds {
+                exporter.timeRange = CMTimeRange(
+                    start: .zero,
+                    duration: CMTime(seconds: maxDurationSeconds, preferredTimescale: 600)
+                )
             }
-        }
 
-        defer { try? FileManager.default.removeItem(at: outURL) }
-        guard exporter.status == .completed,
-              let mp4Data = try? Data(contentsOf: outURL),
-              !mp4Data.isEmpty,
-              mp4Data.count <= 25_000_000 else {
-            return nil
-        }
+            await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+                exporter.exportAsynchronously {
+                    cont.resume()
+                }
+            }
 
-        let thumbData = extractVideoThumbnailData(from: outURL, maxDimension: 480) ?? Data()
-        return ProcessedVideo(mp4Data: mp4Data, thumbnailJpegData: thumbData, durationSeconds: clampedSeconds)
+            if exporter.status == .completed,
+               let mp4Data = try? Data(contentsOf: outURL),
+               !mp4Data.isEmpty,
+               mp4Data.count <= maxBytes {
+                let thumbData = extractVideoThumbnailData(from: outURL, maxDimension: 960) ?? Data()
+                try? FileManager.default.removeItem(at: outURL)
+                return ProcessedVideo(mp4Data: mp4Data, thumbnailJpegData: thumbData, durationSeconds: clampedSeconds)
+            }
+            try? FileManager.default.removeItem(at: outURL)
+        }
+        return nil
     }
 
     /// Applies a subtle on-device CoreImage color look to a UIImage (orientation preserved).
@@ -588,7 +596,11 @@ public final class LiveCameraController: NSObject, ObservableObject {
         let wantFront = isUsingFrontCamera
         sessionQueue.async { [weak self, session, photoOutput, movieOutput] in
             session.beginConfiguration()
-            session.sessionPreset = .high
+            if session.canSetSessionPreset(.hd1920x1080) {
+                session.sessionPreset = .hd1920x1080
+            } else {
+                session.sessionPreset = .high
+            }
             session.inputs.forEach { session.removeInput($0) }
 
             let device = Self.selectBestCameraDevice(front: wantFront)
