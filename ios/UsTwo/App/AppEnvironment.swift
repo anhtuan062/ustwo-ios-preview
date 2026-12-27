@@ -588,6 +588,26 @@ public final class AppEnvironment {
         try await gateway.reactToMoment(coupleId: couple.id, momentId: moment.id, emoji: emoji)
     }
 
+    public func deleteMoment(_ moment: MomentItem) async throws {
+        guard moment.senderId == activeUserId else {
+            throw BackendError.forbidden("Chỉ người đăng mới có thể xóa khoảnh khắc này.")
+        }
+        try await gateway.deleteMoment(momentId: moment.id)
+        moments.removeAll { $0.id == moment.id }
+        partnerMoments.removeAll { $0.id == moment.id }
+        momentReactions.removeValue(forKey: moment.id)
+        savedMomentIds.remove(moment.id)
+        if selectedHomeMomentId == moment.id {
+            selectedHomeMomentId = moments.first?.id
+        }
+        for idx in messages.indices where messages[idx].momentId == moment.id {
+            messages[idx].recalledAt = clock.now
+            messages[idx].body = nil
+            messages[idx].isPinned = false
+        }
+        updateWidgetSnapshot()
+    }
+
     public func updateSelfBirthday(_ birthday: Date?) async throws {
         try await gateway.updateProfileBirthday(birthday)
         self.couple?.selfBirthday = birthday
@@ -830,6 +850,8 @@ public final class AppEnvironment {
             partnerStatusText: AppEnvironment.formatStatusDisplay(activeSt),
             partnerMoodEmoji: activeSt?.moodEmoji,
             partnerBatteryPercent: activeSt?.batteryLevel,
+            partnerIsCharging: activeSt?.isCharging,
+            partnerLocationLabel: locationService.partnerLocation?.placeLabel,
             approximateDistanceText: distText
         )
 

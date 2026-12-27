@@ -9,6 +9,9 @@ public struct JournalView: View {
     @Environment(AppEnvironment.self) private var env
     @State private var entries: [JournalEntryItem] = []
     @State private var selectedEntry: JournalEntryItem?
+    @State private var editingEntry: JournalEntryItem?
+    @State private var existingEditingMediaId: UUID?
+    @State private var pendingDeleteEntry: JournalEntryItem?
     @State private var showComposer = false
 
     @State private var draftTitle = ""
@@ -37,6 +40,8 @@ public struct JournalView: View {
                             .foregroundStyle(UsTwoTheme.textPrimary)
                         Spacer()
                         Button {
+                            editingEntry = nil
+                            existingEditingMediaId = nil
                             loadSavedDraftIfAny()
                             showComposer = true
                         } label: {
@@ -76,6 +81,26 @@ public struct JournalView: View {
         .navigationBarTitleDisplayMode(.inline)
         .sheet(isPresented: $showComposer) { composerSheet }
         .sheet(item: $selectedEntry) { entry in readerSheet(entry) }
+        .confirmationDialog(
+            "Xóa trang nhật ký này?",
+            isPresented: Binding(
+                get: { pendingDeleteEntry != nil },
+                set: { if !$0 { pendingDeleteEntry = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            Button("Xóa vĩnh viễn", role: .destructive) {
+                if let target = pendingDeleteEntry {
+                    pendingDeleteEntry = nil
+                    Task { await deleteEntry(target) }
+                }
+            }
+            Button("Hủy", role: .cancel) { pendingDeleteEntry = nil }
+        } message: {
+            if let target = pendingDeleteEntry {
+                Text("\"\(target.title)\" sẽ bị xóa khỏi Nhật ký chung.")
+            }
+        }
         .task {
             if let cid = env.couple?.id {
                 entries = ((try? await env.gateway.fetchJournal(coupleId: cid)) ?? [])
@@ -108,6 +133,18 @@ public struct JournalView: View {
                             JournalCardView(entry: entry)
                         }
                         .buttonStyle(.plain)
+                        .contextMenu {
+                            Button {
+                                startEditingEntry(entry)
+                            } label: {
+                                Label("Sửa trang nhật ký", systemImage: "pencil")
+                            }
+                            Button(role: .destructive) {
+                                pendingDeleteEntry = entry
+                            } label: {
+                                Label("Xóa trang nhật ký", systemImage: "trash")
+                            }
+                        }
 
                         Divider().overlay(UsTwoTheme.divider)
                     }
@@ -158,6 +195,27 @@ public struct JournalView: View {
             }
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItemGroup(placement: .topBarLeading) {
+                    Button {
+                        UsTwoHaptics.light()
+                        selectedEntry = nil
+                        startEditingEntry(entry)
+                    } label: {
+                        Image(systemName: "pencil")
+                            .foregroundStyle(UsTwoTheme.accent)
+                    }
+                    .accessibilityLabel("Sửa trang nhật ký")
+
+                    Button {
+                        UsTwoHaptics.light()
+                        selectedEntry = nil
+                        pendingDeleteEntry = entry
+                    } label: {
+                        Image(systemName: "trash")
+                            .foregroundStyle(UsTwoTheme.statusDanger)
+                    }
+                    .accessibilityLabel("Xóa trang nhật ký")
+                }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Đóng") { selectedEntry = nil }
                 }
@@ -199,9 +257,10 @@ public struct JournalView: View {
                                 .foregroundStyle(UsTwoTheme.accent)
                         }
                     }
-                    if draftPhotoData != nil {
+                    if draftPhotoData != nil || existingEditingMediaId != nil {
                         Button("Bỏ ảnh", role: .destructive) {
                             draftPhotoData = nil
+                            existingEditingMediaId = nil
                         }
                         .font(.caption)
                     }
@@ -214,12 +273,12 @@ public struct JournalView: View {
                 }
             }
             .scrollDismissesKeyboard(.interactively)
-            .navigationTitle("Viết nhật ký")
+            .navigationTitle(editingEntry == nil ? "Viết nhật ký" : "Sửa nhật ký")
             .navigationBarTitleDisplayMode(.inline)
             .usTwoKeyboardDismissToolbar(label: "Xong")
-            .onChange(of: draftTitle) { _, _ in saveDraftLocally() }
-            .onChange(of: draftBody) { _, _ in saveDraftLocally() }
-            .onChange(of: draftPlace) { _, _ in saveDraftLocally() }
+            .onChange(of: draftTitle) { _, _ in if editingEntry == nil { saveDraftLocally() } }
+            .onChange(of: draftBody) { _, _ in if editingEntry == nil { saveDraftLocally() } }
+            .onChange(of: draftPlace) { _, _ in if editingEntry == nil { saveDraftLocally() } }
             .onChange(of: draftPhotoItem) { _, item in
                 guard let item else { return }
                 Task {
@@ -231,10 +290,14 @@ public struct JournalView: View {
             }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Đóng") { showComposer = false }
+                    Button("Đóng") {
+                        editingEntry = nil
+                        existingEditingMediaId = nil
+                        showComposer = false
+                    }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(isUploadingEntry ? "Đang lưu..." : "Lưu") {
+                    Button(isUploadingEntry ? "Đang lưu" : "Lưu") {
                         Task { await submitNewEntry() }
                     }
                     .fontWeight(.semibold)
@@ -244,14 +307,26 @@ public struct JournalView: View {
         }
     }
 
+    private func startEditingEntry(_ entry: JournalEntryItem) {
+        editingEntry = entry
+        draftTitle = entry.title
+        draftBody = entry.body
+        draftPlace = entry.placeName ?? ""
+        draftDate = entry.entryDate
+        existingEditingMediaId = entry.mediaId
+        draftPhotoData = entry.mediaId.flatMap { env.mediaCache[$0] }
+        showComposer = true
+    }
+
     private func submitNewEntry() async {
         guard let uid = env.activeUserId, let cid = env.couple?.id else { return }
         UsTwoKeyboard.dismiss()
         isUploadingEntry = true
         defer { isUploadingEntry = false }
 
-        var uploadedMediaId: UUID? = nil
-        if let raw = draftPhotoData,
+        var uploadedMediaId: UUID? = existingEditingMediaId
+        let hasNewPhoto = draftPhotoData != nil && (existingEditingMediaId == nil || draftPhotoData != env.mediaCache[existingEditingMediaId!])
+        if hasNewPhoto, let raw = draftPhotoData,
            let processed = CameraMediaProcessor.sanitizeAndCompress(imageData: raw) {
             do {
                 let mid = try await env.gateway.reserveAndUploadMedia(
@@ -272,18 +347,26 @@ public struct JournalView: View {
             }
         }
 
+        let isEdit = editingEntry != nil
         let item = JournalEntryItem(
-            id: UUID(),
-            authorId: uid,
+            id: editingEntry?.id ?? UUID(),
+            authorId: editingEntry?.authorId ?? uid,
             title: draftTitle.trimmingCharacters(in: .whitespaces),
             entryDate: draftDate,
             body: draftBody.trimmingCharacters(in: .whitespacesAndNewlines),
             mediaId: uploadedMediaId,
             placeName: draftPlace.trimmingCharacters(in: .whitespaces).isEmpty ? nil : draftPlace.trimmingCharacters(in: .whitespaces),
-            isReference: false
+            isReference: editingEntry?.isReference ?? false
         )
-        entries.insert(item, at: 0)
-        clearLocalDraft()
+        if let idx = entries.firstIndex(where: { $0.id == item.id }) {
+            entries[idx] = item
+        } else {
+            entries.insert(item, at: 0)
+        }
+        entries.sort { $0.entryDate > $1.entryDate }
+        if !isEdit { clearLocalDraft() }
+        editingEntry = nil
+        existingEditingMediaId = nil
         draftTitle = ""
         draftBody = ""
         draftPlace = ""
@@ -302,6 +385,20 @@ public struct JournalView: View {
         } catch {
             syncError = "Chưa đồng bộ được trang nhật ký. \(error.localizedDescription)"
             pendingRetryEntry = item
+        }
+    }
+
+    private func deleteEntry(_ entry: JournalEntryItem) async {
+        let backup = entries
+        entries.removeAll { $0.id == entry.id }
+        if selectedEntry?.id == entry.id { selectedEntry = nil }
+        do {
+            try await env.gateway.deleteJournalEntry(id: entry.id)
+            syncError = nil
+            UsTwoHaptics.light()
+        } catch {
+            entries = backup
+            syncError = "Chưa xóa được trang nhật ký: \(error.localizedDescription)"
         }
     }
 

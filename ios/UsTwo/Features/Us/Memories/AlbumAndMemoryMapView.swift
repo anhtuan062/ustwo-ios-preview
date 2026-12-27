@@ -1,3 +1,4 @@
+import AVKit
 import CoreLocation
 import MapKit
 import PhotosUI
@@ -28,6 +29,7 @@ public struct AlbumAndMemoryMapView: View {
 
     enum AlbumFilter: String, CaseIterable, Identifiable {
         case all = "Tất cả"
+        case videos = "Video"
         case saved = "Đã lưu"
         case fromPartner = "Từ người ấy"
         case fromSelf = "Của mình"
@@ -39,6 +41,11 @@ public struct AlbumAndMemoryMapView: View {
         env.moments.filter { m in
             switch activeFilter {
             case .all: return true
+            case .videos:
+                if let d = m.localThumbnailData ?? env.mediaCache[m.mediaId] {
+                    return CameraMediaProcessor.isMP4VideoData(d)
+                }
+                return false
             case .saved: return env.savedMomentIds.contains(m.id)
             case .fromPartner: return m.senderId != env.activeUserId
             case .fromSelf: return m.senderId == env.activeUserId
@@ -130,15 +137,25 @@ public struct AlbumAndMemoryMapView: View {
         .sheet(item: $activeDetailPin) { pin in
             MemoryPinDetailSheet(
                 pin: pin,
-                initialPhotoData: pinPhotoDataById[pin.id]
-            ) { updatedMediaId, updatedData in
-                if let idx = pins.firstIndex(where: { $0.id == pin.id }) {
-                    pins[idx].mediaId = updatedMediaId
+                initialPhotoData: pinPhotoDataById[pin.id],
+                onPhotoUpdated: { updatedMediaId, updatedData in
+                    if let idx = pins.firstIndex(where: { $0.id == pin.id }) {
+                        pins[idx].mediaId = updatedMediaId
+                    }
+                    if let updatedData {
+                        pinPhotoDataById[pin.id] = updatedData
+                    }
+                },
+                onPinUpdated: { updatedPin in
+                    if let idx = pins.firstIndex(where: { $0.id == updatedPin.id }) {
+                        pins[idx] = updatedPin
+                    }
+                },
+                onDeleted: {
+                    pins.removeAll { $0.id == pin.id }
+                    pinPhotoDataById.removeValue(forKey: pin.id)
                 }
-                if let updatedData {
-                    pinPhotoDataById[pin.id] = updatedData
-                }
-            }
+            )
         }
         .sheet(isPresented: $showAddPin) {
             MemoryPinPickerSheet(
@@ -470,14 +487,42 @@ private struct AlbumGridTile: View {
     let isSelected: Bool
     let onTap: () -> Void
     @State private var loadedData: Data?
+    @State private var videoPoster: UIImage?
+    @State private var isVideo = false
+
+    private var activeData: Data? {
+        loadedData ?? moment.localThumbnailData ?? env.mediaCache[moment.mediaId]
+    }
 
     var body: some View {
         Button(action: onTap) {
             ZStack(alignment: .topTrailing) {
                 GeometryReader { geo in
-                    Group {
-                        if let data = loadedData ?? moment.localThumbnailData ?? env.mediaCache[moment.mediaId],
-                           let uiImage = UIImage(data: data) {
+                    ZStack(alignment: .bottomLeading) {
+                        if isVideo {
+                            if let poster = videoPoster {
+                                Image(uiImage: poster)
+                                    .resizable()
+                                    .scaledToFill()
+                                    .frame(width: geo.size.width, height: geo.size.width)
+                                    .clipped()
+                            } else {
+                                Color.black.opacity(0.84)
+                                    .frame(width: geo.size.width, height: geo.size.width)
+                            }
+                            HStack(spacing: 3) {
+                                Image(systemName: "play.fill")
+                                    .font(.system(size: 8.5, weight: .bold))
+                                Text("Video")
+                                    .font(.system(size: 9.5, weight: .semibold))
+                            }
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 3)
+                            .background(Color.black.opacity(0.62))
+                            .clipShape(Capsule())
+                            .padding(6)
+                        } else if let data = activeData, let uiImage = UIImage(data: data) {
                             Image(uiImage: uiImage)
                                 .resizable()
                                 .scaledToFill()
@@ -505,8 +550,19 @@ private struct AlbumGridTile: View {
         }
         .buttonStyle(.plain)
         .task(id: moment.mediaId) {
-            if loadedData == nil && moment.localThumbnailData == nil {
-                loadedData = await env.loadMediaData(mediaId: moment.mediaId)
+            var resolved = moment.localThumbnailData ?? env.mediaCache[moment.mediaId]
+            if resolved == nil {
+                resolved = await env.loadMediaData(mediaId: moment.mediaId)
+            }
+            loadedData = resolved
+            if let data = resolved, CameraMediaProcessor.isMP4VideoData(data) {
+                isVideo = true
+                if let thumb = CameraMediaProcessor.extractVideoThumbnailData(fromMP4Data: data, maxDimension: 360) {
+                    videoPoster = UIImage(data: thumb)
+                }
+            } else {
+                isVideo = false
+                videoPoster = nil
             }
         }
     }
@@ -517,8 +573,11 @@ private struct AlbumMomentDetailSheet: View {
     @Environment(\.dismiss) private var dismiss
     let moment: MomentItem
     @State private var imageData: Data?
+    @State private var videoPlayer: AVPlayer?
     @State private var savedToJournalBanner = false
     @State private var saveError: String?
+    @State private var showDeleteConfirm = false
+    @State private var isDeleting = false
 
     var body: some View {
         NavigationStack {
@@ -526,8 +585,15 @@ private struct AlbumMomentDetailSheet: View {
                 UsTwoTheme.background.ignoresSafeArea()
                 ScrollView {
                     VStack(alignment: .leading, spacing: 14) {
-                        if let data = imageData ?? moment.localThumbnailData ?? env.mediaCache[moment.mediaId],
-                           let img = UIImage(data: data) {
+                        if let player = videoPlayer {
+                            VideoPlayer(player: player)
+                                .aspectRatio(1, contentMode: .fit)
+                                .frame(maxWidth: .infinity)
+                                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                                .onAppear { player.play() }
+                                .onDisappear { player.pause() }
+                        } else if let data = imageData ?? moment.localThumbnailData ?? env.mediaCache[moment.mediaId],
+                                  let img = UIImage(data: data) {
                             Image(uiImage: img)
                                 .resizable()
                                 .scaledToFit()
@@ -608,11 +674,58 @@ private struct AlbumMomentDetailSheet: View {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Đóng") { dismiss() }
                 }
-            }
-            .task {
-                if imageData == nil {
-                    imageData = await env.loadMediaData(mediaId: moment.mediaId)
+                if moment.senderId == env.activeUserId {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button {
+                            UsTwoHaptics.light()
+                            showDeleteConfirm = true
+                        } label: {
+                            Image(systemName: "trash")
+                                .foregroundStyle(UsTwoTheme.statusDanger)
+                        }
+                        .disabled(isDeleting)
+                        .accessibilityLabel("Xóa ảnh khỏi Album")
+                    }
                 }
+            }
+            .confirmationDialog("Xóa khoảnh khắc này?", isPresented: $showDeleteConfirm, titleVisibility: .visible) {
+                Button("Xóa vĩnh viễn", role: .destructive) {
+                    Task {
+                        isDeleting = true
+                        defer { isDeleting = false }
+                        do {
+                            try await env.deleteMoment(moment)
+                            UsTwoHaptics.success()
+                            dismiss()
+                        } catch {
+                            saveError = "Chưa xóa được khoảnh khắc: \(error.localizedDescription)"
+                        }
+                    }
+                }
+                Button("Hủy", role: .cancel) {}
+            } message: {
+                Text("Ảnh này sẽ bị gỡ khỏi Album, Khoảnh khắc và Widget của cả hai.")
+            }
+            .task(id: moment.mediaId) {
+                var data = moment.localThumbnailData ?? env.mediaCache[moment.mediaId]
+                if data == nil {
+                    data = await env.loadMediaData(mediaId: moment.mediaId)
+                }
+                imageData = data
+                if let data, CameraMediaProcessor.isMP4VideoData(data) {
+                    let url = FileManager.default.temporaryDirectory
+                        .appendingPathComponent("ustwo_media_\(moment.mediaId.uuidString.lowercased()).mp4")
+                    if !FileManager.default.fileExists(atPath: url.path) {
+                        try? data.write(to: url, options: .atomic)
+                    }
+                    if FileManager.default.fileExists(atPath: url.path) {
+                        videoPlayer = AVPlayer(url: url)
+                    }
+                }
+            }
+            .onDisappear {
+                videoPlayer?.pause()
+                videoPlayer = nil
             }
         }
     }
@@ -648,11 +761,25 @@ private struct MemoryPinDetailSheet: View {
     let pin: MemoryPinItem
     let initialPhotoData: Data?
     let onPhotoUpdated: (UUID?, Data?) -> Void
+    let onPinUpdated: (MemoryPinItem) -> Void
+    let onDeleted: () -> Void
 
     @State private var fullPhotoData: Data?
     @State private var pickerItem: PhotosPickerItem?
     @State private var isUploading = false
+    @State private var isDeleting = false
+    @State private var showDeleteConfirm = false
+    @State private var isEditingMeta = false
+    @State private var editTitle = ""
+    @State private var editNote = ""
+    @State private var editStatus = "visited"
+    @State private var isSavingMeta = false
+    @State private var displayPin: MemoryPinItem?
     @State private var errorMessage: String?
+
+    private var currentPin: MemoryPinItem {
+        displayPin ?? pin
+    }
 
     var body: some View {
         NavigationStack {
@@ -707,32 +834,78 @@ private struct MemoryPinDetailSheet: View {
                                 .foregroundStyle(UsTwoTheme.statusDanger)
                         }
 
-                        VStack(alignment: .leading, spacing: 6) {
-                            HStack {
-                                Text(pin.title)
-                                    .font(UsTwoTheme.editorialTitle(24))
-                                    .foregroundStyle(UsTwoTheme.textPrimary)
-                                Spacer()
-                                Text(pin.status == "visited" ? "Đã đến" : "Dự định")
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(pin.status == "visited" ? UsTwoTheme.accent : UsTwoTheme.honey)
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 4)
-                                    .background(UsTwoTheme.surfaceElevated)
-                                    .clipShape(Capsule())
-                            }
+                        if isEditingMeta {
+                            VStack(alignment: .leading, spacing: 10) {
+                                TextField("Tên địa điểm kỷ niệm", text: $editTitle)
+                                    .font(.body.weight(.semibold))
+                                    .padding(10)
+                                    .background(UsTwoTheme.surface)
+                                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(UsTwoTheme.divider, lineWidth: 1))
 
-                            if let date = pin.visitedDate {
-                                Text("Ngày lưu: \(date.formatted(date: .abbreviated, time: .omitted))")
-                                    .font(.caption)
+                                TextField("Ghi chú kỷ niệm", text: $editNote, axis: .vertical)
+                                    .lineLimit(2...4)
+                                    .padding(10)
+                                    .background(UsTwoTheme.surface)
+                                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(UsTwoTheme.divider, lineWidth: 1))
+
+                                Picker("Trạng thái", selection: $editStatus) {
+                                    Text("Đã cùng nhau đến").tag("visited")
+                                    Text("Dự định sẽ đi").tag("planned")
+                                }
+                                .pickerStyle(.segmented)
+
+                                HStack(spacing: 10) {
+                                    Button("Hủy") {
+                                        isEditingMeta = false
+                                    }
+                                    .font(.subheadline.weight(.medium))
                                     .foregroundStyle(UsTwoTheme.textSecondary)
-                            }
+                                    .frame(maxWidth: .infinity, minHeight: 40)
+                                    .background(UsTwoTheme.surfaceElevated)
+                                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
 
-                            if let note = pin.note, !note.isEmpty {
-                                Text(note)
-                                    .font(.body)
-                                    .foregroundStyle(UsTwoTheme.textPrimary)
-                                    .padding(.top, 4)
+                                    Button(isSavingMeta ? "Đang lưu" : "Lưu thay đổi") {
+                                        Task { await saveEditedMeta() }
+                                    }
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(UsTwoTheme.onAccent)
+                                    .frame(maxWidth: .infinity, minHeight: 40)
+                                    .background(UsTwoTheme.accent)
+                                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                    .disabled(isSavingMeta || editTitle.trimmingCharacters(in: .whitespaces).isEmpty)
+                                }
+                            }
+                            .usTwoCard(cornerRadius: 14, padding: 14)
+                        } else {
+                            VStack(alignment: .leading, spacing: 6) {
+                                HStack {
+                                    Text(currentPin.title)
+                                        .font(UsTwoTheme.editorialTitle(24))
+                                        .foregroundStyle(UsTwoTheme.textPrimary)
+                                    Spacer()
+                                    Text(currentPin.status == "visited" ? "Đã đến" : "Dự định")
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(currentPin.status == "visited" ? UsTwoTheme.accent : UsTwoTheme.honey)
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 4)
+                                        .background(UsTwoTheme.surfaceElevated)
+                                        .clipShape(Capsule())
+                                }
+
+                                if let date = currentPin.visitedDate {
+                                    Text("Ngày lưu: \(date.formatted(date: .abbreviated, time: .omitted))")
+                                        .font(.caption)
+                                        .foregroundStyle(UsTwoTheme.textSecondary)
+                                }
+
+                                if let note = currentPin.note, !note.isEmpty {
+                                    Text(note)
+                                        .font(.body)
+                                        .foregroundStyle(UsTwoTheme.textPrimary)
+                                        .padding(.top, 4)
+                                }
                             }
                         }
 
@@ -749,6 +922,37 @@ private struct MemoryPinDetailSheet: View {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Đóng") { dismiss() }
                 }
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    Button {
+                        UsTwoHaptics.light()
+                        editTitle = currentPin.title
+                        editNote = currentPin.note ?? ""
+                        editStatus = currentPin.status
+                        isEditingMeta.toggle()
+                    } label: {
+                        Image(systemName: "pencil")
+                            .foregroundStyle(UsTwoTheme.accent)
+                    }
+                    .accessibilityLabel("Sửa địa điểm kỷ niệm")
+
+                    Button {
+                        UsTwoHaptics.light()
+                        showDeleteConfirm = true
+                    } label: {
+                        Image(systemName: "trash")
+                            .foregroundStyle(UsTwoTheme.statusDanger)
+                    }
+                    .disabled(isDeleting)
+                    .accessibilityLabel("Xóa địa điểm kỷ niệm")
+                }
+            }
+            .confirmationDialog("Xóa địa điểm kỷ niệm này?", isPresented: $showDeleteConfirm, titleVisibility: .visible) {
+                Button("Xóa", role: .destructive) {
+                    Task { await deletePin() }
+                }
+                Button("Hủy", role: .cancel) {}
+            } message: {
+                Text("\"\(pin.title)\" sẽ bị xóa khỏi Bản đồ kỷ niệm.")
             }
             .onChange(of: pickerItem) { _, item in
                 guard let item else { return }
@@ -790,6 +994,47 @@ private struct MemoryPinDetailSheet: View {
             UsTwoHaptics.success()
         } catch {
             errorMessage = "Chưa lưu được ảnh: \(error.localizedDescription)"
+        }
+    }
+
+    private func saveEditedMeta() async {
+        guard let cid = env.couple?.id else { return }
+        let trimmedTitle = editTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedTitle.isEmpty else { return }
+        isSavingMeta = true
+        errorMessage = nil
+        defer { isSavingMeta = false }
+
+        let trimmedNote = editNote.trimmingCharacters(in: .whitespacesAndNewlines)
+        var updated = currentPin
+        updated.title = trimmedTitle
+        updated.note = trimmedNote.isEmpty ? nil : trimmedNote
+        updated.status = editStatus
+        if editStatus == "visited" && updated.visitedDate == nil {
+            updated.visitedDate = env.clock.now
+        }
+        do {
+            try await env.gateway.addMemoryPin(coupleId: cid, pin: updated)
+            displayPin = updated
+            onPinUpdated(updated)
+            isEditingMeta = false
+            UsTwoHaptics.success()
+        } catch {
+            errorMessage = "Chưa lưu được thay đổi: \(error.localizedDescription)"
+        }
+    }
+
+    private func deletePin() async {
+        isDeleting = true
+        errorMessage = nil
+        defer { isDeleting = false }
+        do {
+            try await env.gateway.deleteMemoryPin(id: pin.id)
+            onDeleted()
+            UsTwoHaptics.success()
+            dismiss()
+        } catch {
+            errorMessage = "Chưa xóa được địa điểm: \(error.localizedDescription)"
         }
     }
 

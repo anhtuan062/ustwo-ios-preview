@@ -83,8 +83,8 @@ public struct MainFiveTabView: View {
 
             MapTabView()
                 .tabItem {
-                    Label("Bản đồ", systemImage: "mappin")
-                        .environment(\.symbolVariants, .none)
+                    Label("Bản đồ", systemImage: "map")
+                        .environment(\.symbolVariants, env.selectedTab == .map ? .fill : .none)
                 }
                 .tag(MainTab.map)
                 .toolbarBackground(UsTwoTheme.background, for: .tabBar)

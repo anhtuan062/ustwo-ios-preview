@@ -26,6 +26,8 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
     public let partnerStatusText: String?
     public let partnerMoodEmoji: String?
     public let partnerBatteryPercent: Int?
+    public let partnerIsCharging: Bool?
+    public let partnerLocationLabel: String?
     public let approximateDistanceText: String? // e.g. "~2,4 km" only when both fresh, NEVER coordinates
     public let petName: String?
     public let petSpecies: String?
@@ -51,6 +53,8 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
         partnerStatusText: String? = nil,
         partnerMoodEmoji: String? = nil,
         partnerBatteryPercent: Int? = nil,
+        partnerIsCharging: Bool? = nil,
+        partnerLocationLabel: String? = nil,
         approximateDistanceText: String? = nil,
         petName: String? = nil,
         petSpecies: String? = nil,
@@ -75,6 +79,8 @@ public struct WidgetSnapshot: Codable, Equatable, Sendable {
         self.partnerStatusText = partnerStatusText
         self.partnerMoodEmoji = partnerMoodEmoji
         self.partnerBatteryPercent = partnerBatteryPercent
+        self.partnerIsCharging = partnerIsCharging
+        self.partnerLocationLabel = partnerLocationLabel
         self.approximateDistanceText = approximateDistanceText
         self.petName = petName
         self.petSpecies = petSpecies

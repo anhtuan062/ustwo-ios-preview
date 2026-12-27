@@ -62,6 +62,24 @@ function formatPartnerStatusText(row: { preset?: string | null; custom_text?: st
   return custom || null;
 }
 
+function haversineMeters(lat1: number, lng1: number, lat2: number, lng2: number): number {
+  const toRad = (deg: number) => (deg * Math.PI) / 180;
+  const R = 6371000;
+  const dLat = toRad(lat2 - lat1);
+  const dLng = toRad(lng2 - lng1);
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) ** 2;
+  return 2 * R * Math.asin(Math.min(1, Math.sqrt(a)));
+}
+
+function formatApproxDistanceVi(meters: number): string {
+  if (meters < 100) return "Đang ở cạnh bạn";
+  if (meters < 1000) return `Cách ~${Math.round(meters / 10) * 10} m`;
+  const km = (meters / 1000).toFixed(1).replace(".", ",");
+  return `Cách ~${km} km`;
+}
+
 function computeLoveDaysCount(startDateIso: string | null | undefined, tz: string | null | undefined): number | null {
   if (!startDateIso) return null;
   const start = new Date(startDateIso);
@@ -257,7 +275,7 @@ Deno.serve(async (req: Request) => {
     // Fetch latest non-recalled moment FROM PARTNER ONLY where sender allowed widget & media is ready & not one-time
     const { data: moments } = await admin
       .from("moments")
-      .select("id, caption, created_at, sender_id, media!inner(id, status, is_one_time, thumbnail_path, unlock_at)")
+      .select("id, caption, created_at, sender_id, media!inner(id, media_kind, status, is_one_time, thumbnail_path, unlock_at)")
       .eq("couple_id", grant.couple_id)
       .eq("pair_version", grant.pair_version)
       .neq("sender_id", grant.user_id)
@@ -269,34 +287,120 @@ Deno.serve(async (req: Request) => {
       .limit(1);
 
     const latest = moments?.[0];
+    const partnerId: string | null =
+      grant.couples.user_a_id === grant.user_id ? grant.couples.user_b_id : grant.couples.user_a_id;
 
-    // Fetch partner's active status & love days count so Widgets work even before first photo (no App Groups needed!)
-    const { data: partnerStatusRow } = await admin
-      .from("statuses")
-      .select("preset, custom_text, expires_at, updated_at")
-      .eq("couple_id", grant.couple_id)
-      .neq("user_id", grant.user_id)
-      .order("updated_at", { ascending: false })
-      .limit(1)
-      .maybeSingle();
+    // Fetch partner's profile name, active status, battery sharing settings, and safe location summary (NEVER raw GPS coords!)
+    const [
+      { data: partnerProfile },
+      { data: partnerStatusRow },
+      { data: partnerSharing },
+      { data: partnerGrant },
+      { data: coupleLocations },
+    ] = await Promise.all([
+      partnerId
+        ? admin.from("profiles").select("display_name").eq("id", partnerId).maybeSingle()
+        : Promise.resolve({ data: null }),
+      admin
+        .from("statuses")
+        .select("preset, custom_text, expires_at, battery_level, is_charging, updated_at")
+        .eq("couple_id", grant.couple_id)
+        .neq("user_id", grant.user_id)
+        .order("updated_at", { ascending: false })
+        .limit(1)
+        .maybeSingle(),
+      partnerId
+        ? admin.from("sharing_settings").select("share_battery, share_charging").eq("user_id", partnerId).maybeSingle()
+        : Promise.resolve({ data: null }),
+      partnerId
+        ? admin.from("location_grants").select("mode, revoked_at, live_expires_at").eq("user_id", partnerId).maybeSingle()
+        : Promise.resolve({ data: null }),
+      admin
+        .from("latest_locations")
+        .select("user_id, latitude, longitude, accuracy_meters, speed_mps, place_label, measured_at, expires_at")
+        .eq("couple_id", grant.couple_id)
+        .eq("pair_version", grant.pair_version),
+    ]);
 
     const partnerStatusText = formatPartnerStatusText(partnerStatusRow);
+    const partnerBatteryPercent =
+      partnerSharing?.share_battery && typeof partnerStatusRow?.battery_level === "number"
+        ? partnerStatusRow.battery_level
+        : null;
+    const partnerIsCharging =
+      partnerSharing?.share_charging && typeof partnerStatusRow?.is_charging === "boolean"
+        ? partnerStatusRow.is_charging
+        : null;
+
+    const nowMs = Date.now();
+    const maxFreshMs = 30 * 60 * 1000;
+    const partnerLoc = (coupleLocations ?? []).find((l: { user_id: string }) => l.user_id !== grant.user_id) ?? null;
+    const ownLoc = (coupleLocations ?? []).find((l: { user_id: string }) => l.user_id === grant.user_id) ?? null;
+
+    const isGrantActive =
+      partnerGrant &&
+      partnerGrant.mode !== "private" &&
+      !partnerGrant.revoked_at &&
+      (partnerGrant.mode !== "live" || !partnerGrant.live_expires_at || new Date(partnerGrant.live_expires_at).getTime() > nowMs);
+    const isPartnerLocValid =
+      isGrantActive &&
+      partnerLoc &&
+      (!partnerLoc.expires_at || new Date(partnerLoc.expires_at).getTime() > nowMs);
+
+    let partnerLocationLabel: string | null = null;
+    let approximateDistanceText: string | null = null;
+    let partnerLocationUpdatedAt: string | null = null;
+
+    if (isPartnerLocValid && partnerLoc) {
+      partnerLocationUpdatedAt = partnerLoc.measured_at ?? null;
+      const trimmedPlace = String(partnerLoc.place_label ?? "").trim();
+      if (trimmedPlace) {
+        partnerLocationLabel = trimmedPlace;
+      } else if (typeof partnerLoc.speed_mps === "number" && partnerLoc.speed_mps >= 2.5) {
+        partnerLocationLabel = "Đang di chuyển";
+      } else {
+        partnerLocationLabel = "Đang chia sẻ vị trí";
+      }
+
+      const partnerFresh = partnerLoc.measured_at && nowMs - new Date(partnerLoc.measured_at).getTime() <= maxFreshMs;
+      const ownFresh = ownLoc?.measured_at && nowMs - new Date(ownLoc.measured_at).getTime() <= maxFreshMs;
+      if (
+        partnerFresh &&
+        ownFresh &&
+        typeof partnerLoc.latitude === "number" &&
+        typeof partnerLoc.longitude === "number" &&
+        typeof ownLoc.latitude === "number" &&
+        typeof ownLoc.longitude === "number"
+      ) {
+        const dist = haversineMeters(ownLoc.latitude, ownLoc.longitude, partnerLoc.latitude, partnerLoc.longitude);
+        approximateDistanceText = formatApproxDistanceVi(dist);
+      }
+    }
+
+    const partnerName = partnerProfile?.display_name ?? "Người ấy";
     const loveDaysCount = computeLoveDaysCount(grant.couples.start_date, grant.couples.timezone);
     const dayCounterLabel = String(grant.couples.day_counter_label ?? "").trim() || "ngày quen nhau";
-    const statusStamp = partnerStatusRow?.updated_at ?? "none";
+    const statusStamp = `${partnerStatusRow?.updated_at ?? "none"}-${partnerLocationUpdatedAt ?? "noloc"}-${approximateDistanceText ?? "nodist"}`;
 
     if (!latest) {
-      if (!partnerStatusText && loveDaysCount === null) {
+      if (!partnerStatusText && loveDaysCount === null && !partnerLocationLabel) {
         return new Response(null, { status: 204, headers: { ...CORS_HEADERS, "Cache-Control": "no-store" } });
       }
       const noPhotoEtag = `"v${grant.pair_version}-nophoto-${statusStamp}-${loveDaysCount ?? 0}-${dayCounterLabel}"`;
       const expiresAt = new Date(Date.now() + 6 * 3600 * 1000).toISOString();
       return Response.json({
         moment_id: null,
+        media_kind: null,
         version: noPhotoEtag,
         sender_name: null,
+        partner_name: partnerName,
         caption: null,
         partner_status_text: partnerStatusText,
+        partner_battery_percent: partnerBatteryPercent,
+        partner_is_charging: partnerIsCharging,
+        partner_location_label: partnerLocationLabel,
+        approximate_distance_text: approximateDistanceText,
+        partner_location_updated_at: partnerLocationUpdatedAt,
         love_days_count: loveDaysCount,
         day_counter_label: dayCounterLabel,
         created_at: null,
@@ -317,13 +421,22 @@ Deno.serve(async (req: Request) => {
 
     const { data: senderProfile } = await admin.from("profiles").select("display_name").eq("id", latest.sender_id).maybeSingle();
     const expiresAt = new Date(Date.now() + 6 * 3600 * 1000).toISOString();
+    const mediaMeta = Array.isArray(latest.media) ? latest.media[0] : latest.media;
+    const mediaKind = mediaMeta?.media_kind ?? "photo";
 
     return Response.json({
       moment_id: latest.id,
+      media_kind: mediaKind,
       version: etag,
-      sender_name: senderProfile?.display_name ?? "Người ấy",
+      sender_name: senderProfile?.display_name ?? partnerName,
+      partner_name: partnerName,
       caption: grant.allow_caption ? stripStyledCaptionPrefix(latest.caption) : null,
       partner_status_text: partnerStatusText,
+      partner_battery_percent: partnerBatteryPercent,
+      partner_is_charging: partnerIsCharging,
+      partner_location_label: partnerLocationLabel,
+      approximate_distance_text: approximateDistanceText,
+      partner_location_updated_at: partnerLocationUpdatedAt,
       love_days_count: loveDaysCount,
       day_counter_label: dayCounterLabel,
       created_at: latest.created_at,
@@ -346,7 +459,7 @@ Deno.serve(async (req: Request) => {
     const momentId = path.split("/").pop() ?? "";
     const { data: moment } = await admin
       .from("moments")
-      .select("id, media!inner(thumbnail_path, storage_path, status, is_one_time)")
+      .select("id, media!inner(media_kind, thumbnail_path, storage_path, status, is_one_time)")
       .eq("id", momentId)
       .eq("couple_id", grant.couple_id)
       .eq("pair_version", grant.pair_version)
@@ -357,10 +470,17 @@ Deno.serve(async (req: Request) => {
       .eq("media.is_one_time", false)
       .maybeSingle();
 
-    if (!moment?.media) {
+    const mediaRow = Array.isArray(moment?.media) ? moment?.media[0] : moment?.media;
+    if (!mediaRow) {
       return Response.json({ error: "THUMBNAIL_NOT_AVAILABLE" }, { status: 403, headers: CORS_HEADERS });
     }
-    const storagePath = moment.media.thumbnail_path || moment.media.storage_path;
+    // Never stream raw MP4 bytes as JPEG thumbnail for videos (UIImage cannot decode MP4)
+    const storagePath = mediaRow.media_kind === "video"
+      ? mediaRow.thumbnail_path
+      : (mediaRow.thumbnail_path || mediaRow.storage_path);
+    if (!storagePath) {
+      return Response.json({ error: "THUMBNAIL_NOT_FOUND" }, { status: 404, headers: CORS_HEADERS });
+    }
     const { data: blob, error: dlErr } = await admin.storage.from("ustwo-media").download(storagePath);
     if (dlErr || !blob) {
       return Response.json({ error: "THUMBNAIL_NOT_FOUND" }, { status: 404, headers: CORS_HEADERS });

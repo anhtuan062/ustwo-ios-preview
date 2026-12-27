@@ -65,6 +65,8 @@ public struct ChatTabView: View {
     @State private var isNearBottom = true
     @State private var hasUnreadBelow = false
     @State private var hasScrolledInitially = false
+    @State private var scrollToBottomTrigger = 0
+    @State private var isSendingVoice = false
     @FocusState private var isComposerFocused: Bool
     @FocusState private var isSearchFocused: Bool
 
@@ -150,52 +152,55 @@ public struct ChatTabView: View {
                         .padding(.vertical, 6)
                     }
 
-                    ZStack(alignment: .bottom) {
+                    ZStack(alignment: .bottomTrailing) {
                         ScrollViewReader { proxy in
                             ScrollView(showsIndicators: false) {
-                                LazyVStack(spacing: 0) {
-                                    if displayedMessages.isEmpty {
-                                        UsTwoEmptyStateView(
-                                            icon: "bubble.left",
-                                            title: "Bắt đầu cuộc trò chuyện",
-                                            subtitle: "Nhắn cho \(env.partnerDisplayLabel) một lời chào ấm áp."
-                                        )
-                                        .padding(.top, 48)
-                                    } else {
-                                        ForEach(Array(displayedMessages.enumerated()), id: \.element.id) { idx, msg in
-                                            let prev = idx > 0 ? displayedMessages[idx - 1] : nil
-                                            let next = idx + 1 < displayedMessages.count ? displayedMessages[idx + 1] : nil
-                                            let showTimeHeader = shouldShowTimeDivider(prev: prev, current: msg)
-                                            let groupedWithPrev = isGroupedWithPrevious(prev: prev, current: msg) && !showTimeHeader
-                                            let isLastInSenderGroup = next == nil
-                                                || next!.senderId != msg.senderId
-                                                || shouldShowTimeDivider(prev: msg, current: next!)
-
-                                            if showTimeHeader {
-                                                Text(formatSectionTimestamp(msg.createdAt))
-                                                    .font(.system(size: 13))
-                                                    .monospacedDigit()
-                                                    .foregroundStyle(UsTwoTheme.textSecondary)
-                                                    .padding(.top, 14)
-                                                    .padding(.bottom, 10)
-                                            }
-
-                                            messageRow(
-                                                msg,
-                                                isLastOutgoing: msg.id == lastOutgoingId,
-                                                isLastInGroup: isLastInSenderGroup,
-                                                isHighlighted: highlightedMessageId == msg.id,
-                                                onTapQuote: { targetId in
-                                                    jumpAndHighlight(targetId, proxy: proxy)
-                                                }
+                                VStack(spacing: 0) {
+                                    LazyVStack(spacing: 0) {
+                                        if displayedMessages.isEmpty {
+                                            UsTwoEmptyStateView(
+                                                icon: "bubble.left",
+                                                title: "Bắt đầu cuộc trò chuyện",
+                                                subtitle: "Nhắn cho \(env.partnerDisplayLabel) một lời chào ấm áp."
                                             )
-                                            .padding(.top, groupedWithPrev ? 4 : 11)
-                                            .id(msg.id)
+                                            .padding(.top, 48)
+                                        } else {
+                                            ForEach(Array(displayedMessages.enumerated()), id: \.element.id) { idx, msg in
+                                                let prev = idx > 0 ? displayedMessages[idx - 1] : nil
+                                                let next = idx + 1 < displayedMessages.count ? displayedMessages[idx + 1] : nil
+                                                let showTimeHeader = shouldShowTimeDivider(prev: prev, current: msg)
+                                                let groupedWithPrev = isGroupedWithPrevious(prev: prev, current: msg) && !showTimeHeader
+                                                let isLastInSenderGroup = next == nil
+                                                    || next!.senderId != msg.senderId
+                                                    || shouldShowTimeDivider(prev: msg, current: next!)
+
+                                                if showTimeHeader {
+                                                    Text(formatSectionTimestamp(msg.createdAt))
+                                                        .font(.system(size: 13))
+                                                        .monospacedDigit()
+                                                        .foregroundStyle(UsTwoTheme.textSecondary)
+                                                        .padding(.top, 14)
+                                                        .padding(.bottom, 10)
+                                                }
+
+                                                messageRow(
+                                                    msg,
+                                                    isLastOutgoing: msg.id == lastOutgoingId,
+                                                    isLastInGroup: isLastInSenderGroup,
+                                                    isHighlighted: highlightedMessageId == msg.id,
+                                                    onTapQuote: { targetId in
+                                                        jumpAndHighlight(targetId, proxy: proxy)
+                                                    }
+                                                )
+                                                .padding(.top, groupedWithPrev ? 4 : 11)
+                                                .id(msg.id)
+                                            }
                                         }
                                     }
 
+                                    // Non-lazy bottom anchor so ScrollViewReader can ALWAYS reach the bottom reliably!
                                     Color.clear
-                                        .frame(height: 2)
+                                        .frame(height: 6)
                                         .id("chat_bottom_anchor")
                                         .onAppear {
                                             isNearBottom = true
@@ -243,6 +248,20 @@ public struct ChatTabView: View {
                                         isNearBottom = true
                                         hasUnreadBelow = false
                                     }
+                                }
+                            }
+                            .onChange(of: scrollToBottomTrigger) { _, _ in
+                                Task { @MainActor in
+                                    if let lastId = displayedMessages.last?.id {
+                                        withAnimation(.easeOut(duration: 0.22)) {
+                                            proxy.scrollTo(lastId, anchor: .bottom)
+                                        }
+                                    }
+                                    try? await Task.sleep(for: .milliseconds(90))
+                                    withAnimation(.easeOut(duration: 0.16)) {
+                                        proxy.scrollTo("chat_bottom_anchor", anchor: .bottom)
+                                    }
+                                    hasUnreadBelow = false
                                 }
                             }
                             .onChange(of: isComposerFocused) { _, focused in
@@ -297,49 +316,50 @@ public struct ChatTabView: View {
                                 }
                                 Task { await markLatestPartnerMessageReadIfPermitted() }
                             }
-                            .overlay(alignment: .bottomTrailing) {
-                                if !isNearBottom || hasUnreadBelow {
-                                    Button {
-                                        UsTwoHaptics.light()
-                                        withAnimation(UsTwoTheme.quickAnimation) {
-                                            proxy.scrollTo("chat_bottom_anchor", anchor: .bottom)
-                                        }
-                                        isNearBottom = true
-                                        hasUnreadBelow = false
-                                    } label: {
-                                        HStack(spacing: 5) {
-                                            if hasUnreadBelow {
-                                                Text("Tin mới")
-                                                    .font(.caption.weight(.semibold))
-                                            }
-                                            Image(systemName: "arrow.down")
-                                                .font(.system(size: 13, weight: .bold))
-                                        }
-                                        .foregroundStyle(hasUnreadBelow ? UsTwoTheme.onAccent : UsTwoTheme.textPrimary)
-                                        .padding(.horizontal, hasUnreadBelow ? 13 : 11)
-                                        .padding(.vertical, 9)
-                                        .background(hasUnreadBelow ? UsTwoTheme.accent : UsTwoTheme.surface)
-                                        .clipShape(Capsule())
-                                        .overlay(
-                                            Capsule().stroke(hasUnreadBelow ? Color.clear : UsTwoTheme.divider, lineWidth: 1)
-                                        )
-                                        .shadow(color: .black.opacity(0.14), radius: 8, y: 3)
+                        }
+
+                        // Sibling floating scroll-to-bottom button (never hijacked by ScrollView tap gesture!)
+                        if !isNearBottom || hasUnreadBelow {
+                            Button {
+                                UsTwoHaptics.light()
+                                scrollToBottomTrigger += 1
+                            } label: {
+                                HStack(spacing: 5) {
+                                    if hasUnreadBelow {
+                                        Text("Tin mới")
+                                            .font(.caption.weight(.semibold))
                                     }
-                                    .padding(.trailing, 14)
-                                    .padding(.bottom, 10)
-                                    .transition(.scale(scale: 0.85).combined(with: .opacity))
-                                    .accessibilityLabel("Cuộn xuống tin nhắn mới nhất")
+                                    Image(systemName: "arrow.down")
+                                        .font(.system(size: 13.5, weight: .bold))
                                 }
+                                .foregroundStyle(hasUnreadBelow ? UsTwoTheme.onAccent : UsTwoTheme.textPrimary)
+                                .padding(.horizontal, hasUnreadBelow ? 13 : 11)
+                                .padding(.vertical, 10)
+                                .background(hasUnreadBelow ? UsTwoTheme.accent : UsTwoTheme.surface)
+                                .clipShape(Capsule())
+                                .overlay(
+                                    Capsule().stroke(hasUnreadBelow ? Color.clear : UsTwoTheme.divider, lineWidth: 1)
+                                )
+                                .shadow(color: .black.opacity(0.16), radius: 8, y: 3)
                             }
+                            .buttonStyle(.plain)
+                            .padding(.trailing, 14)
+                            .padding(.bottom, 12)
+                            .transition(.scale(scale: 0.85).combined(with: .opacity))
+                            .accessibilityLabel("Cuộn xuống tin nhắn mới nhất")
                         }
                     }
 
                     composerArea
                 }
+                .blur(radius: actionOverlayMessage != nil ? 12 : 0)
+                .scaleEffect(actionOverlayMessage != nil ? 0.985 : 1.0)
+                .animation(.easeOut(duration: 0.2), value: actionOverlayMessage?.id)
+                .allowsHitTesting(actionOverlayMessage == nil)
 
                 if let overlayMsg = actionOverlayMessage {
                     messageActionOverlay(for: overlayMsg)
-                        .transition(.opacity)
+                        .transition(.opacity.combined(with: .scale(scale: 0.96)))
                         .zIndex(50)
                 }
             }
@@ -875,105 +895,140 @@ public struct ChatTabView: View {
         }
     }
 
-    // MARK: - Messenger/Instagram/TikTok Horizontal Reaction Bar + Action Sheet Overlay
+    // MARK: - Meta Messenger / Instagram DM Spotlight Long-Press Overlay
 
     private func messageActionOverlay(for msg: ChatMessageItem) -> some View {
         let isSelf = msg.senderId == env.activeUserId
         let ownEmoji = env.activeUserId.flatMap { msg.reactions[$0] }
-        let previewText: String = {
-            if let body = msg.body, !body.isEmpty { return body }
-            if msg.kind == "voice" { return "Tin nhắn thoại" }
-            if msg.kind == "sticker" { return "Nhãn dán" }
-            if msg.isOneTime { return "Ảnh chỉ xem 1 lần" }
-            return "Ảnh"
-        }()
+        let horizontalAlign: HorizontalAlignment = isSelf ? .trailing : .leading
+        let replyTarget: ChatMessageItem? = msg.replyToMessageId.flatMap { rid in
+            env.messages.first(where: { $0.id == rid })
+        }
 
         return ZStack {
-            Color.black.opacity(0.42)
+            // Full-screen frosted blur + dark veil completely hiding background messages, header & composer
+            Rectangle()
+                .fill(.ultraThinMaterial)
+                .overlay(Color.black.opacity(0.46))
                 .ignoresSafeArea()
-                .onTapGesture {
-                    withAnimation(.easeOut(duration: 0.18)) {
-                        actionOverlayMessage = nil
-                    }
-                }
 
-            VStack(spacing: 14) {
-                // 1. Horizontal Quick-Reaction Pill Bar (single clean row like Messenger/IG/TikTok)
-                HStack(spacing: 6) {
-                    ForEach(quickReactionEmojis, id: \.self) { emoji in
-                        let selected = ownEmoji == emoji
-                        Button {
-                            withAnimation(.easeOut(duration: 0.16)) {
-                                actionOverlayMessage = nil
+            GeometryReader { geo in
+                ScrollView(showsIndicators: false) {
+                    VStack(spacing: 0) {
+                        Spacer(minLength: 24)
+
+                        VStack(alignment: horizontalAlign, spacing: 12) {
+                            // 1. Floating Horizontal Reaction Bar directly above the spotlighted message
+                            HStack(spacing: 4) {
+                                ForEach(quickReactionEmojis, id: \.self) { emoji in
+                                    let selected = ownEmoji == emoji
+                                    Button {
+                                        UsTwoHaptics.light()
+                                        withAnimation(.easeOut(duration: 0.16)) {
+                                            actionOverlayMessage = nil
+                                        }
+                                        Task { await react(msg, emoji: emoji) }
+                                    } label: {
+                                        Text(emoji)
+                                            .font(.system(size: 28))
+                                            .frame(width: 44, height: 44)
+                                            .background(selected ? UsTwoTheme.accentSoft : Color.clear)
+                                            .clipShape(Circle())
+                                            .scaleEffect(selected ? 1.12 : 1.0)
+                                    }
+                                    .buttonStyle(.plain)
+                                }
                             }
-                            Task { await react(msg, emoji: emoji) }
-                        } label: {
-                            Text(emoji)
-                                .font(.system(size: 27))
-                                .frame(width: 44, height: 44)
-                                .background(selected ? UsTwoTheme.accentSoft : Color.clear)
-                                .clipShape(Circle())
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .background(UsTwoTheme.surface)
+                            .clipShape(Capsule())
+                            .overlay(Capsule().stroke(Color.white.opacity(0.22), lineWidth: 0.8))
+                            .shadow(color: .black.opacity(0.24), radius: 16, y: 6)
+
+                            // 2. Spotlighted Real Message Bubble / Photo in crisp focus aligned to sender side
+                            VStack(alignment: horizontalAlign, spacing: 4) {
+                                Group {
+                                    if let target = replyTarget {
+                                        VStack(alignment: .leading, spacing: 0) {
+                                            attachedQuoteHeader(target: target)
+                                            bubbleInnerContent(msg, isSelf: isSelf)
+                                                .padding(.horizontal, 14)
+                                                .padding(.vertical, 10)
+                                                .frame(maxWidth: .infinity, alignment: .leading)
+                                                .background(isSelf ? UsTwoTheme.accent : UsTwoTheme.bubbleIncoming)
+                                                .foregroundStyle(isSelf ? UsTwoTheme.onAccent : UsTwoTheme.textPrimary)
+                                        }
+                                        .frame(maxWidth: 268, alignment: .leading)
+                                        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                                    } else {
+                                        bubbleContainer(msg, isSelf: isSelf, isLastInGroup: true)
+                                    }
+                                }
+                                .allowsHitTesting(false)
+                                .shadow(color: .black.opacity(0.30), radius: 20, y: 8)
+
+                                Text(msg.createdAt.formatted(date: .omitted, time: .shortened))
+                                    .font(.caption2.weight(.medium))
+                                    .monospacedDigit()
+                                    .foregroundStyle(.white.opacity(0.82))
+                                    .padding(.horizontal, 6)
+                            }
+
+                            // 3. Compact Meta-Style Action Menu Card aligned under the spotlighted message
+                            VStack(spacing: 0) {
+                                overlayActionButton(title: "Trả lời", icon: "arrowshape.turn.up.left") {
+                                    actionOverlayMessage = nil
+                                    env.replyingToMessage = msg
+                                    isComposerFocused = true
+                                }
+                                Divider().overlay(UsTwoTheme.divider)
+
+                                overlayActionButton(
+                                    title: msg.isPinned ? "Bỏ ghim" : "Ghim tin nhắn",
+                                    icon: msg.isPinned ? "pin.slash" : "pin"
+                                ) {
+                                    actionOverlayMessage = nil
+                                    Task { await togglePin(msg) }
+                                }
+
+                                if let body = msg.body, !body.isEmpty {
+                                    Divider().overlay(UsTwoTheme.divider)
+                                    overlayActionButton(title: "Sao chép", icon: "doc.on.doc") {
+                                        UIPasteboard.general.string = body
+                                        UsTwoHaptics.light()
+                                        actionOverlayMessage = nil
+                                    }
+                                }
+
+                                if isSelf && msg.recalledAt == nil {
+                                    Divider().overlay(UsTwoTheme.divider)
+                                    overlayActionButton(title: "Thu hồi", icon: "arrow.uturn.backward", isDestructive: true) {
+                                        actionOverlayMessage = nil
+                                        Task { await recall(msg) }
+                                    }
+                                }
+                            }
+                            .background(UsTwoTheme.surface)
+                            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Color.white.opacity(0.18), lineWidth: 0.7))
+                            .frame(width: 236)
+                            .shadow(color: .black.opacity(0.24), radius: 18, y: 8)
                         }
-                        .buttonStyle(.plain)
+                        .frame(maxWidth: .infinity, alignment: isSelf ? .trailing : .leading)
+                        .padding(.horizontal, 18)
+
+                        Spacer(minLength: 24)
                     }
-                }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
-                .background(UsTwoTheme.surface)
-                .clipShape(Capsule())
-                .shadow(color: .black.opacity(0.18), radius: 14, y: 6)
-
-                // 2. Selected message preview
-                Text(previewText)
-                    .font(.subheadline)
-                    .foregroundStyle(isSelf ? UsTwoTheme.onAccent : UsTwoTheme.textPrimary)
-                    .lineLimit(3)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 10)
-                    .background(isSelf ? UsTwoTheme.accent : UsTwoTheme.bubbleIncoming)
-                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                    .frame(maxWidth: 280)
-
-                // 3. Clean Action Menu Card
-                VStack(spacing: 0) {
-                    overlayActionButton(title: "Trả lời", icon: "arrowshape.turn.up.left") {
-                        actionOverlayMessage = nil
-                        env.replyingToMessage = msg
-                        isComposerFocused = true
-                    }
-                    Divider().overlay(UsTwoTheme.divider)
-
-                    overlayActionButton(
-                        title: msg.isPinned ? "Bỏ ghim tin nhắn" : "Ghim lên đầu hội thoại",
-                        icon: msg.isPinned ? "pin.slash" : "pin"
-                    ) {
-                        actionOverlayMessage = nil
-                        Task { await togglePin(msg) }
-                    }
-
-                    if let body = msg.body, !body.isEmpty {
-                        Divider().overlay(UsTwoTheme.divider)
-                        overlayActionButton(title: "Sao chép", icon: "doc.on.doc") {
-                            UIPasteboard.general.string = body
-                            UsTwoHaptics.light()
+                    .frame(maxWidth: .infinity, minHeight: geo.size.height)
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        withAnimation(.easeOut(duration: 0.18)) {
                             actionOverlayMessage = nil
                         }
                     }
-
-                    if isSelf && msg.recalledAt == nil {
-                        Divider().overlay(UsTwoTheme.divider)
-                        overlayActionButton(title: "Thu hồi tin nhắn", icon: "arrow.uturn.backward", isDestructive: true) {
-                            actionOverlayMessage = nil
-                            Task { await recall(msg) }
-                        }
-                    }
                 }
-                .background(UsTwoTheme.surface)
-                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                .frame(maxWidth: 260)
-                .shadow(color: .black.opacity(0.16), radius: 14, y: 6)
             }
-            .padding(.horizontal, 24)
         }
     }
 
@@ -1126,46 +1181,57 @@ public struct ChatTabView: View {
         }
     }
 
-    /// Expressive V6 voice bubble with dark-espresso play button + multi-bar waveform + duration (04-Chat.png)
+    /// Meta Messenger / Instagram DM voice message bubble with crisp play circle, dynamic waveform & countdown
     private func voiceBubbleContent(_ msg: ChatMessageItem, isSelf: Bool) -> some View {
         let isThisPlaying = env.voiceHaptic.isPlaying && env.voiceHaptic.playingMessageId == msg.id
         let progress = isThisPlaying ? env.voiceHaptic.playbackProgress : 0.0
-        let barHeights: [CGFloat] = [4, 7, 12, 8, 17, 22, 14, 19, 11, 16, 23, 18, 12, 9, 15, 21, 13, 17, 10, 7, 4]
+        let barHeights: [CGFloat] = [5, 9, 15, 10, 19, 23, 14, 20, 11, 17, 24, 18, 12, 9, 16, 22, 13, 18, 11, 15, 9, 6]
         let durationLabel: String = {
-            if isThisPlaying { return formatDuration(env.voiceHaptic.playbackDuration) }
+            if isThisPlaying {
+                let remaining = max(0, env.voiceHaptic.playbackDuration * (1.0 - progress))
+                return formatDuration(remaining)
+            }
             if let raw = msg.body, !raw.isEmpty { return raw }
             return "0:08"
         }()
 
         return HStack(spacing: 10) {
             Button {
+                UsTwoHaptics.light()
                 Task { await toggleVoicePlayback(for: msg) }
             } label: {
                 Image(systemName: isThisPlaying ? "pause.fill" : "play.fill")
-                    .font(.system(size: 12, weight: .bold))
+                    .font(.system(size: 12.5, weight: .bold))
                     .foregroundStyle(isSelf ? UsTwoTheme.accent : UsTwoTheme.surface)
-                    .frame(width: 30, height: 30)
-                    .background(isSelf ? UsTwoTheme.onAccent : UsTwoTheme.textPrimary)
+                    .frame(width: 34, height: 34)
+                    .background(isSelf ? UsTwoTheme.onAccent : UsTwoTheme.accent)
                     .clipShape(Circle())
+                    .shadow(color: .black.opacity(0.10), radius: 3, y: 1)
             }
+            .buttonStyle(.plain)
             .accessibilityLabel(isThisPlaying ? "Tạm dừng tin thoại" : "Phát tin thoại")
 
             HStack(spacing: 2.5) {
                 ForEach(Array(barHeights.enumerated()), id: \.offset) { idx, h in
-                    let frac = Double(idx) / Double(barHeights.count)
-                    let filled = isThisPlaying ? (frac <= progress) : true
+                    let frac = Double(idx + 1) / Double(barHeights.count)
+                    let active = isThisPlaying ? (frac <= progress) : true
                     Capsule()
-                        .fill((isSelf ? UsTwoTheme.onAccent : UsTwoTheme.textPrimary).opacity(filled ? 0.85 : 0.30))
-                        .frame(width: 2.5, height: h)
+                        .fill((isSelf ? UsTwoTheme.onAccent : UsTwoTheme.textPrimary).opacity(active ? 0.92 : 0.28))
+                        .frame(width: 2.8, height: h)
                 }
             }
             .frame(height: 24)
 
             Text(durationLabel)
-                .font(.system(size: 13, weight: .regular))
+                .font(.system(size: 12.5, weight: .semibold))
                 .monospacedDigit()
-                .foregroundStyle(isSelf ? UsTwoTheme.onAccent.opacity(0.9) : UsTwoTheme.textPrimary)
+                .foregroundStyle(isSelf ? UsTwoTheme.onAccent.opacity(0.92) : UsTwoTheme.textPrimary)
+                .padding(.horizontal, 7)
+                .padding(.vertical, 3)
+                .background((isSelf ? Color.white.opacity(0.16) : UsTwoTheme.surface.opacity(0.75)))
+                .clipShape(Capsule())
         }
+        .frame(minWidth: 196)
     }
 
     // MARK: - V6 Composer Dock (04-Chat.png)
@@ -1248,35 +1314,11 @@ public struct ChatTabView: View {
                 .padding(.top, 4)
             }
 
+            // Meta Messenger / Instagram DM Voice Recording & Preview Dock (replaces text input cleanly)
             if env.voiceHaptic.isRecording || env.voiceHaptic.recordedFileURL != nil {
-                HStack(spacing: 12) {
-                    Circle()
-                        .fill(UsTwoTheme.statusDanger)
-                        .frame(width: 8, height: 8)
-                    Text(String(format: "%.1fs", env.voiceHaptic.recordedDuration))
-                        .font(.subheadline.monospacedDigit())
-                    Spacer()
-                    if env.voiceHaptic.isRecording {
-                        Button("Dừng") { env.voiceHaptic.stopRecording() }
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(UsTwoTheme.statusDanger)
-                    } else {
-                        Button(env.voiceHaptic.isPlaying ? "Dừng nghe" : "Nghe lại") {
-                            env.voiceHaptic.togglePreviewPlayback()
-                        }
-                        .font(.subheadline)
-                        Button("Gửi") { Task { await sendVoiceNote() } }
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(UsTwoTheme.accent)
-                    }
-                    Button("Hủy") { env.voiceHaptic.cancelRecording() }
-                        .font(.subheadline)
-                        .foregroundStyle(UsTwoTheme.textSecondary)
-                }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 8)
-            }
-
+                metaVoiceRecordingDock
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            } else {
             // Meta Messenger / Instagram DM Composer Row (collapsible left tools + Mic inside pill + Quick Heart / Send)
             let isTyping = !draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             let collapseTools = (isTyping || isComposerFocused) && !showExpandedComposerActions
@@ -1339,7 +1381,7 @@ public struct ChatTabView: View {
                 }
 
                 HStack(alignment: .center, spacing: 4) {
-                    TextField("Nhắn tin...", text: $draftText, axis: .vertical)
+                    TextField("Nhắn tin", text: $draftText, axis: .vertical)
                         .font(.system(size: 16))
                         .foregroundStyle(UsTwoTheme.textPrimary)
                         .lineLimit(1...4)
@@ -1415,7 +1457,150 @@ public struct ChatTabView: View {
             .padding(.horizontal, 10)
             .padding(.vertical, 8)
             .background(UsTwoTheme.background)
+            }
         }
+    }
+
+    /// Meta Messenger / Instagram DM Voice Recording & Preview Bar (Trash + Live Waveform Pill + 1-Tap Send)
+    private var metaVoiceRecordingDock: some View {
+        let isRec = env.voiceHaptic.isRecording
+        let isPaused = env.voiceHaptic.isRecordingPaused
+        let isPreviewPlaying = env.voiceHaptic.isPlaying && env.voiceHaptic.playingMessageId == nil
+        let samples = env.voiceHaptic.waveformSamples
+        let barCount = 26
+        let displayBars: [CGFloat] = {
+            if samples.isEmpty {
+                return Array(repeating: CGFloat(0.22), count: barCount)
+            }
+            let slice = Array(samples.suffix(barCount))
+            if slice.count < barCount {
+                return Array(repeating: CGFloat(0.18), count: barCount - slice.count) + slice
+            }
+            return slice
+        }()
+
+        return HStack(spacing: 10) {
+            // Left: Circular Trash button to cancel immediately
+            Button {
+                UsTwoHaptics.light()
+                withAnimation(.easeOut(duration: 0.18)) {
+                    env.voiceHaptic.cancelRecording()
+                }
+            } label: {
+                Image(systemName: "trash.fill")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(UsTwoTheme.statusDanger)
+                    .frame(width: 40, height: 40)
+                    .background(UsTwoTheme.statusDanger.opacity(0.12))
+                    .clipShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Hủy ghi âm")
+
+            // Center: Meta-style Solid Pill (Recording) or Preview Capsule (Stopped)
+            HStack(spacing: 10) {
+                if isRec {
+                    // Stop button (switches to preview)
+                    Button {
+                        UsTwoHaptics.light()
+                        env.voiceHaptic.stopRecording()
+                    } label: {
+                        Image(systemName: "stop.fill")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundStyle(UsTwoTheme.accent)
+                            .frame(width: 30, height: 30)
+                            .background(Color.white)
+                            .clipShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Dừng ghi âm để nghe lại")
+                } else {
+                    // Play / Pause preview button
+                    Button {
+                        UsTwoHaptics.light()
+                        env.voiceHaptic.togglePreviewPlayback()
+                    } label: {
+                        Image(systemName: isPreviewPlaying ? "pause.fill" : "play.fill")
+                            .font(.system(size: 12, weight: .bold))
+                            .foregroundStyle(UsTwoTheme.onAccent)
+                            .frame(width: 30, height: 30)
+                            .background(UsTwoTheme.accent)
+                            .clipShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(isPreviewPlaying ? "Tạm dừng nghe lại" : "Nghe lại bản ghi")
+                }
+
+                // Live Animated Waveform Bars
+                HStack(spacing: 2.5) {
+                    ForEach(Array(displayBars.enumerated()), id: \.offset) { idx, level in
+                        let frac = Double(idx + 1) / Double(barCount)
+                        let played = !isRec && isPreviewPlaying ? (frac <= env.voiceHaptic.playbackProgress) : true
+                        Capsule()
+                            .fill(
+                                isRec
+                                    ? Color.white.opacity(isPaused ? 0.45 : 0.92)
+                                    : UsTwoTheme.accent.opacity(played ? 0.9 : 0.28)
+                            )
+                            .frame(width: 2.6, height: max(4, level * 22))
+                    }
+                }
+                .frame(maxWidth: .infinity)
+                .frame(height: 24)
+                .animation(.easeOut(duration: 0.08), value: samples.count)
+
+                // Crisp Monospaced Duration Pill
+                Text(formatDuration(env.voiceHaptic.recordedDuration))
+                    .font(.system(size: 12.5, weight: .bold))
+                    .monospacedDigit()
+                    .foregroundStyle(isRec ? UsTwoTheme.accent : UsTwoTheme.textPrimary)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(isRec ? Color.white : UsTwoTheme.surface)
+                    .clipShape(Capsule())
+            }
+            .padding(.horizontal, 8)
+            .frame(height: 44)
+            .background(isRec ? UsTwoTheme.accent : UsTwoTheme.accentSoft)
+            .clipShape(Capsule())
+            .overlay(
+                Capsule().stroke(isRec ? Color.clear : UsTwoTheme.accent.opacity(0.28), lineWidth: 1)
+            )
+
+            // Right: 1-Tap Send Button (auto-stops if still recording & sends immediately like Messenger!)
+            Button {
+                guard !isSendingVoice else { return }
+                UsTwoHaptics.medium()
+                isSendingVoice = true
+                Task {
+                    if env.voiceHaptic.isRecording {
+                        env.voiceHaptic.stopRecording()
+                        try? await Task.sleep(for: .milliseconds(80))
+                    }
+                    await sendVoiceNote()
+                    isSendingVoice = false
+                }
+            } label: {
+                Group {
+                    if isSendingVoice {
+                        ProgressView().tint(UsTwoTheme.onAccent).controlSize(.small)
+                    } else {
+                        Image(systemName: "arrow.up")
+                            .font(.system(size: 17, weight: .bold))
+                            .foregroundStyle(UsTwoTheme.onAccent)
+                    }
+                }
+                .frame(width: 40, height: 40)
+                .background(UsTwoTheme.accent)
+                .clipShape(Circle())
+            }
+            .buttonStyle(UsTwoTactileButtonStyle())
+            .disabled(isSendingVoice)
+            .accessibilityLabel("Gửi tin nhắn thoại")
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(UsTwoTheme.background)
     }
 
     // MARK: - Sheets & Lightbox

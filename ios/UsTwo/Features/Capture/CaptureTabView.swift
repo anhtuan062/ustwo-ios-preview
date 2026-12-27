@@ -118,6 +118,7 @@ public struct CaptureTabView: View {
     @State private var isGridMode = false
     @State private var showCameraSheet = false
     @State private var fullScreenMoment: MomentItem?
+    @State private var pendingDeleteMoment: MomentItem?
     @State private var showPartnerDetailSheet = false
     @State private var showReactionPicker = false
     @State private var isSendingReply = false
@@ -198,6 +199,31 @@ public struct CaptureTabView: View {
             }
             .sheet(isPresented: $showPartnerDetailSheet) {
                 PartnerQuickDetailSheet()
+            }
+            .confirmationDialog(
+                "Xóa khoảnh khắc này?",
+                isPresented: Binding(
+                    get: { pendingDeleteMoment != nil },
+                    set: { if !$0 { pendingDeleteMoment = nil } }
+                ),
+                titleVisibility: .visible
+            ) {
+                Button("Xóa vĩnh viễn", role: .destructive) {
+                    if let target = pendingDeleteMoment {
+                        pendingDeleteMoment = nil
+                        Task {
+                            do {
+                                try await env.deleteMoment(target)
+                                UsTwoHaptics.success()
+                            } catch {
+                                inlineReplyError = "Chưa xóa được khoảnh khắc: \(error.localizedDescription)"
+                            }
+                        }
+                    }
+                }
+                Button("Hủy", role: .cancel) { pendingDeleteMoment = nil }
+            } message: {
+                Text("Ảnh hoặc video này sẽ bị gỡ khỏi Khoảnh khắc, Album và Widget của cả hai.")
             }
             .onAppear {
                 if env.selectedHomeMomentId == nil {
@@ -528,6 +554,23 @@ public struct CaptureTabView: View {
             .buttonStyle(.plain)
 
             Spacer()
+
+            if isMine {
+                Button {
+                    UsTwoHaptics.light()
+                    pendingDeleteMoment = moment
+                } label: {
+                    Image(systemName: "trash")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(UsTwoTheme.statusDanger)
+                        .frame(width: 36, height: 34)
+                        .background(UsTwoTheme.surface)
+                        .clipShape(Circle())
+                        .overlay(Circle().stroke(UsTwoTheme.divider, lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Xóa khoảnh khắc này")
+            }
 
             Button {
                 UsTwoHaptics.light()

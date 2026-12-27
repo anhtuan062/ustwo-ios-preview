@@ -35,6 +35,8 @@ public struct HomeTabView: View {
     @State private var heartBurstTrigger = 0
     @State private var displayedMonth: Date = Date()
     @State private var selectedCalendarDate: Date = Date()
+    @State private var editingCalendarEvent: CalendarEventItem?
+    @State private var pendingDeleteCalendarEvent: CalendarEventItem?
 
     private struct CountdownItem: Identifiable {
         let id: String
@@ -118,9 +120,33 @@ public struct HomeTabView: View {
                 CoupleHeroEditSheet()
             }
             .sheet(isPresented: $showQuickAddEventSheet) {
-                QuickAddCalendarEventSheet(initialDate: selectedCalendarDate) { created in
-                    upcomingEvents.append(created)
-                    upcomingEvents.sort { $0.startsAt < $1.startsAt }
+                QuickAddCalendarEventSheet(initialDate: selectedCalendarDate, editingEvent: nil) { created, reminderScheduled in
+                    handleSavedCalendarEvent(created, isEdit: false, reminderScheduled: reminderScheduled)
+                }
+            }
+            .sheet(item: $editingCalendarEvent) { target in
+                QuickAddCalendarEventSheet(initialDate: target.startsAt, editingEvent: target) { updated, reminderScheduled in
+                    handleSavedCalendarEvent(updated, isEdit: true, reminderScheduled: reminderScheduled)
+                }
+            }
+            .confirmationDialog(
+                "Xóa ghi chú lịch này?",
+                isPresented: Binding(
+                    get: { pendingDeleteCalendarEvent != nil },
+                    set: { if !$0 { pendingDeleteCalendarEvent = nil } }
+                ),
+                titleVisibility: .visible
+            ) {
+                Button("Xóa", role: .destructive) {
+                    if let ev = pendingDeleteCalendarEvent {
+                        pendingDeleteCalendarEvent = nil
+                        Task { await deleteCalendarEvent(ev) }
+                    }
+                }
+                Button("Hủy", role: .cancel) { pendingDeleteCalendarEvent = nil }
+            } message: {
+                if let ev = pendingDeleteCalendarEvent {
+                    Text("\"\(ev.title)\" sẽ bị xóa khỏi lịch chung và hủy nhắc nhở.")
                 }
             }
             .onChange(of: coverPickerItem) { _, item in
@@ -844,55 +870,115 @@ public struct HomeTabView: View {
                 }
             }
 
-            // Month Day Cells
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 2), count: 7), spacing: 6) {
+            // Month Day Cells (Editorial rounded cards with icons & short event tags)
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 3), count: 7), spacing: 5) {
                 ForEach(Array(cells.enumerated()), id: \.offset) { _, optDate in
                     if let date = optDate {
                         let isSelected = cal.isDate(date, inSameDayAs: selectedCalendarDate)
                         let isToday = cal.isDate(date, inSameDayAs: env.clock.now)
-                        let hasSpecial = !specialMarkers(on: date).isEmpty
-                        let hasEvent = !calendarEvents(on: date).isEmpty
+                        let cellSpecials = specialMarkers(on: date)
+                        let cellEvents = calendarEvents(on: date)
+                        let hasUpcoming = cellEvents.contains { $0.startsAt > env.clock.now }
+                        let hasAny = !cellSpecials.isEmpty || !cellEvents.isEmpty
+
+                        let cellBg: Color = {
+                            if isSelected { return UsTwoTheme.accent }
+                            if isToday { return UsTwoTheme.accentSoft }
+                            if !cellSpecials.isEmpty { return UsTwoTheme.accentSoft.opacity(0.65) }
+                            if hasUpcoming { return UsTwoTheme.sage.opacity(0.14) }
+                            if !cellEvents.isEmpty { return UsTwoTheme.surfaceElevated }
+                            return Color.clear
+                        }()
 
                         Button {
                             UsTwoHaptics.light()
                             selectedCalendarDate = date
                         } label: {
                             VStack(spacing: 2) {
-                                Text("\(cal.component(.day, from: date))")
-                                    .font(.system(size: 13.5, weight: (isSelected || isToday) ? .bold : .medium))
-                                    .monospacedDigit()
-                                    .foregroundStyle(
-                                        isSelected ? UsTwoTheme.onAccent :
-                                        (isToday ? UsTwoTheme.accent : UsTwoTheme.textPrimary)
-                                    )
-
-                                HStack(spacing: 2.5) {
-                                    if hasSpecial {
-                                        Circle()
-                                            .fill(isSelected ? Color(red: 1.0, green: 0.90, blue: 0.72) : UsTwoTheme.accent)
-                                            .frame(width: 4.5, height: 4.5)
-                                    }
-                                    if hasEvent {
-                                        Circle()
-                                            .fill(isSelected ? Color.white : UsTwoTheme.sage)
-                                            .frame(width: 4.5, height: 4.5)
+                                HStack(spacing: 1.5) {
+                                    Text("\(cal.component(.day, from: date))")
+                                        .font(.system(size: 13, weight: (isSelected || isToday || hasAny) ? .bold : .medium))
+                                        .monospacedDigit()
+                                        .foregroundStyle(
+                                            isSelected ? UsTwoTheme.onAccent :
+                                            (isToday ? UsTwoTheme.accent : UsTwoTheme.textPrimary)
+                                        )
+                                    if let firstSp = cellSpecials.first {
+                                        Image(systemName: firstSp.symbolName)
+                                            .font(.system(size: 7.5, weight: .bold))
+                                            .foregroundStyle(isSelected ? Color(red: 1.0, green: 0.90, blue: 0.72) : UsTwoTheme.accent)
                                     }
                                 }
-                                .frame(height: 5)
+
+                                if let firstEv = cellEvents.first {
+                                    let evUpcoming = firstEv.startsAt > env.clock.now
+                                    let shortTitle = firstEv.title.trimmingCharacters(in: .whitespacesAndNewlines)
+                                    Text(shortTitle.count <= 7 ? shortTitle : String(shortTitle.prefix(6)))
+                                        .font(.system(size: 8.5, weight: .semibold))
+                                        .foregroundStyle(
+                                            isSelected ? UsTwoTheme.onAccent :
+                                            (evUpcoming ? UsTwoTheme.sage : UsTwoTheme.textSecondary)
+                                        )
+                                        .lineLimit(1)
+                                        .padding(.horizontal, 3)
+                                        .padding(.vertical, 1)
+                                        .background(
+                                            isSelected ? Color.white.opacity(0.18) :
+                                            (evUpcoming ? UsTwoTheme.surface.opacity(0.88) : UsTwoTheme.background.opacity(0.75))
+                                        )
+                                        .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                                } else if let firstSp = cellSpecials.first {
+                                    Text(firstSp.id == "anniv" ? "Kỷ niệm" : "Sinh nhật")
+                                        .font(.system(size: 8.5, weight: .semibold))
+                                        .foregroundStyle(isSelected ? UsTwoTheme.onAccent : UsTwoTheme.accent)
+                                        .lineLimit(1)
+                                } else {
+                                    Color.clear.frame(height: 12)
+                                }
                             }
                             .frame(maxWidth: .infinity)
-                            .frame(height: 36)
-                            .background(
-                                isSelected ? UsTwoTheme.accent :
-                                (isToday ? UsTwoTheme.accentSoft : Color.clear)
+                            .frame(height: 46)
+                            .padding(.horizontal, 2)
+                            .background(cellBg)
+                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .stroke(
+                                        isToday && !isSelected ? UsTwoTheme.accent.opacity(0.6) :
+                                        (hasAny && !isSelected ? UsTwoTheme.divider : Color.clear),
+                                        lineWidth: isToday && !isSelected ? 1.2 : 0.6
+                                    )
                             )
-                            .clipShape(Circle())
                         }
                         .buttonStyle(.plain)
                     } else {
-                        Color.clear.frame(height: 36)
+                        Color.clear.frame(height: 46)
                     }
                 }
+            }
+
+            HStack(spacing: 12) {
+                HStack(spacing: 4) {
+                    Image(systemName: "heart.fill")
+                        .font(.system(size: 8.5))
+                        .foregroundStyle(UsTwoTheme.accent)
+                    Text("Ngày đặc biệt")
+                        .font(.caption2)
+                        .foregroundStyle(UsTwoTheme.textSecondary)
+                }
+                HStack(spacing: 4) {
+                    Circle().fill(UsTwoTheme.sage).frame(width: 6, height: 6)
+                    Text("Sắp tới")
+                        .font(.caption2)
+                        .foregroundStyle(UsTwoTheme.textSecondary)
+                }
+                HStack(spacing: 4) {
+                    Circle().fill(UsTwoTheme.textSecondary.opacity(0.45)).frame(width: 6, height: 6)
+                    Text("Đã qua")
+                        .font(.caption2)
+                        .foregroundStyle(UsTwoTheme.textSecondary)
+                }
+                Spacer()
             }
 
             Divider().overlay(UsTwoTheme.divider)
@@ -961,43 +1047,78 @@ public struct HomeTabView: View {
                         }
 
                         ForEach(dayEvents) { ev in
-                            Button {
-                                UsTwoHaptics.light()
-                                env.navigateToUs(.calendarAndLists)
-                            } label: {
-                                HStack(spacing: 10) {
-                                    Image(systemName: "calendar")
-                                        .font(.caption.weight(.semibold))
-                                        .foregroundStyle(UsTwoTheme.sage)
-                                        .frame(width: 28, height: 28)
-                                        .background(UsTwoTheme.surface)
-                                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                                    VStack(alignment: .leading, spacing: 1) {
-                                        Text(ev.title)
+                            let isPast = ev.startsAt <= env.clock.now
+                            HStack(spacing: 8) {
+                                Button {
+                                    UsTwoHaptics.light()
+                                    editingCalendarEvent = ev
+                                } label: {
+                                    HStack(spacing: 10) {
+                                        Image(systemName: "calendar")
                                             .font(.caption.weight(.semibold))
-                                            .foregroundStyle(UsTwoTheme.textPrimary)
-                                            .lineLimit(1)
-                                        let sub = [formatTimeHHmm(ev.startsAt), ev.placeName, ev.notes]
-                                            .compactMap { s -> String? in
-                                                guard let t = s?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty else { return nil }
-                                                return t
+                                            .foregroundStyle(isPast ? UsTwoTheme.textSecondary : UsTwoTheme.sage)
+                                            .frame(width: 28, height: 28)
+                                            .background(UsTwoTheme.surface)
+                                            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                        VStack(alignment: .leading, spacing: 1) {
+                                            HStack(spacing: 6) {
+                                                Text(ev.title)
+                                                    .font(.caption.weight(.semibold))
+                                                    .foregroundStyle(isPast ? UsTwoTheme.textSecondary : UsTwoTheme.textPrimary)
+                                                    .lineLimit(1)
+                                                if isPast {
+                                                    Text("Đã qua")
+                                                        .font(.system(size: 9.5, weight: .semibold))
+                                                        .foregroundStyle(UsTwoTheme.textSecondary)
+                                                        .padding(.horizontal, 5)
+                                                        .padding(.vertical, 1.5)
+                                                        .background(UsTwoTheme.surface)
+                                                        .clipShape(Capsule())
+                                                }
                                             }
-                                            .joined(separator: " · ")
-                                        Text(sub)
-                                            .font(.caption2)
-                                            .foregroundStyle(UsTwoTheme.textSecondary)
-                                            .lineLimit(1)
+                                            let sub = [formatTimeHHmm(ev.startsAt), ev.placeName, ev.notes]
+                                                .compactMap { s -> String? in
+                                                    guard let t = s?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty else { return nil }
+                                                    return t
+                                                }
+                                                .joined(separator: " · ")
+                                            Text(sub)
+                                                .font(.caption2)
+                                                .foregroundStyle(UsTwoTheme.textSecondary)
+                                                .lineLimit(1)
+                                        }
+                                        Spacer()
                                     }
-                                    Spacer()
-                                    Image(systemName: "chevron.right")
-                                        .font(.caption2)
-                                        .foregroundStyle(UsTwoTheme.textSecondary)
                                 }
-                                .padding(8)
-                                .background(UsTwoTheme.surfaceElevated)
-                                .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+                                .buttonStyle(.plain)
+
+                                Button {
+                                    UsTwoHaptics.light()
+                                    editingCalendarEvent = ev
+                                } label: {
+                                    Image(systemName: "pencil")
+                                        .font(.caption)
+                                        .foregroundStyle(UsTwoTheme.accent)
+                                        .frame(width: 26, height: 28)
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("Sửa \(ev.title)")
+
+                                Button {
+                                    UsTwoHaptics.light()
+                                    pendingDeleteCalendarEvent = ev
+                                } label: {
+                                    Image(systemName: "trash")
+                                        .font(.caption)
+                                        .foregroundStyle(UsTwoTheme.statusDanger)
+                                        .frame(width: 26, height: 28)
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("Xóa \(ev.title)")
                             }
-                            .buttonStyle(.plain)
+                            .padding(8)
+                            .background(UsTwoTheme.surfaceElevated)
+                            .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
                         }
                     }
                 }
@@ -1176,8 +1297,8 @@ public struct HomeTabView: View {
             ))
         }
 
-        // 3. Shared Calendar Events
-        for ev in upcomingEvents where ev.startsAt >= todayStart {
+        // 3. Shared Calendar Events (strictly upcoming relative to current time)
+        for ev in upcomingEvents where ev.startsAt > env.clock.now {
             let days = max(0, cal.dateComponents([.day], from: todayStart, to: cal.startOfDay(for: ev.startsAt)).day ?? 0)
             let sub: String = {
                 if let place = ev.placeName, !place.isEmpty { return "\(formatTimeHHmm(ev.startsAt)) · \(place)" }
@@ -1299,11 +1420,65 @@ public struct HomeTabView: View {
         async let partnerLocTask: Void = env.locationService.refreshPartnerLocation()
         if let fetchedEvents = await eventsTask {
             upcomingEvents = fetchedEvents.sorted { $0.startsAt < $1.startsAt }
+            await env.notificationService.syncCalendarEventReminders(upcomingEvents)
         }
         if let q = await questionTask {
             dailyQuestion = q
         }
         await partnerLocTask
+    }
+
+    private func handleSavedCalendarEvent(_ ev: CalendarEventItem, isEdit: Bool, reminderScheduled: Bool) {
+        if let idx = upcomingEvents.firstIndex(where: { $0.id == ev.id }) {
+            upcomingEvents[idx] = ev
+        } else {
+            upcomingEvents.append(ev)
+        }
+        upcomingEvents.sort { $0.startsAt < $1.startsAt }
+        selectedCalendarDate = ev.startsAt
+        displayedMonth = ev.startsAt
+
+        let msg: String
+        if reminderScheduled {
+            msg = isEdit
+                ? "Đã cập nhật lịch và hẹn nhắc lúc \(formatTimeHHmm(ev.startsAt))."
+                : "Đã lưu lịch và hẹn thông báo nhắc lúc \(formatTimeHHmm(ev.startsAt))."
+        } else if ev.startsAt > env.clock.now {
+            msg = "Đã lưu lịch. Hãy bật quyền Thông báo trong Cài đặt iPhone để nhận nhắc nhở."
+        } else {
+            msg = isEdit ? "Đã cập nhật ghi chú lịch." : "Đã lưu ghi chú lên lịch chung."
+        }
+        withAnimation(UsTwoTheme.quickAnimation) { missToast = msg }
+        Task {
+            try? await Task.sleep(for: .seconds(3.5))
+            if missToast == msg {
+                withAnimation(.easeOut(duration: 0.25)) { missToast = nil }
+            }
+        }
+    }
+
+    private func deleteCalendarEvent(_ ev: CalendarEventItem) async {
+        let backup = upcomingEvents
+        upcomingEvents.removeAll { $0.id == ev.id }
+        env.notificationService.cancelCalendarEventReminder(eventId: ev.id)
+        do {
+            try await env.gateway.deleteCalendarEvent(id: ev.id)
+            UsTwoHaptics.light()
+            withAnimation(UsTwoTheme.quickAnimation) {
+                missToast = "Đã xóa \"\(ev.title)\"."
+            }
+            Task {
+                try? await Task.sleep(for: .seconds(2.5))
+                if missToast == "Đã xóa \"\(ev.title)\"." {
+                    withAnimation(.easeOut(duration: 0.25)) { missToast = nil }
+                }
+            }
+        } catch {
+            upcomingEvents = backup
+            withAnimation(UsTwoTheme.quickAnimation) {
+                missToast = "Chưa xóa được sự kiện: \(error.localizedDescription)"
+            }
+        }
     }
 
     private func triggerMissPartner() async {
@@ -1586,6 +1761,9 @@ public struct MomentFullScreenView: View {
     @State private var savedToJournal = false
     @State private var zoomScale: CGFloat = 1.0
     @State private var fullScreenPlayer: AVPlayer?
+    @State private var showDeleteConfirm = false
+    @State private var isDeleting = false
+    @State private var deleteError: String?
 
     public init(moment: MomentItem) {
         self.moment = moment
@@ -1621,6 +1799,11 @@ public struct MomentFullScreenView: View {
                             .font(styled.fontStyle.swiftUIFont(size: 19))
                             .foregroundStyle(styled.color)
                     }
+                    if let deleteError {
+                        Text(deleteError)
+                            .font(.caption)
+                            .foregroundStyle(UsTwoTheme.statusDanger)
+                    }
                     HStack(spacing: 12) {
                         Button {
                             dismiss()
@@ -1651,6 +1834,19 @@ public struct MomentFullScreenView: View {
             }
             .background(Color.black.ignoresSafeArea())
             .toolbar {
+                if moment.senderId == env.activeUserId {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button {
+                            UsTwoHaptics.light()
+                            showDeleteConfirm = true
+                        } label: {
+                            Image(systemName: "trash")
+                                .foregroundStyle(.red)
+                        }
+                        .disabled(isDeleting)
+                        .accessibilityLabel("Xóa khoảnh khắc")
+                    }
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Đóng") {
                         fullScreenPlayer?.pause()
@@ -1658,6 +1854,14 @@ public struct MomentFullScreenView: View {
                     }
                     .foregroundStyle(.white)
                 }
+            }
+            .confirmationDialog("Xóa khoảnh khắc này?", isPresented: $showDeleteConfirm, titleVisibility: .visible) {
+                Button("Xóa vĩnh viễn", role: .destructive) {
+                    Task { await deleteOwnMoment() }
+                }
+                Button("Hủy", role: .cancel) {}
+            } message: {
+                Text("Ảnh hoặc video này sẽ biến mất khỏi Khoảnh khắc, Album và Widget của cả hai.")
             }
             .task(id: moment.mediaId) {
                 var data = moment.localThumbnailData ?? env.mediaCache[moment.mediaId]
@@ -1693,6 +1897,20 @@ public struct MomentFullScreenView: View {
         )
         try? await env.gateway.saveJournalEntry(coupleId: cid, entry: entry)
         savedToJournal = true
+    }
+
+    private func deleteOwnMoment() async {
+        isDeleting = true
+        deleteError = nil
+        defer { isDeleting = false }
+        do {
+            try await env.deleteMoment(moment)
+            fullScreenPlayer?.pause()
+            UsTwoHaptics.success()
+            dismiss()
+        } catch {
+            deleteError = "Chưa xóa được khoảnh khắc: \(error.localizedDescription)"
+        }
     }
 }
 
@@ -1983,7 +2201,8 @@ private struct QuickAddCalendarEventSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     let initialDate: Date
-    let onCreated: (CalendarEventItem) -> Void
+    let editingEvent: CalendarEventItem?
+    let onCreated: (CalendarEventItem, Bool) -> Void
 
     @State private var title = ""
     @State private var placeName = ""
@@ -1995,11 +2214,12 @@ private struct QuickAddCalendarEventSheet: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section("Sự kiện / Ghi chú mới") {
-                    TextField("Tiêu đề (VD: Cà phê tối, Xem phim...)", text: $title)
+                Section(editingEvent == nil ? "Sự kiện hoặc ghi chú mới" : "Chỉnh sửa sự kiện") {
+                    TextField("Tiêu đề sự kiện", text: $title)
                     DatePicker("Thời gian", selection: $startsAt, displayedComponents: [.date, .hourAndMinute])
-                    TextField("Địa điểm (tùy chọn)", text: $placeName)
-                    TextField("Ghi chú (tùy chọn)", text: $notes)
+                    TextField("Địa điểm", text: $placeName)
+                    TextField("Ghi chú", text: $notes, axis: .vertical)
+                        .lineLimit(2...4)
                 }
 
                 if let errorMessage {
@@ -2008,19 +2228,26 @@ private struct QuickAddCalendarEventSheet: View {
                     }
                 }
             }
-            .navigationTitle("Thêm sự kiện")
+            .navigationTitle(editingEvent == nil ? "Thêm sự kiện" : "Sửa sự kiện")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Đóng") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button(isSaving ? "Đang lưu..." : "Lưu") {
+                    Button(isSaving ? "Đang lưu" : "Lưu") {
                         Task { await save() }
                     }
                     .disabled(isSaving || title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             }
             .onAppear {
-                startsAt = initialDate
+                if let existing = editingEvent {
+                    title = existing.title
+                    placeName = existing.placeName ?? ""
+                    notes = existing.notes ?? ""
+                    startsAt = existing.startsAt
+                } else {
+                    startsAt = initialDate
+                }
             }
         }
         .presentationDetents([.medium])
@@ -2037,18 +2264,20 @@ private struct QuickAddCalendarEventSheet: View {
         let place = placeName.trimmingCharacters(in: .whitespacesAndNewlines)
         let note = notes.trimmingCharacters(in: .whitespacesAndNewlines)
         let ev = CalendarEventItem(
-            id: UUID(),
+            id: editingEvent?.id ?? UUID(),
             title: trimmedTitle,
             notes: note.isEmpty ? nil : note,
             placeName: place.isEmpty ? nil : place,
             startsAt: startsAt,
             endsAt: startsAt.addingTimeInterval(3600),
-            eventKind: "date",
-            rsvpStatus: "accepted"
+            eventKind: editingEvent?.eventKind ?? "date",
+            rsvpStatus: editingEvent?.rsvpStatus ?? "accepted"
         )
         do {
             try await env.gateway.addCalendarEvent(coupleId: cid, event: ev)
-            onCreated(ev)
+            env.notificationService.cancelCalendarEventReminder(eventId: ev.id)
+            let reminderScheduled = await env.notificationService.scheduleCalendarEventReminder(event: ev)
+            onCreated(ev, reminderScheduled)
             UsTwoHaptics.success()
             dismiss()
         } catch {

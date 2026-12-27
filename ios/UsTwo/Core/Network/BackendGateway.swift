@@ -623,6 +623,7 @@ public protocol BackendGatewayProtocol: Sendable {
     func fetchMomentById(coupleId: UUID, momentId: UUID) async throws -> MomentItem?
     func markMomentSeen(coupleId: UUID, momentId: UUID) async throws
     func fetchUnseenPartnerMomentsCount(coupleId: UUID) async throws -> Int
+    func deleteMoment(momentId: UUID) async throws
     func reactToMoment(coupleId: UUID, momentId: UUID, emoji: String) async throws
     func fetchMomentReactions(coupleId: UUID) async throws -> [UUID: [UUID: String]]
     func findMessageId(forMomentId momentId: UUID, coupleId: UUID) async throws -> UUID?
@@ -647,9 +648,11 @@ public protocol BackendGatewayProtocol: Sendable {
     // V1.2 Journal, Memory Map & Letters
     func fetchJournal(coupleId: UUID) async throws -> [JournalEntryItem]
     func saveJournalEntry(coupleId: UUID, entry: JournalEntryItem) async throws
+    func deleteJournalEntry(id: UUID) async throws
     func fetchMemoryPins(coupleId: UUID) async throws -> [MemoryPinItem]
     func addMemoryPin(coupleId: UUID, pin: MemoryPinItem) async throws
     func updateMemoryPinMedia(pinId: UUID, mediaId: UUID?) async throws
+    func deleteMemoryPin(id: UUID) async throws
     func fetchLetters(coupleId: UUID) async throws -> [LetterItem]
     func scheduleLetter(coupleId: UUID, letter: LetterItem, saveAsDraft: Bool) async throws -> UUID
     func cancelLetter(letterId: UUID) async throws
@@ -666,9 +669,11 @@ public protocol BackendGatewayProtocol: Sendable {
     func deleteSavedPlace(id: UUID) async throws
     func fetchCalendarEvents(coupleId: UUID) async throws -> [CalendarEventItem]
     func addCalendarEvent(coupleId: UUID, event: CalendarEventItem) async throws
+    func deleteCalendarEvent(id: UUID) async throws
     func updateCalendarRSVP(eventId: UUID, status: String) async throws
     func fetchSharedLists(coupleId: UUID) async throws -> [SharedListItem]
     func upsertSharedListItem(coupleId: UUID, item: SharedListItem) async throws
+    func deleteSharedListItem(id: UUID) async throws
     func fetchSharedFund(coupleId: UUID) async throws -> [SharedFundEntryItem]
     func addFundEntry(coupleId: UUID, entry: SharedFundEntryItem) async throws
 

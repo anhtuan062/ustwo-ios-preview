@@ -17,6 +17,7 @@ public struct CalendarAndListsView: View {
     @State private var displayedMonth = Date()
     @State private var selectedDate = Date()
     @State private var showAddEventSheet = false
+    @State private var editingEvent: CalendarEventItem?
     @State private var newEventTitle = ""
     @State private var newEventNote = ""
     @State private var newEventPlace = ""
@@ -28,6 +29,10 @@ public struct CalendarAndListsView: View {
     @State private var newListCategory = "eat"
     @State private var newListTitle = ""
     @State private var lastCompletedUndoItem: SharedListItem?
+    @State private var editingListItem: SharedListItem?
+    @State private var editListTitle = ""
+    @State private var editListCategory = "eat"
+    @State private var editListNote = ""
 
     // Fund
     @State private var fundSheetType: String? // "deposit" | "expense"
@@ -41,6 +46,8 @@ public struct CalendarAndListsView: View {
     @State private var exportedRecapImage: UIImage?
     @State private var bannerMessage: String?
     @State private var errorBanner: String?
+    @State private var pendingDeleteEvent: CalendarEventItem?
+    @State private var pendingDeleteListItem: SharedListItem?
 
     enum RecapRange: String, CaseIterable, Identifiable {
         case week = "Tuần này"
@@ -121,12 +128,7 @@ public struct CalendarAndListsView: View {
             if tab == 0 {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
-                        newEventTitle = ""
-                        newEventNote = ""
-                        newEventPlace = ""
-                        newEventDate = selectedDate
-                        newEventIsImportant = true
-                        showAddEventSheet = true
+                        openNewEventEditor(defaultDate: selectedDate)
                     } label: {
                         Image(systemName: "plus")
                             .foregroundStyle(UsTwoTheme.accent)
@@ -136,6 +138,47 @@ public struct CalendarAndListsView: View {
             }
         }
         .sheet(isPresented: $showAddEventSheet) { addEventSheet }
+        .sheet(item: $editingListItem) { item in editListItemSheet(item) }
+        .confirmationDialog(
+            "Xóa ghi chú lịch này?",
+            isPresented: Binding(
+                get: { pendingDeleteEvent != nil },
+                set: { if !$0 { pendingDeleteEvent = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            Button("Xóa", role: .destructive) {
+                if let ev = pendingDeleteEvent {
+                    pendingDeleteEvent = nil
+                    Task { await deleteEvent(ev) }
+                }
+            }
+            Button("Hủy", role: .cancel) { pendingDeleteEvent = nil }
+        } message: {
+            if let ev = pendingDeleteEvent {
+                Text("\"\(ev.title)\" sẽ bị xóa khỏi lịch chung và hủy thông báo nhắc.")
+            }
+        }
+        .confirmationDialog(
+            "Xóa mục này khỏi danh sách?",
+            isPresented: Binding(
+                get: { pendingDeleteListItem != nil },
+                set: { if !$0 { pendingDeleteListItem = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            Button("Xóa", role: .destructive) {
+                if let item = pendingDeleteListItem {
+                    pendingDeleteListItem = nil
+                    Task { await deleteListItem(item) }
+                }
+            }
+            Button("Hủy", role: .cancel) { pendingDeleteListItem = nil }
+        } message: {
+            if let item = pendingDeleteListItem {
+                Text("\"\(item.title)\" sẽ bị xóa khỏi danh sách chung.")
+            }
+        }
         .sheet(isPresented: Binding(
             get: { fundSheetType != nil },
             set: { if !$0 { fundSheetType = nil } }
@@ -289,40 +332,111 @@ public struct CalendarAndListsView: View {
                             if let date = optDate {
                                 let isSelected = cal.isDate(date, inSameDayAs: selectedDate)
                                 let isToday = cal.isDate(date, inSameDayAs: env.clock.now)
-                                let hasSpecial = !specialMarkers(on: date).isEmpty
-                                let hasEvent = !events(on: date).isEmpty
+                                let cellSpecials = specialMarkers(on: date)
+                                let cellEvents = events(on: date)
+                                let hasUpcomingEvent = cellEvents.contains { $0.startsAt > env.clock.now }
+                                let hasImportantEvent = cellEvents.contains { $0.eventKind == "anniversary" }
+                                let hasAnyMark = !cellSpecials.isEmpty || !cellEvents.isEmpty
+
+                                let cellBg: Color = {
+                                    if isSelected { return UsTwoTheme.accent }
+                                    if isToday { return UsTwoTheme.accentSoft }
+                                    if !cellSpecials.isEmpty { return UsTwoTheme.accentSoft.opacity(0.65) }
+                                    if hasUpcomingEvent { return UsTwoTheme.sage.opacity(0.14) }
+                                    if !cellEvents.isEmpty { return UsTwoTheme.surfaceElevated }
+                                    return Color.clear
+                                }()
 
                                 Button {
                                     UsTwoHaptics.light()
                                     selectedDate = date
                                 } label: {
-                                    VStack(spacing: 3) {
-                                        Text("\(cal.component(.day, from: date))")
-                                            .font(.system(size: 14, weight: isSelected || isToday ? .bold : .regular))
-                                            .monospacedDigit()
-                                            .foregroundStyle(isSelected ? UsTwoTheme.onAccent : (isToday ? UsTwoTheme.accent : UsTwoTheme.textPrimary))
-                                            .frame(width: 32, height: 32)
-                                            .background(isSelected ? UsTwoTheme.accent : (isToday ? UsTwoTheme.accentSoft : Color.clear))
-                                            .clipShape(Circle())
+                                    VStack(spacing: 2) {
+                                        HStack(spacing: 2) {
+                                            Text("\(cal.component(.day, from: date))")
+                                                .font(.system(size: 13.5, weight: (isSelected || isToday || hasAnyMark) ? .bold : .regular))
+                                                .monospacedDigit()
+                                                .foregroundStyle(isSelected ? UsTwoTheme.onAccent : (isToday ? UsTwoTheme.accent : UsTwoTheme.textPrimary))
 
-                                        HStack(spacing: 3) {
-                                            if hasSpecial {
-                                                Circle().fill(UsTwoTheme.accent).frame(width: 5, height: 5)
-                                            }
-                                            if hasEvent {
-                                                Circle().fill(UsTwoTheme.sage).frame(width: 5, height: 5)
+                                            if let firstSpecial = cellSpecials.first {
+                                                Image(systemName: firstSpecial.icon)
+                                                    .font(.system(size: 7.5, weight: .bold))
+                                                    .foregroundStyle(isSelected ? Color(red: 1.0, green: 0.90, blue: 0.72) : firstSpecial.tint)
                                             }
                                         }
-                                        .frame(height: 6)
+
+                                        if let firstEv = cellEvents.first {
+                                            let isEvUpcoming = firstEv.startsAt > env.clock.now
+                                            Text(shortCalendarTag(firstEv.title))
+                                                .font(.system(size: 8.5, weight: .semibold))
+                                                .foregroundStyle(
+                                                    isSelected ? UsTwoTheme.onAccent :
+                                                    (hasImportantEvent && isEvUpcoming ? UsTwoTheme.accent :
+                                                     (isEvUpcoming ? UsTwoTheme.sage : UsTwoTheme.textSecondary))
+                                                )
+                                                .lineLimit(1)
+                                                .padding(.horizontal, 3)
+                                                .padding(.vertical, 1)
+                                                .background(
+                                                    isSelected ? Color.white.opacity(0.18) :
+                                                    (isEvUpcoming ? UsTwoTheme.surface.opacity(0.85) : UsTwoTheme.background.opacity(0.7))
+                                                )
+                                                .clipShape(RoundedRectangle(cornerRadius: 4, style: .continuous))
+                                        } else if let firstSp = cellSpecials.first {
+                                            Text(firstSp.id == "anniversary" ? "Kỷ niệm" : "Sinh nhật")
+                                                .font(.system(size: 8.5, weight: .semibold))
+                                                .foregroundStyle(isSelected ? UsTwoTheme.onAccent : UsTwoTheme.accent)
+                                                .lineLimit(1)
+                                        } else {
+                                            Color.clear.frame(height: 12)
+                                        }
                                     }
                                     .frame(maxWidth: .infinity)
+                                    .frame(height: 50)
+                                    .padding(.horizontal, 2)
+                                    .background(cellBg)
+                                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                            .stroke(
+                                                isToday && !isSelected ? UsTwoTheme.accent.opacity(0.6) :
+                                                (hasAnyMark && !isSelected ? UsTwoTheme.divider : Color.clear),
+                                                lineWidth: isToday && !isSelected ? 1.2 : 0.7
+                                            )
+                                    )
                                 }
                                 .buttonStyle(.plain)
                             } else {
-                                Color.clear.frame(height: 40)
+                                Color.clear.frame(height: 50)
                             }
                         }
                     }
+
+                    // Compact calendar color legend
+                    HStack(spacing: 12) {
+                        HStack(spacing: 4) {
+                            Image(systemName: "heart.fill")
+                                .font(.system(size: 8.5))
+                                .foregroundStyle(UsTwoTheme.accent)
+                            Text("Ngày đặc biệt")
+                                .font(.caption2)
+                                .foregroundStyle(UsTwoTheme.textSecondary)
+                        }
+                        HStack(spacing: 4) {
+                            Circle().fill(UsTwoTheme.sage).frame(width: 6, height: 6)
+                            Text("Sắp tới")
+                                .font(.caption2)
+                                .foregroundStyle(UsTwoTheme.textSecondary)
+                        }
+                        HStack(spacing: 4) {
+                            Circle().fill(UsTwoTheme.textSecondary.opacity(0.45)).frame(width: 6, height: 6)
+                            Text("Đã qua")
+                                .font(.caption2)
+                                .foregroundStyle(UsTwoTheme.textSecondary)
+                        }
+                        Spacer()
+                    }
+                    .padding(.top, 2)
                 }
                 .usTwoCard(cornerRadius: 16, padding: 14)
 
@@ -334,12 +448,7 @@ public struct CalendarAndListsView: View {
                             .foregroundStyle(UsTwoTheme.textPrimary)
                         Spacer()
                         Button {
-                            newEventTitle = ""
-                            newEventNote = ""
-                            newEventPlace = ""
-                            newEventDate = selectedDate
-                            newEventIsImportant = true
-                            showAddEventSheet = true
+                            openNewEventEditor(defaultDate: selectedDate)
                         } label: {
                             Label("Ghi chú", systemImage: "plus")
                                 .font(.caption.weight(.semibold))
@@ -376,20 +485,51 @@ public struct CalendarAndListsView: View {
                             .padding(.vertical, 8)
                     } else {
                         ForEach(dayEvents) { ev in
+                            let isPast = ev.startsAt <= env.clock.now
                             VStack(alignment: .leading, spacing: 6) {
-                                HStack {
+                                HStack(spacing: 6) {
                                     if ev.eventKind == "anniversary" {
                                         Image(systemName: "star.fill")
                                             .font(.caption)
-                                            .foregroundStyle(UsTwoTheme.accent)
+                                            .foregroundStyle(isPast ? UsTwoTheme.textSecondary : UsTwoTheme.accent)
                                     }
                                     Text(ev.title)
                                         .font(UsTwoTheme.editorialTitle(18))
-                                        .foregroundStyle(UsTwoTheme.textPrimary)
+                                        .foregroundStyle(isPast ? UsTwoTheme.textSecondary : UsTwoTheme.textPrimary)
                                     Spacer()
+                                    Text(isPast ? "Đã qua" : "Sắp tới")
+                                        .font(.caption2.weight(.semibold))
+                                        .foregroundStyle(isPast ? UsTwoTheme.textSecondary : UsTwoTheme.sage)
+                                        .padding(.horizontal, 7)
+                                        .padding(.vertical, 2.5)
+                                        .background(isPast ? UsTwoTheme.surfaceElevated : UsTwoTheme.sage.opacity(0.14))
+                                        .clipShape(Capsule())
                                     Text(ev.startsAt.formatted(date: .omitted, time: .shortened))
                                         .font(.caption)
+                                        .monospacedDigit()
                                         .foregroundStyle(UsTwoTheme.textSecondary)
+                                    Button {
+                                        UsTwoHaptics.light()
+                                        openEditEventEditor(ev)
+                                    } label: {
+                                        Image(systemName: "pencil")
+                                            .font(.caption.weight(.semibold))
+                                            .foregroundStyle(UsTwoTheme.accent)
+                                            .frame(width: 28, height: 28)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .accessibilityLabel("Sửa \(ev.title)")
+                                    Button {
+                                        UsTwoHaptics.light()
+                                        pendingDeleteEvent = ev
+                                    } label: {
+                                        Image(systemName: "trash")
+                                            .font(.caption.weight(.semibold))
+                                            .foregroundStyle(UsTwoTheme.statusDanger)
+                                            .frame(width: 28, height: 28)
+                                    }
+                                    .buttonStyle(.plain)
+                                    .accessibilityLabel("Xóa \(ev.title)")
                                 }
                                 if let notes = ev.notes, !notes.isEmpty {
                                     Text(notes)
@@ -407,8 +547,8 @@ public struct CalendarAndListsView: View {
                     }
                 }
 
-                // Compact Upcoming Special Dates & Marked Notes Summary
-                let upcomingEvents = events.filter { $0.startsAt >= cal.startOfDay(for: env.clock.now) }.sorted { $0.startsAt < $1.startsAt }
+                // Strictly future events only (never shows events whose time has already passed!)
+                let upcomingEvents = events.filter { $0.startsAt > env.clock.now }.sorted { $0.startsAt < $1.startsAt }
                 if !upcomingEvents.isEmpty {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("Sắp tới")
@@ -417,17 +557,46 @@ public struct CalendarAndListsView: View {
                             .textCase(.uppercase)
 
                         ForEach(upcomingEvents.prefix(5)) { ev in
-                            HStack {
+                            HStack(spacing: 8) {
                                 Image(systemName: ev.eventKind == "anniversary" ? "star.fill" : "calendar")
                                     .font(.caption)
                                     .foregroundStyle(UsTwoTheme.accent)
-                                Text(ev.title)
-                                    .font(.subheadline.weight(.medium))
-                                    .foregroundStyle(UsTwoTheme.textPrimary)
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(ev.title)
+                                        .font(.subheadline.weight(.medium))
+                                        .foregroundStyle(UsTwoTheme.textPrimary)
+                                        .lineLimit(1)
+                                    Text(relativeUpcomingLabel(for: ev.startsAt))
+                                        .font(.caption2)
+                                        .foregroundStyle(UsTwoTheme.sage)
+                                }
                                 Spacer()
-                                Text(ev.startsAt.formatted(date: .abbreviated, time: .omitted))
+                                Text(ev.startsAt.formatted(date: .abbreviated, time: .shortened))
                                     .font(.caption)
+                                    .monospacedDigit()
                                     .foregroundStyle(UsTwoTheme.textSecondary)
+                                Button {
+                                    UsTwoHaptics.light()
+                                    openEditEventEditor(ev)
+                                } label: {
+                                    Image(systemName: "pencil")
+                                        .font(.caption)
+                                        .foregroundStyle(UsTwoTheme.accent)
+                                        .frame(width: 28, height: 28)
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("Sửa \(ev.title)")
+                                Button {
+                                    UsTwoHaptics.light()
+                                    pendingDeleteEvent = ev
+                                } label: {
+                                    Image(systemName: "trash")
+                                        .font(.caption)
+                                        .foregroundStyle(UsTwoTheme.statusDanger)
+                                        .frame(width: 28, height: 28)
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("Xóa \(ev.title)")
                             }
                             .padding(.vertical, 6)
                             Divider().overlay(UsTwoTheme.divider)
@@ -441,50 +610,117 @@ public struct CalendarAndListsView: View {
         }
     }
 
+    private func openNewEventEditor(defaultDate: Date) {
+        editingEvent = nil
+        newEventTitle = ""
+        newEventNote = ""
+        newEventPlace = ""
+        newEventDate = defaultDate
+        newEventIsImportant = true
+        showAddEventSheet = true
+    }
+
+    private func openEditEventEditor(_ ev: CalendarEventItem) {
+        editingEvent = ev
+        newEventTitle = ev.title
+        newEventNote = ev.notes ?? ""
+        newEventPlace = ev.placeName ?? ""
+        newEventDate = ev.startsAt
+        newEventIsImportant = (ev.eventKind == "anniversary")
+        showAddEventSheet = true
+    }
+
+    private func shortCalendarTag(_ title: String) -> String {
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.count <= 8 { return trimmed }
+        return String(trimmed.prefix(7))
+    }
+
+    private func relativeUpcomingLabel(for date: Date) -> String {
+        let diff = date.timeIntervalSince(env.clock.now)
+        if diff <= 3600 {
+            let mins = max(1, Int(diff / 60))
+            return "Còn \(mins) phút"
+        }
+        if diff < 86400 && gregorianCal.isDate(date, inSameDayAs: env.clock.now) {
+            let hrs = max(1, Int(diff / 3600))
+            return "Hôm nay · Còn \(hrs) giờ"
+        }
+        let todayStart = gregorianCal.startOfDay(for: env.clock.now)
+        let targetStart = gregorianCal.startOfDay(for: date)
+        let days = max(0, gregorianCal.dateComponents([.day], from: todayStart, to: targetStart).day ?? 0)
+        if days == 1 { return "Ngày mai" }
+        return "Còn \(days) ngày"
+    }
+
     private var addEventSheet: some View {
-        NavigationStack {
+        let isEditing = editingEvent != nil
+        return NavigationStack {
             Form {
                 Section("Ngày & Nội dung") {
-                    TextField("Tên ngày quan trọng / sự kiện", text: $newEventTitle)
-                    TextField("Ghi chú (tùy chọn)", text: $newEventNote, axis: .vertical)
+                    TextField("Tên ngày quan trọng hoặc sự kiện", text: $newEventTitle)
+                    TextField("Ghi chú", text: $newEventNote, axis: .vertical)
                         .lineLimit(2...5)
-                    TextField("Địa điểm (tùy chọn)", text: $newEventPlace)
+                    TextField("Địa điểm", text: $newEventPlace)
                     DatePicker("Thời gian", selection: $newEventDate)
                     Toggle("Đánh dấu ngày quan trọng", isOn: $newEventIsImportant)
                         .tint(UsTwoTheme.accent)
                 }
             }
             .scrollDismissesKeyboard(.interactively)
-            .navigationTitle("Ghi chú ngày")
+            .navigationTitle(isEditing ? "Sửa ghi chú ngày" : "Ghi chú ngày")
             .navigationBarTitleDisplayMode(.inline)
             .usTwoKeyboardDismissToolbar(label: "Xong")
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Hủy") { showAddEventSheet = false } }
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Hủy") {
+                        editingEvent = nil
+                        showAddEventSheet = false
+                    }
+                }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Lưu") {
                         guard let cid = env.couple?.id, !newEventTitle.trimmingCharacters(in: .whitespaces).isEmpty else { return }
                         let trimmedNote = newEventNote.trimmingCharacters(in: .whitespacesAndNewlines)
                         let trimmedPlace = newEventPlace.trimmingCharacters(in: .whitespaces)
+                        let existing = editingEvent
                         let ev = CalendarEventItem(
-                            id: UUID(),
+                            id: existing?.id ?? UUID(),
                             title: newEventTitle.trimmingCharacters(in: .whitespaces),
                             notes: trimmedNote.isEmpty ? nil : trimmedNote,
                             placeName: trimmedPlace.isEmpty ? nil : trimmedPlace,
                             startsAt: newEventDate,
                             endsAt: newEventDate.addingTimeInterval(3600),
                             eventKind: newEventIsImportant ? "anniversary" : "reminder",
-                            rsvpStatus: "accepted"
+                            rsvpStatus: existing?.rsvpStatus ?? "accepted"
                         )
-                        events.append(ev)
+                        let previousEvents = events
+                        if let idx = events.firstIndex(where: { $0.id == ev.id }) {
+                            events[idx] = ev
+                        } else {
+                            events.append(ev)
+                        }
                         selectedDate = newEventDate
                         displayedMonth = newEventDate
+                        editingEvent = nil
                         showAddEventSheet = false
                         errorBanner = nil
                         Task {
                             do {
                                 try await env.gateway.addCalendarEvent(coupleId: cid, event: ev)
+                                env.notificationService.cancelCalendarEventReminder(eventId: ev.id)
+                                let scheduled = await env.notificationService.scheduleCalendarEventReminder(event: ev)
+                                if scheduled {
+                                    bannerMessage = isEditing
+                                        ? "Đã cập nhật và hẹn nhắc lúc \(ev.startsAt.formatted(date: .omitted, time: .shortened))."
+                                        : "Đã lưu và hẹn thông báo nhắc lúc \(ev.startsAt.formatted(date: .omitted, time: .shortened))."
+                                } else if ev.startsAt > env.clock.now {
+                                    bannerMessage = "Đã lưu lên lịch. Hãy bật quyền Thông báo trong Cài đặt iPhone để nhận nhắc nhở."
+                                } else {
+                                    bannerMessage = isEditing ? "Đã cập nhật ghi chú lịch." : "Đã lưu ghi chú lên lịch chung."
+                                }
                             } catch {
-                                events.removeAll { $0.id == ev.id }
+                                events = previousEvents
                                 errorBanner = "Chưa lưu được sự kiện lên lịch: \(error.localizedDescription)"
                             }
                         }
@@ -493,6 +729,63 @@ public struct CalendarAndListsView: View {
                 }
             }
         }
+    }
+
+    private func editListItemSheet(_ item: SharedListItem) -> some View {
+        NavigationStack {
+            Form {
+                Section("Chỉnh sửa mục") {
+                    TextField("Tên quán, phim hoặc món quà", text: $editListTitle)
+                    Picker("Phân loại", selection: $editListCategory) {
+                        Text("Ăn uống").tag("eat")
+                        Text("Đi chơi").tag("play")
+                        Text("Phim hay").tag("movie")
+                        Text("Quà tặng").tag("gift")
+                    }
+                    TextField("Ghi chú thêm", text: $editListNote, axis: .vertical)
+                        .lineLimit(2...4)
+                }
+            }
+            .navigationTitle("Sửa danh sách")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Hủy") { editingListItem = nil }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Lưu") {
+                        let trimmed = editListTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard let cid = env.couple?.id, !trimmed.isEmpty else { return }
+                        let trimmedNote = editListNote.trimmingCharacters(in: .whitespacesAndNewlines)
+                        let updated = SharedListItem(
+                            id: item.id,
+                            category: editListCategory,
+                            title: trimmed,
+                            note: trimmedNote.isEmpty ? nil : trimmedNote,
+                            isCompleted: item.isCompleted
+                        )
+                        let backup = listItems
+                        if let idx = listItems.firstIndex(where: { $0.id == item.id }) {
+                            listItems[idx] = updated
+                        }
+                        editingListItem = nil
+                        errorBanner = nil
+                        Task {
+                            do {
+                                try await env.gateway.upsertSharedListItem(coupleId: cid, item: updated)
+                                bannerMessage = "Đã cập nhật \"\(updated.title)\"."
+                                UsTwoHaptics.light()
+                            } catch {
+                                listItems = backup
+                                errorBanner = "Chưa cập nhật được mục danh sách: \(error.localizedDescription)"
+                            }
+                        }
+                    }
+                    .disabled(editListTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+        }
+        .presentationDetents([.medium])
     }
 
     // MARK: - U43 Shared Lists (Filter + Undo + Convert to Event + Bottom Quick-Add)
@@ -555,15 +848,39 @@ public struct CalendarAndListsView: View {
                                         .font(.body)
                                         .strikethrough(item.isCompleted)
                                         .foregroundStyle(item.isCompleted ? UsTwoTheme.textSecondary : UsTwoTheme.textPrimary)
-                                    Text(categoryLabelVi(item.category))
+                                    let sub = [categoryLabelVi(item.category), item.note]
+                                        .compactMap { s -> String? in
+                                            guard let t = s?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty else { return nil }
+                                            return t
+                                        }
+                                        .joined(separator: " · ")
+                                    Text(sub)
                                         .font(.caption2)
                                         .foregroundStyle(UsTwoTheme.textSecondary)
+                                        .lineLimit(1)
                                 }
 
                                 Spacer()
 
                                 Button {
+                                    UsTwoHaptics.light()
+                                    editListTitle = item.title
+                                    editListCategory = item.category
+                                    editListNote = item.note ?? ""
+                                    editingListItem = item
+                                } label: {
+                                    Image(systemName: "pencil")
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(UsTwoTheme.accent)
+                                        .frame(width: 32, height: 36)
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("Sửa \(item.title)")
+
+                                Button {
+                                    editingEvent = nil
                                     newEventTitle = item.title
+                                    newEventNote = item.note ?? ""
                                     newEventPlace = item.category == "eat" || item.category == "play" ? item.title : ""
                                     newEventDate = env.clock.now.addingTimeInterval(86400)
                                     showAddEventSheet = true
@@ -571,9 +888,21 @@ public struct CalendarAndListsView: View {
                                     Image(systemName: "calendar.badge.plus")
                                         .font(.subheadline)
                                         .foregroundStyle(UsTwoTheme.accent)
-                                        .frame(width: UsTwoTheme.minTouchSize, height: UsTwoTheme.minTouchSize)
+                                        .frame(width: 34, height: 36)
                                 }
                                 .accessibilityLabel("Tạo lịch hẹn từ \(item.title)")
+
+                                Button {
+                                    UsTwoHaptics.light()
+                                    pendingDeleteListItem = item
+                                } label: {
+                                    Image(systemName: "trash")
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(UsTwoTheme.statusDanger)
+                                        .frame(width: 34, height: 36)
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("Xóa \(item.title)")
                             }
                             .padding(.vertical, 6)
                             Divider().overlay(UsTwoTheme.divider)
@@ -964,10 +1293,40 @@ public struct CalendarAndListsView: View {
         }
     }
 
+    private func deleteEvent(_ ev: CalendarEventItem) async {
+        let backup = events
+        events.removeAll { $0.id == ev.id }
+        env.notificationService.cancelCalendarEventReminder(eventId: ev.id)
+        errorBanner = nil
+        do {
+            try await env.gateway.deleteCalendarEvent(id: ev.id)
+            bannerMessage = "Đã xóa \"\(ev.title)\"."
+            UsTwoHaptics.light()
+        } catch {
+            events = backup
+            errorBanner = "Chưa xóa được ghi chú lịch: \(error.localizedDescription)"
+        }
+    }
+
+    private func deleteListItem(_ item: SharedListItem) async {
+        let backup = listItems
+        listItems.removeAll { $0.id == item.id }
+        errorBanner = nil
+        do {
+            try await env.gateway.deleteSharedListItem(id: item.id)
+            bannerMessage = "Đã xóa \"\(item.title)\"."
+            UsTwoHaptics.light()
+        } catch {
+            listItems = backup
+            errorBanner = "Chưa xóa được mục danh sách: \(error.localizedDescription)"
+        }
+    }
+
     private func loadAll() async {
         guard let cid = env.couple?.id else { return }
         events = (try? await env.gateway.fetchCalendarEvents(coupleId: cid)) ?? []
         listItems = (try? await env.gateway.fetchSharedLists(coupleId: cid)) ?? []
         fundEntries = (try? await env.gateway.fetchSharedFund(coupleId: cid)) ?? []
+        await env.notificationService.syncCalendarEventReminders(events)
     }
 }

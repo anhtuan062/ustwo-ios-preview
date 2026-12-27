@@ -109,10 +109,17 @@ struct StartWidgetPairingIntent: AppIntent {
 
 private struct WidgetLatestResponse: Decodable {
     let moment_id: UUID?
+    let media_kind: String?
     let version: String
     let sender_name: String?
+    let partner_name: String?
     let caption: String?
     let partner_status_text: String?
+    let partner_battery_percent: Int?
+    let partner_is_charging: Bool?
+    let partner_location_label: String?
+    let approximate_distance_text: String?
+    let partner_location_updated_at: Date?
     let love_days_count: Int?
     let day_counter_label: String?
     let created_at: Date?
@@ -125,7 +132,7 @@ private struct WidgetLatestResponse: Decodable {
 private enum WidgetFetchOutcome {
     case needsServerURL
     case unpaired(shortCode: String?, errorHint: String?)
-    case noPhoto(coupleName: String?, loveDaysCount: Int?, dayCounterLabel: String?, partnerStatusText: String?)
+    case noPhoto(WidgetLatestResponse?)
     case moment(WidgetLatestResponse, UIImage?)
     case discreetFallback(message: String)
 }
@@ -309,14 +316,9 @@ private enum WidgetHTTPSClient {
                 let img = await fetchThumbnail(base: base, path: thumbPath, token: accessToken)
                 return .moment(parsed, img)
             }
-            return .noPhoto(
-                coupleName: parsed.couple_name,
-                loveDaysCount: parsed.love_days_count,
-                dayCounterLabel: parsed.day_counter_label,
-                partnerStatusText: parsed.partner_status_text
-            )
+            return .noPhoto(parsed)
         case 204:
-            return .noPhoto(coupleName: "UsTwo", loveDaysCount: nil, dayCounterLabel: nil, partnerStatusText: nil)
+            return .noPhoto(nil)
         case 401, 403:
             ExtensionKeychain.clearPairing()
             return .unpaired(shortCode: nil, errorHint: nil)
@@ -359,9 +361,16 @@ struct UsTwoWidgetEntry: TimelineEntry {
     let pairingCode: String?
     let errorHint: String?
     let momentId: UUID?
+    let mediaKind: String?
     let senderName: String?
+    let partnerName: String?
     let caption: String?
     let partnerStatusText: String?
+    let partnerBatteryPercent: Int?
+    let partnerIsCharging: Bool?
+    let partnerLocationLabel: String?
+    let approximateDistanceText: String?
+    let partnerLocationUpdatedAt: Date?
     let loveDaysCount: Int?
     let dayCounterLabel: String?
     let momentDate: Date?
@@ -378,7 +387,10 @@ struct UsTwoAppIntentProvider: AppIntentTimelineProvider {
     func placeholder(in context: Context) -> UsTwoWidgetEntry {
         UsTwoWidgetEntry(
             date: Date(), needsServerURL: false, isPaired: true, pairingCode: nil, errorHint: nil,
-            momentId: nil, senderName: nil, caption: nil, partnerStatusText: nil, loveDaysCount: nil, dayCounterLabel: nil, momentDate: nil,
+            momentId: nil, mediaKind: nil, senderName: nil, partnerName: "Người ấy", caption: nil,
+            partnerStatusText: "Đang rảnh", partnerBatteryPercent: 86, partnerIsCharging: false,
+            partnerLocationLabel: "Đang chia sẻ vị trí", approximateDistanceText: "Cách ~1,2 km",
+            partnerLocationUpdatedAt: Date(), loveDaysCount: nil, dayCounterLabel: nil, momentDate: nil,
             coupleName: "UsTwo", fallbackNote: "Chạm để mở", thumbnailImage: nil, localSnapshot: nil
         )
     }
@@ -400,14 +412,24 @@ struct UsTwoAppIntentProvider: AppIntentTimelineProvider {
             entries.append(UsTwoWidgetEntry(
                 date: now, needsServerURL: true, isPaired: false, pairingCode: nil,
                 errorHint: "Nhấn giữ Widget → Sửa tiện ích → dán URL máy chủ",
-                momentId: nil, senderName: nil, caption: nil, partnerStatusText: nil, loveDaysCount: nil, dayCounterLabel: nil, momentDate: nil,
+                momentId: nil, mediaKind: nil, senderName: nil, partnerName: nil, caption: nil,
+                partnerStatusText: nil, partnerBatteryPercent: nil, partnerIsCharging: nil,
+                partnerLocationLabel: nil, approximateDistanceText: nil, partnerLocationUpdatedAt: nil,
+                loveDaysCount: nil, dayCounterLabel: nil, momentDate: nil,
                 coupleName: "UsTwo", fallbackNote: "Chưa nhập URL", thumbnailImage: nil, localSnapshot: localSnap
             ))
         case .moment(let meta, let image):
             entries.append(UsTwoWidgetEntry(
                 date: now, needsServerURL: false, isPaired: true, pairingCode: nil, errorHint: nil,
-                momentId: meta.moment_id, senderName: meta.sender_name, caption: meta.caption,
+                momentId: meta.moment_id, mediaKind: meta.media_kind, senderName: meta.sender_name,
+                partnerName: meta.partner_name ?? meta.sender_name ?? localSnap?.partnerNickname,
+                caption: meta.caption,
                 partnerStatusText: meta.partner_status_text ?? localSnap?.partnerStatusText,
+                partnerBatteryPercent: meta.partner_battery_percent ?? localSnap?.partnerBatteryPercent,
+                partnerIsCharging: meta.partner_is_charging ?? localSnap?.partnerIsCharging,
+                partnerLocationLabel: meta.partner_location_label ?? localSnap?.partnerLocationLabel,
+                approximateDistanceText: meta.approximate_distance_text ?? localSnap?.approximateDistanceText,
+                partnerLocationUpdatedAt: meta.partner_location_updated_at,
                 loveDaysCount: meta.love_days_count ?? localSnap?.loveDaysCount,
                 dayCounterLabel: meta.day_counter_label ?? localSnap?.dayCounterLabel,
                 momentDate: meta.created_at, coupleName: meta.couple_name,
@@ -416,8 +438,15 @@ struct UsTwoAppIntentProvider: AppIntentTimelineProvider {
             let expiryDate = meta.expires_at ?? now.addingTimeInterval(6 * 3600)
             entries.append(UsTwoWidgetEntry(
                 date: expiryDate, needsServerURL: false, isPaired: true, pairingCode: nil, errorHint: nil,
-                momentId: nil, senderName: nil, caption: nil,
+                momentId: nil, mediaKind: nil, senderName: nil,
+                partnerName: meta.partner_name ?? localSnap?.partnerNickname,
+                caption: nil,
                 partnerStatusText: meta.partner_status_text ?? localSnap?.partnerStatusText,
+                partnerBatteryPercent: meta.partner_battery_percent ?? localSnap?.partnerBatteryPercent,
+                partnerIsCharging: meta.partner_is_charging ?? localSnap?.partnerIsCharging,
+                partnerLocationLabel: meta.partner_location_label ?? localSnap?.partnerLocationLabel,
+                approximateDistanceText: meta.approximate_distance_text ?? localSnap?.approximateDistanceText,
+                partnerLocationUpdatedAt: meta.partner_location_updated_at,
                 loveDaysCount: meta.love_days_count ?? localSnap?.loveDaysCount,
                 dayCounterLabel: meta.day_counter_label ?? localSnap?.dayCounterLabel, momentDate: nil,
                 coupleName: meta.couple_name ?? "UsTwo", fallbackNote: "Chạm để làm mới", thumbnailImage: nil, localSnapshot: nil
@@ -425,25 +454,44 @@ struct UsTwoAppIntentProvider: AppIntentTimelineProvider {
         case .unpaired(let code, let err):
             entries.append(UsTwoWidgetEntry(
                 date: now, needsServerURL: false, isPaired: false, pairingCode: code, errorHint: err,
-                momentId: nil, senderName: nil, caption: nil, partnerStatusText: nil, loveDaysCount: nil, dayCounterLabel: nil, momentDate: nil,
+                momentId: nil, mediaKind: nil, senderName: nil, partnerName: nil, caption: nil,
+                partnerStatusText: nil, partnerBatteryPercent: nil, partnerIsCharging: nil,
+                partnerLocationLabel: nil, approximateDistanceText: nil, partnerLocationUpdatedAt: nil,
+                loveDaysCount: nil, dayCounterLabel: nil, momentDate: nil,
                 coupleName: "UsTwo", fallbackNote: "Kết nối UsTwo", thumbnailImage: nil, localSnapshot: localSnap
             ))
-        case .noPhoto(let coupleName, let loveDays, let counterLabel, let statusText):
+        case .noPhoto(let meta):
             entries.append(UsTwoWidgetEntry(
                 date: now, needsServerURL: false, isPaired: true, pairingCode: nil, errorHint: nil,
-                momentId: nil, senderName: nil, caption: nil,
-                partnerStatusText: statusText ?? localSnap?.partnerStatusText,
-                loveDaysCount: loveDays ?? localSnap?.loveDaysCount,
-                dayCounterLabel: counterLabel ?? localSnap?.dayCounterLabel,
-                momentDate: nil, coupleName: coupleName ?? "UsTwo", fallbackNote: "Chạm để mở", thumbnailImage: nil, localSnapshot: localSnap
+                momentId: nil, mediaKind: nil, senderName: nil,
+                partnerName: meta?.partner_name ?? localSnap?.partnerNickname,
+                caption: nil,
+                partnerStatusText: meta?.partner_status_text ?? localSnap?.partnerStatusText,
+                partnerBatteryPercent: meta?.partner_battery_percent ?? localSnap?.partnerBatteryPercent,
+                partnerIsCharging: meta?.partner_is_charging ?? localSnap?.partnerIsCharging,
+                partnerLocationLabel: meta?.partner_location_label ?? localSnap?.partnerLocationLabel,
+                approximateDistanceText: meta?.approximate_distance_text ?? localSnap?.approximateDistanceText,
+                partnerLocationUpdatedAt: meta?.partner_location_updated_at,
+                loveDaysCount: meta?.love_days_count ?? localSnap?.loveDaysCount,
+                dayCounterLabel: meta?.day_counter_label ?? localSnap?.dayCounterLabel,
+                momentDate: nil, coupleName: meta?.couple_name ?? localSnap?.coupleName ?? "UsTwo",
+                fallbackNote: "Chạm để mở", thumbnailImage: nil, localSnapshot: localSnap
             ))
         case .discreetFallback(let msg):
             entries.append(UsTwoWidgetEntry(
                 date: now, needsServerURL: false, isPaired: true, pairingCode: nil, errorHint: nil,
-                momentId: nil, senderName: nil, caption: nil, partnerStatusText: localSnap?.partnerStatusText,
+                momentId: nil, mediaKind: nil, senderName: nil,
+                partnerName: localSnap?.partnerNickname,
+                caption: nil, partnerStatusText: localSnap?.partnerStatusText,
+                partnerBatteryPercent: localSnap?.partnerBatteryPercent,
+                partnerIsCharging: localSnap?.partnerIsCharging,
+                partnerLocationLabel: localSnap?.partnerLocationLabel,
+                approximateDistanceText: localSnap?.approximateDistanceText,
+                partnerLocationUpdatedAt: nil,
                 loveDaysCount: localSnap?.loveDaysCount,
                 dayCounterLabel: localSnap?.dayCounterLabel,
-                momentDate: nil, coupleName: "UsTwo", fallbackNote: msg, thumbnailImage: nil, localSnapshot: localSnap
+                momentDate: nil, coupleName: localSnap?.coupleName ?? "UsTwo",
+                fallbackNote: msg, thumbnailImage: nil, localSnapshot: localSnap
             ))
         }
 
@@ -452,7 +500,7 @@ struct UsTwoAppIntentProvider: AppIntentTimelineProvider {
     }
 }
 
-// MARK: - Single Unified UsTwo Widget (Photo + Love Days + Partner Status in Small & Medium)
+// MARK: - Single Unified UsTwo Widget (Partner Status & Location + Latest Moment)
 
 struct MomentPhotoWidget: Widget {
     let kind: String = "UsTwoMomentWidget"
@@ -465,7 +513,7 @@ struct MomentPhotoWidget: Widget {
                 }
         }
         .configurationDisplayName("UsTwo")
-        .description("Ảnh khoảnh khắc mới nhất, bộ đếm ngày và trạng thái của người ấy.")
+        .description("Trạng thái, vị trí người ấy, bộ đếm ngày và khoảnh khắc mới nhất.")
         .supportedFamilies([.systemSmall, .systemMedium])
         .contentMarginsDisabled()
     }
@@ -488,9 +536,36 @@ struct UnifiedUsTwoWidgetView: View {
         return (s?.isEmpty == false) ? s : nil
     }
 
+    private var resolvedLocationLabel: String? {
+        let l = entry.partnerLocationLabel ?? entry.localSnapshot?.partnerLocationLabel
+        return (l?.isEmpty == false) ? l : nil
+    }
+
+    private var resolvedDistance: String? {
+        let d = entry.approximateDistanceText ?? entry.localSnapshot?.approximateDistanceText
+        return (d?.isEmpty == false) ? d : nil
+    }
+
+    private var resolvedBattery: Int? {
+        entry.partnerBatteryPercent ?? entry.localSnapshot?.partnerBatteryPercent
+    }
+
+    private var resolvedIsCharging: Bool {
+        entry.partnerIsCharging ?? entry.localSnapshot?.partnerIsCharging ?? false
+    }
+
+    private var resolvedPartnerName: String {
+        let name = entry.partnerName ?? entry.senderName ?? entry.localSnapshot?.partnerNickname ?? entry.coupleName ?? "UsTwo"
+        return name.isEmpty ? "UsTwo" : name
+    }
+
     private var resolvedCoupleName: String {
         let name = entry.coupleName ?? entry.localSnapshot?.coupleName ?? "UsTwo"
         return name.isEmpty ? "UsTwo" : name
+    }
+
+    private var isVideoMoment: Bool {
+        entry.mediaKind == "video"
     }
 
     var body: some View {
@@ -585,7 +660,19 @@ struct UnifiedUsTwoWidgetView: View {
 
                 VStack(spacing: 0) {
                     HStack(spacing: 4) {
-                        if let status = resolvedStatus {
+                        if isVideoMoment {
+                            HStack(spacing: 3) {
+                                Image(systemName: "play.fill")
+                                    .font(.system(size: 8.5, weight: .bold))
+                                Text("Video")
+                                    .font(.system(size: 9.5, weight: .semibold))
+                            }
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 3)
+                            .background(Color.black.opacity(0.56))
+                            .clipShape(Capsule())
+                        } else if let status = resolvedStatus {
                             Text(status)
                                 .font(.system(size: 10, weight: .semibold))
                                 .foregroundStyle(.white)
@@ -594,15 +681,19 @@ struct UnifiedUsTwoWidgetView: View {
                                 .padding(.vertical, 3)
                                 .background(Color.black.opacity(0.52))
                                 .clipShape(Capsule())
-                        } else if let days = resolvedDays {
-                            Text("\(days) ngày")
-                                .font(.system(size: 10, weight: .semibold))
-                                .monospacedDigit()
-                                .foregroundStyle(.white)
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 3)
-                                .background(Color.black.opacity(0.52))
-                                .clipShape(Capsule())
+                        } else if let loc = resolvedLocationLabel {
+                            HStack(spacing: 3) {
+                                Image(systemName: "mappin")
+                                    .font(.system(size: 8.5, weight: .bold))
+                                Text(loc)
+                                    .font(.system(size: 9.5, weight: .semibold))
+                                    .lineLimit(1)
+                            }
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 3)
+                            .background(Color.black.opacity(0.52))
+                            .clipShape(Capsule())
                         }
                         Spacer(minLength: 2)
                         Button(intent: RefreshUsTwoWidgetIntent()) {
@@ -629,13 +720,16 @@ struct UnifiedUsTwoWidgetView: View {
                                 .shadow(color: .black.opacity(0.5), radius: 2, y: 1)
                         }
                         HStack(spacing: 4) {
-                            if let sender = entry.senderName {
-                                Text(sender)
-                                    .font(.system(size: 10, weight: .semibold))
-                                    .foregroundStyle(.white.opacity(0.9))
+                            Text(resolvedPartnerName)
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(.white.opacity(0.92))
+                                .lineLimit(1)
+                            if let dist = resolvedDistance {
+                                Text("· \(dist)")
+                                    .font(.system(size: 9.5, weight: .medium))
+                                    .foregroundStyle(.white.opacity(0.86))
                                     .lineLimit(1)
-                            }
-                            if let days = resolvedDays, resolvedStatus != nil {
+                            } else if let days = resolvedDays {
                                 Text("· \(days) ngày")
                                     .font(.system(size: 10, weight: .medium))
                                     .monospacedDigit()
@@ -651,11 +745,11 @@ struct UnifiedUsTwoWidgetView: View {
             }
             .widgetURL(UsTwoDeepLink.moment(id: momentId).url)
         } else {
-            // No photo yet: warm editorial card with Love Days + Partner Status
-            VStack(alignment: .leading, spacing: 6) {
+            // No photo yet: warm editorial card with Partner Status, Location & Love Days
+            VStack(alignment: .leading, spacing: 5) {
                 HStack {
-                    Text(resolvedCoupleName)
-                        .font(.system(size: 12.5, weight: .semibold, design: .serif))
+                    Text(resolvedPartnerName)
+                        .font(.system(size: 13, weight: .semibold, design: .serif))
                         .foregroundStyle(WidgetPalette.accent)
                         .lineLimit(1)
                     Spacer()
@@ -667,39 +761,43 @@ struct UnifiedUsTwoWidgetView: View {
                     .buttonStyle(.plain)
                 }
 
-                if let days = resolvedDays {
-                    Text("\(days)")
-                        .font(.system(size: 26, weight: .semibold, design: .serif))
-                        .monospacedDigit()
-                        .foregroundStyle(WidgetPalette.ink)
+                if let status = resolvedStatus {
+                    Text(status)
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(WidgetPalette.accent)
                         .lineLimit(1)
-                        .minimumScaleFactor(0.75)
-                    Text(resolvedCounterLabel)
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(WidgetPalette.muted)
-                        .lineLimit(1)
-                } else {
-                    Text("UsTwo")
-                        .font(.system(size: 20, weight: .semibold, design: .serif))
-                        .foregroundStyle(WidgetPalette.ink)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(WidgetPalette.surfaceMuted)
+                        .clipShape(Capsule())
+                }
+
+                if let loc = resolvedLocationLabel ?? resolvedDistance {
+                    HStack(spacing: 4) {
+                        Image(systemName: "mappin.and.ellipse")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(WidgetPalette.accent)
+                        Text(loc)
+                            .font(.system(size: 10.5, weight: .medium))
+                            .foregroundStyle(WidgetPalette.ink)
+                            .lineLimit(2)
+                    }
                 }
 
                 Spacer(minLength: 0)
 
-                if let status = resolvedStatus {
-                    Text(status)
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(WidgetPalette.accent)
-                        .lineLimit(2)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 4)
-                        .background(WidgetPalette.surfaceMuted)
-                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                } else {
-                    Text(entry.fallbackNote ?? "Chưa có ảnh mới")
-                        .font(.system(size: 11))
+                if let days = resolvedDays {
+                    Text("\(days) \(resolvedCounterLabel)")
+                        .font(.system(size: 11.5, weight: .semibold, design: .serif))
+                        .monospacedDigit()
                         .foregroundStyle(WidgetPalette.muted)
-                        .lineLimit(2)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.78)
+                } else {
+                    Text(entry.fallbackNote ?? "Chạm để mở")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(WidgetPalette.muted)
+                        .lineLimit(1)
                 }
             }
             .padding(14)
@@ -708,37 +806,31 @@ struct UnifiedUsTwoWidgetView: View {
         }
     }
 
-    // MARK: - Medium (4x2): Photo on Left + Love Days, Live Partner Status & Caption on Right
+    // MARK: - Medium (4x2): Partner Status, Location & Days on LEFT + Latest Moment Photo/Video Cover on RIGHT
 
     private var mediumUnifiedLayout: some View {
         HStack(spacing: 12) {
-            ZStack {
-                if let img = entry.thumbnailImage {
-                    Image(uiImage: img)
-                        .resizable()
-                        .scaledToFill()
-                } else {
-                    WidgetPalette.surfaceMuted
-                    VStack(spacing: 4) {
-                        Image(systemName: "heart.fill")
-                            .font(.title3)
-                            .foregroundStyle(WidgetPalette.accent.opacity(0.8))
-                        Text("Chưa có ảnh")
-                            .font(.system(size: 10))
-                            .foregroundStyle(WidgetPalette.muted)
-                    }
-                }
-            }
-            .frame(width: 132, height: 132)
-            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-
+            // LEFT PANEL: Partner Status, Location, Distance, Battery & Day Counter
             VStack(alignment: .leading, spacing: 6) {
-                HStack {
-                    Text(resolvedCoupleName)
-                        .font(.system(size: 12.5, weight: .semibold, design: .serif))
+                HStack(spacing: 5) {
+                    Text(resolvedPartnerName)
+                        .font(.system(size: 14, weight: .semibold, design: .serif))
                         .foregroundStyle(WidgetPalette.accent)
                         .lineLimit(1)
-                    Spacer()
+
+                    if let bat = resolvedBattery, bat >= 0 && bat <= 100 {
+                        Text("\(bat)%\(resolvedIsCharging ? "⚡" : "")")
+                            .font(.system(size: 9.5, weight: .bold))
+                            .monospacedDigit()
+                            .foregroundStyle(WidgetPalette.muted)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 2)
+                            .background(WidgetPalette.surfaceMuted)
+                            .clipShape(Capsule())
+                    }
+
+                    Spacer(minLength: 2)
+
                     Button(intent: RefreshUsTwoWidgetIntent()) {
                         Image(systemName: "arrow.clockwise")
                             .font(.system(size: 11, weight: .semibold))
@@ -747,46 +839,132 @@ struct UnifiedUsTwoWidgetView: View {
                     .buttonStyle(.plain)
                 }
 
-                if let days = resolvedDays {
-                    Text("\(days) \(resolvedCounterLabel)")
-                        .font(.system(size: 17, weight: .semibold, design: .serif))
-                        .monospacedDigit()
-                        .foregroundStyle(WidgetPalette.ink)
+                // Live Partner Status Pill
+                HStack(spacing: 5) {
+                    Circle()
+                        .fill(resolvedStatus != nil ? WidgetPalette.accent : WidgetPalette.muted.opacity(0.5))
+                        .frame(width: 6, height: 6)
+                    Text(resolvedStatus ?? "Chưa đặt trạng thái")
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(resolvedStatus != nil ? WidgetPalette.ink : WidgetPalette.muted)
                         .lineLimit(1)
-                        .minimumScaleFactor(0.75)
                 }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(WidgetPalette.surfaceMuted)
+                .clipShape(Capsule())
 
-                if let status = resolvedStatus {
-                    Text(status)
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(WidgetPalette.accent)
-                        .lineLimit(1)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3.5)
-                        .background(WidgetPalette.surfaceMuted)
-                        .clipShape(Capsule())
+                // Live Partner Location & Distance
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(alignment: .top, spacing: 4) {
+                        Image(systemName: "mappin.and.ellipse")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(WidgetPalette.accent)
+                            .padding(.top, 1)
+                        Text(resolvedLocationLabel ?? "Chưa chia sẻ vị trí")
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(resolvedLocationLabel != nil ? WidgetPalette.ink : WidgetPalette.muted)
+                            .lineLimit(2)
+                    }
+                    if let dist = resolvedDistance {
+                        Text(dist)
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .foregroundStyle(WidgetPalette.muted)
+                            .padding(.leading, 15)
+                            .lineLimit(1)
+                    }
                 }
 
                 Spacer(minLength: 0)
 
-                if let caption = entry.caption, !caption.isEmpty {
-                    Text(caption)
-                        .font(.system(size: 11.5))
-                        .foregroundStyle(WidgetPalette.ink)
-                        .lineLimit(2)
-                } else if let sender = entry.senderName {
-                    Text("Ảnh mới từ \(sender)")
-                        .font(.system(size: 11))
-                        .foregroundStyle(WidgetPalette.muted)
-                        .lineLimit(1)
+                // Footer: Day Counter
+                if let days = resolvedDays {
+                    HStack(spacing: 4) {
+                        Image(systemName: "heart.fill")
+                            .font(.system(size: 9.5))
+                            .foregroundStyle(WidgetPalette.accent)
+                        Text("\(days) \(resolvedCounterLabel)")
+                            .font(.system(size: 11.5, weight: .semibold, design: .serif))
+                            .monospacedDigit()
+                            .foregroundStyle(WidgetPalette.ink)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.75)
+                    }
                 } else {
-                    Text(entry.fallbackNote ?? "Chạm để mở UsTwo")
-                        .font(.system(size: 11))
+                    Text(resolvedCoupleName)
+                        .font(.system(size: 11, weight: .medium, design: .serif))
                         .foregroundStyle(WidgetPalette.muted)
                         .lineLimit(1)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+
+            // RIGHT PANEL: Latest Moment Photo or Video Poster (Tap to open & play inside app)
+            ZStack {
+                if let img = entry.thumbnailImage {
+                    Image(uiImage: img)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: 132, height: 132)
+                        .clipped()
+
+                    LinearGradient(
+                        colors: [Color.black.opacity(isVideoMoment ? 0.25 : 0.0), Color.clear, Color.black.opacity(0.55)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+
+                    VStack(alignment: .leading, spacing: 0) {
+                        if isVideoMoment {
+                            HStack(spacing: 3) {
+                                Image(systemName: "play.fill")
+                                    .font(.system(size: 8.5, weight: .bold))
+                                Text("Video")
+                                    .font(.system(size: 9.5, weight: .semibold))
+                            }
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 3)
+                            .background(Color.black.opacity(0.58))
+                            .clipShape(Capsule())
+                            .padding(8)
+                        }
+
+                        Spacer()
+
+                        if let caption = entry.caption, !caption.isEmpty {
+                            Text(caption)
+                                .font(.system(size: 10.5, weight: .medium))
+                                .foregroundStyle(.white)
+                                .lineLimit(2)
+                                .shadow(color: .black.opacity(0.55), radius: 2, y: 1)
+                                .padding(.horizontal, 8)
+                                .padding(.bottom, 7)
+                        } else if isVideoMoment {
+                            Text("Chạm để phát")
+                                .font(.system(size: 10, weight: .medium))
+                                .foregroundStyle(.white.opacity(0.92))
+                                .padding(.horizontal, 8)
+                                .padding(.bottom, 7)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                } else {
+                    WidgetPalette.surfaceMuted
+                    VStack(spacing: 5) {
+                        Image(systemName: isVideoMoment ? "play.circle.fill" : "heart.fill")
+                            .font(.title3)
+                            .foregroundStyle(WidgetPalette.accent.opacity(0.85))
+                        Text(isVideoMoment ? "Chạm để phát video" : "Chưa có ảnh mới")
+                            .font(.system(size: 10, weight: .medium))
+                            .foregroundStyle(WidgetPalette.muted)
+                            .multilineTextAlignment(.center)
+                            .padding(.horizontal, 8)
+                    }
+                }
+            }
+            .frame(width: 132, height: 132)
+            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         }
         .padding(12)
         .frame(maxWidth: .infinity, maxHeight: .infinity)

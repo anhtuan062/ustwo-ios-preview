@@ -179,8 +179,8 @@ def test_ios_swift_sources_structural_integrity_and_no_placeholders():
         assert "TODO" not in text and "FIXME" not in text, f"Placeholder TODO/FIXME found in {sf.relative_to(ROOT)}"
         assert "fatalError(" not in text, f"fatalError found in {sf.relative_to(ROOT)}"
 
-        # Lex comments and string literals accurately (preserve // inside URL strings)
-        token_re = re.compile(r'//[^\n]*|/\*[\s\S]*?\*/|"(?:\\.|[^"\\])*"')
+        # Lex comments and string literals accurately (including Swift multiline """...""" strings)
+        token_re = re.compile(r'//[^\n]*|/\*[\s\S]*?\*/|"""[\s\S]*?"""|"(?:\\.|[^"\\])*"')
         def _mask(match: re.Match[str]) -> str:
             s = match.group(0)
             return "" if s.startswith("//") or s.startswith("/*") else '""'

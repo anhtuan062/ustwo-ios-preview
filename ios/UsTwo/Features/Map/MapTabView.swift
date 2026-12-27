@@ -13,16 +13,26 @@ public struct MapTabView: View {
     @State private var cameraPosition: MapCameraPosition = .automatic
     @State private var hasCenteredInitially = false
     @State private var recenterToken = 0
+    @State private var focusTarget: VietnamWebMapView.FocusTarget = .both
+    @State private var isSatellite = false
+    @State private var showSavedPlacesOnMap = true
+    @State private var savedPlaces: [SavedPlaceItem] = []
     @State private var showSavedPlaces = false
     @State private var isBottomCardCollapsed = false
+    @State private var isRefreshingNow = false
+
+    // Real Vietnamese address cache for partner coordinate (refreshes when moved > 100m)
+    @State private var resolvedPartnerAddress: String?
+    @State private var lastGeocodedPartnerLocation: CLLocation?
 
     public var body: some View {
         NavigationStack {
             ZStack(alignment: .top) {
                 mapCanvas
 
-                // Top floating status pill + offline/error banners (02-Ban-do.png)
+                // Top floating focus bar (Bạn · Cả 2 · Người ấy) + permission/error banners
                 VStack(spacing: 8) {
+                    focusTargetSwitcherBar
                     topStatusPill
 
                     if env.locationService.pendingOfflineStopSync {
@@ -62,17 +72,34 @@ public struct MapTabView: View {
                 .padding(.top, 8)
                 #endif
 
-                // Trailing compact map tools (recenter matches 02-Ban-do.png; saved places & refresh cleanly accessible)
+                // Trailing compact map tools (satellite, saved places pin toggle, manage places, refresh)
                 VStack {
                     Spacer()
                     HStack {
                         Spacer()
                         VStack(spacing: 10) {
-                            mapUtilityButton(icon: "mappin.and.ellipse", label: "Địa điểm quen thuộc") {
+                            mapUtilityButton(
+                                icon: isSatellite ? "map.fill" : "globe.asia.australia.fill",
+                                label: isSatellite ? "Chuyển bản đồ đường phố" : "Chuyển bản đồ vệ tinh",
+                                active: isSatellite
+                            ) {
+                                isSatellite.toggle()
+                            }
+                            mapUtilityButton(
+                                icon: showSavedPlacesOnMap ? "mappin.circle.fill" : "mappin.slash",
+                                label: showSavedPlacesOnMap ? "Ẩn địa điểm quen trên bản đồ" : "Hiện địa điểm quen trên bản đồ",
+                                active: showSavedPlacesOnMap && !savedPlaces.isEmpty
+                            ) {
+                                showSavedPlacesOnMap.toggle()
+                            }
+                            mapUtilityButton(icon: "mappin.and.ellipse", label: "Quản lý địa điểm quen thuộc") {
                                 showSavedPlaces = true
                             }
-                            mapUtilityButton(icon: "scope", label: "Căn giữa hai người") {
-                                recenterOnVisiblePins()
+                            mapUtilityButton(
+                                icon: isRefreshingNow ? "hourglass" : "arrow.clockwise",
+                                label: "Làm mới vị trí ngay"
+                            ) {
+                                Task { await refreshMapLive(recenter: false) }
                             }
                         }
                         .padding(.trailing, 14)
@@ -84,7 +111,9 @@ public struct MapTabView: View {
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 bottomPartnerSheet
             }
-            .sheet(isPresented: $showSavedPlaces) {
+            .sheet(isPresented: $showSavedPlaces, onDismiss: {
+                Task { await loadSavedPlaces() }
+            }) {
                 NavigationStack {
                     SavedPlacesView()
                         .toolbar {
@@ -97,15 +126,18 @@ public struct MapTabView: View {
             .onAppear {
                 #if !USTWO_PREVIEW
                 if env.locationService.authorizationStatus == .notDetermined {
-                    env.locationService.requestWhenInUsePermission()
+                    env.locationService.requestAlwaysPermission()
                 }
                 #endif
-                recenterOnVisiblePins()
+                recenterOnVisiblePins(target: focusTarget)
             }
             .onChange(of: env.locationService.lastOwnFix) { oldFix, newFix in
                 if oldFix == nil && newFix != nil {
-                    recenterOnVisiblePins()
+                    recenterOnVisiblePins(target: .both)
                 }
+            }
+            .onChange(of: env.locationService.partnerLocation) { _, newLoc in
+                Task { await resolvePartnerAddressIfNeeded(for: newLoc) }
             }
             .task(id: env.selectedTab) {
                 guard env.selectedTab == .map else { return }
@@ -121,9 +153,18 @@ public struct MapTabView: View {
                 #if !USTWO_PREVIEW
                 await env.locationService.ensureDefaultSharingOnMapOpen()
                 #endif
-                await env.locationService.refreshPartnerLocation()
-                recenterOnVisiblePins()
+                await loadSavedPlaces()
+                await refreshMapLive(recenter: !hasCenteredInitially)
                 hasCenteredInitially = true
+
+                // Realtime 15-second live polling loop while Map tab stays active
+                while !Task.isCancelled && env.selectedTab == .map {
+                    try? await Task.sleep(for: .seconds(15))
+                    guard !Task.isCancelled && env.selectedTab == .map else { break }
+                    env.locationService.checkLiveExpiryIfNeeded()
+                    await env.locationService.refreshPartnerLocation()
+                    await resolvePartnerAddressIfNeeded(for: env.locationService.partnerLocation)
+                }
             }
         }
     }
@@ -218,10 +259,31 @@ public struct MapTabView: View {
             )
         }()
 
+        let safeDistMeters = LocationPrivacyService.safeDistanceMeters(
+            ownLocation: env.locationService.lastOwnFix,
+            partner: partner,
+            now: now
+        )
+        let distBadgeText = safeDistMeters.map { formatVietnameseDistance($0) }
+        let placePayloads = savedPlaces.map {
+            VietnamWebMapView.SavedPlacePayload(
+                id: $0.id.uuidString,
+                name: $0.name,
+                lat: $0.latitude,
+                lng: $0.longitude,
+                radiusMeters: $0.radiusMeters
+            )
+        }
+
         VietnamWebMapView(
             googleMapsApiKey: env.googleMapsApiKey,
             ownPin: ownPin,
             partnerPin: partnerPin,
+            savedPlaces: placePayloads,
+            showSavedPlaces: showSavedPlacesOnMap,
+            isSatellite: isSatellite,
+            distanceLabel: distBadgeText,
+            focusTarget: focusTarget,
             recenterToken: recenterToken
         )
         .ignoresSafeArea(edges: .top)
@@ -296,18 +358,19 @@ public struct MapTabView: View {
     private var topStatusPill: some View {
         let auth = env.locationService.authorizationStatus
         let needsPermission = (auth == .notDetermined || auth == .denied || auth == .restricted)
-        if needsPermission {
+        let needsAlwaysUpgrade = (auth == .authorizedWhenInUse)
+        if needsPermission || needsAlwaysUpgrade {
             HStack(spacing: 10) {
-                Image(systemName: "location")
+                Image(systemName: needsAlwaysUpgrade ? "location.circle.fill" : "location")
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(UsTwoTheme.accent)
                     .accessibilityHidden(true)
 
-                Text("Cần quyền vị trí để chia sẻ liên tục")
-                    .font(.system(size: 14, weight: .medium))
+                Text(needsAlwaysUpgrade ? "Bật Luôn luôn để cập nhật ngầm khi đóng app" : "Cần quyền vị trí để chia sẻ liên tục")
+                    .font(.system(size: 13.5, weight: .medium))
                     .foregroundStyle(UsTwoTheme.textPrimary)
                     .lineLimit(1)
-                    .minimumScaleFactor(0.85)
+                    .minimumScaleFactor(0.82)
 
                 Spacer(minLength: 6)
 
@@ -318,13 +381,15 @@ public struct MapTabView: View {
                 Button {
                     UsTwoHaptics.medium()
                     if auth == .notDetermined {
-                        env.locationService.requestWhenInUsePermission()
+                        env.locationService.requestAlwaysPermission()
+                    } else if needsAlwaysUpgrade && !env.locationService.hasPromptedAlwaysUpgrade {
+                        env.locationService.requestAlwaysPermission()
                     } else if let url = URL(string: UIApplication.openSettingsURLString) {
                         UIApplication.shared.open(url)
                     }
                 } label: {
-                    Text("Cho phép")
-                        .font(.system(size: 14.5, weight: .semibold))
+                    Text(needsAlwaysUpgrade ? "Cài đặt" : "Cho phép")
+                        .font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(UsTwoTheme.accent)
                         .padding(.horizontal, 6)
                         .frame(minHeight: 34)
@@ -356,19 +421,72 @@ public struct MapTabView: View {
         .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(UsTwoTheme.divider, lineWidth: 1))
     }
 
-    private func mapUtilityButton(icon: String, label: String, action: @escaping () -> Void) -> some View {
+    // MARK: - Top Floating Focus Switcher (Bạn · Cả 2 · Người ấy)
+
+    private var focusTargetSwitcherBar: some View {
+        HStack(spacing: 4) {
+            focusPillButton(title: "Bạn", target: .own, avatarData: env.resolvedSelfAvatarData, initials: String(env.selfDisplayLabel.prefix(1)))
+            focusPillButton(title: "Cả 2", target: .both, avatarData: nil, initials: nil)
+            focusPillButton(title: env.partnerDisplayLabel, target: .partner, avatarData: env.resolvedPartnerAvatarData, initials: String(env.partnerDisplayLabel.prefix(1)))
+        }
+        .padding(4)
+        .background(UsTwoTheme.surface.opacity(0.96))
+        .clipShape(Capsule())
+        .shadow(color: Color.black.opacity(0.10), radius: 10, y: 3)
+        .overlay(Capsule().stroke(UsTwoTheme.divider, lineWidth: 0.7))
+    }
+
+    private func focusPillButton(
+        title: String,
+        target: VietnamWebMapView.FocusTarget,
+        avatarData: Data?,
+        initials: String?
+    ) -> some View {
+        let selected = focusTarget == target
+        return Button {
+            UsTwoHaptics.light()
+            recenterOnVisiblePins(target: target)
+        } label: {
+            HStack(spacing: 5) {
+                if let initials {
+                    AvatarBadgeView(
+                        initials: initials,
+                        imageData: avatarData,
+                        size: 20,
+                        accent: target == .partner ? UsTwoTheme.accent : UsTwoTheme.sage,
+                        borderColor: selected ? .white : UsTwoTheme.divider,
+                        borderWidth: 1
+                    )
+                } else {
+                    Image(systemName: "scope")
+                        .font(.system(size: 11, weight: .semibold))
+                }
+                Text(title)
+                    .font(.caption.weight(.semibold))
+                    .lineLimit(1)
+            }
+            .foregroundStyle(selected ? UsTwoTheme.onAccent : UsTwoTheme.textPrimary)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(selected ? UsTwoTheme.accent : Color.clear)
+            .clipShape(Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func mapUtilityButton(icon: String, label: String, active: Bool = false, action: @escaping () -> Void) -> some View {
         Button {
             UsTwoHaptics.light()
             action()
         } label: {
             Image(systemName: icon)
-                .font(.system(size: 18, weight: .medium))
-                .foregroundStyle(UsTwoTheme.textPrimary)
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(active ? UsTwoTheme.onAccent : UsTwoTheme.textPrimary)
                 .frame(width: UsTwoTheme.minTouchSize, height: UsTwoTheme.minTouchSize)
-                .background(UsTwoTheme.surface.opacity(0.97))
+                .background(active ? UsTwoTheme.accent : UsTwoTheme.surface.opacity(0.97))
                 .clipShape(Circle())
-                .shadow(color: Color.black.opacity(0.10), radius: 8, y: 2)
-                .overlay(Circle().stroke(UsTwoTheme.divider, lineWidth: 0.6))
+                .shadow(color: Color.black.opacity(0.12), radius: 8, y: 2)
+                .overlay(Circle().stroke(active ? Color.clear : UsTwoTheme.divider, lineWidth: 0.6))
         }
         .buttonStyle(UsTwoTactileButtonStyle())
         .accessibilityLabel(label)
@@ -430,41 +548,106 @@ public struct MapTabView: View {
                 .padding(.bottom, 8)
             }
 
-            // Partner identity & place/freshness/distance
-            HStack(alignment: .center, spacing: 14) {
-                AvatarBadgeView(
-                    initials: String(partnerName.prefix(1)),
-                    imageData: env.resolvedPartnerAvatarData,
-                    size: 56,
-                    accent: UsTwoTheme.accent,
-                    borderColor: UsTwoTheme.divider,
-                    borderWidth: 1
-                )
+            // Partner identity, live status/battery, real address & speed/ETA meta chips
+            let partnerSt = env.activePartnerStatus
+            let statusText = AppEnvironment.formatStatusDisplay(partnerSt)
+            let movementLabel = partnerMovementLabel(partner: partner, authorized: hasAuthorizedFix, fresh: isFresh)
+            let etaLabel = safeDist.map { formatEstimatedTravelTime($0) }
 
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(partnerName)
-                        .font(UsTwoTheme.editorialTitle(23))
-                        .foregroundStyle(UsTwoTheme.textPrimary)
-                        .lineLimit(1)
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(alignment: .center, spacing: 14) {
+                    AvatarBadgeView(
+                        initials: String(partnerName.prefix(1)),
+                        imageData: env.resolvedPartnerAvatarData,
+                        size: 54,
+                        accent: UsTwoTheme.accent,
+                        borderColor: UsTwoTheme.accent.opacity(0.35),
+                        borderWidth: 1.5
+                    )
 
-                    Text(partnerPlaceLine(partner: partner, authorized: hasAuthorizedFix))
-                        .font(.system(size: 15, weight: .regular))
-                        .foregroundStyle(UsTwoTheme.textSecondary)
-                        .lineLimit(1)
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack(spacing: 6) {
+                            Text(partnerName)
+                                .font(UsTwoTheme.editorialTitle(22))
+                                .foregroundStyle(UsTwoTheme.textPrimary)
+                                .lineLimit(1)
 
-                    if let metaLine = partnerFreshnessAndDistance(partner: partner, authorized: hasAuthorizedFix, fresh: isFresh, dist: safeDist, now: now) {
-                        Text(metaLine)
-                            .font(.system(size: 13.5, weight: .regular))
-                            .monospacedDigit()
-                            .foregroundStyle(UsTwoTheme.textSecondary)
-                            .lineLimit(1)
+                            if let statusText {
+                                Text(statusText)
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(UsTwoTheme.accent)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 3)
+                                    .background(UsTwoTheme.accentSoft)
+                                    .clipShape(Capsule())
+                                    .lineLimit(1)
+                            }
+
+                            if let bat = partnerSt?.batteryLevel, bat >= 0 && bat <= 100 {
+                                Text("\(bat)%\(partnerSt?.isCharging == true ? "⚡" : "")")
+                                    .font(.caption2.weight(.semibold))
+                                    .monospacedDigit()
+                                    .foregroundStyle(UsTwoTheme.sage)
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 3)
+                                    .background(UsTwoTheme.surfaceElevated)
+                                    .clipShape(Capsule())
+                            }
+                        }
+
+                        Text(partnerPlaceLine(partner: partner, authorized: hasAuthorizedFix))
+                            .font(.system(size: 14, weight: .medium))
+                            .foregroundStyle(UsTwoTheme.textPrimary.opacity(0.88))
+                            .lineLimit(2)
+
+                        if let metaLine = partnerFreshnessAndDistance(partner: partner, authorized: hasAuthorizedFix, fresh: isFresh, dist: safeDist, now: now) {
+                            Text(metaLine)
+                                .font(.caption)
+                                .monospacedDigit()
+                                .foregroundStyle(UsTwoTheme.textSecondary)
+                                .lineLimit(1)
+                        }
                     }
+
+                    Spacer(minLength: 4)
                 }
 
-                Spacer(minLength: 4)
+                // Speed / Movement + Travel ETA pill strip
+                if movementLabel != nil || etaLabel != nil {
+                    HStack(spacing: 8) {
+                        if let movementLabel {
+                            HStack(spacing: 4) {
+                                Image(systemName: movementLabel.symbol)
+                                    .font(.caption2.weight(.semibold))
+                                Text(movementLabel.text)
+                                    .font(.caption2.weight(.semibold))
+                            }
+                            .foregroundStyle(UsTwoTheme.textPrimary)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 5)
+                            .background(UsTwoTheme.surfaceElevated)
+                            .clipShape(Capsule())
+                        }
+                        if let etaLabel {
+                            HStack(spacing: 4) {
+                                Image(systemName: "scooter")
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(UsTwoTheme.accent)
+                                Text(etaLabel)
+                                    .font(.caption2.weight(.semibold))
+                                    .foregroundStyle(UsTwoTheme.accent)
+                            }
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 5)
+                            .background(UsTwoTheme.accentSoft)
+                            .clipShape(Capsule())
+                        }
+                        Spacer(minLength: 0)
+                    }
+                }
             }
             .padding(.horizontal, 18)
-            .padding(.bottom, isBottomCardCollapsed ? 14 : 16)
+            .padding(.bottom, isBottomCardCollapsed ? 14 : 14)
 
             if !isBottomCardCollapsed {
                 let auth = env.locationService.authorizationStatus
@@ -545,11 +728,115 @@ public struct MapTabView: View {
         )
     }
 
+    private func loadSavedPlaces() async {
+        if let fetched = try? await env.gateway.fetchSavedPlaces() {
+            savedPlaces = fetched
+        }
+    }
+
+    private func refreshMapLive(recenter: Bool) async {
+        guard !isRefreshingNow else { return }
+        isRefreshingNow = true
+        defer { isRefreshingNow = false }
+        await env.locationService.refreshPartnerLocation()
+        await resolvePartnerAddressIfNeeded(for: env.locationService.partnerLocation)
+        if recenter {
+            recenterOnVisiblePins(target: focusTarget)
+        }
+    }
+
+    private func resolvePartnerAddressIfNeeded(for partner: PartnerLocationDTO?) async {
+        guard let p = partner,
+              LocationPrivacyService.isPartnerFixAuthorized(p, now: env.clock.now),
+              let lat = p.latitude, let lng = p.longitude else {
+            resolvedPartnerAddress = nil
+            lastGeocodedPartnerLocation = nil
+            return
+        }
+        let loc = CLLocation(latitude: lat, longitude: lng)
+        if let prev = lastGeocodedPartnerLocation, prev.distance(from: loc) < 100, resolvedPartnerAddress != nil {
+            return
+        }
+        let geocoder = CLGeocoder()
+        let viLocale = Locale(identifier: "vi_VN")
+        if let placemarks = try? await geocoder.reverseGeocodeLocation(loc, preferredLocale: viLocale),
+           let pm = placemarks.first {
+            let street: String? = {
+                let parts = [pm.subThoroughfare, pm.thoroughfare].compactMap { s -> String? in
+                    guard let t = s?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty else { return nil }
+                    return t
+                }
+                return parts.isEmpty ? nil : parts.joined(separator: " ")
+            }()
+            let area = pm.subAdministrativeArea ?? pm.subLocality
+            let city = pm.locality ?? pm.administrativeArea
+            var segs: [String] = []
+            if let street { segs.append(street) }
+            if let area, !segs.contains(where: { $0.localizedCaseInsensitiveContains(area) }) { segs.append(area) }
+            if let city, !segs.contains(where: { $0.localizedCaseInsensitiveContains(city) }) { segs.append(city) }
+            if !segs.isEmpty {
+                resolvedPartnerAddress = segs.joined(separator: ", ")
+                lastGeocodedPartnerLocation = loc
+            }
+        }
+    }
+
+    private func matchedSavedPlaceName(for partner: PartnerLocationDTO) -> String? {
+        guard let lat = partner.latitude, let lng = partner.longitude else { return nil }
+        let pLoc = CLLocation(latitude: lat, longitude: lng)
+        for place in savedPlaces {
+            let target = CLLocation(latitude: place.latitude, longitude: place.longitude)
+            if pLoc.distance(from: target) <= max(60, place.radiusMeters) {
+                return place.name
+            }
+        }
+        return nil
+    }
+
     private func partnerPlaceLine(partner: PartnerLocationDTO?, authorized: Bool) -> String {
         guard authorized, let p = partner else {
             return "Chưa chia sẻ vị trí"
         }
-        return p.placeLabel ?? (p.precisionLevel == .approximate ? "Khu vực gần đúng" : "Vị trí hiện tại")
+        if let savedName = matchedSavedPlaceName(for: p) {
+            if let addr = resolvedPartnerAddress {
+                return "Đang ở \(savedName) · \(addr)"
+            }
+            return "Đang ở \(savedName)"
+        }
+        if let addr = resolvedPartnerAddress, !addr.isEmpty {
+            return addr
+        }
+        return p.placeLabel ?? (p.precisionLevel == .approximate ? "Khu vực gần đúng" : "Đang định vị địa chỉ...")
+    }
+
+    private func partnerMovementLabel(partner: PartnerLocationDTO?, authorized: Bool, fresh: Bool) -> (symbol: String, text: String)? {
+        guard authorized, fresh, let p = partner else { return nil }
+        guard let speed = p.speedMps, speed >= 0 else {
+            return ("figure.stand", "Đang dừng")
+        }
+        if speed < 0.6 {
+            return ("figure.stand", "Đang dừng")
+        } else if speed < 2.8 {
+            return ("figure.walk", "Đang đi bộ")
+        } else {
+            let kmh = max(10, Int((speed * 3.6).rounded()))
+            return ("car.fill", "Đang di chuyển ~\(kmh) km/h")
+        }
+    }
+
+    private func formatEstimatedTravelTime(_ meters: Double) -> String {
+        if meters < 450 {
+            let mins = max(1, Int((meters / 75.0).rounded()))
+            return "~\(mins) phút đi bộ"
+        }
+        // ~25 km/h (~417 m/min) realistic Vietnamese urban motorbike/car speed
+        let mins = max(2, Int((meters / 417.0).rounded()))
+        if mins >= 60 {
+            let h = mins / 60
+            let rem = mins % 60
+            return rem > 0 ? "~\(h)g \(rem)p đi xe" : "~\(h) giờ đi xe"
+        }
+        return "~\(mins) phút đi xe"
     }
 
     private func partnerFreshnessAndDistance(partner: PartnerLocationDTO?, authorized: Bool, fresh: Bool, dist: Double?, now: Date) -> String? {
@@ -564,7 +851,7 @@ public struct MapTabView: View {
             }
         }
         if let dist {
-            parts.append("Khoảng \(formatVietnameseDistance(dist))")
+            parts.append("Cách \(formatVietnameseDistance(dist))")
         }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
@@ -586,16 +873,32 @@ public struct MapTabView: View {
         }
     }
 
-    private func recenterOnVisiblePins() {
+    private func recenterOnVisiblePins(target: VietnamWebMapView.FocusTarget = .both) {
+        focusTarget = target
         recenterToken += 1
         var coords: [CLLocationCoordinate2D] = []
         if let own = env.locationService.lastOwnFix {
+            if target == .own {
+                cameraPosition = .region(MKCoordinateRegion(
+                    center: own.coordinate,
+                    span: MKCoordinateSpan(latitudeDelta: 0.008, longitudeDelta: 0.008)
+                ))
+                return
+            }
             coords.append(own.coordinate)
         }
         if let p = env.locationService.partnerLocation,
            LocationPrivacyService.isPartnerFixAuthorized(p, now: env.clock.now),
            let lat = p.latitude, let lng = p.longitude {
-            coords.append(CLLocationCoordinate2D(latitude: lat, longitude: lng))
+            let pCoord = CLLocationCoordinate2D(latitude: lat, longitude: lng)
+            if target == .partner {
+                cameraPosition = .region(MKCoordinateRegion(
+                    center: pCoord,
+                    span: MKCoordinateSpan(latitudeDelta: 0.008, longitudeDelta: 0.008)
+                ))
+                return
+            }
+            coords.append(pCoord)
         }
         guard !coords.isEmpty else {
             cameraPosition = .automatic

@@ -247,7 +247,7 @@ public final class SyncEngine {
                     if isVoice {
                         compactThumb = nil
                     } else if isVideo {
-                        compactThumb = CameraMediaProcessor.extractVideoThumbnailData(fromMP4Data: data, maxDimension: 480)
+                        compactThumb = CameraMediaProcessor.extractVideoThumbnailData(fromMP4Data: data, maxDimension: 720)
                     } else {
                         compactThumb = CameraMediaProcessor.sanitizeAndCompress(imageData: data, maxDimension: 420, quality: 0.72)?.thumbnailJpegData ?? data
                     }

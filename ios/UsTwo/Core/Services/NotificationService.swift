@@ -18,12 +18,14 @@ public final class NotificationService: NSObject {
     private let gateway: BackendGatewayProtocol
     private let secureStore: SecureStoreProtocol
     private let wakeReminderId = "ustwo.wake.reminder"
+    private let calendarReminderPrefix = "ustwo.cal."
 
     public init(config: AppConfig, gateway: BackendGatewayProtocol, secureStore: SecureStoreProtocol) {
         self.config = config
         self.gateway = gateway
         self.secureStore = secureStore
         super.init()
+        UNUserNotificationCenter.current().delegate = self
         Task { await refreshStatus() }
     }
 
@@ -90,6 +92,116 @@ public final class NotificationService: NSObject {
         UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [wakeReminderId])
         pendingWakeReminderDate = nil
     }
+
+    // MARK: - Calendar Note & Event Local Notifications
+
+    /// Schedules local iOS reminders (15 min before + exact start time) for a calendar note/event.
+    @discardableResult
+    public func scheduleCalendarEventReminder(event: CalendarEventItem) async -> Bool {
+        await refreshStatus()
+        if authorizationStatus == .notDetermined {
+            let granted = await requestAuthorization()
+            if !granted { return false }
+        } else if authorizationStatus != .authorized && authorizationStatus != .provisional {
+            return false
+        }
+
+        cancelCalendarEventReminder(eventId: event.id)
+        let now = Date()
+        guard event.startsAt > now.addingTimeInterval(5) else {
+            return false
+        }
+
+        let center = UNUserNotificationCenter.current()
+        var scheduledCount = 0
+
+        let detailParts = [event.placeName, event.notes]
+            .compactMap { raw -> String? in
+                guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else { return nil }
+                return trimmed
+            }
+        let bodySummary = detailParts.isEmpty ? "Đến lịch chung của hai bạn rồi." : detailParts.joined(separator: " · ")
+
+        let preDate = event.startsAt.addingTimeInterval(-15 * 60)
+        if preDate > now.addingTimeInterval(30) {
+            let preContent = UNMutableNotificationContent()
+            preContent.title = "Sắp đến: \(event.title)"
+            preContent.body = detailParts.isEmpty ? "Còn 15 phút nữa là đến giờ." : "Còn 15 phút · \(bodySummary)"
+            preContent.sound = .default
+            let preComps = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute, .second], from: preDate)
+            let preReq = UNNotificationRequest(
+                identifier: "\(calendarReminderPrefix)\(event.id.uuidString).pre15",
+                content: preContent,
+                trigger: UNCalendarNotificationTrigger(dateMatching: preComps, repeats: false)
+            )
+            if (try? await center.add(preReq)) != nil {
+                scheduledCount += 1
+            }
+        }
+
+        let atContent = UNMutableNotificationContent()
+        atContent.title = event.title
+        atContent.body = bodySummary
+        atContent.sound = .default
+        let atComps = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute, .second], from: event.startsAt)
+        let atReq = UNNotificationRequest(
+            identifier: "\(calendarReminderPrefix)\(event.id.uuidString).at",
+            content: atContent,
+            trigger: UNCalendarNotificationTrigger(dateMatching: atComps, repeats: false)
+        )
+        if (try? await center.add(atReq)) != nil {
+            scheduledCount += 1
+        }
+        return scheduledCount > 0
+    }
+
+    public func cancelCalendarEventReminder(eventId: UUID) {
+        let ids = [
+            "\(calendarReminderPrefix)\(eventId.uuidString).pre15",
+            "\(calendarReminderPrefix)\(eventId.uuidString).at"
+        ]
+        UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: ids)
+    }
+
+    /// Reconciles local reminders for all upcoming shared calendar events (silent if permission not yet granted).
+    public func syncCalendarEventReminders(_ events: [CalendarEventItem]) async {
+        await refreshStatus()
+        guard authorizationStatus == .authorized || authorizationStatus == .provisional else { return }
+
+        let center = UNUserNotificationCenter.current()
+        let now = Date()
+        let upcoming = events
+            .filter { $0.startsAt > now.addingTimeInterval(5) }
+            .sorted { $0.startsAt < $1.startsAt }
+            .prefix(25)
+        let activeIds = Set(upcoming.map { $0.id.uuidString })
+
+        let pending = await center.pendingNotificationRequests()
+        let staleIds = pending
+            .map(\.identifier)
+            .filter { id in
+                guard id.hasPrefix(calendarReminderPrefix) else { return false }
+                let trimmed = String(id.dropFirst(calendarReminderPrefix.count))
+                let uuidPart = trimmed.split(separator: ".").first.map(String.init) ?? ""
+                return !activeIds.contains(uuidPart)
+            }
+        if !staleIds.isEmpty {
+            center.removePendingNotificationRequests(withIdentifiers: staleIds)
+        }
+
+        for ev in upcoming {
+            _ = await scheduleCalendarEventReminder(event: ev)
+        }
+    }
+}
+
+extension NotificationService: UNUserNotificationCenterDelegate {
+    nonisolated public func userNotificationCenter(
+        _ center: UNUserNotificationCenter,
+        willPresent notification: UNNotification
+    ) async -> UNNotificationPresentationOptions {
+        [.banner, .sound, .list]
+    }
 }
 
 /// Voice note recorder + real inline message audio player with progress, duration, interruption & lock cleanup (B05 / U18).
@@ -97,8 +209,10 @@ public final class NotificationService: NSObject {
 @Observable
 public final class VoiceAndHapticService: NSObject {
     public private(set) var isRecording = false
+    public private(set) var isRecordingPaused = false
     public private(set) var recordedDuration: TimeInterval = 0
     public private(set) var recordedFileURL: URL?
+    public private(set) var waveformSamples: [CGFloat] = []
     public private(set) var isPlaying = false
     public private(set) var playingMessageId: UUID?
     public private(set) var playbackProgress: Double = 0
@@ -136,15 +250,27 @@ public final class VoiceAndHapticService: NSObject {
                 AVEncoderAudioQualityKey: AVAudioQuality.medium.rawValue
             ]
             recorder = try AVAudioRecorder(url: url, settings: settings)
+            recorder?.isMeteringEnabled = true
             recorder?.record(forDuration: 180)
             recordedFileURL = url
             recordedDuration = 0
+            waveformSamples = []
             isRecording = true
-            recordTimer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
+            isRecordingPaused = false
+            recordTimer = Timer.scheduledTimer(withTimeInterval: 0.08, repeats: true) { [weak self] _ in
                 Task { @MainActor [weak self] in
                     guard let self, let rec = self.recorder else { return }
+                    if self.isRecordingPaused { return }
                     if rec.isRecording {
                         self.recordedDuration = rec.currentTime
+                        rec.updateMeters()
+                        let db = rec.averagePower(forChannel: 0)
+                        // Map -55 dB .. -4 dB smoothly into 0.14 .. 1.0
+                        let normalized = max(0.14, min(1.0, CGFloat((db + 55.0) / 51.0)))
+                        self.waveformSamples.append(normalized)
+                        if self.waveformSamples.count > 48 {
+                            self.waveformSamples.removeFirst(self.waveformSamples.count - 48)
+                        }
                     } else if self.isRecording {
                         self.stopRecording()
                     }
@@ -156,11 +282,23 @@ public final class VoiceAndHapticService: NSObject {
         }
     }
 
+    public func togglePauseRecording() {
+        guard isRecording, let rec = recorder else { return }
+        if isRecordingPaused {
+            rec.record()
+            isRecordingPaused = false
+        } else {
+            rec.pause()
+            isRecordingPaused = true
+        }
+    }
+
     public func stopRecording() {
         recordTimer?.invalidate()
         recordTimer = nil
         recorder?.stop()
         isRecording = false
+        isRecordingPaused = false
     }
 
     public func cancelRecording() {
@@ -170,6 +308,7 @@ public final class VoiceAndHapticService: NSObject {
         }
         recordedFileURL = nil
         recordedDuration = 0
+        waveformSamples = []
     }
 
     public func togglePreviewPlayback() {
@@ -207,7 +346,7 @@ public final class VoiceAndHapticService: NSObject {
             playbackDuration = max(audioPlayer.duration, 0.5)
             playbackProgress = 0
             isPlaying = true
-            playbackTimer = Timer.scheduledTimer(withTimeInterval: 0.15, repeats: true) { [weak self] _ in
+            playbackTimer = Timer.scheduledTimer(withTimeInterval: 0.06, repeats: true) { [weak self] _ in
                 Task { @MainActor [weak self] in
                     guard let self, let p = self.player else { return }
                     if p.isPlaying {

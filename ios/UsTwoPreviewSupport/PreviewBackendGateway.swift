@@ -218,6 +218,11 @@ public final class PreviewBackendGateway: BackendGatewayProtocol, @unchecked Sen
         await store.unseenPartnerMomentsCountForActiveRole()
     }
 
+    public func deleteMoment(momentId: UUID) async throws {
+        try await simulateNetworkChecks(isWrite: true)
+        await store.deletePreviewMoment(id: momentId)
+    }
+
     public func reactToMoment(coupleId: UUID, momentId: UUID, emoji: String) async throws {
         try await simulateNetworkChecks(isWrite: true)
     }
@@ -292,10 +297,18 @@ public final class PreviewBackendGateway: BackendGatewayProtocol, @unchecked Sen
 
     public func fetchJournal(coupleId: UUID) async throws -> [JournalEntryItem] { await store.journal }
     public func saveJournalEntry(coupleId: UUID, entry: JournalEntryItem) async throws { await store.addJournal(entry) }
+    public func deleteJournalEntry(id: UUID) async throws {
+        try await simulateNetworkChecks(isWrite: true)
+        await store.removeJournal(id: id)
+    }
     public func fetchMemoryPins(coupleId: UUID) async throws -> [MemoryPinItem] { await store.memoryPins }
     public func addMemoryPin(coupleId: UUID, pin: MemoryPinItem) async throws { await store.addPin(pin) }
     public func updateMemoryPinMedia(pinId: UUID, mediaId: UUID?) async throws {
         await store.updatePinMedia(pinId: pinId, mediaId: mediaId)
+    }
+    public func deleteMemoryPin(id: UUID) async throws {
+        try await simulateNetworkChecks(isWrite: true)
+        await store.removePin(id: id)
     }
 
     public func fetchLetters(coupleId: UUID) async throws -> [LetterItem] {
@@ -351,12 +364,20 @@ public final class PreviewBackendGateway: BackendGatewayProtocol, @unchecked Sen
         try await simulateNetworkChecks(isWrite: true)
         await store.addCalendarEvent(event)
     }
+    public func deleteCalendarEvent(id: UUID) async throws {
+        try await simulateNetworkChecks(isWrite: true)
+        await store.removeCalendarEvent(id: id)
+    }
     public func updateCalendarRSVP(eventId: UUID, status: String) async throws {
         try await simulateNetworkChecks(isWrite: true)
         await store.updatePreviewCalendarRSVP(eventId: eventId, status: status)
     }
     public func fetchSharedLists(coupleId: UUID) async throws -> [SharedListItem] { await store.sharedLists }
     public func upsertSharedListItem(coupleId: UUID, item: SharedListItem) async throws { await store.upsertListItem(item) }
+    public func deleteSharedListItem(id: UUID) async throws {
+        try await simulateNetworkChecks(isWrite: true)
+        await store.removeListItem(id: id)
+    }
     public func fetchSharedFund(coupleId: UUID) async throws -> [SharedFundEntryItem] { await store.fundEntries }
     public func addFundEntry(coupleId: UUID, entry: SharedFundEntryItem) async throws { await store.addFund(entry) }
 
@@ -723,8 +744,30 @@ extension PreviewWorldStore {
         }
     }
 
-    func addJournal(_ entry: JournalEntryItem) { journal.insert(entry, at: 0) }
-    func addPin(_ pin: MemoryPinItem) { memoryPins.append(pin) }
+    func addJournal(_ entry: JournalEntryItem) {
+        if let idx = journal.firstIndex(where: { $0.id == entry.id }) {
+            journal[idx] = entry
+        } else {
+            journal.insert(entry, at: 0)
+        }
+    }
+    func removeJournal(id: UUID) { journal.removeAll { $0.id == id } }
+    func addPin(_ pin: MemoryPinItem) {
+        if let idx = memoryPins.firstIndex(where: { $0.id == pin.id }) {
+            memoryPins[idx] = pin
+        } else {
+            memoryPins.append(pin)
+        }
+    }
+    func removePin(id: UUID) { memoryPins.removeAll { $0.id == id } }
+    func deletePreviewMoment(id: UUID) {
+        moments.removeAll { $0.id == id && $0.senderId == activeRole.userId }
+        for idx in messages.indices where messages[idx].momentId == id && messages[idx].senderId == activeRole.userId {
+            messages[idx].recalledAt = clock.now
+            messages[idx].body = nil
+            messages[idx].isPinned = false
+        }
+    }
 
     func visibleLettersForActiveRole() -> [LetterItem] {
         let uid = activeRole.userId
@@ -768,10 +811,18 @@ extension PreviewWorldStore {
     }
 
     func addSavedPlace(_ place: SavedPlaceItem) { savedPlaces.append(place) }
-    func addCalendarEvent(_ ev: CalendarEventItem) { calendarEvents.append(ev) }
+    func addCalendarEvent(_ ev: CalendarEventItem) {
+        if let idx = calendarEvents.firstIndex(where: { $0.id == ev.id }) {
+            calendarEvents[idx] = ev
+        } else {
+            calendarEvents.append(ev)
+        }
+    }
+    func removeCalendarEvent(id: UUID) { calendarEvents.removeAll { $0.id == id } }
     func upsertListItem(_ item: SharedListItem) {
         if let idx = sharedLists.firstIndex(where: { $0.id == item.id }) { sharedLists[idx] = item } else { sharedLists.insert(item, at: 0) }
     }
+    func removeListItem(id: UUID) { sharedLists.removeAll { $0.id == id } }
     func addFund(_ entry: SharedFundEntryItem) { fundEntries.insert(entry, at: 0) }
 
     func awardPreviewCoins(key: String, amount: Int) -> Int {

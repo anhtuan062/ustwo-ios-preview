@@ -901,6 +901,11 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
         return count
     }
 
+    public func deleteMoment(momentId: UUID) async throws {
+        let supa = try client()
+        try await supa.rpc("delete_own_moment", params: ["p_moment_id": momentId.uuidString]).execute()
+    }
+
     public func reactToMoment(coupleId: UUID, momentId: UUID, emoji: String) async throws {
         struct Params: Encodable { let p_couple_id: UUID; let p_moment_id: UUID; let p_emoji: String }
         let supa = try client()
@@ -1132,6 +1137,11 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
         )).execute()
     }
 
+    public func deleteJournalEntry(id: UUID) async throws {
+        let supa = try client()
+        try await supa.from("journal_entries").delete().eq("id", value: id.uuidString).execute()
+    }
+
     public func fetchMemoryPins(coupleId: UUID) async throws -> [MemoryPinItem] {
         struct Row: Decodable {
             let id: UUID; let title: String; let note: String?; let status: String
@@ -1174,6 +1184,11 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
         }
         let supa = try client()
         try await supa.rpc("update_memory_pin_media", params: Params(p_pin_id: pinId, p_media_id: mediaId)).execute()
+    }
+
+    public func deleteMemoryPin(id: UUID) async throws {
+        let supa = try client()
+        try await supa.from("memory_pins").delete().eq("id", value: id.uuidString).execute()
     }
 
     public func fetchLetters(coupleId: UUID) async throws -> [LetterItem] {
@@ -1339,6 +1354,11 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
         )).execute()
     }
 
+    public func deleteCalendarEvent(id: UUID) async throws {
+        let supa = try client()
+        try await supa.from("calendar_events").delete().eq("id", value: id.uuidString).execute()
+    }
+
     public func updateCalendarRSVP(eventId: UUID, status: String) async throws {
         struct Update: Encodable { let rsvp_status: String }
         let supa = try client()
@@ -1357,6 +1377,11 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
         let supa = try client()
         guard let uidStr = secureStore.getString(forKey: KeychainStore.Key.userId), let uid = UUID(uuidString: uidStr) else { throw BackendError.unauthenticated }
         try await supa.from("shared_lists").upsert(Row(id: item.id, couple_id: coupleId, created_by: uid, category: item.category, title: item.title, note: item.note, is_completed: item.isCompleted)).execute()
+    }
+
+    public func deleteSharedListItem(id: UUID) async throws {
+        let supa = try client()
+        try await supa.from("shared_lists").delete().eq("id", value: id.uuidString).execute()
     }
 
     public func fetchSharedFund(coupleId: UUID) async throws -> [SharedFundEntryItem] {

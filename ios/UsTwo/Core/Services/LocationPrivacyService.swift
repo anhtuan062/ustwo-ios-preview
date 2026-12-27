@@ -28,7 +28,11 @@ public final class LocationPrivacyService: NSObject {
     private var activeCoupleId: UUID?
     private var baseSharingSettings: SharingSettingsDTO = .privacyDefault
     private var hasSyncedServerGrant: Bool = false
+    private var hasRequestedAlwaysUpgrade: Bool = false
     private var lastPublishedAt: Date?
+    private var lastGeocodedOwnLocation: CLLocation?
+    private var cachedOwnPlaceLabel: String?
+    private let ownGeocoder = CLGeocoder()
 
     public static let maxFreshAgeSeconds: TimeInterval = 30 * 60
     public static let maxDistanceAccuracyMeters: Double = 300
@@ -75,22 +79,36 @@ public final class LocationPrivacyService: NSObject {
     }
 
     public func requestAlwaysPermission() {
+        hasRequestedAlwaysUpgrade = true
         manager.requestAlwaysAuthorization()
     }
 
-    /// Always-on precise continuous sharing: requests iOS permission and keeps smart+precise enabled automatically.
+    public var hasPromptedAlwaysUpgrade: Bool {
+        hasRequestedAlwaysUpgrade
+    }
+
+    /// Always-on precise continuous sharing: auto-requests Always background permission and keeps smart+precise active.
     public func ensureDefaultSharingOnMapOpen() async {
         let status = manager.authorizationStatus
         self.authorizationStatus = status
         if status == .notDetermined {
-            manager.requestWhenInUseAuthorization()
+            hasRequestedAlwaysUpgrade = true
+            manager.requestAlwaysAuthorization()
             return
+        }
+        if status == .authorizedWhenInUse && !hasRequestedAlwaysUpgrade {
+            hasRequestedAlwaysUpgrade = true
+            manager.requestAlwaysAuthorization()
         }
         if status == .authorizedWhenInUse || status == .authorizedAlways {
             self.sharingMode = .smart
             self.precision = .precise
+            let allowBackground = (status == .authorizedAlways)
             manager.desiredAccuracy = kCLLocationAccuracyBest
             manager.distanceFilter = 20
+            manager.allowsBackgroundLocationUpdates = allowBackground
+            manager.pausesLocationUpdatesAutomatically = !allowBackground
+            manager.startMonitoringSignificantLocationChanges()
             manager.startUpdatingLocation()
             if lastOwnFix == nil {
                 if let cached = manager.location, clock.now.timeIntervalSince(cached.timestamp) <= 5 * 60 {
@@ -286,27 +304,34 @@ public final class LocationPrivacyService: NSObject {
 
         guard sharingMode != .private else {
             manager.allowsBackgroundLocationUpdates = false
+            manager.pausesLocationUpdatesAutomatically = true
             return
         }
 
         let lowPower = ProcessInfo.processInfo.isLowPowerModeEnabled
+        let allowBackground = (authorizationStatus == .authorizedAlways)
         switch sharingMode {
         case .private:
             break
         case .batterySaver:
             manager.desiredAccuracy = kCLLocationAccuracyHundredMeters
             manager.distanceFilter = 250
+            manager.allowsBackgroundLocationUpdates = allowBackground
+            manager.pausesLocationUpdatesAutomatically = !allowBackground
             manager.startMonitoringSignificantLocationChanges()
         case .smart:
             manager.desiredAccuracy = lowPower ? kCLLocationAccuracyNearestTenMeters : kCLLocationAccuracyBest
             manager.distanceFilter = lowPower ? 50 : 20
-            manager.allowsBackgroundLocationUpdates = (authorizationStatus == .authorizedAlways)
+            manager.allowsBackgroundLocationUpdates = allowBackground
+            manager.pausesLocationUpdatesAutomatically = !allowBackground
             manager.startMonitoringSignificantLocationChanges()
             manager.startUpdatingLocation()
         case .live:
             manager.desiredAccuracy = precision == .precise ? kCLLocationAccuracyBest : kCLLocationAccuracyHundredMeters
             manager.distanceFilter = 10
-            manager.allowsBackgroundLocationUpdates = (authorizationStatus == .authorizedAlways)
+            manager.allowsBackgroundLocationUpdates = allowBackground
+            manager.pausesLocationUpdatesAutomatically = !allowBackground
+            manager.startMonitoringSignificantLocationChanges()
             manager.startUpdatingLocation()
         }
     }
@@ -343,6 +368,28 @@ public final class LocationPrivacyService: NSObject {
         let speedVal: Double? = (precision == .precise && location.speed >= 0) ? location.speed : nil
         let headingVal: Double? = (precision == .precise && location.course >= 0) ? location.course : nil
 
+        let shouldGeocode = lastGeocodedOwnLocation == nil || location.distance(from: lastGeocodedOwnLocation!) >= 200
+        if shouldGeocode && !ownGeocoder.isGeocoding {
+            lastGeocodedOwnLocation = location
+            let locSnapshot = location
+            ownGeocoder.reverseGeocodeLocation(locSnapshot, preferredLocale: Locale(identifier: "vi_VN")) { [weak self] placemarks, _ in
+                guard let pm = placemarks?.first else { return }
+                let parts = [pm.subLocality, pm.locality ?? pm.subAdministrativeArea, pm.administrativeArea]
+                    .compactMap { raw -> String? in
+                        guard let t = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty else { return nil }
+                        return t
+                    }
+                var unique: [String] = []
+                for p in parts where !unique.contains(p) { unique.append(p) }
+                let shortLabel = unique.prefix(2).joined(separator: ", ")
+                guard !shortLabel.isEmpty else { return }
+                Task { @MainActor [weak self] in
+                    self?.cachedOwnPlaceLabel = shortLabel
+                }
+            }
+        }
+        let resolvedPlaceLabel = cachedOwnPlaceLabel
+
         Task {
             _ = try? await gateway.publishLocation(
                 coupleId: coupleId,
@@ -353,7 +400,7 @@ public final class LocationPrivacyService: NSObject {
                 measuredAt: location.timestamp,
                 speed: speedVal,
                 heading: headingVal,
-                placeLabel: nil
+                placeLabel: resolvedPlaceLabel
             )
         }
     }
@@ -364,11 +411,19 @@ extension LocationPrivacyService: CLLocationManagerDelegate {
         let status = manager.authorizationStatus
         Task { @MainActor in
             self.authorizationStatus = status
+            if status == .authorizedWhenInUse && !self.hasRequestedAlwaysUpgrade {
+                self.hasRequestedAlwaysUpgrade = true
+                self.manager.requestAlwaysAuthorization()
+            }
             if status == .authorizedWhenInUse || status == .authorizedAlways {
                 self.sharingMode = .smart
                 self.precision = .precise
+                let allowBackground = (status == .authorizedAlways)
                 self.manager.desiredAccuracy = kCLLocationAccuracyBest
                 self.manager.distanceFilter = 20
+                self.manager.allowsBackgroundLocationUpdates = allowBackground
+                self.manager.pausesLocationUpdatesAutomatically = !allowBackground
+                self.manager.startMonitoringSignificantLocationChanges()
                 self.manager.startUpdatingLocation()
                 try? await self.setMode(.smart, precision: .precise)
             } else {
