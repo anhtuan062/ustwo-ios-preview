@@ -21,7 +21,6 @@ public struct HomeTabView: View {
     @State private var weatherService = HomeWeatherService()
     @State private var upcomingEvents: [CalendarEventItem] = []
     @State private var dailyQuestion: DailyQuestionReveal?
-    @State private var showStatusSheet = false
     @State private var showPartnerDetailSheet = false
     @State private var showCoupleEditSheet = false
     @State private var showQuickAddEventSheet = false
@@ -111,9 +110,6 @@ public struct HomeTabView: View {
                 }
             }
             .toolbar(.hidden, for: .navigationBar)
-            .sheet(isPresented: $showStatusSheet) {
-                StatusComposerSheet()
-            }
             .sheet(isPresented: $showPartnerDetailSheet) {
                 PartnerQuickDetailSheet()
             }
@@ -281,9 +277,7 @@ public struct HomeTabView: View {
             ? env.couple!.relationshipName
             : "\(env.selfDisplayLabel) & \(env.partnerDisplayLabel)"
 
-        let ownSt = env.activeOwnStatus
         let partnerSt = env.activePartnerStatus
-        let ownStatusText = AppEnvironment.formatStatusDisplay(ownSt) ?? "Đặt trạng thái"
         let partnerStatusText = AppEnvironment.formatStatusDisplay(partnerSt) ?? "Chưa đặt"
 
         let distText: String? = {
@@ -349,27 +343,20 @@ public struct HomeTabView: View {
 
                     // Center Stage: Symmetric 2 Avatars (Left & Right) + Day Counter (Middle)
                     HStack(alignment: .top, spacing: 6) {
-                        // LEFT COLUMN: Self Avatar + 1-Tap Status + Live GPS Weather
-                        Button {
-                            UsTwoHaptics.light()
-                            showStatusSheet = true
-                        } label: {
-                            VStack(spacing: 6) {
-                                ZStack(alignment: .bottomTrailing) {
-                                    // Breathing glow halo when status active
-                                    Circle()
-                                        .stroke(
-                                            LinearGradient(
-                                                colors: [Color(red: 1.0, green: 0.82, blue: 0.78), Color.white.opacity(0.9)],
-                                                startPoint: .topLeading,
-                                                endPoint: .bottomTrailing
-                                            ),
-                                            lineWidth: 2.5
-                                        )
-                                        .frame(width: 66, height: 66)
-                                        .scaleEffect(ownSt != nil && heroPulseActive ? 1.08 : 1.0)
-                                        .opacity(ownSt != nil && heroPulseActive ? 0.55 : 0.92)
-
+                        // LEFT COLUMN: Self Avatar + Live GPS Weather
+                        VStack(spacing: 6) {
+                            Circle()
+                                .stroke(
+                                    LinearGradient(
+                                        colors: [Color(red: 1.0, green: 0.82, blue: 0.78), Color.white.opacity(0.9)],
+                                        startPoint: .topLeading,
+                                        endPoint: .bottomTrailing
+                                    ),
+                                    lineWidth: 2.5
+                                )
+                                .frame(width: 66, height: 66)
+                                .opacity(0.92)
+                                .overlay {
                                     AvatarBadgeView(
                                         initials: String(env.selfDisplayLabel.prefix(1)),
                                         imageData: env.resolvedSelfAvatarData,
@@ -379,46 +366,19 @@ public struct HomeTabView: View {
                                         borderWidth: 2
                                     )
                                     .frame(width: 66, height: 66)
-
-                                    Image(systemName: "pencil")
-                                        .font(.system(size: 9.5, weight: .bold))
-                                        .foregroundStyle(UsTwoTheme.accent)
-                                        .frame(width: 20, height: 20)
-                                        .background(Color.white)
-                                        .clipShape(Circle())
-                                        .shadow(color: .black.opacity(0.22), radius: 3, y: 1)
                                 }
 
-                                Text("Bạn")
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(.white)
-                                    .shadow(color: .black.opacity(0.45), radius: 2, y: 1)
-
-                                // 1-Tap Status Glass Pill
-                                HStack(spacing: 3.5) {
-                                    Image(systemName: ownSt?.preset.symbolName ?? "plus.circle")
-                                        .font(.system(size: 10, weight: .semibold))
-                                    Text(ownStatusText)
-                                        .font(.system(size: 11, weight: .semibold))
-                                        .lineLimit(1)
-                                        .minimumScaleFactor(0.76)
-                                }
+                            Text("Bạn")
+                                .font(.caption.weight(.semibold))
                                 .foregroundStyle(.white)
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 4)
-                                .background(Color.white.opacity(0.20))
-                                .clipShape(Capsule())
-                                .overlay(Capsule().stroke(Color.white.opacity(0.28), lineWidth: 0.8))
+                                .shadow(color: .black.opacity(0.45), radius: 2, y: 1)
 
-                                heroWeatherBadge(
-                                    weather: weatherService.current,
-                                    placeholder: ownWeatherPlaceholder
-                                )
-                            }
-                            .frame(maxWidth: .infinity)
+                            heroWeatherBadge(
+                                weather: weatherService.current,
+                                placeholder: ownWeatherPlaceholder
+                            )
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Trạng thái của bạn: \(ownStatusText)")
+                        .frame(maxWidth: .infinity)
 
                         // CENTER COLUMN: Animated Heartbeat Bridge + Big Editorial Day Counter
                         Button {
