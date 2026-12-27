@@ -200,7 +200,7 @@ def test_ios_swift_sources_structural_integrity_and_no_placeholders():
     for forbidden in ["accessToken", "refreshToken", "latitude", "longitude", "password"]:
         assert forbidden not in widget_snap_code, f"Forbidden sensitive field '{forbidden}' in WidgetSnapshot.swift"
 
-    # Verify M05 Hai đứa 5-row hub + gear Cài đặt AND all 18 feature destinations (R01-R18)
+    # Verify M05 Hai đứa hub + gear Cài đặt and all active feature destinations.
     us_tab_src = (ROOT / "ios" / "UsTwo" / "Features" / "Us" / "UsTabView.swift").read_text(encoding="utf-8")
     for row_title in ["Album ảnh", "Nhật ký", "Thư", "Lịch chung", "Góc vui", "Cài đặt"]:
         assert f'"{row_title}"' in us_tab_src, f"Missing M05 hub label '{row_title}' in UsTabView.swift"
@@ -209,7 +209,6 @@ def test_ios_swift_sources_structural_integrity_and_no_placeholders():
         "AlbumAndMemoryMapView",
         "JournalView",
         "LettersHubView",
-        "QuickInteractionsView",
         "SharedDrawingView",
         "DuoPhotoView",
         "SavedPlacesView",
@@ -252,7 +251,9 @@ def test_ios_swift_sources_structural_integrity_and_no_placeholders():
     assert "home_unseen_button" in home_src, "V6-02 violation: Home must expose unseen counter button"
 
     env_src = (ROOT / "ios" / "UsTwo" / "App" / "AppEnvironment.swift").read_text(encoding="utf-8")
-    assert "usPath = [.funHub, .quickInteractions]" in env_src, "V6 Section 7.2 violation: .touch deep link must route to FunHub -> QuickInteractions"
+    touch_route = env_src.split("case .touch(kind: _):", 1)[1].split("case .letter", 1)[0]
+    assert "selectedTab = .home" in touch_route, "Removed touch notifications must fall back to Home"
+    assert "quickInteractions" not in touch_route, "Removed touch notifications must not open deleted quick-touch UI"
 
     icons_root = ROOT / "ios" / "UsTwo" / "Resources" / "V6Icons.xcassets"
     for icon_name in ["us_icon_album", "us_icon_journal", "us_icon_letters", "us_icon_calendar", "us_icon_fun"]:
