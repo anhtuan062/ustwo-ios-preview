@@ -1,10 +1,17 @@
 import AVFoundation
 import AVKit
+import CoreFoundation
 import CoreLocation
+import ImageIO
 import Photos
 import PhotosUI
 import SwiftUI
 import UIKit
+
+private enum CoupleCoverImageLayout {
+    static let aspectRatio: CGFloat = 1.36
+    static let outputSize = CGSize(width: 1_360, height: 1_000)
+}
 
 /// Tab 1: Hôm nay — Editorial Couple Daily Hub (V10)
 /// Inspired by flagship couple apps (Been Together, Paired, SumOne, Cozy Couples) in UsTwo's warm paper palette:
@@ -37,9 +44,6 @@ public struct HomeTabView: View {
     @State private var showCoupleEditSheet = false
     @State private var showQuickAddEventSheet = false
     @State private var quickAddDefaultsToAnniversary = false
-    @State private var coverPickerItem: PhotosPickerItem?
-    @State private var isUpdatingCover = false
-    @State private var coverError: String?
     @State private var homeToast: String?
     @State private var isLoadingDashboard = false
     @State private var calendarLoadError: String?
@@ -186,22 +190,6 @@ public struct HomeTabView: View {
                     Text("\"\(ev.title)\" sẽ bị xóa khỏi lịch chung và hủy nhắc nhở.")
                 }
             }
-            .onChange(of: coverPickerItem) { _, item in
-                guard let item else { return }
-                Task {
-                    isUpdatingCover = true
-                    coverError = nil
-                    defer { isUpdatingCover = false; coverPickerItem = nil }
-                    if let data = try? await item.loadTransferable(type: Data.self) {
-                        do {
-                            try await env.updateCoupleCoverMedia(imageData: data)
-                            UsTwoHaptics.success()
-                        } catch {
-                            coverError = "Chưa đổi được ảnh bìa: \(error.localizedDescription)"
-                        }
-                    }
-                }
-            }
             .task {
                 displayedMonth = env.clock.now
                 selectedCalendarDate = env.clock.now
@@ -242,34 +230,16 @@ public struct HomeTabView: View {
     private var todayHeaderSection: some View {
         TimelineView(.periodic(from: .now, by: 30)) { context in
             let now = context.date
-            HStack(alignment: .center, spacing: 12) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(formattedFullDate(for: now))
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(UsTwoTheme.textSecondary)
-                        .lineLimit(1)
-                    Text("Hôm nay")
-                        .font(UsTwoTheme.editorialDisplay(homeDateFontSize))
-                        .foregroundStyle(UsTwoTheme.textPrimary)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.82)
-                }
-                Spacer(minLength: 8)
-                Button {
-                    UsTwoHaptics.light()
-                    env.navigateToUs(.widgetAndNotify)
-                } label: {
-                    Image(systemName: "bell.badge")
-                        .font(.system(size: 17, weight: .semibold))
-                        .foregroundStyle(UsTwoTheme.accent)
-                        .frame(width: 44, height: 44)
-                        .background(UsTwoTheme.surface, in: Circle())
-                        .overlay(Circle().stroke(UsTwoTheme.divider, lineWidth: 1))
-                        .contentShape(Circle())
-                    }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Mở cài đặt Widget và thông báo")
-                .accessibilityHint("Chuyển đến cài đặt thông báo hiện có")
+            VStack(alignment: .leading, spacing: 2) {
+                Text(formattedFullDate(for: now))
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(UsTwoTheme.textSecondary)
+                    .lineLimit(1)
+                Text("Hôm nay")
+                    .font(UsTwoTheme.editorialDisplay(homeDateFontSize))
+                    .foregroundStyle(UsTwoTheme.textPrimary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.82)
             }
         }
     }
@@ -291,36 +261,40 @@ public struct HomeTabView: View {
 
         return VStack(spacing: 10) {
             ZStack {
-                Group {
-                    if let coverImage {
-                        Image(uiImage: coverImage)
-                            .resizable()
-                            .scaledToFill()
-                    } else {
-                        LinearGradient(
-                            colors: [UsTwoTheme.surfaceElevated, Color(red: 0.94, green: 0.88, blue: 0.80)],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
-                        VStack(spacing: 8) {
-                            Image(systemName: "photo.on.rectangle.angled")
-                                .font(.system(size: 24, weight: .regular))
-                            Text("Ảnh bìa chung")
-                                .font(.subheadline.weight(.medium))
+                GeometryReader { geometry in
+                    ZStack {
+                        Group {
+                            if let coverImage {
+                                Image(uiImage: coverImage)
+                                    .resizable()
+                                    .scaledToFill()
+                            } else {
+                                LinearGradient(
+                                    colors: [UsTwoTheme.surfaceElevated, Color(red: 0.94, green: 0.88, blue: 0.80)],
+                                    startPoint: .topLeading,
+                                    endPoint: .bottomTrailing
+                                )
+                                VStack(spacing: 8) {
+                                    Image(systemName: "photo.on.rectangle.angled")
+                                        .font(.system(size: 24, weight: .regular))
+                                    Text("Ảnh bìa chung")
+                                        .font(.subheadline.weight(.medium))
+                                }
+                                .foregroundStyle(UsTwoTheme.textSecondary)
+                            }
                         }
-                        .foregroundStyle(UsTwoTheme.textSecondary)
+                        .frame(width: geometry.size.width, height: geometry.size.height)
+                        .clipped()
+                        .overlay {
+                            LinearGradient(
+                                colors: [Color.black.opacity(0.10), Color.black.opacity(0.23), Color.black.opacity(0.48)],
+                                startPoint: .top,
+                                endPoint: .bottom
+                            )
+                        }
                     }
                 }
-                .frame(maxWidth: .infinity)
-                .frame(height: heroCoverHeight)
-                .clipped()
-                .overlay {
-                    LinearGradient(
-                        colors: [Color.black.opacity(0.10), Color.black.opacity(0.23), Color.black.opacity(0.48)],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-                }
+                .allowsHitTesting(false)
 
                 HeroHeartConnectorShape()
                     .stroke(
@@ -333,6 +307,7 @@ public struct HomeTabView: View {
                     )
                     .shadow(color: Color(red: 0.74, green: 0.25, blue: 0.35).opacity(0.42), radius: 4)
                     .padding(.horizontal, 2)
+                    .offset(y: 12)
                     .allowsHitTesting(false)
 
                 HStack(alignment: .center, spacing: 5) {
@@ -343,7 +318,6 @@ public struct HomeTabView: View {
                         accessibilityLabel: "Ảnh đại diện của bạn"
                     )
                     .rotationEffect(.degrees(-5))
-                    .offset(y: 8)
 
                     Button {
                         UsTwoHaptics.light()
@@ -397,31 +371,14 @@ public struct HomeTabView: View {
                         accessibilityLabel: "Ảnh đại diện người ấy"
                     )
                     .rotationEffect(.degrees(5))
-                    .offset(y: 8)
                 }
                 .padding(.horizontal, 7)
                 .frame(height: heroCoverHeight)
-
-                PhotosPicker(selection: $coverPickerItem, matching: .images) {
-                    Group {
-                        if isUpdatingCover {
-                            ProgressView().tint(UsTwoTheme.accent)
-                        } else {
-                            Image(systemName: "camera")
-                                .font(.system(size: 16, weight: .semibold))
-                                .foregroundStyle(UsTwoTheme.textPrimary)
-                        }
-                    }
-                    .frame(width: 44, height: 44)
-                    .background(.regularMaterial, in: Circle())
-                    .overlay(Circle().stroke(.white.opacity(0.82), lineWidth: 1))
-                    .contentShape(Circle())
-                }
-                .buttonStyle(.plain)
-                .padding(10)
-                .accessibilityLabel(isUpdatingCover ? "Đang cập nhật ảnh bìa" : "Đổi ảnh bìa chung")
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                .offset(y: 12)
             }
+            .frame(maxWidth: .infinity)
+            .frame(height: heroCoverHeight)
+            .clipped()
             .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
             .overlay {
                 RoundedRectangle(cornerRadius: 22, style: .continuous)
@@ -469,13 +426,6 @@ public struct HomeTabView: View {
                 .accessibilityLabel(safeDistance < 1000 ? "Khoảng cách an toàn, \(Int(safeDistance)) mét" : String(format: "Khoảng cách an toàn, %.1f ki lô mét", safeDistance / 1000))
             }
 
-            if let coverError {
-                Text(coverError)
-                    .font(.caption)
-                    .foregroundStyle(UsTwoTheme.statusDanger)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 4)
-            }
         }
     }
 
@@ -489,17 +439,36 @@ public struct HomeTabView: View {
                 ZStack {
                     accent.opacity(0.15)
                     Text(initials.uppercased())
-                        .font(.system(size: 26, weight: .medium, design: .serif))
+                        .font(.system(size: 23, weight: .medium, design: .serif))
                         .foregroundStyle(UsTwoTheme.accent)
                 }
             }
         }
-        .frame(width: 70, height: 91)
+        .frame(width: 64, height: 84)
         .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
         .padding(5)
         .background(Color(red: 0.99, green: 0.97, blue: 0.92))
-        .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).stroke(.white.opacity(0.94), lineWidth: 1))
-        .shadow(color: .black.opacity(0.24), radius: 7, y: 4)
+        .overlay {
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .stroke(
+                    LinearGradient(
+                        colors: [.white.opacity(0.98), accent.opacity(0.66), .white.opacity(0.74)],
+                        startPoint: .topLeading,
+                        endPoint: .bottomTrailing
+                    ),
+                    lineWidth: 1.25
+                )
+        }
+        .overlay(alignment: .topTrailing) {
+            Image(systemName: "sparkle")
+                .font(.system(size: 8, weight: .bold))
+                .foregroundStyle(.white)
+                .shadow(color: accent.opacity(0.9), radius: 4)
+                .offset(x: -6, y: 6)
+                .accessibilityHidden(true)
+        }
+        .shadow(color: accent.opacity(0.28), radius: 9, y: 3)
+        .shadow(color: .black.opacity(0.18), radius: 5, y: 3)
         .accessibilityElement()
         .accessibilityLabel(accessibilityLabel)
     }
@@ -780,36 +749,40 @@ public struct HomeTabView: View {
         return parts.joined(separator: ", ")
     }
 
-    private var homeCalendarActivities: [CountdownItem] {
+    private var nearestUpcomingHomeHighlight: CountdownItem? {
         let cal = homeGregorianCal
         let todayStart = cal.startOfDay(for: env.clock.now)
-        var activities: [CountdownItem] = []
+        var candidates = mergedUpcomingDates
 
-        for event in upcomingEvents {
-            let displayDate: Date
-            if event.eventKind == "anniversary" {
-                guard let nextDate = nextAnnualOccurrence(of: event.startsAt, from: todayStart, cal: cal) else { continue }
-                displayDate = nextDate
-            } else {
-                guard event.startsAt >= env.clock.now else { continue }
-                displayDate = event.startsAt
+        // The holiday catalog includes both solar and Vietnamese lunar dates.
+        // Look one year ahead so the empty agenda always has a real next milestone.
+        for offset in 0...366 {
+            guard let day = cal.date(byAdding: .day, value: offset, to: todayStart) else { continue }
+            let dayHolidays = holidays(on: day)
+            guard !dayHolidays.isEmpty else { continue }
+
+            let days = max(0, cal.dateComponents([.day], from: todayStart, to: day).day ?? 0)
+            for holiday in dayHolidays {
+                candidates.append(CountdownItem(
+                    id: "home-holiday-\(holiday.id)-\(cal.component(.year, from: day))",
+                    title: holiday.title,
+                    subtitle: holiday.subtitle,
+                    date: day,
+                    daysRemaining: days,
+                    symbolName: holiday.symbolName,
+                    isSpecial: true
+                ))
             }
-
-            let days = max(0, cal.dateComponents([.day], from: todayStart, to: cal.startOfDay(for: displayDate)).day ?? 0)
-            let detail = event.eventKind == "anniversary" ? "Kỷ niệm hằng năm" : (event.placeName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "")
-            activities.append(CountdownItem(
-                id: "home-event-\(event.id.uuidString)",
-                title: event.title,
-                subtitle: detail,
-                date: displayDate,
-                daysRemaining: days,
-                symbolName: event.eventKind == "anniversary" ? "heart.fill" : "calendar",
-                isSpecial: event.eventKind == "anniversary",
-                eventId: event.id
-            ))
+            break
         }
 
-        return Array(activities.sorted { $0.date < $1.date }.prefix(3))
+        return candidates.min { lhs, rhs in
+            let lhsDay = cal.startOfDay(for: lhs.date)
+            let rhsDay = cal.startOfDay(for: rhs.date)
+            if lhsDay != rhsDay { return lhsDay < rhsDay }
+            if (lhs.eventId != nil) != (rhs.eventId != nil) { return lhs.eventId != nil }
+            return lhs.date < rhs.date
+        }
     }
 
     private var homeUpcomingActivitiesSection: some View {
@@ -833,7 +806,7 @@ public struct HomeTabView: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Chưa tải được lịch. Chạm để thử lại.")
-            } else if let next = homeCalendarActivities.first {
+            } else if let next = nearestUpcomingHomeHighlight {
                 Button {
                     if let eventId = next.eventId,
                        let event = upcomingEvents.first(where: { $0.id == eventId }) {
@@ -845,17 +818,21 @@ public struct HomeTabView: View {
                     homeUpcomingActivityCard(next)
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("\(homeActivityStatusLabel(next)), \(next.title). Chạm để xem ngày này trong lịch hai đứa.")
+                .accessibilityLabel("\(homeActivityStatusLabel(next)), đến \(next.title). Chạm để xem ngày này trong lịch hai đứa.")
             } else {
                 Button {
                     selectHomeCalendarDate(env.clock.now)
                     quickAddDefaultsToAnniversary = false
                     showQuickAddEventSheet = true
                 } label: {
-                    homeEmptyTodayCard
+                    homeAgendaStatusCard(
+                        title: "Chưa có mốc sắp tới",
+                        detail: "Thêm một cuộc hẹn cho hai bạn.",
+                        symbol: "calendar.badge.plus"
+                    )
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Hôm nay chưa có hẹn. Thêm cuộc hẹn.")
+                .accessibilityLabel("Chưa có mốc sắp tới. Chạm để thêm cuộc hẹn.")
             }
         }
     }
@@ -902,9 +879,8 @@ public struct HomeTabView: View {
                     .foregroundStyle(UsTwoTheme.textPrimary)
                     .lineLimit(1)
 
-                if !activity.isSpecial,
-                   !activity.subtitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    Label(activity.subtitle, systemImage: "mappin")
+                if !activity.subtitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    Label(activity.subtitle, systemImage: activity.isSpecial ? "calendar" : "mappin")
                         .font(.caption2)
                         .foregroundStyle(UsTwoTheme.textSecondary)
                         .lineLimit(1)
@@ -912,7 +888,7 @@ public struct HomeTabView: View {
             }
 
             Spacer(minLength: 4)
-            homeUpcomingArtwork(symbol: homeActivityArtworkSymbol(activity), isEmpty: false)
+            homeUpcomingArtwork(symbol: homeActivityArtworkSymbol(activity))
         }
         .padding(.horizontal, 13)
         .padding(.vertical, 10)
@@ -925,44 +901,10 @@ public struct HomeTabView: View {
         .contentShape(RoundedRectangle(cornerRadius: 17, style: .continuous))
     }
 
-    private var homeEmptyTodayCard: some View {
-        HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 5) {
-                HStack(spacing: 5) {
-                    Image(systemName: "clock")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(UsTwoTheme.accent)
-                    Text("Hôm nay")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(UsTwoTheme.accent)
-                }
-                Text("Tối nay chưa có hẹn")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(UsTwoTheme.textPrimary)
-                    .lineLimit(1)
-                Label("Thêm cuộc hẹn", systemImage: "plus")
-                    .font(.caption2.weight(.medium))
-                    .foregroundStyle(UsTwoTheme.accent)
-            }
-
-            Spacer(minLength: 4)
-            homeUpcomingArtwork(symbol: "calendar", isEmpty: true)
-        }
-        .padding(.horizontal, 13)
-        .padding(.vertical, 10)
-        .frame(maxWidth: .infinity, minHeight: 82, alignment: .leading)
-        .background(homeAgendaCardBackground, in: RoundedRectangle(cornerRadius: 17, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: 17, style: .continuous)
-                .stroke(homeAgendaCardBorder, lineWidth: 1)
-        }
-        .contentShape(RoundedRectangle(cornerRadius: 17, style: .continuous))
-    }
-
-    private func homeUpcomingArtwork(symbol: String, isEmpty: Bool) -> some View {
+    private func homeUpcomingArtwork(symbol: String) -> some View {
         ZStack {
             RoundedRectangle(cornerRadius: 15, style: .continuous)
-                .fill(isEmpty ? UsTwoTheme.surface.opacity(colorScheme == .dark ? 0.45 : 0.72) : homeAgendaArtworkBackground)
+                .fill(homeAgendaArtworkBackground)
             Image(systemName: symbol)
                 .font(.system(size: symbol == "cup.and.saucer.fill" ? 29 : 25, weight: .regular))
                 .symbolRenderingMode(.palette)
@@ -995,7 +937,7 @@ public struct HomeTabView: View {
     }
 
     private func homeActivityArtworkSymbol(_ activity: CountdownItem) -> String {
-        if activity.isSpecial { return "heart.fill" }
+        if activity.isSpecial { return activity.symbolName }
         let title = activity.title.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: Locale(identifier: "vi_VN"))
         if title.contains("ca phe") || title.contains("coffee") || title.contains("cafe") || title.contains("tra ") {
             return "cup.and.saucer.fill"
@@ -1018,11 +960,8 @@ public struct HomeTabView: View {
         }
         if activity.daysRemaining == 1 { return "Ngày mai · \(time)" }
 
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "vi_VN")
-        formatter.timeZone = homeGregorianCal.timeZone
-        formatter.dateFormat = "EEE, dd/MM · HH:mm"
-        return formatter.string(from: activity.date)
+        return "Còn \(activity.daysRemaining) ngày"
+
     }
 
     private func selectHomeCalendarDate(_ date: Date) {
@@ -1601,7 +1540,8 @@ public struct HomeTabView: View {
                 date: ev.startsAt,
                 daysRemaining: days,
                 symbolName: "calendar",
-                isSpecial: false
+                isSpecial: false,
+                eventId: ev.id
             ))
         }
 
@@ -1689,7 +1629,6 @@ public struct HomeTabView: View {
                 }
             }
         } catch {
-            upcomingEvents = backup
             withAnimation(UsTwoTheme.quickAnimation) {
                 homeToast = "Chưa xóa được sự kiện: \(error.localizedDescription)"
             }
@@ -1816,19 +1755,19 @@ private struct HeroHeartConnectorShape: Shape {
 
     private func leftCurve(in rect: CGRect) -> (start: CGPoint, control1: CGPoint, control2: CGPoint, end: CGPoint) {
         (
-            CGPoint(x: max(8, rect.width * 0.12), y: rect.height * 0.53),
-            CGPoint(x: rect.width * 0.35, y: rect.height * 0.56),
-            CGPoint(x: rect.width * 0.39, y: rect.height * 0.24),
-            CGPoint(x: rect.width * 0.5 - 19, y: rect.height * 0.20)
+            CGPoint(x: max(8, rect.width * 0.18), y: rect.height * 0.50),
+            CGPoint(x: rect.width * 0.36, y: rect.height * 0.58),
+            CGPoint(x: rect.width * 0.40, y: rect.height * 0.38),
+            CGPoint(x: rect.width * 0.5 - 11, y: rect.height * 0.32)
         )
     }
 
     private func rightCurve(in rect: CGRect) -> (start: CGPoint, control1: CGPoint, control2: CGPoint, end: CGPoint) {
         (
-            CGPoint(x: min(rect.width - 8, rect.width * 0.88), y: rect.height * 0.53),
-            CGPoint(x: rect.width * 0.65, y: rect.height * 0.56),
-            CGPoint(x: rect.width * 0.61, y: rect.height * 0.24),
-            CGPoint(x: rect.width * 0.5 + 19, y: rect.height * 0.20)
+            CGPoint(x: min(rect.width - 8, rect.width * 0.82), y: rect.height * 0.50),
+            CGPoint(x: rect.width * 0.64, y: rect.height * 0.58),
+            CGPoint(x: rect.width * 0.60, y: rect.height * 0.38),
+            CGPoint(x: rect.width * 0.5 + 11, y: rect.height * 0.32)
         )
     }
 
@@ -2555,115 +2494,63 @@ private struct CoupleHeroEditSheet: View {
     @State private var startDate = Date()
     @State private var isSaving = false
     @State private var errorMessage: String?
+    @State private var coverPickerItem: PhotosPickerItem?
+    @State private var pendingCoverImage: UIImage?
+    @State private var showCoverCropEditor = false
+    @State private var isUpdatingCover = false
+    @State private var coverError: String?
+    @FocusState private var focusedField: EditorField?
+
+    private enum EditorField: Hashable {
+        case coupleName
+        case counterLabel
+    }
 
     var body: some View {
         NavigationStack {
-            Form {
-                Section {
-                    if let cover = env.resolvedCoupleCoverData.flatMap(UIImage.init(data:)) {
-                        Image(uiImage: cover)
-                            .resizable()
-                            .scaledToFill()
-                            .frame(height: 112)
-                            .frame(maxWidth: .infinity)
-                            .clipped()
-                            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                            .accessibilityLabel("Ảnh bìa chung")
-                    }
+            ZStack {
+                UsTwoTheme.background.ignoresSafeArea()
 
-                    HStack(spacing: 12) {
-                        AvatarBadgeView(
-                            initials: String(env.selfDisplayLabel.prefix(1)),
-                            imageData: env.resolvedSelfAvatarData,
-                            size: 44,
-                            accent: UsTwoTheme.accent,
-                            borderColor: UsTwoTheme.background,
-                            borderWidth: 2
-                        )
-                        Image(systemName: "heart.fill")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(UsTwoTheme.accent)
-                        AvatarBadgeView(
-                            initials: String(env.partnerDisplayLabel.prefix(1)),
-                            imageData: env.resolvedPartnerAvatarData,
-                            size: 44,
-                            accent: UsTwoTheme.sage,
-                            borderColor: UsTwoTheme.background,
-                            borderWidth: 2
-                        )
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text("Hai thành viên")
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(UsTwoTheme.textPrimary)
-                            Text("Ảnh cá nhân chỉnh trong Hồ sơ")
-                                .font(.caption)
-                                .foregroundStyle(UsTwoTheme.textSecondary)
+                ScrollView(showsIndicators: false) {
+                    VStack(spacing: 16) {
+                        couplePreviewCard
+                        coupleInfoRowsCard
+
+                        if let coverError {
+                            Label(coverError, systemImage: "exclamationmark.circle.fill")
+                                .font(.footnote.weight(.medium))
+                                .foregroundStyle(UsTwoTheme.statusDanger)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(14)
+                                .background(UsTwoTheme.statusDanger.opacity(0.1), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        }
+
+                        if let errorMessage {
+                            Label(errorMessage, systemImage: "exclamationmark.circle.fill")
+                                .font(.footnote.weight(.medium))
+                                .foregroundStyle(UsTwoTheme.statusDanger)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(14)
+                                .background(UsTwoTheme.statusDanger.opacity(0.1), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                                .accessibilityLiveRegion(.assertive)
                         }
                     }
-                } header: {
-                    Text("Thông tin hai đứa")
-                } footer: {
-                    Text("Ảnh đại diện chỉ người sở hữu mới có thể thay đổi.")
+                    .padding(.horizontal, 18)
+                    .padding(.top, 12)
+                    .padding(.bottom, 20)
                 }
-
-                Section("Tên cặp đôi") {
-                    TextField("VD: An & Bình", text: $coupleName)
-                }
-
-                Section(
-                    header: Text("Nhãn bộ đếm ngày"),
-                    footer: Text("Hiển thị đồng bộ trên Hôm nay, Lịch chung và Widget (mặc định: \"\(CoupleCalendarMath.defaultCounterLabel)\").")
-                ) {
-                    TextField("VD: ngày quen nhau", text: $counterLabel)
-
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 8) {
-                            ForEach(CoupleCalendarMath.suggestedCounterLabels, id: \.self) { suggestion in
-                                let selected = counterLabel.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == suggestion.lowercased()
-                                Button {
-                                    UsTwoHaptics.light()
-                                    counterLabel = suggestion
-                                } label: {
-                                    Text(suggestion)
-                                        .font(.caption.weight(.semibold))
-                                        .foregroundStyle(selected ? UsTwoTheme.onAccent : UsTwoTheme.textPrimary)
-                                        .padding(.horizontal, 11)
-                                        .padding(.vertical, 6)
-                                        .background(selected ? UsTwoTheme.accent : UsTwoTheme.surfaceElevated)
-                                        .clipShape(Capsule())
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
-                        .padding(.vertical, 4)
-                    }
-                }
-
-                Section("Ngày bắt đầu") {
-                    Toggle("Đếm ngày", isOn: $hasStartDate)
-                        .tint(UsTwoTheme.accent)
-                    if hasStartDate {
-                        DatePicker("Ngày bắt đầu", selection: $startDate, displayedComponents: .date)
-                    }
-                }
-
-                if let errorMessage {
-                    Section {
-                        Text(errorMessage)
-                            .font(.footnote)
-                            .foregroundStyle(UsTwoTheme.statusDanger)
-                    }
-                }
+                .scrollDismissesKeyboard(.interactively)
             }
-            .navigationTitle("Thông tin hai đứa")
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                saveBar
+            }
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Đóng") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(isSaving ? "Đang lưu..." : "Lưu") {
-                        Task { await save() }
-                    }
-                    .disabled(isSaving)
+                ToolbarItem(placement: .principal) {
+                    Text("Thông tin hai đứa")
+                        .font(UsTwoTheme.editorialTitle(18))
+                        .foregroundStyle(UsTwoTheme.textPrimary)
                 }
             }
             .onAppear {
@@ -2674,8 +2561,308 @@ private struct CoupleHeroEditSheet: View {
                     startDate = couple.startDate ?? env.clock.now
                 }
             }
+            .onChange(of: coverPickerItem) { _, item in
+                guard let item else { return }
+                Task { @MainActor in
+                    coverError = nil
+                    defer { coverPickerItem = nil }
+                    do {
+                        guard let data = try await item.loadTransferable(type: Data.self),
+                              let image = Self.downsampledCoverImage(from: data) else {
+                            coverError = "Không đọc được ảnh này. Hãy thử chọn ảnh khác."
+                            return
+                        }
+                        pendingCoverImage = image
+                        showCoverCropEditor = true
+                    } catch {
+                        coverError = "Không mở được ảnh: \(error.localizedDescription)"
+                    }
+                }
+            }
+            .sheet(isPresented: $showCoverCropEditor, onDismiss: { pendingCoverImage = nil }) {
+                if let pendingCoverImage {
+                    CoverCropEditorSheet(image: pendingCoverImage) { croppedData in
+                        Task { await saveCover(imageData: croppedData) }
+                    }
+                }
+            }
         }
-        .presentationDetents([.medium, .large])
+        .presentationDetents([.large])
+        .presentationDragIndicator(.visible)
+    }
+
+    private var couplePreviewCard: some View {
+        let cover = env.resolvedCoupleCoverData.flatMap(UIImage.init(data:))
+
+        return ZStack(alignment: .bottomLeading) {
+            GeometryReader { geometry in
+                Group {
+                    if let cover {
+                        Image(uiImage: cover)
+                            .resizable()
+                            .scaledToFill()
+                    } else {
+                        LinearGradient(
+                            colors: [UsTwoTheme.surfaceElevated, UsTwoTheme.accent.opacity(0.48)],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    }
+                }
+                .frame(width: geometry.size.width, height: geometry.size.height)
+                .clipped()
+            }
+            .allowsHitTesting(false)
+
+            LinearGradient(
+                colors: [.clear, .black.opacity(0.58)],
+                startPoint: .center,
+                endPoint: .bottom
+            )
+            .allowsHitTesting(false)
+
+            HStack(spacing: 12) {
+                HStack(spacing: -9) {
+                    AvatarBadgeView(
+                        initials: String(env.selfDisplayLabel.prefix(1)),
+                        imageData: env.resolvedSelfAvatarData,
+                        size: 44,
+                        accent: UsTwoTheme.accent,
+                        borderColor: UsTwoTheme.background,
+                        borderWidth: 2
+                    )
+                    AvatarBadgeView(
+                        initials: String(env.partnerDisplayLabel.prefix(1)),
+                        imageData: env.resolvedPartnerAvatarData,
+                        size: 44,
+                        accent: UsTwoTheme.sage,
+                        borderColor: UsTwoTheme.background,
+                        borderWidth: 2
+                    )
+                }
+                Spacer(minLength: 0)
+                PhotosPicker(selection: $coverPickerItem, matching: .images) {
+                    HStack(spacing: 7) {
+                        if isUpdatingCover {
+                            ProgressView()
+                                .tint(.white)
+                        } else {
+                            Image(systemName: "photo")
+                                .font(.system(size: 14, weight: .semibold))
+                        }
+                        Text(isUpdatingCover ? "Đang lưu" : "Đổi ảnh bìa")
+                            .font(.caption.weight(.semibold))
+                            .lineLimit(1)
+                    }
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 13)
+                    .frame(minHeight: 42)
+                    .background(.ultraThinMaterial, in: Capsule())
+                    .overlay(Capsule().stroke(.white.opacity(0.5), lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+                .disabled(isUpdatingCover)
+                .accessibilityLabel(isUpdatingCover ? "Đang lưu ảnh bìa" : "Đổi ảnh bìa")
+            }
+            .padding(16)
+        }
+        .frame(maxWidth: .infinity)
+        .frame(height: 252)
+        .clipped()
+        .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 22, style: .continuous)
+                .stroke(.white.opacity(0.55), lineWidth: 1)
+        }
+        .shadow(color: Color.black.opacity(0.1), radius: 12, y: 5)
+    }
+
+    private var coupleInfoRowsCard: some View {
+        editorCard {
+            VStack(spacing: 0) {
+                HStack(spacing: 10) {
+                    compactRowIcon("person.2.fill")
+                    Text("Tên hai đứa")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(UsTwoTheme.textPrimary)
+                        .lineLimit(1)
+                    Spacer(minLength: 4)
+                    TextField("Tên hai đứa", text: $coupleName)
+                        .font(.subheadline)
+                        .textInputAutocapitalization(.words)
+                        .submitLabel(.done)
+                        .focused($focusedField, equals: .coupleName)
+                        .onSubmit { focusedField = nil }
+                        .multilineTextAlignment(.trailing)
+                        .frame(maxWidth: 138)
+                        .accessibilityLabel("Tên hai đứa")
+                }
+                .frame(minHeight: 54)
+
+                compactRowDivider
+
+                HStack(spacing: 10) {
+                    compactRowIcon("calendar")
+                    Text("Ngày bắt đầu")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(UsTwoTheme.textPrimary)
+                        .lineLimit(1)
+                    Spacer(minLength: 4)
+                    DatePicker("Ngày bắt đầu", selection: $startDate, displayedComponents: .date)
+                        .labelsHidden()
+                        .datePickerStyle(.compact)
+                        .accessibilityLabel("Ngày bắt đầu")
+                }
+                .frame(minHeight: 54)
+
+                compactRowDivider
+
+                HStack(spacing: 10) {
+                    compactRowIcon("tag")
+                    Text("Nhãn bộ đếm")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(UsTwoTheme.textPrimary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
+                    Spacer(minLength: 4)
+                    TextField("ngày quen nhau", text: $counterLabel)
+                        .font(.subheadline)
+                        .textInputAutocapitalization(.sentences)
+                        .submitLabel(.done)
+                        .focused($focusedField, equals: .counterLabel)
+                        .onSubmit { focusedField = nil }
+                        .multilineTextAlignment(.trailing)
+                        .frame(maxWidth: 132)
+                        .accessibilityLabel("Nhãn bộ đếm")
+                    Image(systemName: "chevron.right")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(UsTwoTheme.textSecondary.opacity(0.75))
+                        .accessibilityHidden(true)
+                }
+                .frame(minHeight: 54)
+
+                if focusedField == .counterLabel {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            ForEach(CoupleCalendarMath.suggestedCounterLabels, id: \.self) { suggestion in
+                                let selected = counterLabel.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == suggestion.lowercased()
+                                Button {
+                                    UsTwoHaptics.light()
+                                    counterLabel = suggestion
+                                    focusedField = nil
+                                } label: {
+                                    Text(suggestion)
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(selected ? UsTwoTheme.onAccent : UsTwoTheme.textPrimary)
+                                        .padding(.horizontal, 12)
+                                        .frame(minHeight: 38)
+                                        .background(selected ? UsTwoTheme.accent : UsTwoTheme.surfaceElevated, in: Capsule())
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                    .padding(.bottom, 8)
+                    .transition(.opacity.combined(with: .move(edge: .top)))
+                }
+
+                compactRowDivider
+
+                HStack(spacing: 10) {
+                    compactRowIcon("stopwatch")
+                    Text("Đếm ngày")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(UsTwoTheme.textPrimary)
+                    Spacer()
+                    Toggle("Đếm ngày", isOn: $hasStartDate)
+                        .labelsHidden()
+                        .fixedSize()
+                        .tint(UsTwoTheme.accent)
+                }
+                .frame(minHeight: 54)
+            }
+        }
+    }
+
+    private var compactRowDivider: some View {
+        UsTwoTheme.divider
+            .frame(height: 1)
+            .padding(.leading, 46)
+    }
+
+    private func compactRowIcon(_ symbol: String) -> some View {
+        Image(systemName: symbol)
+            .font(.system(size: 15, weight: .semibold))
+            .foregroundStyle(UsTwoTheme.textSecondary)
+            .frame(width: 36, height: 36)
+            .accessibilityHidden(true)
+    }
+
+    private var saveBar: some View {
+        Button {
+            focusedField = nil
+            Task { await save() }
+        } label: {
+            HStack(spacing: 9) {
+                if isSaving {
+                    ProgressView()
+                        .tint(UsTwoTheme.onAccent)
+                } else {
+                    Image(systemName: "checkmark")
+                        .font(.subheadline.weight(.bold))
+                }
+                Text(isSaving ? "Đang lưu..." : "Lưu thay đổi")
+                    .font(UsTwoTheme.editorialTitle(17))
+            }
+            .foregroundStyle(UsTwoTheme.onAccent)
+            .frame(maxWidth: .infinity)
+            .frame(minHeight: 54)
+            .background(UsTwoTheme.accent, in: RoundedRectangle(cornerRadius: 17, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .disabled(isSaving || isUpdatingCover)
+        .padding(.horizontal, 18)
+        .padding(.top, 12)
+        .padding(.bottom, 8)
+        .background {
+            UsTwoTheme.background
+                .overlay(alignment: .top) { UsTwoTheme.divider.frame(height: 1) }
+                .ignoresSafeArea(edges: .bottom)
+        }
+    }
+
+    private func editorCard<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        content()
+            .padding(16)
+            .background(UsTwoTheme.surface, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    .stroke(UsTwoTheme.divider.opacity(0.75), lineWidth: 1)
+            }
+    }
+
+    private static func downsampledCoverImage(from data: Data) -> UIImage? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: 2_400
+        ]
+        guard let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
+        return UIImage(cgImage: cgImage)
+    }
+
+    private func saveCover(imageData: Data) async {
+        isUpdatingCover = true
+        coverError = nil
+        defer { isUpdatingCover = false }
+
+        do {
+            try await env.updateCoupleCoverMedia(imageData: imageData)
+            UsTwoHaptics.success()
+        } catch {
+            coverError = "Chưa đổi được ảnh bìa: \(error.localizedDescription)"
+        }
     }
 
     private func save() async {
@@ -2708,3 +2895,239 @@ private struct CoupleHeroEditSheet: View {
         }
     }
 }
+
+private struct CoverCropEditorSheet: View {
+    @Environment(\.dismiss) private var dismiss
+
+    let image: UIImage
+    let onSave: (Data) -> Void
+
+    @State private var zoom: CGFloat = 1
+    @State private var committedZoom: CGFloat = 1
+    @State private var offset: CGSize = .zero
+    @State private var dragOrigin: CGSize = .zero
+    @State private var isDragging = false
+    @State private var viewportSize: CGSize = .zero
+    @State private var cropError: String?
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 16) {
+                Text("Kéo ảnh để căn · Chụm hoặc kéo thanh để phóng to")
+                    .font(.subheadline)
+                    .foregroundStyle(UsTwoTheme.textSecondary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                cropCanvas
+
+                HStack(spacing: 12) {
+                    Image(systemName: "minus.magnifyingglass")
+                        .foregroundStyle(UsTwoTheme.textSecondary)
+                        .accessibilityHidden(true)
+                    Slider(value: zoomBinding, in: 1...4)
+                        .tint(UsTwoTheme.accent)
+                        .accessibilityLabel("Thu phóng ảnh bìa")
+                    Image(systemName: "plus.magnifyingglass")
+                        .foregroundStyle(UsTwoTheme.textSecondary)
+                        .accessibilityHidden(true)
+                }
+
+                Button("Đặt lại khung") {
+                    zoom = 1
+                    committedZoom = 1
+                    offset = .zero
+                    UsTwoHaptics.light()
+                }
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(UsTwoTheme.accent)
+                .frame(minHeight: 44)
+
+                if let cropError {
+                    Text(cropError)
+                        .font(.footnote)
+                        .foregroundStyle(UsTwoTheme.statusDanger)
+                }
+
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 18)
+            .background(UsTwoTheme.background.ignoresSafeArea())
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                Button {
+                    guard let data = renderedCropData() else {
+                        cropError = "Không tạo được ảnh bìa. Hãy căn lại rồi thử lần nữa."
+                        return
+                    }
+                    UsTwoHaptics.light()
+                    onSave(data)
+                    dismiss()
+                } label: {
+                    Text("Dùng ảnh này")
+                        .font(UsTwoTheme.editorialTitle(17))
+                        .foregroundStyle(UsTwoTheme.onAccent)
+                        .frame(maxWidth: .infinity)
+                        .frame(minHeight: 54)
+                        .background(UsTwoTheme.accent, in: RoundedRectangle(cornerRadius: 17, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .padding(.horizontal, 18)
+                .padding(.top, 12)
+                .padding(.bottom, 8)
+                .background {
+                    UsTwoTheme.background
+                        .overlay(alignment: .top) { UsTwoTheme.divider.frame(height: 1) }
+                        .ignoresSafeArea(edges: .bottom)
+                }
+            }
+            .navigationTitle("Căn ảnh bìa")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Hủy") { dismiss() }
+                }
+            }
+        }
+        .presentationDetents([.large])
+        .presentationDragIndicator(.visible)
+    }
+
+    private var cropCanvas: some View {
+        GeometryReader { geometry in
+            let viewport = geometry.size
+            let fittedSize = fittedImageSize(in: viewport)
+
+            ZStack {
+                Color.black
+
+                Image(uiImage: image)
+                    .resizable()
+                    .frame(width: fittedSize.width, height: fittedSize.height)
+                    .scaleEffect(zoom)
+                    .offset(offset)
+                    .gesture(
+                        DragGesture()
+                            .onChanged { value in
+                                if !isDragging {
+                                    dragOrigin = offset
+                                    isDragging = true
+                                }
+                                offset = clampedOffset(
+                                    CGSize(
+                                        width: dragOrigin.width + value.translation.width,
+                                        height: dragOrigin.height + value.translation.height
+                                    ),
+                                    zoom: zoom,
+                                    viewport: viewport
+                                )
+                            }
+                            .onEnded { value in
+                                offset = clampedOffset(
+                                    CGSize(
+                                        width: dragOrigin.width + value.translation.width,
+                                        height: dragOrigin.height + value.translation.height
+                                    ),
+                                    zoom: zoom,
+                                    viewport: viewport
+                                )
+                                isDragging = false
+                            }
+                    )
+                    .simultaneousGesture(
+                        MagnificationGesture()
+                            .onChanged { value in
+                                zoom = min(max(committedZoom * value, 1), 4)
+                                offset = clampedOffset(offset, zoom: zoom, viewport: viewport)
+                            }
+                            .onEnded { value in
+                                committedZoom = min(max(committedZoom * value, 1), 4)
+                                zoom = committedZoom
+                                offset = clampedOffset(offset, zoom: zoom, viewport: viewport)
+                            }
+                    )
+
+                RoundedRectangle(cornerRadius: 2, style: .continuous)
+                    .stroke(.white.opacity(0.92), lineWidth: 1)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+            .frame(width: viewport.width, height: viewport.height)
+            .clipped()
+            .onAppear { viewportSize = viewport }
+            .onChange(of: geometry.size) { _, newSize in
+                viewportSize = newSize
+                offset = clampedOffset(offset, zoom: zoom, viewport: newSize)
+            }
+        }
+        .aspectRatio(CoupleCoverImageLayout.aspectRatio, contentMode: .fit)
+        .frame(maxWidth: .infinity)
+        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .stroke(UsTwoTheme.divider, lineWidth: 1)
+        }
+        .accessibilityLabel("Khung căn ảnh bìa")
+    }
+
+    private var zoomBinding: Binding<Double> {
+        Binding(
+            get: { Double(zoom) },
+            set: { value in
+                zoom = CGFloat(value)
+                committedZoom = zoom
+                offset = clampedOffset(offset, zoom: zoom, viewport: viewportSize)
+            }
+        )
+    }
+
+    private func fittedImageSize(in viewport: CGSize) -> CGSize {
+        guard viewport.width > 0, viewport.height > 0, image.size.width > 0, image.size.height > 0 else { return .zero }
+        let fitScale = max(viewport.width / image.size.width, viewport.height / image.size.height)
+        return CGSize(width: image.size.width * fitScale, height: image.size.height * fitScale)
+    }
+
+    private func clampedOffset(_ candidate: CGSize, zoom: CGFloat, viewport: CGSize) -> CGSize {
+        guard viewport.width > 0, viewport.height > 0 else { return .zero }
+        let fittedSize = fittedImageSize(in: viewport)
+        let maxX = max((fittedSize.width * zoom - viewport.width) / 2, 0)
+        let maxY = max((fittedSize.height * zoom - viewport.height) / 2, 0)
+        return CGSize(
+            width: min(max(candidate.width, -maxX), maxX),
+            height: min(max(candidate.height, -maxY), maxY)
+        )
+    }
+
+    private func renderedCropData() -> Data? {
+        guard viewportSize.width > 0, viewportSize.height > 0 else { return nil }
+        let fittedSize = fittedImageSize(in: viewportSize)
+        let renderedWidth = fittedSize.width * zoom
+        let renderedHeight = fittedSize.height * zoom
+        let pointRect = CGRect(
+            x: (viewportSize.width - renderedWidth) / 2 + offset.width,
+            y: (viewportSize.height - renderedHeight) / 2 + offset.height,
+            width: renderedWidth,
+            height: renderedHeight
+        )
+        let outputSize = CoupleCoverImageLayout.outputSize
+        let scaleX = outputSize.width / viewportSize.width
+        let scaleY = outputSize.height / viewportSize.height
+        let outputRect = CGRect(
+            x: pointRect.minX * scaleX,
+            y: pointRect.minY * scaleY,
+            width: pointRect.width * scaleX,
+            height: pointRect.height * scaleY
+        )
+
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        let renderer = UIGraphicsImageRenderer(size: outputSize, format: format)
+        let croppedImage = renderer.image { context in
+            UIColor.black.setFill()
+            context.fill(CGRect(origin: .zero, size: outputSize))
+            image.draw(in: outputRect)
+        }
+        return croppedImage.jpegData(compressionQuality: 0.9)
+    }
+}\n

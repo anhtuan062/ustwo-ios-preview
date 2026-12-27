@@ -8,7 +8,6 @@ public struct ProfileHubView: View {
     @State private var privateNotes: [PrivateNoteItem] = []
     @State private var showPrivateNotesSheet = false
     @State private var avatarPickerItem: PhotosPickerItem?
-    @State private var coverPickerItem: PhotosPickerItem?
     @State private var isUploadingMedia = false
     @State private var isSavingCouple = false
     @State private var isSavingBirthday = false
@@ -109,23 +108,6 @@ public struct ProfileHubView: View {
                 }
             }
         }
-        .onChange(of: coverPickerItem) { _, item in
-            guard let item else { return }
-            Task {
-                isUploadingMedia = true
-                defer { isUploadingMedia = false; coverPickerItem = nil }
-                if let data = try? await item.loadTransferable(type: Data.self) {
-                    do {
-                        try await env.updateCoupleCoverMedia(imageData: data)
-                        showTransientStatus("Đã cập nhật ảnh bìa của hai đứa.")
-                        errorBanner = nil
-                        UsTwoHaptics.success()
-                    } catch {
-                        errorBanner = error.localizedDescription
-                    }
-                }
-            }
-        }
         .task { await loadAll() }
     }
 
@@ -167,26 +149,6 @@ public struct ProfileHubView: View {
                         )
                     )
 
-                PhotosPicker(selection: $coverPickerItem, matching: .images) {
-                    HStack(spacing: 5) {
-                        if isUploadingMedia {
-                            ProgressView().controlSize(.mini).tint(.white)
-                        } else {
-                            Image(systemName: "photo.on.rectangle")
-                                .font(.caption2.weight(.semibold))
-                        }
-                        Text("Đổi ảnh bìa")
-                            .font(.caption2.weight(.semibold))
-                    }
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 11)
-                    .padding(.vertical, 6)
-                    .background(Color.black.opacity(0.48))
-                    .clipShape(Capsule())
-                    .overlay(Capsule().stroke(Color.white.opacity(0.24), lineWidth: 0.8))
-                }
-                .disabled(isUploadingMedia)
-                .padding(12)
             }
 
             VStack(spacing: 10) {
