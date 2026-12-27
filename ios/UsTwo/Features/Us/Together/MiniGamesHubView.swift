@@ -184,6 +184,7 @@ private enum GameLiveSyncHelper {
         return (id: ts, text: "\(who): \(text)", isSelf: isSelf)
     }
 
+    @MainActor
     static func sendPresencePing(env: AppEnvironment, session: GameSessionDTO?) async -> GameSessionDTO? {
         guard let s = session, let uid = env.activeUserId else { return session }
         let key = "ping_\(uid.uuidString.lowercased())"
@@ -199,6 +200,7 @@ private enum GameLiveSyncHelper {
         )
     }
 
+    @MainActor
     static func sendEmote(env: AppEnvironment, session: GameSessionDTO?, emoji: String, label: String) async -> GameSessionDTO? {
         guard let s = session, let uid = env.activeUserId else { return session }
         let ts = "\(Int(env.clock.now.timeIntervalSince1970 * 1000))"
