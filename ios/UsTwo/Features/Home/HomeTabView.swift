@@ -11,7 +11,7 @@ import UIKit
 /// - Real-time greeting, clock, date, and shared couple day counter.
 /// - Hero Couple Card: couple cover / warm linen, love day counter + year/month/day breakdown + nearest countdown.
 /// - Upcoming Calendar & Special Dates (real calendar events merged with anniversary & birthdays).
-/// - Pet and love tree shortcuts + compact Latest Moment preview routing to Tab 3 (Khoảnh khắc / Locket).
+/// - Compact Latest Moment preview routing to Tab 3 (Khoảnh khắc / Locket).
 public struct HomeTabView: View {
     @Environment(AppEnvironment.self) private var env
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -87,8 +87,6 @@ public struct HomeTabView: View {
                         }
 
                         homeCalendarActivitiesCard
-
-                        petAndTreeCard
 
                         latestMomentShortcutCard
                     }
@@ -691,12 +689,136 @@ public struct HomeTabView: View {
 
     private var homeCalendarActivitiesCard: some View {
         let cal = homeGregorianCal
+        let cells = homeMonthGridDays(for: displayedMonth)
         let activities = homeCalendarActivities
+        let weekdays = ["T2", "T3", "T4", "T5", "T6", "T7", "CN"]
+        let holidayTint = Color(red: 0.72, green: 0.43, blue: 0.08)
 
-        return VStack(alignment: .leading, spacing: 11) {
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Button {
+                    UsTwoHaptics.light()
+                    if let previousMonth = cal.date(byAdding: .month, value: -1, to: displayedMonth) {
+                        displayedMonth = previousMonth
+                    }
+                } label: {
+                    Image(systemName: "chevron.left")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(UsTwoTheme.textPrimary)
+                        .frame(width: 30, height: 30)
+                        .background(UsTwoTheme.surfaceElevated)
+                        .clipShape(Circle())
+                }
+                .buttonStyle(.plain)
+
+                Text(homeMonthTitle(displayedMonth))
+                    .font(UsTwoTheme.editorialTitle(18))
+                    .foregroundStyle(UsTwoTheme.textPrimary)
+
+                Button {
+                    UsTwoHaptics.light()
+                    if let nextMonth = cal.date(byAdding: .month, value: 1, to: displayedMonth) {
+                        displayedMonth = nextMonth
+                    }
+                } label: {
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(UsTwoTheme.textPrimary)
+                        .frame(width: 30, height: 30)
+                        .background(UsTwoTheme.surfaceElevated)
+                        .clipShape(Circle())
+                }
+                .buttonStyle(.plain)
+
+                Spacer()
+
+                Button("Hôm nay") {
+                    UsTwoHaptics.light()
+                    displayedMonth = env.clock.now
+                    selectedCalendarDate = env.clock.now
+                }
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(UsTwoTheme.accent)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 5)
+                .background(UsTwoTheme.accentSoft)
+                .clipShape(Capsule())
+                .buttonStyle(.plain)
+            }
+
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 2), count: 7), spacing: 4) {
+                ForEach(weekdays, id: \.self) { weekday in
+                    Text(weekday)
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(UsTwoTheme.textSecondary)
+                        .frame(maxWidth: .infinity)
+                }
+            }
+
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 3), count: 7), spacing: 4) {
+                ForEach(Array(cells.enumerated()), id: \.offset) { _, optionalDate in
+                    if let date = optionalDate {
+                        let isSelected = cal.isDate(date, inSameDayAs: selectedCalendarDate)
+                        let isToday = cal.isDate(date, inSameDayAs: env.clock.now)
+                        let dayEvents = calendarEvents(on: date)
+                        let hasSpecial = !specialMarkers(on: date).isEmpty
+                            || dayEvents.contains { $0.eventKind == "anniversary" }
+                        let hasActivity = !dayEvents.isEmpty
+                        let hasHoliday = !holidays(on: date).isEmpty
+
+                        Button {
+                            UsTwoHaptics.light()
+                            selectedCalendarDate = date
+                        } label: {
+                            VStack(spacing: 3) {
+                                Text("\(cal.component(.day, from: date))")
+                                    .font(.system(size: 13, weight: isSelected || isToday ? .bold : .medium))
+                                    .monospacedDigit()
+                                    .foregroundStyle(isSelected ? UsTwoTheme.onAccent : (isToday ? UsTwoTheme.accent : UsTwoTheme.textPrimary))
+                                HStack(spacing: 2) {
+                                    if hasSpecial {
+                                        Circle()
+                                            .fill(isSelected ? UsTwoTheme.onAccent : UsTwoTheme.accent)
+                                            .frame(width: 4, height: 4)
+                                    }
+                                    if hasActivity && !hasSpecial {
+                                        Circle()
+                                            .fill(isSelected ? UsTwoTheme.onAccent : UsTwoTheme.sage)
+                                            .frame(width: 4, height: 4)
+                                    }
+                                    if hasHoliday {
+                                        Circle()
+                                            .fill(isSelected ? UsTwoTheme.onAccent : holidayTint)
+                                            .frame(width: 4, height: 4)
+                                    }
+                                }
+                                .frame(height: 4)
+                                .frame(maxWidth: .infinity)
+                            }
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 34)
+                            .background(isSelected ? UsTwoTheme.accent : Color.clear)
+                            .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                            .overlay {
+                                if isToday && !isSelected {
+                                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                        .stroke(UsTwoTheme.accent.opacity(0.65), lineWidth: 1)
+                                }
+                            }
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Ngày \(cal.component(.day, from: date))")
+                    } else {
+                        Color.clear.frame(height: 34)
+                    }
+                }
+            }
+
+            Divider().overlay(UsTwoTheme.divider)
+
             HStack {
                 Label("Hôm nay & sắp tới", systemImage: "calendar")
-                    .font(UsTwoTheme.editorialTitle(17))
+                    .font(UsTwoTheme.editorialTitle(16))
                     .foregroundStyle(UsTwoTheme.textPrimary)
                 Spacer()
                 Button {
@@ -745,7 +867,7 @@ public struct HomeTabView: View {
                                     .font(.caption.weight(.semibold))
                                     .foregroundStyle(UsTwoTheme.textPrimary)
                                     .lineLimit(1)
-                                Text(dateText + timeText + (activity.subtitle.isEmpty ? "" : " · \(activity.subtitle)"))
+                                Text(dateText + timeText)
                                     .font(.caption2)
                                     .foregroundStyle(UsTwoTheme.textSecondary)
                                     .lineLimit(1)
@@ -764,91 +886,7 @@ public struct HomeTabView: View {
     }
 
 
-    // MARK: - 5. Shared pet and love tree shortcuts
-
-    private var petAndTreeCard: some View {
-        HStack(spacing: 12) {
-            Button {
-                UsTwoHaptics.light()
-                env.navigateToUs(.virtualPet)
-            } label: {
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack {
-                        Image(systemName: "pawprint.fill")
-                            .font(.title3.weight(.semibold))
-                            .foregroundStyle(UsTwoTheme.accent)
-                            .frame(width: 42, height: 42)
-                            .background(UsTwoTheme.accentSoft, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
-                        Spacer()
-                        Image(systemName: "arrow.up.right")
-                            .font(.caption.weight(.bold))
-                            .foregroundStyle(UsTwoTheme.accent.opacity(0.72))
-                    }
-
-                    Spacer(minLength: 2)
-
-                    Text("Thú cưng")
-                        .font(UsTwoTheme.editorialTitle(17))
-                        .foregroundStyle(UsTwoTheme.textPrimary)
-                    Text("Chăm sóc bé cùng nhau")
-                        .font(.caption)
-                        .foregroundStyle(UsTwoTheme.textSecondary)
-                        .lineLimit(2)
-                }
-                .frame(maxWidth: .infinity, minHeight: 134, alignment: .leading)
-                .padding(14)
-                .background(UsTwoTheme.accentSoft.opacity(0.42))
-                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .stroke(UsTwoTheme.accent.opacity(0.15), lineWidth: 1)
-                )
-            }
-            .buttonStyle(UsTwoTactileButtonStyle())
-            .accessibilityLabel("Mở thú cưng chung")
-
-            Button {
-                UsTwoHaptics.light()
-                env.navigateToUs(.loveTree)
-            } label: {
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack {
-                        Image(systemName: "leaf.fill")
-                            .font(.title3.weight(.semibold))
-                            .foregroundStyle(UsTwoTheme.sage)
-                            .frame(width: 42, height: 42)
-                            .background(UsTwoTheme.sage.opacity(0.14), in: RoundedRectangle(cornerRadius: 13, style: .continuous))
-                        Spacer()
-                        Image(systemName: "arrow.up.right")
-                            .font(.caption.weight(.bold))
-                            .foregroundStyle(UsTwoTheme.sage.opacity(0.72))
-                    }
-
-                    Spacer(minLength: 2)
-
-                    Text("Cây tình yêu")
-                        .font(UsTwoTheme.editorialTitle(17))
-                        .foregroundStyle(UsTwoTheme.textPrimary)
-                    Text("Cùng vun trồng mỗi ngày")
-                        .font(.caption)
-                        .foregroundStyle(UsTwoTheme.textSecondary)
-                        .lineLimit(2)
-                }
-                .frame(maxWidth: .infinity, minHeight: 134, alignment: .leading)
-                .padding(14)
-                .background(UsTwoTheme.sage.opacity(0.12))
-                .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 18, style: .continuous)
-                        .stroke(UsTwoTheme.sage.opacity(0.18), lineWidth: 1)
-                )
-            }
-            .buttonStyle(UsTwoTactileButtonStyle())
-            .accessibilityLabel("Mở cây tình yêu")
-        }
-    }
-
-    // MARK: - 6. Latest Locket Moment Shortcut Card (Routes to Tab 3 Khoảnh khắc)
+    // MARK: - 5. Latest Locket Moment Shortcut Card (Routes to Tab 3 Khoảnh khắc)
 
     private var latestMomentShortcutCard: some View {
         let latest = env.partnerMoments.first ?? env.moments.first

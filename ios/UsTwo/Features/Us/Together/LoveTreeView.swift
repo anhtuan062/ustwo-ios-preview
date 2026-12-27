@@ -1,10 +1,9 @@
 import SwiftUI
-import UIKit
 
 /// U59 — Cây tình yêu & Sổ xu (V12 Living Botanical Upgrade)
 /// - Living animated botanical tree with 5 growth stages, day/evening sky ambiance,
 ///   real water-droplet shower animation, both-partner daily watering status & streak,
-///   level progress bar, server-enforced coin ledger (no Bitcoin icon), and hanging memory photos.
+///   level progress bar and server-enforced coin ledger (no Bitcoin icon).
 public struct LoveTreeView: View {
     @Environment(AppEnvironment.self) private var env
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -108,7 +107,7 @@ public struct LoveTreeView: View {
                                 sway: swayPhase && !reduceMotion,
                                 showWaterDrops: waterShowerActive && !reduceMotion
                             )
-                            .frame(height: 256)
+                            .frame(height: 284)
                             .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
                         }
 
@@ -191,67 +190,6 @@ public struct LoveTreeView: View {
                             .font(.footnote)
                             .foregroundStyle(UsTwoTheme.statusDanger)
                             .multilineTextAlignment(.center)
-                    }
-
-                    // Hanging Couple Memories Strip (linked directly to shared Moments)
-                    let memoryMoments = Array(env.moments.prefix(4))
-                    if !memoryMoments.isEmpty {
-                        VStack(alignment: .leading, spacing: 10) {
-                            HStack {
-                                Label("Kỷ niệm treo dưới tán cây", systemImage: "photo.on.rectangle.angled")
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(UsTwoTheme.textSecondary)
-                                Spacer()
-                                Button("Khoảnh khắc ›") {
-                                    env.selectedTab = .capture
-                                }
-                                .font(.caption2.weight(.semibold))
-                                .foregroundStyle(UsTwoTheme.accent)
-                                .buttonStyle(.plain)
-                            }
-
-                            HStack(spacing: 10) {
-                                ForEach(memoryMoments) { moment in
-                                    Button {
-                                        env.focusedMomentId = moment.id
-                                        env.selectedTab = .capture
-                                    } label: {
-                                        VStack(spacing: 4) {
-                                            Group {
-                                                if let data = moment.localThumbnailData ?? env.mediaCache[moment.mediaId],
-                                                   let img = UIImage(data: data) {
-                                                    Image(uiImage: img)
-                                                        .resizable()
-                                                        .scaledToFill()
-                                                } else {
-                                                    UsTwoTheme.surfaceElevated
-                                                        .overlay(
-                                                            Image(systemName: "heart.fill")
-                                                                .font(.caption)
-                                                                .foregroundStyle(UsTwoTheme.accent.opacity(0.6))
-                                                        )
-                                                }
-                                            }
-                                            .frame(width: 66, height: 66)
-                                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                                            .overlay(
-                                                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                                    .stroke(Color.white, lineWidth: 2)
-                                            )
-                                            .shadow(color: .black.opacity(0.08), radius: 4, y: 2)
-
-                                            Text(moment.createdAt.formatted(.dateTime.day().month()))
-                                                .font(.system(size: 10, weight: .medium))
-                                                .monospacedDigit()
-                                                .foregroundStyle(UsTwoTheme.textSecondary)
-                                        }
-                                    }
-                                    .buttonStyle(.plain)
-                                }
-                                Spacer(minLength: 0)
-                            }
-                        }
-                        .usTwoCard(cornerRadius: 18, padding: 14)
                     }
 
                     Text("Mỗi người tưới cây 1 lần mỗi ngày để nhận +15 xu chung và cùng nuôi cây trổ hoa. Xu dùng để mua đồ trang trí phòng chung.")
@@ -362,10 +300,6 @@ public struct LoveTreeView: View {
             ledger = items
             recomputeWateringStats(from: items)
         }
-        // Preload thumbnails for hanging memories
-        for moment in env.moments.prefix(4) where moment.localThumbnailData == nil && env.mediaCache[moment.mediaId] == nil {
-            _ = await env.loadMediaData(mediaId: moment.mediaId)
-        }
     }
 
     private func recomputeWateringStats(from items: [CoinLedgerEntryItem]) {
@@ -449,6 +383,32 @@ private struct LivingBotanicalTreeScene: View {
             Canvas { ctx, size in
                 let cx = size.width / 2
                 let sillY = size.height * 0.85
+                let horizonY = size.height * 0.60
+
+                // A quiet landscape gives the tree a little world beyond the window.
+                var farHill = Path()
+                farHill.move(to: CGPoint(x: 0, y: horizonY + 12))
+                farHill.addCurve(
+                    to: CGPoint(x: size.width, y: horizonY + 4),
+                    control1: CGPoint(x: size.width * 0.26, y: horizonY - 18),
+                    control2: CGPoint(x: size.width * 0.70, y: horizonY + 28)
+                )
+                farHill.addLine(to: CGPoint(x: size.width, y: sillY))
+                farHill.addLine(to: CGPoint(x: 0, y: sillY))
+                farHill.closeSubpath()
+                ctx.fill(farHill, with: .color(isEvening ? Color(red: 0.26, green: 0.30, blue: 0.39) : Color(red: 0.72, green: 0.81, blue: 0.72)))
+
+                var nearHill = Path()
+                nearHill.move(to: CGPoint(x: 0, y: horizonY + 40))
+                nearHill.addCurve(
+                    to: CGPoint(x: size.width, y: horizonY + 32),
+                    control1: CGPoint(x: size.width * 0.32, y: horizonY + 2),
+                    control2: CGPoint(x: size.width * 0.72, y: horizonY + 60)
+                )
+                nearHill.addLine(to: CGPoint(x: size.width, y: sillY))
+                nearHill.addLine(to: CGPoint(x: 0, y: sillY))
+                nearHill.closeSubpath()
+                ctx.fill(nearHill, with: .color(isEvening ? Color(red: 0.20, green: 0.25, blue: 0.33) : Color(red: 0.59, green: 0.72, blue: 0.59)))
 
                 // Sun or Crescent Moon + Stars
                 if isEvening {
@@ -483,6 +443,11 @@ private struct LivingBotanicalTreeScene: View {
                 ctx.fill(Path(roundedRect: CGRect(x: cx - 39, y: sillY - 56, width: 78, height: 12), cornerRadius: 5), with: .color(Color(red: 0.69, green: 0.38, blue: 0.27)))
                 // Soil ellipse
                 ctx.fill(Path(ellipseIn: CGRect(x: cx - 30, y: sillY - 56, width: 60, height: 8)), with: .color(Color(red: 0.35, green: 0.24, blue: 0.17)))
+                var potHighlight = Path()
+                potHighlight.move(to: CGPoint(x: cx - 23, y: sillY - 41))
+                potHighlight.addLine(to: CGPoint(x: cx - 18, y: sillY - 8))
+                ctx.stroke(potHighlight, with: .color(Color.white.opacity(0.24)), style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                ctx.draw(Text("♡").font(.system(size: 16, weight: .medium, design: .serif)).foregroundStyle(Color.white.opacity(0.82)), at: CGPoint(x: cx, y: sillY - 24))
 
                 let swayOffset: Double = sway ? 4.0 : -4.0
 
@@ -505,6 +470,7 @@ private struct LivingBotanicalTreeScene: View {
                     trunk.addQuadCurve(to: CGPoint(x: cx + 22 + swayOffset * 0.8, y: size.height * 0.24), control: CGPoint(x: cx + 12, y: size.height * 0.30))
                 }
                 ctx.stroke(trunk, with: .color(Color(red: 0.42, green: 0.30, blue: 0.22)), style: StrokeStyle(lineWidth: level >= 3 ? 6.5 : 4.5, lineCap: .round))
+                ctx.stroke(trunk, with: .color(Color(red: 0.72, green: 0.54, blue: 0.38).opacity(0.65)), style: StrokeStyle(lineWidth: 1.4, lineCap: .round))
 
                 // Layered Canopy Leaves
                 let leafScale = min(1.28, 0.78 + Double(level) * 0.11)
@@ -529,7 +495,26 @@ private struct LivingBotanicalTreeScene: View {
                     let lh = h * leafScale
                     let xPos = cx + dx + swayOffset - lw / 2
                     let yPos = size.height * yr - lh / 2
-                    ctx.fill(Path(ellipseIn: CGRect(x: xPos, y: yPos, width: lw, height: lh)), with: .color(col))
+                    var leaf = Path()
+                    leaf.move(to: CGPoint(x: xPos, y: yPos + lh * 0.52))
+                    leaf.addQuadCurve(
+                        to: CGPoint(x: xPos + lw, y: yPos + lh * 0.48),
+                        control: CGPoint(x: xPos + lw * 0.38, y: yPos - lh * 0.18)
+                    )
+                    leaf.addQuadCurve(
+                        to: CGPoint(x: xPos, y: yPos + lh * 0.52),
+                        control: CGPoint(x: xPos + lw * 0.62, y: yPos + lh * 1.18)
+                    )
+                    leaf.closeSubpath()
+                    ctx.fill(leaf, with: .color(col))
+
+                    var vein = Path()
+                    vein.move(to: CGPoint(x: xPos + lw * 0.14, y: yPos + lh * 0.52))
+                    vein.addQuadCurve(
+                        to: CGPoint(x: xPos + lw * 0.83, y: yPos + lh * 0.49),
+                        control: CGPoint(x: xPos + lw * 0.48, y: yPos + lh * 0.50)
+                    )
+                    ctx.stroke(vein, with: .color(Color.white.opacity(0.24)), style: StrokeStyle(lineWidth: 1.1, lineCap: .round))
                 }
 
                 // Blossoms & Evening Fairy Lights
@@ -540,8 +525,11 @@ private struct LivingBotanicalTreeScene: View {
                     for (dx, yr) in blossoms {
                         let bx = cx + dx + swayOffset
                         let by = size.height * yr
-                        ctx.fill(Path(ellipseIn: CGRect(x: bx - 6, y: by - 6, width: 12, height: 12)), with: .color(Color(red: 0.96, green: 0.68, blue: 0.74)))
-                        ctx.fill(Path(ellipseIn: CGRect(x: bx - 2.5, y: by - 2.5, width: 5, height: 5)), with: .color(Color(red: 1.0, green: 0.92, blue: 0.68)))
+                        let petalColor = Color(red: 0.96, green: 0.68, blue: 0.74)
+                        for (px, py) in [(-4.0, 0.0), (4.0, 0.0), (0.0, -4.0), (0.0, 4.0)] {
+                            ctx.fill(Path(ellipseIn: CGRect(x: bx + px - 3.2, y: by + py - 3.2, width: 6.4, height: 6.4)), with: .color(petalColor))
+                        }
+                        ctx.fill(Path(ellipseIn: CGRect(x: bx - 2.2, y: by - 2.2, width: 4.4, height: 4.4)), with: .color(Color(red: 1.0, green: 0.92, blue: 0.68)))
                     }
                 }
 

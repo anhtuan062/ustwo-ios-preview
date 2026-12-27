@@ -757,23 +757,56 @@ private struct CozyEditorialRoomCanvas: View {
             let floorColor = isEvening ? Color(red: 0.76, green: 0.68, blue: 0.59) : Color(red: 0.88, green: 0.80, blue: 0.70)
             ctx.fill(Path(CGRect(x: 0, y: 0, width: w, height: wallH)), with: .color(wallColor))
             ctx.fill(Path(CGRect(x: 0, y: wallH, width: w, height: h - wallH)), with: .color(floorColor))
+            ctx.fill(Path(CGRect(x: 0, y: 0, width: w * 0.16, height: wallH)), with: .color(Color.white.opacity(isEvening ? 0.025 : 0.16)))
+            ctx.fill(Path(CGRect(x: w * 0.82, y: wallH, width: w * 0.18, height: h - wallH)), with: .color(Color(red: 0.43, green: 0.31, blue: 0.23).opacity(0.055)))
 
-            // Subtle floor plank lines
+            // Floorboards recede toward the skirting so the room reads as a small interior.
             for frac in [0.76, 0.84, 0.92] {
                 var plank = Path()
                 plank.move(to: CGPoint(x: 0, y: h * frac))
                 plank.addLine(to: CGPoint(x: w, y: h * frac))
                 ctx.stroke(plank, with: .color(Color(red: 0.68, green: 0.58, blue: 0.48).opacity(0.32)), lineWidth: 1)
             }
+            for idx in 1...6 {
+                let topX = w * CGFloat(idx) / 7
+                var boardSeam = Path()
+                boardSeam.move(to: CGPoint(x: topX, y: wallH + 8))
+                boardSeam.addLine(to: CGPoint(x: topX - w * 0.035, y: h))
+                ctx.stroke(boardSeam, with: .color(Color(red: 0.65, green: 0.54, blue: 0.43).opacity(0.18)), lineWidth: 0.8)
+            }
             var base = Path()
             base.move(to: CGPoint(x: 0, y: wallH))
             base.addLine(to: CGPoint(x: w, y: wallH))
             ctx.stroke(base, with: .color(Color(red: 0.68, green: 0.58, blue: 0.48)), lineWidth: 2)
+            var baseHighlight = Path()
+            baseHighlight.move(to: CGPoint(x: 0, y: wallH + 3))
+            baseHighlight.addLine(to: CGPoint(x: w, y: wallH + 3))
+            ctx.stroke(baseHighlight, with: .color(Color.white.opacity(0.26)), lineWidth: 1)
 
             // 2. Large Sunlit / Starlit Wooden Window with Bougainvillea
             let winRect = CGRect(x: w * 0.16, y: h * 0.08, width: w * 0.44, height: h * 0.44)
             let skyColor = isEvening ? Color(red: 0.16, green: 0.20, blue: 0.34) : Color(red: 0.88, green: 0.94, blue: 0.96)
             ctx.fill(Path(winRect), with: .color(skyColor))
+
+            var outsideHill = Path()
+            outsideHill.move(to: CGPoint(x: winRect.minX, y: winRect.minY + winRect.height * 0.70))
+            outsideHill.addCurve(
+                to: CGPoint(x: winRect.maxX, y: winRect.minY + winRect.height * 0.64),
+                control1: CGPoint(x: winRect.minX + winRect.width * 0.28, y: winRect.minY + winRect.height * 0.52),
+                control2: CGPoint(x: winRect.minX + winRect.width * 0.68, y: winRect.minY + winRect.height * 0.82)
+            )
+            outsideHill.addLine(to: CGPoint(x: winRect.maxX, y: winRect.maxY))
+            outsideHill.addLine(to: CGPoint(x: winRect.minX, y: winRect.maxY))
+            outsideHill.closeSubpath()
+            ctx.fill(outsideHill, with: .color(isEvening ? Color(red: 0.22, green: 0.30, blue: 0.38) : Color(red: 0.61, green: 0.75, blue: 0.64)))
+
+            if !isEvening {
+                var cloud = Path()
+                cloud.addEllipse(in: CGRect(x: winRect.minX + 10, y: winRect.minY + 22, width: 35, height: 13))
+                cloud.addEllipse(in: CGRect(x: winRect.minX + 18, y: winRect.minY + 16, width: 20, height: 19))
+                cloud.addEllipse(in: CGRect(x: winRect.minX + 34, y: winRect.minY + 20, width: 26, height: 14))
+                ctx.fill(cloud, with: .color(.white.opacity(0.48)))
+            }
 
             if isEvening {
                 ctx.fill(Path(ellipseIn: CGRect(x: winRect.maxX - 36, y: winRect.minY + 14, width: 18, height: 18)), with: .color(Color(red: 1.0, green: 0.93, blue: 0.70)))
@@ -809,7 +842,28 @@ private struct CozyEditorialRoomCanvas: View {
                     with: .color(Color(red: 0.38, green: 0.55, blue: 0.38).opacity(isEvening ? 0.55 : 0.78))
                 )
             }
+
+            // Soft linen curtains frame the window without covering the view.
+            var leftCurtain = Path()
+            leftCurtain.move(to: CGPoint(x: winRect.minX - 8, y: winRect.minY - 4))
+            leftCurtain.addQuadCurve(to: CGPoint(x: winRect.minX + 12, y: winRect.maxY + 12), control: CGPoint(x: winRect.minX + 9, y: winRect.minY + 34))
+            leftCurtain.addQuadCurve(to: CGPoint(x: winRect.minX - 8, y: winRect.maxY - 2), control: CGPoint(x: winRect.minX + 2, y: winRect.minY + 35))
+            leftCurtain.closeSubpath()
+            ctx.fill(leftCurtain, with: .color(Color(red: 0.92, green: 0.84, blue: 0.73).opacity(0.92)))
+            var rightCurtain = Path()
+            rightCurtain.move(to: CGPoint(x: winRect.maxX - 12, y: winRect.minY - 4))
+            rightCurtain.addQuadCurve(to: CGPoint(x: winRect.maxX + 8, y: winRect.maxY - 2), control: CGPoint(x: winRect.maxX - 2, y: winRect.minY + 40))
+            rightCurtain.addQuadCurve(to: CGPoint(x: winRect.maxX - 12, y: winRect.maxY + 12), control: CGPoint(x: winRect.maxX - 9, y: winRect.minY + 34))
+            rightCurtain.closeSubpath()
+            ctx.fill(rightCurtain, with: .color(Color(red: 0.92, green: 0.84, blue: 0.73).opacity(0.92)))
+            for foldX in [winRect.minX - 1, winRect.minX + 5, winRect.maxX - 5, winRect.maxX + 1] {
+                var fold = Path()
+                fold.move(to: CGPoint(x: foldX, y: winRect.minY + 4))
+                fold.addQuadCurve(to: CGPoint(x: foldX + (foldX < winRect.midX ? 2 : -2), y: winRect.maxY - 4), control: CGPoint(x: foldX + (foldX < winRect.midX ? 5 : -5), y: winRect.midY))
+                ctx.stroke(fold, with: .color(Color.white.opacity(0.32)), lineWidth: 1)
+            }
             ctx.stroke(Path(winRect), with: .color(Color(red: 0.52, green: 0.40, blue: 0.30)), lineWidth: 4)
+            ctx.stroke(Path(winRect.insetBy(dx: 4, dy: 4)), with: .color(Color.white.opacity(0.35)), lineWidth: 1)
             var mullion = Path()
             mullion.move(to: CGPoint(x: winRect.midX, y: winRect.minY))
             mullion.addLine(to: CGPoint(x: winRect.midX, y: winRect.maxY))
@@ -830,6 +884,13 @@ private struct CozyEditorialRoomCanvas: View {
                     with: .color(Color.white.opacity(0.35)),
                     lineWidth: 1.2
                 )
+                for stripe in [-0.025, 0.0, 0.025] {
+                    ctx.stroke(
+                        Path(ellipseIn: CGRect(x: rx - w * 0.16, y: ry + h * stripe - h * 0.018, width: w * 0.32, height: h * 0.036)),
+                        with: .color(Color(red: 0.61, green: 0.43, blue: 0.42).opacity(0.24)),
+                        lineWidth: 1
+                    )
+                }
             }
 
             // 4. Mini Bookshelf (at its placed coordinates)
@@ -837,6 +898,7 @@ private struct CozyEditorialRoomCanvas: View {
                 let sx = w * shelf.x
                 let sy = h * shelf.y
                 let sRect = CGRect(x: sx - 24, y: sy - 42, width: 48, height: 68)
+                ctx.fill(Path(roundedRect: sRect.offsetBy(dx: 4, dy: 5), cornerRadius: 5), with: .color(Color.black.opacity(0.14)))
                 ctx.fill(Path(roundedRect: sRect, cornerRadius: 5), with: .color(Color(red: 0.54, green: 0.40, blue: 0.30)))
                 for row in 0..<3 {
                     let ry = sRect.minY + 8 + CGFloat(row) * 20
@@ -845,7 +907,9 @@ private struct CozyEditorialRoomCanvas: View {
                     for b in 0..<4 {
                         ctx.fill(Path(CGRect(x: sRect.minX + 6 + CGFloat(b) * 9, y: ry + 2, width: 7, height: 13)), with: .color(colors[(b + row) % colors.count]))
                     }
+                    ctx.stroke(Path(CGRect(x: sRect.minX + 4, y: ry + 15, width: sRect.width - 8, height: 2)), with: .color(Color(red: 0.75, green: 0.59, blue: 0.43)), lineWidth: 1)
                 }
+                ctx.stroke(Path(roundedRect: sRect.insetBy(dx: 1.5, dy: 1.5), cornerRadius: 4), with: .color(Color.white.opacity(0.23)), lineWidth: 1)
             }
 
             // 5. Wall Photo Frame Backing (at its placed coordinates)
@@ -853,19 +917,28 @@ private struct CozyEditorialRoomCanvas: View {
                 let fx = w * frame.x
                 let fy = h * frame.y
                 let frameRect = CGRect(x: fx - 24, y: fy - 29, width: 48, height: 58)
+                ctx.fill(Path(frameRect.offsetBy(dx: 3, dy: 4)), with: .color(Color.black.opacity(0.13)))
                 ctx.fill(Path(frameRect), with: .color(Color(red: 0.99, green: 0.97, blue: 0.94)))
                 ctx.stroke(Path(frameRect), with: .color(Color(red: 0.48, green: 0.36, blue: 0.28)), lineWidth: 3)
+                ctx.stroke(Path(frameRect.insetBy(dx: 4, dy: 4)), with: .color(Color(red: 0.80, green: 0.72, blue: 0.61)), lineWidth: 1)
             }
 
             // 6. Linen Bed (at its placed coordinates)
             if let bed = pos(of: "bed_linen") {
                 let bx = w * bed.x
                 let by = h * bed.y
+                ctx.fill(Path(ellipseIn: CGRect(x: bx - 48, y: by + 14, width: 96, height: 17)), with: .color(Color.black.opacity(0.12)))
                 ctx.fill(Path(roundedRect: CGRect(x: bx - 44, y: by - 26, width: 88, height: 22), cornerRadius: 6), with: .color(Color(red: 0.58, green: 0.45, blue: 0.34)))
                 ctx.fill(Path(roundedRect: CGRect(x: bx - 46, y: by - 10, width: 92, height: 32), cornerRadius: 8), with: .color(Color(red: 0.95, green: 0.92, blue: 0.88)))
                 ctx.fill(Path(roundedRect: CGRect(x: bx - 46, y: by + 2, width: 92, height: 20), cornerRadius: 6), with: .color(Color(red: 0.76, green: 0.56, blue: 0.54)))
                 ctx.fill(Path(roundedRect: CGRect(x: bx - 36, y: by - 14, width: 28, height: 12), cornerRadius: 5), with: .color(.white))
                 ctx.fill(Path(roundedRect: CGRect(x: bx + 8, y: by - 14, width: 28, height: 12), cornerRadius: 5), with: .color(.white))
+                for offset in [-28.0, -18.0, -8.0, 2.0, 12.0, 22.0, 32.0] {
+                    var quilt = Path()
+                    quilt.move(to: CGPoint(x: bx + offset, y: by + 5))
+                    quilt.addLine(to: CGPoint(x: bx + offset + 5, y: by + 20))
+                    ctx.stroke(quilt, with: .color(Color.white.opacity(0.26)), lineWidth: 1)
+                }
             }
 
             // 7. Cozy Sofa (at its placed coordinates)
@@ -873,11 +946,20 @@ private struct CozyEditorialRoomCanvas: View {
                 let sx = w * sofa.x
                 let sy = h * sofa.y
                 let sofaBack = CGRect(x: sx - w * 0.25, y: sy - h * 0.13, width: w * 0.50, height: h * 0.19)
+                let sofaShadow = CGRect(x: sx - w * 0.29, y: sy + h * 0.06, width: w * 0.58, height: h * 0.06)
+                ctx.fill(Path(ellipseIn: sofaShadow), with: .color(Color.black.opacity(0.13)))
                 ctx.fill(Path(roundedRect: sofaBack, cornerRadius: 12), with: .color(Color(red: 0.46, green: 0.53, blue: 0.43)))
+                ctx.fill(Path(roundedRect: CGRect(x: sofaBack.minX - 5, y: sofaBack.minY + 17, width: 15, height: sofaBack.height - 7), cornerRadius: 7), with: .color(Color(red: 0.41, green: 0.48, blue: 0.38)))
+                ctx.fill(Path(roundedRect: CGRect(x: sofaBack.maxX - 10, y: sofaBack.minY + 17, width: 15, height: sofaBack.height - 7), cornerRadius: 7), with: .color(Color(red: 0.41, green: 0.48, blue: 0.38)))
                 let sofaSeat = CGRect(x: sx - w * 0.27, y: sy - h * 0.04, width: w * 0.54, height: h * 0.13)
                 ctx.fill(Path(roundedRect: sofaSeat, cornerRadius: 10), with: .color(Color(red: 0.54, green: 0.61, blue: 0.49)))
                 // Cushions
                 ctx.fill(Path(roundedRect: CGRect(x: sofaBack.minX + 10, y: sofaBack.minY + 10, width: 28, height: 24), cornerRadius: 6), with: .color(Color(red: 0.94, green: 0.87, blue: 0.78)))
+                ctx.stroke(Path(roundedRect: CGRect(x: sofaBack.minX + 13, y: sofaBack.minY + 13, width: 22, height: 18), cornerRadius: 5), with: .color(Color.white.opacity(0.42)), lineWidth: 1)
+                var seatSeam = Path()
+                seatSeam.move(to: CGPoint(x: sofaSeat.midX, y: sofaSeat.minY + 4))
+                seatSeam.addLine(to: CGPoint(x: sofaSeat.midX, y: sofaSeat.maxY - 3))
+                ctx.stroke(seatSeam, with: .color(Color.white.opacity(0.22)), lineWidth: 1)
                 for lx in [sofaSeat.minX + 10, sofaSeat.maxX - 16] {
                     ctx.fill(Path(CGRect(x: lx, y: sofaSeat.maxY, width: 6, height: 12)), with: .color(Color(red: 0.45, green: 0.33, blue: 0.24)))
                 }
@@ -887,12 +969,22 @@ private struct CozyEditorialRoomCanvas: View {
             if let table = pos(of: "table_oak") {
                 let tx = w * table.x
                 let ty = h * table.y
+                ctx.fill(Path(ellipseIn: CGRect(x: tx - 44, y: ty + 14, width: 88, height: 14)), with: .color(Color.black.opacity(0.12)))
                 ctx.fill(Path(roundedRect: CGRect(x: tx - 38, y: ty - 8, width: 76, height: 10), cornerRadius: 4), with: .color(Color(red: 0.64, green: 0.48, blue: 0.35)))
+                ctx.stroke(Path(roundedRect: CGRect(x: tx - 34, y: ty - 6, width: 68, height: 3), cornerRadius: 2), with: .color(Color(red: 0.89, green: 0.73, blue: 0.55).opacity(0.75)), lineWidth: 1)
                 ctx.fill(Path(CGRect(x: tx - 30, y: ty + 2, width: 5, height: 16)), with: .color(Color(red: 0.50, green: 0.36, blue: 0.25)))
                 ctx.fill(Path(CGRect(x: tx + 25, y: ty + 2, width: 5, height: 16)), with: .color(Color(red: 0.50, green: 0.36, blue: 0.25)))
                 // Tiny twin tea mugs
                 ctx.fill(Path(roundedRect: CGRect(x: tx - 14, y: ty - 16, width: 9, height: 8), cornerRadius: 2), with: .color(.white))
                 ctx.fill(Path(roundedRect: CGRect(x: tx + 5, y: ty - 16, width: 9, height: 8), cornerRadius: 2), with: .color(Color(red: 0.86, green: 0.65, blue: 0.66)))
+                ctx.stroke(Path(ellipseIn: CGRect(x: tx - 7, y: ty - 14, width: 5, height: 5)), with: .color(Color.white.opacity(0.9)), lineWidth: 1)
+                ctx.stroke(Path(ellipseIn: CGRect(x: tx + 12, y: ty - 14, width: 5, height: 5)), with: .color(Color(red: 0.86, green: 0.65, blue: 0.66)), lineWidth: 1)
+                var steam = Path()
+                steam.move(to: CGPoint(x: tx - 9, y: ty - 18))
+                steam.addQuadCurve(to: CGPoint(x: tx - 8, y: ty - 27), control: CGPoint(x: tx - 12, y: ty - 23))
+                steam.move(to: CGPoint(x: tx + 9, y: ty - 18))
+                steam.addQuadCurve(to: CGPoint(x: tx + 10, y: ty - 26), control: CGPoint(x: tx + 6, y: ty - 22))
+                ctx.stroke(steam, with: .color(Color.white.opacity(0.76)), style: StrokeStyle(lineWidth: 1.2, lineCap: .round))
             }
 
             // 9. Live Pet rendered directly in the room (follows sofa or center floor!)
@@ -904,22 +996,56 @@ private struct CozyEditorialRoomCanvas: View {
             default: Color(red: 0.88, green: 0.60, blue: 0.36)
             }
             let petRect = CGRect(x: petAnchorX - 24, y: petAnchorY - 14, width: 48, height: 28)
+            ctx.fill(Path(ellipseIn: CGRect(x: petRect.minX - 3, y: petRect.maxY - 1, width: petRect.width + 12, height: 11)), with: .color(Color.black.opacity(0.13)))
             ctx.fill(Path(ellipseIn: petRect), with: .color(petFur))
-            // Species ears
+            ctx.fill(Path(ellipseIn: CGRect(x: petRect.minX + 12, y: petRect.minY + 7, width: 24, height: 15)), with: .color(Color.white.opacity(0.32)))
+
+            let petHead = CGRect(x: petRect.minX + 3, y: petRect.minY - 17, width: 29, height: 27)
+            // Species-specific ears and a small face make the room companion readable at a glance.
             if pet.species == "rabbit" {
-                ctx.fill(Path(ellipseIn: CGRect(x: petRect.minX + 6, y: petRect.minY - 16, width: 7, height: 20)), with: .color(petFur))
-                ctx.fill(Path(ellipseIn: CGRect(x: petRect.minX + 16, y: petRect.minY - 16, width: 7, height: 20)), with: .color(petFur))
+                ctx.fill(Path(ellipseIn: CGRect(x: petHead.minX + 5, y: petHead.minY - 18, width: 7, height: 25)), with: .color(petFur))
+                ctx.fill(Path(ellipseIn: CGRect(x: petHead.minX + 7, y: petHead.minY - 14, width: 3, height: 18)), with: .color(Color(red: 0.94, green: 0.66, blue: 0.69)))
+                ctx.fill(Path(ellipseIn: CGRect(x: petHead.minX + 17, y: petHead.minY - 18, width: 7, height: 25)), with: .color(petFur))
+                ctx.fill(Path(ellipseIn: CGRect(x: petHead.minX + 19, y: petHead.minY - 14, width: 3, height: 18)), with: .color(Color(red: 0.94, green: 0.66, blue: 0.69)))
+            } else if pet.species == "dog" {
+                ctx.fill(Path(ellipseIn: CGRect(x: petHead.minX - 2, y: petHead.minY + 3, width: 8, height: 16)), with: .color(Color(red: 0.62, green: 0.43, blue: 0.30)))
+                ctx.fill(Path(ellipseIn: CGRect(x: petHead.maxX - 6, y: petHead.minY + 3, width: 8, height: 16)), with: .color(Color(red: 0.62, green: 0.43, blue: 0.30)))
             } else {
                 var lEar = Path()
-                lEar.move(to: CGPoint(x: petRect.minX + 5, y: petRect.minY + 6))
-                lEar.addLine(to: CGPoint(x: petRect.minX + 10, y: petRect.minY - 7))
-                lEar.addLine(to: CGPoint(x: petRect.minX + 17, y: petRect.minY + 4))
+                lEar.move(to: CGPoint(x: petHead.minX + 2, y: petHead.minY + 13))
+                lEar.addLine(to: CGPoint(x: petHead.minX + 6, y: petHead.minY - 2))
+                lEar.addLine(to: CGPoint(x: petHead.minX + 14, y: petHead.minY + 8))
+                lEar.closeSubpath()
                 ctx.fill(lEar, with: .color(petFur))
+                var rEar = Path()
+                rEar.move(to: CGPoint(x: petHead.maxX - 14, y: petHead.minY + 8))
+                rEar.addLine(to: CGPoint(x: petHead.maxX - 6, y: petHead.minY - 2))
+                rEar.addLine(to: CGPoint(x: petHead.maxX - 2, y: petHead.minY + 13))
+                rEar.closeSubpath()
+                ctx.fill(rEar, with: .color(petFur))
             }
+            ctx.fill(Path(ellipseIn: petHead), with: .color(petFur))
+            if pet.isSleeping {
+                var sleepingEyes = Path()
+                sleepingEyes.move(to: CGPoint(x: petHead.minX + 7, y: petHead.midY + 1))
+                sleepingEyes.addQuadCurve(to: CGPoint(x: petHead.minX + 12, y: petHead.midY + 1), control: CGPoint(x: petHead.minX + 9.5, y: petHead.midY + 4))
+                sleepingEyes.move(to: CGPoint(x: petHead.minX + 18, y: petHead.midY + 1))
+                sleepingEyes.addQuadCurve(to: CGPoint(x: petHead.minX + 23, y: petHead.midY + 1), control: CGPoint(x: petHead.minX + 20.5, y: petHead.midY + 4))
+                ctx.stroke(sleepingEyes, with: .color(Color(red: 0.35, green: 0.27, blue: 0.25)), lineWidth: 1.3)
+            } else {
+                ctx.fill(Path(ellipseIn: CGRect(x: petHead.minX + 8, y: petHead.midY - 1, width: 3.3, height: 4.2)), with: .color(Color(red: 0.28, green: 0.24, blue: 0.22)))
+                ctx.fill(Path(ellipseIn: CGRect(x: petHead.minX + 19, y: petHead.midY - 1, width: 3.3, height: 4.2)), with: .color(Color(red: 0.28, green: 0.24, blue: 0.22)))
+                ctx.fill(Path(ellipseIn: CGRect(x: petHead.minX + 3, y: petHead.midY + 2, width: 5, height: 3)), with: .color(Color(red: 0.95, green: 0.57, blue: 0.62).opacity(0.7)))
+                ctx.fill(Path(ellipseIn: CGRect(x: petHead.maxX - 8, y: petHead.midY + 2, width: 5, height: 3)), with: .color(Color(red: 0.95, green: 0.57, blue: 0.62).opacity(0.7)))
+            }
+            ctx.fill(Path(ellipseIn: CGRect(x: petHead.midX - 1.8, y: petHead.midY + 5, width: 3.6, height: 2.7)), with: .color(UsTwoTheme.accent))
+            ctx.fill(Path(ellipseIn: CGRect(x: petHead.minX + 6, y: petHead.minY + 3, width: 8, height: 3)), with: .color(Color.white.opacity(0.22)))
             if pet.equippedOutfit == "outfit_scarf" {
                 ctx.fill(Path(roundedRect: CGRect(x: petRect.minX + 4, y: petRect.midY - 2, width: 26, height: 6), cornerRadius: 3), with: .color(UsTwoTheme.accent))
+                ctx.fill(Path(ellipseIn: CGRect(x: petRect.midX - 2, y: petRect.midY - 1, width: 5, height: 5)), with: .color(UsTwoTheme.accentSoft))
             } else if pet.equippedOutfit == "outfit_hat" {
                 ctx.fill(Path(ellipseIn: CGRect(x: petRect.minX + 4, y: petRect.minY - 8, width: 22, height: 8)), with: .color(UsTwoTheme.accent))
+                ctx.fill(Path(ellipseIn: CGRect(x: petRect.minX + 8, y: petRect.minY - 11, width: 14, height: 7)), with: .color(UsTwoTheme.accent.opacity(0.82)))
             }
             if pet.isSleeping {
                 ctx.draw(Text("z Z").font(.system(size: 11, design: .serif)).foregroundStyle(UsTwoTheme.textSecondary), at: CGPoint(x: petRect.maxX + 8, y: petRect.minY - 4))
@@ -930,21 +1056,30 @@ private struct CozyEditorialRoomCanvas: View {
             let tx = w * (treeAnchor?.x ?? 0.84)
             let ty = h * (treeAnchor?.y ?? 0.72)
             let potRect = CGRect(x: tx - 19, y: ty - 14, width: 38, height: 32)
+            ctx.fill(Path(ellipseIn: CGRect(x: tx - 22, y: ty + 14, width: 44, height: 12)), with: .color(Color.black.opacity(0.12)))
             ctx.fill(Path(roundedRect: potRect, cornerRadius: 6), with: .color(Color(red: 0.74, green: 0.46, blue: 0.35)))
+            ctx.fill(Path(roundedRect: CGRect(x: potRect.minX - 2, y: potRect.minY - 4, width: potRect.width + 4, height: 7), cornerRadius: 3), with: .color(Color(red: 0.83, green: 0.56, blue: 0.42)))
             var stem = Path()
             stem.move(to: CGPoint(x: potRect.midX, y: potRect.minY))
             stem.addLine(to: CGPoint(x: potRect.midX, y: potRect.minY - 46))
             ctx.stroke(stem, with: .color(Color(red: 0.45, green: 0.35, blue: 0.27)), lineWidth: 3.5)
             let scale = min(1.25, 0.85 + Double(treeLevel) * 0.08)
             for (dx, dy, rw, rh) in [(-18.0, -28.0, 26.0, 15.0), (14.0, -34.0, 26.0, 15.0), (0.0, -48.0, 30.0, 19.0), (-12.0, -42.0, 22.0, 14.0)] {
-                ctx.fill(
-                    Path(ellipseIn: CGRect(x: potRect.midX + dx - (rw * scale) / 2, y: potRect.minY + dy, width: rw * scale, height: rh * scale)),
-                    with: .color(Color(red: 0.34, green: 0.52, blue: 0.35))
-                )
+                let leafRect = CGRect(x: potRect.midX + dx - (rw * scale) / 2, y: potRect.minY + dy, width: rw * scale, height: rh * scale)
+                ctx.fill(Path(ellipseIn: leafRect), with: .color(Color(red: 0.34, green: 0.52, blue: 0.35)))
+                var leafVein = Path()
+                leafVein.move(to: CGPoint(x: leafRect.midX, y: leafRect.maxY - 2))
+                leafVein.addLine(to: CGPoint(x: leafRect.midX + dx * 0.28, y: leafRect.minY + 2))
+                ctx.stroke(leafVein, with: .color(Color.white.opacity(0.25)), style: StrokeStyle(lineWidth: 0.8, lineCap: .round))
             }
             if treeBlooming {
                 for (dx, dy) in [(-12.0, -38.0), (4.0, -44.0), (14.0, -32.0)] {
-                    ctx.fill(Path(ellipseIn: CGRect(x: potRect.midX + dx - 3.5, y: potRect.minY + dy - 3.5, width: 7, height: 7)), with: .color(Color(red: 0.96, green: 0.68, blue: 0.74)))
+                    let bx = potRect.midX + dx
+                    let by = potRect.minY + dy
+                    for (px, py) in [(-2.0, 0.0), (2.0, 0.0), (0.0, -2.0), (0.0, 2.0)] {
+                        ctx.fill(Path(ellipseIn: CGRect(x: bx + px - 2, y: by + py - 2, width: 4, height: 4)), with: .color(Color(red: 0.96, green: 0.68, blue: 0.74)))
+                    }
+                    ctx.fill(Path(ellipseIn: CGRect(x: bx - 1.3, y: by - 1.3, width: 2.6, height: 2.6)), with: .color(Color(red: 1.0, green: 0.91, blue: 0.66)))
                 }
             }
 

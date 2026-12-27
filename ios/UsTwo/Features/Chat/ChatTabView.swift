@@ -20,12 +20,55 @@ private struct ChatPickedVideoTransferable: Transferable {
     }
 }
 
+private struct ChatStickerDescriptor: Identifiable {
+    let key: String
+    let title: String
+    let emoji: String
+    let symbolName: String
+    let tint: Color
+
+    var id: String { key }
+}
+
+private struct ChatStickerArtwork: View {
+    let sticker: ChatStickerDescriptor
+    let size: CGFloat
+
+    var body: some View {
+        ZStack {
+            Circle()
+                .fill(LinearGradient(
+                    colors: [sticker.tint.opacity(0.12), sticker.tint.opacity(0.28)],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                ))
+                .frame(width: size * 0.88, height: size * 0.88)
+            Circle()
+                .stroke(.white.opacity(0.9), lineWidth: max(2, size * 0.045))
+                .frame(width: size * 0.88, height: size * 0.88)
+            Text(sticker.emoji)
+                .font(.system(size: size * 0.54))
+                .shadow(color: .black.opacity(0.12), radius: 2, y: 2)
+            Image(systemName: sticker.symbolName)
+                .font(.system(size: size * 0.17, weight: .bold))
+                .foregroundStyle(sticker.tint)
+                .padding(size * 0.075)
+                .background(.white, in: Circle())
+                .overlay(Circle().stroke(sticker.tint.opacity(0.22), lineWidth: 1))
+                .offset(x: size * 0.31, y: -size * 0.29)
+        }
+        .frame(width: size, height: size)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(sticker.title)
+    }
+}
+
 /// Tab 4: Chat — UsTwo V6 1-1 Messaging (mockups/04-Chat.png & Section 5.3, U16–U20, V6-13, V6-15)
 /// - Fixed top header: real partner avatar, serif name, search & "..." menu (zero Back button, zero fake online dot).
 /// - Warm paper canvas (#FCF8F3), beige incoming (#F2E7DC) & wine-burgundy outgoing (#8B1125) grouped bubbles with last-in-group tail.
 /// - Unified photo+caption bubble, seamlessly attached blush quote card above reply bubble (tap jumps to original!),
 ///   espresso circular play button + waveform voice bubble + duration, honest "Đã xem" receipt.
-/// - Composer: outlined (+) circle, white capsule "Tin nhắn" with smiley inside, solid burgundy circular Mic/Send button.
+/// - Composer: camera/photo tools, sticker picker, white message field and quick send controls.
 public struct ChatTabView: View {
     @Environment(AppEnvironment.self) private var env
     @Environment(\.scenePhase) private var scenePhase
@@ -38,7 +81,6 @@ public struct ChatTabView: View {
     @State private var pinnedBannerIndex = 0
     @State private var scrollTargetId: UUID?
     @State private var actionOverlayMessage: ChatMessageItem?
-    @State private var showPlusSheet = false
     @State private var showStickerBar = false
     @State private var showChatInfoSheet = false
     @State private var selectedPhoto: PhotosPickerItem?
@@ -48,14 +90,11 @@ public struct ChatTabView: View {
     @State private var pendingPhotoCaption = ""
     @State private var isSendingPhoto = false
     @State private var isProcessingChatVideo = false
+    @State private var isOneTimePhotoSend = false
 
     @State private var expandedTimestampMessageId: UUID?
     @State private var showExpandedComposerActions = false
     @State private var doubleTapHeartMessageId: UUID?
-
-    @State private var disappearSeconds: Int? = nil
-    @State private var scheduledDate: Date? = nil
-    @State private var isOneTimeMode = false
 
     @State private var fullScreenImageData: Data?
     @State private var pendingOneTimeMessage: ChatMessageItem?
@@ -93,13 +132,13 @@ public struct ChatTabView: View {
         UsTwoKeyboard.dismiss()
     }
 
-    private let builtInStickers = [
-        ("hug_bear", "Ôm một cái"),
-        ("miss_cloud", "Nhớ nhiều"),
-        ("coffee_date", "Đi cà phê nha"),
-        ("sleep_moon", "Ngủ ngon nhé"),
-        ("cheer_star", "Cố lên"),
-        ("sorry_flower", "Làm hòa nhé")
+    private let builtInStickers: [ChatStickerDescriptor] = [
+        .init(key: "hug_bear", title: "Ôm một cái", emoji: "🧸", symbolName: "heart.fill", tint: UsTwoTheme.accent),
+        .init(key: "miss_cloud", title: "Nhớ nhiều", emoji: "🥹", symbolName: "heart.fill", tint: Color(red: 0.72, green: 0.52, blue: 0.82)),
+        .init(key: "coffee_date", title: "Đi cà phê nha", emoji: "☕️", symbolName: "sparkles", tint: Color(red: 0.63, green: 0.39, blue: 0.24)),
+        .init(key: "sleep_moon", title: "Ngủ ngon nhé", emoji: "🌙", symbolName: "sparkles", tint: Color(red: 0.45, green: 0.53, blue: 0.78)),
+        .init(key: "cheer_star", title: "Cố lên", emoji: "⭐️", symbolName: "sparkle", tint: Color(red: 0.84, green: 0.58, blue: 0.16)),
+        .init(key: "sorry_flower", title: "Làm hòa nhé", emoji: "🌷", symbolName: "heart.fill", tint: Color(red: 0.82, green: 0.40, blue: 0.53))
     ]
 
     private let quickReactionEmojis = ["❤️", "🥰", "😂", "😮", "😢", "👍"]
@@ -287,14 +326,6 @@ public struct ChatTabView: View {
                             .onChange(of: isComposerFocused) { _, focused in
                                 if focused {
                                     showExpandedComposerActions = false
-                                    if isNearBottom && !displayedMessages.isEmpty {
-                                        Task { @MainActor in
-                                            try? await Task.sleep(for: .milliseconds(160))
-                                            withAnimation(UsTwoTheme.quickAnimation) {
-                                                proxy.scrollTo("chat_bottom_anchor", anchor: .bottom)
-                                            }
-                                        }
-                                    }
                                 }
                             }
                             .onChange(of: env.focusedMessageId) { _, targetId in
@@ -436,9 +467,6 @@ public struct ChatTabView: View {
             .onDisappear {
                 dismissChatKeyboard()
                 env.voiceHaptic.stopAllPlayback()
-            }
-            .sheet(isPresented: $showPlusSheet) {
-                composerOptionsSheet
             }
             .sheet(isPresented: $showChatInfoSheet) {
                 chatInfoSheet
@@ -1209,9 +1237,15 @@ public struct ChatTabView: View {
             .disabled(consumed)
         } else if msg.kind == "voice" {
             voiceBubbleContent(msg, isSelf: isSelf)
-        } else if msg.kind == "sticker", let key = msg.stickerKey {
-            Text(builtInStickers.first(where: { $0.0 == key })?.1 ?? key)
-                .font(.body.weight(.medium))
+        } else if msg.kind == "sticker", let key = msg.stickerKey,
+                  let sticker = builtInStickers.first(where: { $0.key == key }) {
+            ChatStickerArtwork(sticker: sticker, size: 88)
+                .accessibilityLabel(sticker.title)
+        } else if msg.kind == "sticker" {
+            Image(systemName: "face.smiling")
+                .font(.system(size: 44, weight: .medium))
+                .foregroundStyle(UsTwoTheme.accent)
+                .accessibilityLabel("Nhãn dán")
         } else {
             Text(msg.body ?? "")
                 .font(.system(size: 16))
@@ -1318,54 +1352,31 @@ public struct ChatTabView: View {
                 .padding(.top, 6)
             }
 
-            if scheduledDate != nil || disappearSeconds != nil || isOneTimeMode {
-                HStack(spacing: 8) {
-                    if let date = scheduledDate {
-                        Text("Gửi lúc \(date.formatted(date: .omitted, time: .shortened))")
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(UsTwoTheme.accent)
-                    }
-                    if let sec = disappearSeconds {
-                        Text("Tự hủy \(sec >= 3600 ? "\(sec / 3600) giờ" : "\(sec / 60) phút")")
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(UsTwoTheme.textSecondary)
-                    }
-                    if isOneTimeMode {
-                        Text("Ảnh xem 1 lần")
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(UsTwoTheme.accent)
-                    }
-                    Spacer()
-                    Button("Xóa") {
-                        scheduledDate = nil
-                        disappearSeconds = nil
-                        isOneTimeMode = false
-                    }
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(UsTwoTheme.textSecondary)
-                }
-                .padding(.horizontal, 16)
-                .padding(.top, 4)
-            }
-
             if showStickerBar {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
-                        ForEach(builtInStickers, id: \.0) { key, label in
+                        ForEach(builtInStickers) { sticker in
                             Button {
                                 UsTwoHaptics.light()
                                 showStickerBar = false
-                                Task { await sendSticker(key: key) }
+                                Task { await sendSticker(key: sticker.key) }
                             } label: {
-                                Text(label)
-                                    .font(.caption.weight(.medium))
-                                    .foregroundStyle(UsTwoTheme.textPrimary)
-                                    .padding(.horizontal, 12)
-                                    .padding(.vertical, 8)
-                                    .background(UsTwoTheme.surface)
-                                    .clipShape(Capsule())
-                                    .overlay(Capsule().stroke(UsTwoTheme.divider, lineWidth: 1))
+                                VStack(spacing: 4) {
+                                    ChatStickerArtwork(sticker: sticker, size: 54)
+                                    Text(sticker.title)
+                                        .font(.caption2.weight(.medium))
+                                        .foregroundStyle(UsTwoTheme.textPrimary)
+                                        .lineLimit(1)
+                                        .minimumScaleFactor(0.8)
+                                }
+                                .frame(width: 76, height: 76)
+                                .padding(.vertical, 5)
+                                .background(UsTwoTheme.surface)
+                                .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: 15, style: .continuous).stroke(UsTwoTheme.divider, lineWidth: 1))
                             }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Gửi nhãn dán: \(sticker.title)")
                         }
                     }
                     .padding(.horizontal, 16)
@@ -1397,18 +1408,6 @@ public struct ChatTabView: View {
                     }
                     .accessibilityLabel("Mở rộng công cụ gửi")
                 } else {
-                    Button {
-                        UsTwoHaptics.light()
-                        dismissChatKeyboard()
-                        showPlusSheet = true
-                    } label: {
-                        Image(systemName: "plus.circle.fill")
-                            .font(.system(size: 26))
-                            .foregroundStyle(UsTwoTheme.accent)
-                            .frame(width: 32, height: UsTwoTheme.minTouchSize)
-                    }
-                    .accessibilityLabel("Thêm tùy chọn gửi")
-
                     Button {
                         UsTwoHaptics.light()
                         dismissChatKeyboard()
@@ -1664,55 +1663,6 @@ public struct ChatTabView: View {
 
     // MARK: - Sheets & Lightbox
 
-    private var composerOptionsSheet: some View {
-        NavigationStack {
-            List {
-                Section("Nội dung") {
-                    Button {
-                        showPlusSheet = false
-                        showStickerBar.toggle()
-                    } label: {
-                        Label("Chọn nhãn dán nhanh", systemImage: "face.smiling")
-                            .foregroundStyle(UsTwoTheme.textPrimary)
-                    }
-                }
-
-                Section("Tùy chọn gửi tin") {
-                    Toggle("Ảnh tiếp theo chỉ xem 1 lần", isOn: $isOneTimeMode)
-                        .tint(UsTwoTheme.accent)
-
-                    Picker("Tin tự biến mất", selection: $disappearSeconds) {
-                        Text("Không tự hủy").tag(Int?.none)
-                        Text("5 phút").tag(Int?.some(300))
-                        Text("1 giờ").tag(Int?.some(3600))
-                        Text("24 giờ").tag(Int?.some(86400))
-                    }
-
-                    Toggle("Hẹn giờ gửi", isOn: Binding(
-                        get: { scheduledDate != nil },
-                        set: { scheduledDate = $0 ? env.clock.now.addingTimeInterval(3600) : nil }
-                    ))
-                    .tint(UsTwoTheme.accent)
-
-                    if let date = scheduledDate {
-                        DatePicker("Thời điểm gửi", selection: Binding(
-                            get: { date },
-                            set: { scheduledDate = $0 }
-                        ), in: env.clock.now...)
-                    }
-                }
-            }
-            .navigationTitle("Tùy chọn gửi tin")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Xong") { showPlusSheet = false }
-                }
-            }
-        }
-        .presentationDetents([.medium])
-    }
-
     private var chatInfoSheet: some View {
         let pinned = activePinnedMessages
         let sharedMedia = env.messages.filter {
@@ -1963,21 +1913,17 @@ public struct ChatTabView: View {
             senderId: uid,
             kind: "text",
             body: text,
-            replyTo: replyId,
-            disappearSeconds: disappearSeconds,
-            scheduledFor: scheduledDate
+            replyTo: replyId
         )
         let optimistic = ChatMessageItem(
             id: UUID(), seq: env.lastSeq + 1, clientMessageId: outbox.clientId, coupleId: couple.id,
             senderId: uid, kind: "text", body: text, mediaId: nil, momentId: nil,
             replyToMessageId: replyId, stickerKey: nil, isPinned: false, isFavorite: false,
-            isOneTime: false, disappearAfterSeconds: disappearSeconds, expiresAt: nil,
-            scheduledFor: scheduledDate, editedAt: nil, recalledAt: nil, reactions: [:],
+            isOneTime: false, disappearAfterSeconds: nil, expiresAt: nil,
+            scheduledFor: nil, editedAt: nil, recalledAt: nil, reactions: [:],
             deliveryState: .pending, createdAt: env.clock.now
         )
         env.mergeMessages([optimistic])
-        disappearSeconds = nil
-        scheduledDate = nil
 
         let outcome = await env.syncEngine.flushItem(clientId: outbox.clientId, activeSenderId: uid)
         if case .failed(let reason) = outcome {
@@ -2053,7 +1999,7 @@ public struct ChatTabView: View {
                         }
 
                         if !isVideo {
-                            Toggle("Chỉ xem 1 lần", isOn: $isOneTimeMode)
+                            Toggle("Chỉ xem 1 lần", isOn: $isOneTimePhotoSend)
                                 .tint(UsTwoTheme.accent)
                         }
 
@@ -2075,15 +2021,16 @@ public struct ChatTabView: View {
                         pendingVideoURL = nil
                         pendingVideoData = nil
                         pendingPhotoCaption = ""
+                        isOneTimePhotoSend = false
                     }
                 }
             }
             .usTwoKeyboardDismissToolbar(label: "Xong")
+            .onDisappear { isOneTimePhotoSend = false }
         }
     }
 
     private func prepareSelectedChatPhoto(item: PhotosPickerItem) async {
-        showPlusSheet = false
         defer { selectedPhoto = nil }
         let isVideoItem = item.supportedContentTypes.contains { $0.conforms(to: .movie) || $0.conforms(to: .video) }
         if isVideoItem {
@@ -2146,18 +2093,18 @@ public struct ChatTabView: View {
                 body: trimmed.isEmpty ? nil : trimmed,
                 localMediaFilename: name,
                 replyTo: replyId,
-                isOneTime: isOneTimeMode
+                isOneTime: isOneTimePhotoSend
             )
         } else {
             return
         }
 
-        isOneTimeMode = false
         if let u = pendingVideoURL { try? FileManager.default.removeItem(at: u) }
         pendingPhotoData = nil
         pendingVideoURL = nil
         pendingVideoData = nil
         pendingPhotoCaption = ""
+        isOneTimePhotoSend = false
         draftText = ""
         env.replyingToMessage = nil
         let outcome = await env.syncEngine.flushItem(clientId: outbox.clientId, activeSenderId: uid)

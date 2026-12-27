@@ -75,7 +75,36 @@ public struct VirtualPetView: View {
                                         endPoint: .bottom
                                     )
                                 )
-                                .frame(height: 224)
+                                .frame(height: 252)
+
+                            Canvas { ctx, size in
+                                let w = size.width
+                                let h = size.height
+                                if pet.isSleeping {
+                                    ctx.fill(Path(ellipseIn: CGRect(x: w * 0.79, y: h * 0.10, width: 30, height: 30)), with: .color(Color(red: 1.0, green: 0.90, blue: 0.68).opacity(0.92)))
+                                    ctx.fill(Path(ellipseIn: CGRect(x: w * 0.815, y: h * 0.085, width: 28, height: 28)), with: .color(Color(red: 0.22, green: 0.23, blue: 0.34)))
+                                    for (sx, sy, r) in [(0.18, 0.20, 2.0), (0.32, 0.12, 1.5), (0.66, 0.26, 1.8), (0.88, 0.34, 1.4), (0.12, 0.42, 1.5)] {
+                                        ctx.fill(Path(ellipseIn: CGRect(x: w * sx, y: h * sy, width: r * 2, height: r * 2)), with: .color(.white.opacity(0.76)))
+                                    }
+                                } else {
+                                    let sun = CGRect(x: w * 0.78, y: h * 0.11, width: 34, height: 34)
+                                    ctx.fill(Path(ellipseIn: sun.insetBy(dx: -9, dy: -9)), with: .color(Color(red: 1.0, green: 0.80, blue: 0.44).opacity(0.20)))
+                                    ctx.fill(Path(ellipseIn: sun), with: .color(Color(red: 1.0, green: 0.82, blue: 0.43).opacity(0.86)))
+
+                                    var cloud = Path()
+                                    cloud.addEllipse(in: CGRect(x: w * 0.12, y: h * 0.18, width: 28, height: 14))
+                                    cloud.addEllipse(in: CGRect(x: w * 0.15, y: h * 0.13, width: 18, height: 18))
+                                    cloud.addEllipse(in: CGRect(x: w * 0.20, y: h * 0.16, width: 24, height: 15))
+                                    ctx.fill(cloud, with: .color(.white.opacity(0.48)))
+                                }
+
+                                var stageLine = Path()
+                                stageLine.move(to: CGPoint(x: w * 0.08, y: h * 0.82))
+                                stageLine.addQuadCurve(to: CGPoint(x: w * 0.92, y: h * 0.82), control: CGPoint(x: w * 0.50, y: h * 0.74))
+                                ctx.stroke(stageLine, with: .color(Color.white.opacity(pet.isSleeping ? 0.10 : 0.48)), lineWidth: 1.2)
+                            }
+                            .frame(height: 252)
+                            .allowsHitTesting(false)
 
                             VStack(spacing: 4) {
                                 // Speech bubble reacts to tap & care
@@ -106,7 +135,7 @@ public struct VirtualPetView: View {
                                         outfit: pet.equippedOutfit,
                                         breathe: breathe && !reduceMotion
                                     )
-                                    .frame(width: 200, height: 162)
+                                    .frame(width: 220, height: 180)
                                 }
                                 .buttonStyle(.plain)
                                 .accessibilityLabel("Vuốt ve \(pet.name)")
@@ -480,6 +509,13 @@ private struct IllustratedPetCanvas: View {
             // Cozy plush cushion
             ctx.fill(Path(ellipseIn: CGRect(x: cx - 72, y: cy + 20, width: 144, height: 36)), with: .color(Color(red: 0.82, green: 0.73, blue: 0.65).opacity(0.75)))
             ctx.fill(Path(ellipseIn: CGRect(x: cx - 64, y: cy + 22, width: 128, height: 28)), with: .color(Color(red: 0.94, green: 0.88, blue: 0.82)))
+            var cushionSeam = Path()
+            cushionSeam.move(to: CGPoint(x: cx - 52, y: cy + 36))
+            cushionSeam.addQuadCurve(to: CGPoint(x: cx + 52, y: cy + 36), control: CGPoint(x: cx, y: cy + 50))
+            ctx.stroke(cushionSeam, with: .color(Color(red: 0.70, green: 0.59, blue: 0.51).opacity(0.42)), style: StrokeStyle(lineWidth: 1.3, lineCap: .round))
+            for px in [-38.0, -26.0, 26.0, 38.0] {
+                ctx.fill(Path(ellipseIn: CGRect(x: cx + px - 1.2, y: cy + 35, width: 2.4, height: 2.4)), with: .color(Color(red: 0.67, green: 0.55, blue: 0.46).opacity(0.48)))
+            }
 
             // Tail
             if species == "rabbit" {
@@ -497,6 +533,7 @@ private struct IllustratedPetCanvas: View {
             // Rounded body + soft belly patch
             ctx.fill(Path(ellipseIn: CGRect(x: cx - 48, y: cy - 12 + breathOffset, width: 96, height: 54)), with: .color(furColor))
             ctx.fill(Path(ellipseIn: CGRect(x: cx - 26, y: cy + 4 + breathOffset, width: 52, height: 30)), with: .color(Color.white.opacity(0.45)))
+            ctx.fill(Path(ellipseIn: CGRect(x: cx - 30, y: cy - 8 + breathOffset, width: 34, height: 8)), with: .color(Color.white.opacity(0.18)))
 
             // Little paws
             ctx.fill(Path(ellipseIn: CGRect(x: cx - 28, y: cy + 28, width: 20, height: 12)), with: .color(furColor))
@@ -539,6 +576,11 @@ private struct IllustratedPetCanvas: View {
 
             // Head
             ctx.fill(Path(ellipseIn: CGRect(x: cx - 34, y: cy - 44 + breathOffset, width: 68, height: 56)), with: .color(furColor))
+            ctx.fill(Path(ellipseIn: CGRect(x: cx - 22, y: cy - 39 + breathOffset, width: 28, height: 8)), with: .color(Color.white.opacity(0.20)))
+
+            if species == "dog" {
+                ctx.fill(Path(ellipseIn: CGRect(x: cx - 14, y: cy - 14 + breathOffset, width: 28, height: 18)), with: .color(Color(red: 0.95, green: 0.84, blue: 0.69)))
+            }
 
             // Cat forehead stripes
             if species == "cat" {
@@ -572,6 +614,19 @@ private struct IllustratedPetCanvas: View {
                 ctx.fill(Path(ellipseIn: CGRect(x: cx + 12, y: cy - 20.5 + breathOffset, width: 2.5, height: 2.5)), with: .color(.white))
             }
 
+            if species == "cat" && !isSleeping {
+                var whiskers = Path()
+                whiskers.move(to: CGPoint(x: cx - 20, y: cy - 9 + breathOffset))
+                whiskers.addLine(to: CGPoint(x: cx - 38, y: cy - 13 + breathOffset))
+                whiskers.move(to: CGPoint(x: cx - 20, y: cy - 5 + breathOffset))
+                whiskers.addLine(to: CGPoint(x: cx - 37, y: cy - 2 + breathOffset))
+                whiskers.move(to: CGPoint(x: cx + 20, y: cy - 9 + breathOffset))
+                whiskers.addLine(to: CGPoint(x: cx + 38, y: cy - 13 + breathOffset))
+                whiskers.move(to: CGPoint(x: cx + 20, y: cy - 5 + breathOffset))
+                whiskers.addLine(to: CGPoint(x: cx + 37, y: cy - 2 + breathOffset))
+                ctx.stroke(whiskers, with: .color(furShade.opacity(0.76)), style: StrokeStyle(lineWidth: 1, lineCap: .round))
+            }
+
             // Nose & cute mouth
             ctx.fill(Path(ellipseIn: CGRect(x: cx - 3.5, y: cy - 11 + breathOffset, width: 7, height: 5)), with: .color(UsTwoTheme.accent))
             if !isSleeping {
@@ -580,6 +635,10 @@ private struct IllustratedPetCanvas: View {
                 mouth.addQuadCurve(to: CGPoint(x: cx, y: cy - 6 + breathOffset), control: CGPoint(x: cx - 3, y: cy - 2 + breathOffset))
                 mouth.addQuadCurve(to: CGPoint(x: cx + 6, y: cy - 5 + breathOffset), control: CGPoint(x: cx + 3, y: cy - 2 + breathOffset))
                 ctx.stroke(mouth, with: .color(ink), lineWidth: 1.5)
+                if species == "rabbit" {
+                    ctx.fill(Path(roundedRect: CGRect(x: cx - 5, y: cy - 2 + breathOffset, width: 4, height: 6), cornerRadius: 1.2), with: .color(.white))
+                    ctx.fill(Path(roundedRect: CGRect(x: cx + 1, y: cy - 2 + breathOffset, width: 4, height: 6), cornerRadius: 1.2), with: .color(.white))
+                }
             }
             if isHungry && !isSleeping {
                 ctx.draw(Text("•").font(.caption).foregroundStyle(UsTwoTheme.accent), at: CGPoint(x: cx, y: cy - 1 + breathOffset))
