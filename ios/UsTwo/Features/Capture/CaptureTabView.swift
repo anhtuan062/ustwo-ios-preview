@@ -243,7 +243,7 @@ public struct CaptureTabView: View {
                 MomentFullScreenView(moment: moment)
             }
             .sheet(isPresented: $showPartnerDetailSheet) {
-                PartnerQuickDetailSheet()
+                PartnerProfileSheet()
             }
             .confirmationDialog(
                 "Xóa khoảnh khắc này?",
@@ -2581,5 +2581,45 @@ private struct CameraPreviewRepresentable: UIViewRepresentable {
     final class PreviewUIView: UIView {
         override class var layerClass: AnyClass { AVCaptureVideoPreviewLayer.self }
         var previewLayer: AVCaptureVideoPreviewLayer { layer as! AVCaptureVideoPreviewLayer }
+    }
+}
+
+private struct PartnerProfileSheet: View {
+    @Environment(AppEnvironment.self) private var env
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 16) {
+                AvatarBadgeView(
+                    initials: String(env.partnerDisplayLabel.prefix(1)),
+                    imageData: env.resolvedPartnerAvatarData,
+                    size: 76,
+                    accent: UsTwoTheme.sage,
+                    borderColor: UsTwoTheme.divider,
+                    borderWidth: 1.5
+                )
+
+                Text(env.partnerDisplayLabel)
+                    .font(UsTwoTheme.editorialTitle(24))
+                    .foregroundStyle(UsTwoTheme.textPrimary)
+
+                UsTwoPrimaryButton("Mở hồ sơ", systemImage: "person.text.rectangle") {
+                    dismiss()
+                    env.navigateToUs(.profileHub)
+                }
+                .padding(.top, 8)
+            }
+            .padding(24)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .background(UsTwoTheme.background.ignoresSafeArea())
+            .navigationTitle("Hồ sơ")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Đóng") { dismiss() }
+                }
+            }
+        }
     }
 }

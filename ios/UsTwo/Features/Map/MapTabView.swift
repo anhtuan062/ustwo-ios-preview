@@ -548,9 +548,7 @@ public struct MapTabView: View {
                 .padding(.bottom, 8)
             }
 
-            // Partner identity, live status/battery, real address & speed/ETA meta chips
-            let partnerSt = env.activePartnerStatus
-            let statusText = AppEnvironment.formatStatusDisplay(partnerSt)
+            // Partner identity, real address & speed/ETA meta chips
             let movementLabel = partnerMovementLabel(partner: partner, authorized: hasAuthorizedFix, fresh: isFresh)
             let etaLabel = safeDist.map { formatEstimatedTravelTime($0) }
 
@@ -572,27 +570,6 @@ public struct MapTabView: View {
                                 .foregroundStyle(UsTwoTheme.textPrimary)
                                 .lineLimit(1)
 
-                            if let statusText {
-                                Text(statusText)
-                                    .font(.caption2.weight(.semibold))
-                                    .foregroundStyle(UsTwoTheme.accent)
-                                    .padding(.horizontal, 8)
-                                    .padding(.vertical, 3)
-                                    .background(UsTwoTheme.accentSoft)
-                                    .clipShape(Capsule())
-                                    .lineLimit(1)
-                            }
-
-                            if let bat = partnerSt?.batteryLevel, bat >= 0 && bat <= 100 {
-                                Text("\(bat)%\(partnerSt?.isCharging == true ? "⚡" : "")")
-                                    .font(.caption2.weight(.semibold))
-                                    .monospacedDigit()
-                                    .foregroundStyle(UsTwoTheme.sage)
-                                    .padding(.horizontal, 7)
-                                    .padding(.vertical, 3)
-                                    .background(UsTwoTheme.surfaceElevated)
-                                    .clipShape(Capsule())
-                            }
                         }
 
                         Text(partnerPlaceLine(partner: partner, authorized: hasAuthorizedFix))

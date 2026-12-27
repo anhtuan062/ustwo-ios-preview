@@ -70,7 +70,7 @@ private enum ExtensionKeychain {
 
 struct UsTwoWidgetConfigIntent: WidgetConfigurationIntent {
     static var title: LocalizedStringResource = "Cấu hình máy chủ UsTwo"
-    static var description = IntentDescription("Dán địa chỉ máy chủ Supabase để Widget lấy mã ghép và đồng bộ ảnh + trạng thái.")
+    static var description = IntentDescription("Dán địa chỉ máy chủ Supabase để Widget lấy mã ghép và đồng bộ ảnh.")
 
     @Parameter(title: "Địa chỉ máy chủ (URL)", description: "VD: https://xxx.supabase.co")
     var serverURL: String?
@@ -524,7 +524,7 @@ struct UsTwoAppIntentProvider: AppIntentTimelineProvider {
     }
 }
 
-// MARK: - Single Unified UsTwo Widget (Partner Status & Location + Latest Moment)
+// MARK: - Single Unified UsTwo Widget (Partner Location + Latest Moment)
 
 struct MomentPhotoWidget: Widget {
     let kind: String = "UsTwoMomentWidget"
@@ -537,7 +537,7 @@ struct MomentPhotoWidget: Widget {
                 }
         }
         .configurationDisplayName("UsTwo")
-        .description("Trạng thái, vị trí người ấy, bộ đếm ngày và khoảnh khắc mới nhất.")
+        .description("Vị trí người ấy, bộ đếm ngày và khoảnh khắc mới nhất.")
         .supportedFamilies([.systemSmall, .systemMedium])
         .contentMarginsDisabled()
     }
@@ -555,11 +555,6 @@ struct UnifiedUsTwoWidgetView: View {
         CoupleCalendarMath.normalizedCounterLabel(entry.dayCounterLabel ?? entry.localSnapshot?.dayCounterLabel)
     }
 
-    private var resolvedStatus: String? {
-        let s = entry.partnerStatusText ?? entry.localSnapshot?.partnerStatusText
-        return (s?.isEmpty == false) ? s : nil
-    }
-
     private var resolvedLocationLabel: String? {
         let l = entry.partnerLocationLabel ?? entry.localSnapshot?.partnerLocationLabel
         return (l?.isEmpty == false) ? l : nil
@@ -568,14 +563,6 @@ struct UnifiedUsTwoWidgetView: View {
     private var resolvedDistance: String? {
         let d = entry.approximateDistanceText ?? entry.localSnapshot?.approximateDistanceText
         return (d?.isEmpty == false) ? d : nil
-    }
-
-    private var resolvedBattery: Int? {
-        entry.partnerBatteryPercent ?? entry.localSnapshot?.partnerBatteryPercent
-    }
-
-    private var resolvedIsCharging: Bool {
-        entry.partnerIsCharging ?? entry.localSnapshot?.partnerIsCharging ?? false
     }
 
     private var resolvedPartnerName: String {
@@ -590,20 +577,6 @@ struct UnifiedUsTwoWidgetView: View {
 
     private var isVideoMoment: Bool {
         entry.mediaKind == "video"
-    }
-
-    private var activeRecentTouch: (kind: String, text: String, symbol: String)? {
-        let kind = entry.latestTouchKind ?? entry.localSnapshot?.latestTouchKind
-        let at = entry.latestTouchAt ?? entry.localSnapshot?.latestTouchAt
-        guard let kind, !kind.isEmpty else { return nil }
-        if let at, entry.date.timeIntervalSince(at) > 2 * 3600 {
-            return nil
-        }
-        let desc = ScreenTouchDescriptor.descriptor(for: kind)
-        let note = (entry.latestTouchNote ?? entry.localSnapshot?.latestTouchNote)?
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        let text = (note?.isEmpty == false) ? note! : desc.widgetTitle
-        return (kind, text, desc.symbolName)
     }
 
     var body: some View {
@@ -688,7 +661,7 @@ struct UnifiedUsTwoWidgetView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    // MARK: - Small (2x2): Full-bleed Photo + Status/Days Pill + Caption (or Editorial Days/Status Card)
+    // MARK: - Small (2x2): Full-bleed Photo + Location/Days + Caption (or Editorial Days Card)
 
     @ViewBuilder
     private var smallUnifiedLayout: some View {
@@ -720,15 +693,6 @@ struct UnifiedUsTwoWidgetView: View {
                             .padding(.vertical, 3)
                             .background(Color.black.opacity(0.56))
                             .clipShape(Capsule())
-                        } else if let status = resolvedStatus {
-                            Text(status)
-                                .font(.system(size: 10, weight: .semibold))
-                                .foregroundStyle(.white)
-                                .lineLimit(1)
-                                .padding(.horizontal, 7)
-                                .padding(.vertical, 3)
-                                .background(Color.black.opacity(0.52))
-                                .clipShape(Capsule())
                         } else if let loc = resolvedLocationLabel {
                             HStack(spacing: 3) {
                                 Image(systemName: "mappin")
@@ -793,7 +757,7 @@ struct UnifiedUsTwoWidgetView: View {
             }
             .widgetURL(UsTwoDeepLink.moment(id: momentId).url)
         } else {
-            // No photo yet: warm editorial card with Partner Status, Location & Love Days
+            // No photo yet: warm editorial card with Location & Love Days
             VStack(alignment: .leading, spacing: 5) {
                 HStack {
                     Text(resolvedPartnerName)
@@ -807,37 +771,6 @@ struct UnifiedUsTwoWidgetView: View {
                             .foregroundStyle(WidgetPalette.muted)
                     }
                     .buttonStyle(.plain)
-                }
-
-                if let touch = activeRecentTouch {
-                    HStack(alignment: .top, spacing: 5) {
-                        Image(systemName: touch.symbol)
-                            .font(.system(size: 10.5, weight: .bold))
-                            .foregroundStyle(WidgetPalette.accent)
-                            .padding(.top, 1.5)
-                        Text(touch.text)
-                            .font(.system(size: 11, weight: .semibold))
-                            .foregroundStyle(WidgetPalette.ink)
-                            .lineLimit(2)
-                    }
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 6)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Color(red: 0.99, green: 0.95, blue: 0.87))
-                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .stroke(WidgetPalette.accent.opacity(0.28), lineWidth: 0.8)
-                    )
-                } else if let status = resolvedStatus {
-                    Text(status)
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(WidgetPalette.accent)
-                        .lineLimit(1)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 3)
-                        .background(WidgetPalette.surfaceMuted)
-                        .clipShape(Capsule())
                 }
 
                 if let loc = resolvedLocationLabel ?? resolvedDistance {
@@ -874,28 +807,17 @@ struct UnifiedUsTwoWidgetView: View {
         }
     }
 
-    // MARK: - Medium (4x2): Partner Status, Location & Days on LEFT + Latest Moment Photo/Video Cover on RIGHT
+    // MARK: - Medium (4x2): Partner Location & Days on LEFT + Latest Moment Photo/Video Cover on RIGHT
 
     private var mediumUnifiedLayout: some View {
         HStack(spacing: 12) {
-            // LEFT PANEL: Partner Status, Location, Distance, Battery & Day Counter
+            // LEFT PANEL: Partner Location, Distance & Day Counter
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 5) {
                     Text(resolvedPartnerName)
                         .font(.system(size: 14, weight: .semibold, design: .serif))
                         .foregroundStyle(WidgetPalette.accent)
                         .lineLimit(1)
-
-                    if let bat = resolvedBattery, bat >= 0 && bat <= 100 {
-                        Text("\(bat)%\(resolvedIsCharging ? "⚡" : "")")
-                            .font(.system(size: 9.5, weight: .bold))
-                            .monospacedDigit()
-                            .foregroundStyle(WidgetPalette.muted)
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 2)
-                            .background(WidgetPalette.surfaceMuted)
-                            .clipShape(Capsule())
-                    }
 
                     Spacer(minLength: 2)
 
@@ -905,52 +827,6 @@ struct UnifiedUsTwoWidgetView: View {
                             .foregroundStyle(WidgetPalette.muted)
                     }
                     .buttonStyle(.plain)
-                }
-
-                // Recent Partner Screen Touch / NoteIt Sticky Card (takes spotlight for 2h when fresh!)
-                if let touch = activeRecentTouch {
-                    HStack(alignment: .top, spacing: 6) {
-                        Image(systemName: touch.symbol)
-                            .font(.system(size: 11, weight: .bold))
-                            .foregroundStyle(WidgetPalette.accent)
-                            .padding(.top, 1.5)
-                        VStack(alignment: .leading, spacing: 1) {
-                            Text(touch.text)
-                                .font(.system(size: 11.5, weight: .semibold))
-                                .foregroundStyle(WidgetPalette.ink)
-                                .lineLimit(2)
-                            if let status = resolvedStatus {
-                                Text(status)
-                                    .font(.system(size: 9.5, weight: .medium))
-                                    .foregroundStyle(WidgetPalette.muted)
-                                    .lineLimit(1)
-                            }
-                        }
-                    }
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 6)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Color(red: 0.99, green: 0.95, blue: 0.87))
-                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 10, style: .continuous)
-                            .stroke(WidgetPalette.accent.opacity(0.28), lineWidth: 0.8)
-                    )
-                } else {
-                    // Live Partner Status Pill
-                    HStack(spacing: 5) {
-                        Circle()
-                            .fill(resolvedStatus != nil ? WidgetPalette.accent : WidgetPalette.muted.opacity(0.5))
-                            .frame(width: 6, height: 6)
-                        Text(resolvedStatus ?? "Chưa đặt trạng thái")
-                            .font(.system(size: 11.5, weight: .semibold))
-                            .foregroundStyle(resolvedStatus != nil ? WidgetPalette.ink : WidgetPalette.muted)
-                            .lineLimit(1)
-                    }
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-                    .background(WidgetPalette.surfaceMuted)
-                    .clipShape(Capsule())
                 }
 
                 // Live Partner Location & Distance
@@ -1067,11 +943,7 @@ struct UnifiedUsTwoWidgetView: View {
         }
         .padding(12)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .widgetURL(
-            activeRecentTouch.map { UsTwoDeepLink.touch(kind: $0.kind).url }
-                ?? entry.momentId.map { UsTwoDeepLink.moment(id: $0).url }
-                ?? UsTwoDeepLink.home.url
-        )
+        .widgetURL(entry.momentId.map { UsTwoDeepLink.moment(id: $0).url } ?? UsTwoDeepLink.home.url)
     }
 }
 

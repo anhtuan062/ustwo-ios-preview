@@ -21,7 +21,7 @@ private struct ChatPickedVideoTransferable: Transferable {
 }
 
 /// Tab 4: Chat — UsTwo V6 1-1 Messaging (mockups/04-Chat.png & Section 5.3, U16–U20, V6-13, V6-15)
-/// - Fixed top header: real partner avatar, serif name, unexpired status, search & "..." menu (zero Back button, zero fake online dot).
+/// - Fixed top header: real partner avatar, serif name, search & "..." menu (zero Back button, zero fake online dot).
 /// - Warm paper canvas (#FCF8F3), beige incoming (#F2E7DC) & wine-burgundy outgoing (#8B1125) grouped bubbles with last-in-group tail.
 /// - Unified photo+caption bubble, seamlessly attached blush quote card above reply bubble (tap jumps to original!),
 ///   espresso circular play button + waveform voice bubble + duration, honest "Đã xem" receipt.
@@ -515,12 +515,6 @@ public struct ChatTabView: View {
                             .font(UsTwoTheme.editorialTitle(19))
                             .foregroundStyle(UsTwoTheme.textPrimary)
                             .lineLimit(1)
-                        if let statusText = AppEnvironment.formatStatusDisplay(env.activePartnerStatus) {
-                            Text(statusText)
-                                .font(.system(size: 13))
-                                .foregroundStyle(UsTwoTheme.accent)
-                                .lineLimit(1)
-                        }
                     }
                 }
             }
@@ -1743,11 +1737,6 @@ public struct ChatTabView: View {
                             Text(env.partnerDisplayLabel)
                                 .font(UsTwoTheme.editorialTitle(22))
                                 .foregroundStyle(UsTwoTheme.textPrimary)
-                            if let statusText = AppEnvironment.formatStatusDisplay(env.activePartnerStatus) {
-                                Text(statusText)
-                                    .font(.caption.weight(.medium))
-                                    .foregroundStyle(UsTwoTheme.accent)
-                            }
                         }
 
                         HStack(spacing: 26) {

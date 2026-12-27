@@ -81,15 +81,14 @@ public struct WidgetAndNotifySettingsView: View {
         .refreshable { await reloadGrants() }
     }
 
-    // MARK: - Tab 1: Widget iPhone (Hiển thị ảnh + trạng thái của người ấy)
+    // MARK: - Tab 1: Widget iPhone (Hiển thị ảnh của người ấy)
 
     private func widgetPhotoSection(allowWidgetBinding: Binding<Bool>) -> some View {
         let partner = env.partnerDisplayLabel
-        let partnerStatus = AppEnvironment.formatStatusDisplay(env.activePartnerStatus)
         let widgetGrants = grants.filter { $0.companionType == "widgetkit" || $0.companionType == "scriptable" }
 
         return VStack(alignment: .leading, spacing: 18) {
-            // Live Widget Preview showing BOTH photo AND partner status badge
+            // Live Widget Preview showing the latest shared photo
             VStack(spacing: 8) {
                 ZStack {
                     if let m = eligiblePreviewMoment,
@@ -115,24 +114,6 @@ public struct WidgetAndNotifySettingsView: View {
                         .frame(width: 162, height: 162)
                     }
 
-                    // Partner live status pill at top-left of widget preview
-                    if let partnerStatus {
-                        VStack {
-                            HStack {
-                                Text(partnerStatus)
-                                    .font(.system(size: 10.5, weight: .semibold))
-                                    .foregroundStyle(.white)
-                                    .lineLimit(1)
-                                    .padding(.horizontal, 8)
-                                    .padding(.vertical, 4)
-                                    .background(Color.black.opacity(0.52))
-                                    .clipShape(Capsule())
-                                Spacer()
-                            }
-                            Spacer()
-                        }
-                        .padding(8)
-                    }
                 }
                 .frame(width: 162, height: 162)
                 .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
@@ -141,7 +122,7 @@ public struct WidgetAndNotifySettingsView: View {
                         .stroke(UsTwoTheme.divider, lineWidth: 1)
                 )
 
-                Text("Xem trước Widget (Ảnh + Trạng thái của \(partner))")
+                Text("Xem trước Widget (Ảnh của \(partner))")
                     .font(.caption)
                     .foregroundStyle(UsTwoTheme.textSecondary)
             }
@@ -152,10 +133,10 @@ public struct WidgetAndNotifySettingsView: View {
                 Divider().overlay(UsTwoTheme.divider)
                 Toggle(isOn: allowWidgetBinding) {
                     VStack(alignment: .leading, spacing: 3) {
-                        Text("Hiện ảnh & trạng thái của \(partner)")
+                        Text("Hiện ảnh của \(partner)")
                             .font(.body)
                             .foregroundStyle(UsTwoTheme.textPrimary)
-                        Text("Tự động hiển thị khoảnh khắc mới nhất và trạng thái hiện tại.")
+                        Text("Tự động hiển thị khoảnh khắc mới nhất lên Widget.")
                             .font(.caption)
                             .foregroundStyle(UsTwoTheme.textSecondary)
                     }
