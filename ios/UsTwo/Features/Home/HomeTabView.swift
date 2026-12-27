@@ -17,6 +17,18 @@ public struct HomeTabView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
 
+    @ScaledMetric(relativeTo: .title2) private var homeDateFontSize: CGFloat = 25
+    @ScaledMetric(relativeTo: .largeTitle) private var heroCounterFontSize: CGFloat = 42
+    @ScaledMetric(relativeTo: .caption) private var heroCounterLabelFontSize: CGFloat = 12
+    @ScaledMetric(relativeTo: .caption2) private var heroDurationFontSize: CGFloat = 10.5
+    @ScaledMetric(relativeTo: .caption) private var heroWeatherTemperatureFontSize: CGFloat = 12
+    @ScaledMetric(relativeTo: .caption2) private var heroWeatherDetailFontSize: CGFloat = 10.5
+    @ScaledMetric(relativeTo: .body) private var heroClusterScale: CGFloat = 1
+    @ScaledMetric(relativeTo: .title2) private var calendarTitleFontSize: CGFloat = 22
+    @ScaledMetric(relativeTo: .caption) private var calendarDayFontSize: CGFloat = 16
+    @ScaledMetric(relativeTo: .caption2) private var calendarWeekdayFontSize: CGFloat = 11
+    @ScaledMetric(relativeTo: .body) private var calendarWeekScale: CGFloat = 1
+
     @State private var weatherService = HomeWeatherService()
     @State private var upcomingEvents: [CalendarEventItem] = []
     @State private var showCoupleEditSheet = false
@@ -208,27 +220,16 @@ public struct HomeTabView: View {
             let now = context.date
             HStack(alignment: .bottom, spacing: 10) {
                 VStack(alignment: .leading, spacing: 4) {
-                    HStack(spacing: 6) {
-                        Text(timeOfDayGreeting(for: now))
-                            .font(.subheadline.weight(.medium))
-                            .foregroundStyle(UsTwoTheme.accent)
-                        Text("·")
-                            .foregroundStyle(UsTwoTheme.textSecondary)
-                        Text(formatTimeHHmm(now))
-                            .font(.subheadline.weight(.semibold))
-                            .monospacedDigit()
-                            .foregroundStyle(UsTwoTheme.textSecondary)
-                    }
-
+                    Text(timeOfDayGreeting(for: now))
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(UsTwoTheme.accent)
                     Text(formattedFullDate(for: now))
-                        .font(UsTwoTheme.editorialDisplay(25))
+                        .font(UsTwoTheme.editorialDisplay(homeDateFontSize))
                         .foregroundStyle(UsTwoTheme.textPrimary)
                         .lineLimit(1)
                         .minimumScaleFactor(0.82)
                 }
-
                 Spacer(minLength: 4)
-
                 PhotosPicker(selection: $coverPickerItem, matching: .images) {
                     HStack(spacing: 5) {
                         if isUpdatingCover {
@@ -274,113 +275,113 @@ public struct HomeTabView: View {
         }()
 
         return VStack(alignment: .leading, spacing: 6) {
-            VStack(spacing: 11) {
+            VStack(spacing: 4) {
                 HStack {
-                    Spacer(minLength: 4)
+                    Spacer(minLength: 0)
                     if let distText {
-                        HStack(spacing: 4) {
+                        HStack(spacing: 5) {
                             Image(systemName: "location.fill")
                                 .font(.system(size: 10, weight: .semibold))
                             Text(distText)
-                                .font(.caption2.weight(.semibold))
+                                .font(.system(size: 11.5, weight: .semibold))
                                 .monospacedDigit()
                         }
-                        .foregroundStyle(.white.opacity(0.95))
+                        .foregroundStyle(.white.opacity(0.96))
                         .padding(.horizontal, 10)
                         .padding(.vertical, 5.5)
-                        .background(Color.black.opacity(0.32))
-                        .clipShape(Capsule())
-                        .overlay(Capsule().stroke(Color.white.opacity(0.20), lineWidth: 0.8))
-                    } else if let start {
-                        Text("Từ \(formattedShortDayMonthYear(start))")
-                            .font(.caption2.weight(.medium))
-                            .foregroundStyle(.white.opacity(0.88))
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 5.5)
-                            .background(Color.black.opacity(0.28))
-                            .clipShape(Capsule())
+                        .background(Color.black.opacity(0.34), in: Capsule())
+                        .overlay(Capsule().stroke(Color.white.opacity(0.24), lineWidth: 0.8))
                     }
                 }
+                .frame(height: 26, alignment: .topTrailing)
 
-                HStack(alignment: .center, spacing: 4) {
-                    VStack(spacing: 6) {
-                        AvatarBadgeView(
-                            initials: String(env.selfDisplayLabel.prefix(1)),
-                            imageData: env.resolvedSelfAvatarData,
-                            size: 60,
-                            accent: UsTwoTheme.accent,
-                            borderColor: .white.opacity(0.9),
-                            borderWidth: 2
-                        )
-                        .accessibilityLabel("Ảnh đại diện của bạn")
-                        heroWeatherBadge(weather: weatherService.current, placeholder: ownWeatherPlaceholder)
-                    }
-                    .frame(maxWidth: .infinity)
-
-                    Button {
-                        UsTwoHaptics.light()
-                        showCoupleEditSheet = true
-                    } label: {
+                GeometryReader { geo in
+                    HStack(alignment: .center, spacing: 0) {
                         VStack(spacing: 5) {
-                            Image(systemName: "heart.fill")
-                                .font(.system(size: 17, weight: .semibold))
-                                .foregroundStyle(Color(red: 1.0, green: 0.72, blue: 0.76))
-                                .scaleEffect(heroPulseActive ? 1.12 : 0.96)
-
-                            if let days = loveDays {
-                                Text("\(days)")
-                                    .font(UsTwoTheme.editorialDisplay(40))
-                                    .monospacedDigit()
-                                    .foregroundStyle(.white)
-                                    .shadow(color: .black.opacity(0.45), radius: 6, y: 2)
-                                    .lineLimit(1)
-                                    .minimumScaleFactor(0.72)
-
-                                Text(counterLabel)
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(Color(red: 1.0, green: 0.93, blue: 0.84))
-                                    .multilineTextAlignment(.center)
-                                    .lineLimit(2)
-
-                                if let breakdown {
-                                    Text(breakdown)
-                                        .font(.caption2)
-                                        .foregroundStyle(.white.opacity(0.78))
-                                        .lineLimit(1)
-                                        .minimumScaleFactor(0.8)
-                                }
-                            } else {
-                                Text("Đặt ngày bắt đầu")
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(.white.opacity(0.95))
-                            }
+                            AvatarBadgeView(
+                                initials: String(env.selfDisplayLabel.prefix(1)),
+                                imageData: env.resolvedSelfAvatarData,
+                                size: 60,
+                                accent: UsTwoTheme.accent,
+                                borderColor: .white,
+                                borderWidth: 2
+                            )
+                            .shadow(color: .black.opacity(0.20), radius: 6, y: 3)
+                            .accessibilityLabel("Ảnh đại diện của bạn")
+                            heroWeatherBadge(weather: weatherService.current, placeholder: ownWeatherPlaceholder)
                         }
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 7)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Chỉnh sửa bộ đếm ngày \(counterLabel)")
+                        .frame(width: geo.size.width * 0.326)
 
-                    VStack(spacing: 6) {
-                        AvatarBadgeView(
-                            initials: String(env.partnerDisplayLabel.prefix(1)),
-                            imageData: env.resolvedPartnerAvatarData,
-                            size: 60,
-                            accent: UsTwoTheme.sage,
-                            borderColor: .white.opacity(0.9),
-                            borderWidth: 2
-                        )
-                        .accessibilityLabel("Ảnh đại diện người kia")
-                        heroWeatherBadge(
-                            weather: weatherService.partnerCurrent,
-                            placeholder: partnerCoordinate != nil ? "Đang định vị" : "Chưa chia sẻ vị trí"
-                        )
+                        Button {
+                            UsTwoHaptics.light()
+                            showCoupleEditSheet = true
+                        } label: {
+                            VStack(spacing: 4) {
+                                Image(systemName: "heart.fill")
+                                    .font(.system(size: 19, weight: .semibold))
+                                    .foregroundStyle(Color(red: 1.0, green: 0.714, blue: 0.741))
+                                    .scaleEffect(heroPulseActive ? 1.10 : 0.96)
+                                if let days = loveDays {
+                                    Text("\(days)")
+                                        .font(UsTwoTheme.editorialDisplay(heroCounterFontSize))
+                                        .monospacedDigit()
+                                        .foregroundStyle(.white)
+                                        .shadow(color: .black.opacity(0.42), radius: 5, y: 2)
+                                        .lineLimit(1)
+                                        .minimumScaleFactor(0.68)
+                                    Text(counterLabel)
+                                        .font(.system(size: heroCounterLabelFontSize, weight: .semibold))
+                                        .foregroundStyle(Color(red: 1.0, green: 0.93, blue: 0.84))
+                                        .multilineTextAlignment(.center)
+                                        .lineLimit(2)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                    if let breakdown {
+                                        Text(breakdown)
+                                            .font(.system(size: heroDurationFontSize, weight: .medium))
+                                            .foregroundStyle(.white.opacity(0.82))
+                                            .lineLimit(1)
+                                            .minimumScaleFactor(0.75)
+                                    }
+                                } else {
+                                    Text("Đặt ngày bắt đầu")
+                                        .font(.system(size: 12, weight: .semibold))
+                                        .foregroundStyle(.white.opacity(0.95))
+                                        .multilineTextAlignment(.center)
+                                }
+                            }
+                            .frame(width: geo.size.width * 0.348)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Chỉnh sửa bộ đếm ngày \(counterLabel)")
+
+                        VStack(spacing: 5) {
+                            AvatarBadgeView(
+                                initials: String(env.partnerDisplayLabel.prefix(1)),
+                                imageData: env.resolvedPartnerAvatarData,
+                                size: 60,
+                                accent: UsTwoTheme.sage,
+                                borderColor: .white,
+                                borderWidth: 2
+                            )
+                            .shadow(color: .black.opacity(0.20), radius: 6, y: 3)
+                            .accessibilityLabel("Ảnh đại diện người kia")
+                            heroWeatherBadge(
+                                weather: weatherService.partnerCurrent,
+                                placeholder: partnerCoordinate != nil ? "Đang định vị" : "Chưa chia sẻ vị trí"
+                            )
+                        }
+                        .frame(width: geo.size.width * 0.326)
                     }
-                    .frame(maxWidth: .infinity)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
+                .frame(height: 150 * heroClusterScale)
+                .offset(y: -7 * heroClusterScale)
             }
-            .padding(14)
-            .frame(maxWidth: .infinity, minHeight: 244)
+            .padding(.horizontal, 13)
+            .padding(.top, 12)
+            .padding(.bottom, 12)
+            .frame(maxWidth: .infinity, minHeight: 244, alignment: .top)
             .background {
                 Color.clear
                     .overlay {
@@ -404,18 +405,13 @@ public struct HomeTabView: View {
                     .overlay {
                         if env.resolvedCoupleCoverData != nil {
                             LinearGradient(
-                                colors: [
-                                    Color.black.opacity(0.28),
-                                    Color.black.opacity(0.44),
-                                    Color.black.opacity(0.70)
-                                ],
+                                colors: [Color.black.opacity(0.28), Color.black.opacity(0.44), Color.black.opacity(0.70)],
                                 startPoint: .top,
                                 endPoint: .bottom
                             )
                         }
                     }
                     .overlay {
-                        // Subtle Ambient Bokeh Glow Spots (respects Reduce Motion)
                         GeometryReader { geo in
                             ZStack {
                                 Circle()
@@ -465,29 +461,47 @@ public struct HomeTabView: View {
     @ViewBuilder
     private func heroWeatherBadge(weather: WeatherSnapshot?, placeholder: String) -> some View {
         if let weather {
-            VStack(spacing: 1) {
-                HStack(spacing: 3) {
+            let placeName = weather.placeName ?? "chưa rõ khu vực"
+            VStack(spacing: 2) {
+                HStack(spacing: 4) {
                     Image(systemName: weather.symbolName)
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(Color(red: 1.0, green: 0.90, blue: 0.72))
+                        .font(.system(size: heroWeatherTemperatureFontSize - 1, weight: .semibold))
+                        .foregroundStyle(Color(red: 1.0, green: 0.78, blue: 0.63))
                     Text("\(weather.temperatureC)°C")
-                        .font(.caption2.weight(.bold))
+                        .font(.system(size: heroWeatherTemperatureFontSize, weight: .bold))
                         .monospacedDigit()
                         .foregroundStyle(.white)
                 }
-                Text(weather.placeName.map { "\(weather.descriptionVi) · \($0)" } ?? weather.descriptionVi)
-                    .font(.system(size: 9, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.82))
+                Text(weather.descriptionVi)
+                    .font(.system(size: heroWeatherDetailFontSize, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.93))
                     .lineLimit(1)
-                    .minimumScaleFactor(0.75)
+                    .minimumScaleFactor(0.78)
+                if let place = weather.placeName?.trimmingCharacters(in: .whitespacesAndNewlines), !place.isEmpty {
+                    Text(place)
+                        .font(.system(size: heroWeatherDetailFontSize, weight: .regular))
+                        .foregroundStyle(.white.opacity(0.84))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.72)
+                }
             }
-            .frame(maxWidth: 122)
+            .frame(maxWidth: .infinity)
+            .multilineTextAlignment(.center)
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel("Thời tiết: \(weather.descriptionVi), \(weather.temperatureC) độ C, \(placeName)")
         } else {
-            Text(placeholder)
-                .font(.system(size: 9, weight: .medium))
-                .foregroundStyle(.white.opacity(0.82))
-                .lineLimit(1)
-                .minimumScaleFactor(0.75)
+            HStack(spacing: 4) {
+                Image(systemName: "location.circle")
+                    .font(.system(size: 10, weight: .semibold))
+                Text(placeholder)
+                    .font(.system(size: heroWeatherDetailFontSize, weight: .medium))
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.78)
+            }
+            .foregroundStyle(.white.opacity(0.88))
+            .multilineTextAlignment(.center)
+            .frame(maxWidth: .infinity)
+            .accessibilityLabel("Thời tiết: \(placeholder)")
         }
     }
 
@@ -633,27 +647,51 @@ public struct HomeTabView: View {
         return "Còn \(left) ngày"
     }
 
-    private func homeMonthGridDays(for monthDate: Date) -> [Date?] {
+    private func homeWeekDays(containing date: Date) -> [Date] {
         let cal = homeGregorianCal
-        guard let monthInterval = cal.dateInterval(of: .month, for: monthDate),
-              let dayRange = cal.range(of: .day, in: .month, for: monthDate) else { return [] }
-        let firstDay = monthInterval.start
-        let weekday = cal.component(.weekday, from: firstDay)
-        let leadingBlanks = (weekday + 5) % 7
-        var cells: [Date?] = Array(repeating: nil, count: leadingBlanks)
-        for dayNum in dayRange {
-            if let date = cal.date(byAdding: .day, value: dayNum - 1, to: firstDay) {
-                cells.append(date)
-            }
-        }
-        return cells
+        let day = cal.startOfDay(for: date)
+        let weekday = cal.component(.weekday, from: day)
+        let mondayOffset = (weekday + 5) % 7
+        let monday = cal.date(byAdding: .day, value: -mondayOffset, to: day) ?? day
+        return (0..<7).compactMap { cal.date(byAdding: .day, value: $0, to: monday) }
     }
 
     private func homeMonthTitle(_ date: Date) -> String {
-        let fmt = DateFormatter()
-        fmt.locale = Locale(identifier: "vi_VN")
-        fmt.dateFormat = "'Tháng' M, yyyy"
-        return fmt.string(from: date)
+        let cal = homeGregorianCal
+        let month = cal.component(.month, from: date)
+        let year = cal.component(.year, from: date)
+        let currentYear = cal.component(.year, from: env.clock.now)
+        return year == currentYear ? "Tháng \(month)" : "Tháng \(month), \(year)"
+    }
+
+    private func homeCalendarDayAccessibilityLabel(_ date: Date, isToday: Bool, isSelected: Bool) -> String {
+        let cal = homeGregorianCal
+        let weekdays = ["Chủ Nhật", "Thứ Hai", "Thứ Ba", "Thứ Tư", "Thứ Năm", "Thứ Sáu", "Thứ Bảy"]
+        let weekday = weekdays[cal.component(.weekday, from: date) - 1]
+        var parts = ["\(weekday), ngày \(cal.component(.day, from: date))"]
+        if isSelected { parts.append("đang chọn") }
+        if isToday { parts.append("hôm nay") }
+
+        let dayEvents = calendarEvents(on: date)
+        let specials = Set(
+            specialMarkers(on: date).map { $0.title }
+                + dayEvents.filter { $0.eventKind == "anniversary" }.map { $0.title }
+        ).sorted()
+        if !specials.isEmpty { parts.append(specials.joined(separator: " và ")) }
+
+        let regularCount = dayEvents.filter { $0.eventKind != "anniversary" }.count
+        if regularCount == 1 {
+            parts.append("1 hoạt động trong lịch")
+        } else if regularCount > 1 {
+            parts.append("\(regularCount) hoạt động trong lịch")
+        }
+
+        let dayHolidays = holidays(on: date)
+        if !dayHolidays.isEmpty {
+            let names = dayHolidays.map { $0.title }.joined(separator: ", ")
+            parts.append("Ngày lễ Việt Nam: \(names)")
+        }
+        return parts.joined(separator: ", ")
     }
 
     private var homeCalendarActivities: [CountdownItem] {
@@ -689,130 +727,97 @@ public struct HomeTabView: View {
 
     private var homeCalendarActivitiesCard: some View {
         let cal = homeGregorianCal
-        let cells = homeMonthGridDays(for: displayedMonth)
+        let week = homeWeekDays(containing: selectedCalendarDate)
         let activities = homeCalendarActivities
         let weekdays = ["T2", "T3", "T4", "T5", "T6", "T7", "CN"]
         let holidayTint = Color(red: 0.72, green: 0.43, blue: 0.08)
 
         return VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Button {
-                    UsTwoHaptics.light()
-                    if let previousMonth = cal.date(byAdding: .month, value: -1, to: displayedMonth) {
-                        displayedMonth = previousMonth
-                    }
-                } label: {
-                    Image(systemName: "chevron.left")
-                        .font(.caption.weight(.bold))
-                        .foregroundStyle(UsTwoTheme.textPrimary)
-                        .frame(width: 30, height: 30)
-                        .background(UsTwoTheme.surfaceElevated)
-                        .clipShape(Circle())
-                }
-                .buttonStyle(.plain)
-
-                Text(homeMonthTitle(displayedMonth))
-                    .font(UsTwoTheme.editorialTitle(18))
+            HStack(alignment: .firstTextBaseline) {
+                Text("Lịch hai đứa")
+                    .font(UsTwoTheme.editorialTitle(calendarTitleFontSize))
                     .foregroundStyle(UsTwoTheme.textPrimary)
-
+                Spacer(minLength: 8)
                 Button {
                     UsTwoHaptics.light()
-                    if let nextMonth = cal.date(byAdding: .month, value: 1, to: displayedMonth) {
-                        displayedMonth = nextMonth
-                    }
+                    env.navigateToUs(.calendarAndLists)
                 } label: {
-                    Image(systemName: "chevron.right")
-                        .font(.caption.weight(.bold))
-                        .foregroundStyle(UsTwoTheme.textPrimary)
-                        .frame(width: 30, height: 30)
-                        .background(UsTwoTheme.surfaceElevated)
-                        .clipShape(Circle())
+                    HStack(spacing: 5) {
+                        Text(homeMonthTitle(displayedMonth))
+                            .font(.system(size: 13, weight: .semibold))
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 10, weight: .bold))
+                    }
+                    .foregroundStyle(UsTwoTheme.accent)
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-
-                Spacer()
-
-                Button("Hôm nay") {
-                    UsTwoHaptics.light()
-                    displayedMonth = env.clock.now
-                    selectedCalendarDate = env.clock.now
-                }
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(UsTwoTheme.accent)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 5)
-                .background(UsTwoTheme.accentSoft)
-                .clipShape(Capsule())
-                .buttonStyle(.plain)
+                .accessibilityLabel("Mở lịch tháng \(homeMonthTitle(displayedMonth))")
             }
 
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 2), count: 7), spacing: 4) {
-                ForEach(weekdays, id: \.self) { weekday in
-                    Text(weekday)
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(UsTwoTheme.textSecondary)
-                        .frame(maxWidth: .infinity)
-                }
-            }
+            HStack(spacing: 5) {
+                ForEach(Array(week.enumerated()), id: \.offset) { index, date in
+                    let isSelected = cal.isDate(date, inSameDayAs: selectedCalendarDate)
+                    let isToday = cal.isDate(date, inSameDayAs: env.clock.now)
+                    let dayEvents = calendarEvents(on: date)
+                    let hasSpecial = !specialMarkers(on: date).isEmpty
+                        || dayEvents.contains { $0.eventKind == "anniversary" }
+                    let hasRegularEvent = dayEvents.contains { $0.eventKind != "anniversary" }
+                    let hasHoliday = !holidays(on: date).isEmpty
 
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 3), count: 7), spacing: 4) {
-                ForEach(Array(cells.enumerated()), id: \.offset) { _, optionalDate in
-                    if let date = optionalDate {
-                        let isSelected = cal.isDate(date, inSameDayAs: selectedCalendarDate)
-                        let isToday = cal.isDate(date, inSameDayAs: env.clock.now)
-                        let dayEvents = calendarEvents(on: date)
-                        let hasSpecial = !specialMarkers(on: date).isEmpty
-                            || dayEvents.contains { $0.eventKind == "anniversary" }
-                        let hasActivity = !dayEvents.isEmpty
-                        let hasHoliday = !holidays(on: date).isEmpty
-
-                        Button {
-                            UsTwoHaptics.light()
-                            selectedCalendarDate = date
-                        } label: {
-                            VStack(spacing: 3) {
-                                Text("\(cal.component(.day, from: date))")
-                                    .font(.system(size: 13, weight: isSelected || isToday ? .bold : .medium))
-                                    .monospacedDigit()
-                                    .foregroundStyle(isSelected ? UsTwoTheme.onAccent : (isToday ? UsTwoTheme.accent : UsTwoTheme.textPrimary))
-                                HStack(spacing: 2) {
-                                    if hasSpecial {
-                                        Circle()
-                                            .fill(isSelected ? UsTwoTheme.onAccent : UsTwoTheme.accent)
-                                            .frame(width: 4, height: 4)
-                                    }
-                                    if hasActivity && !hasSpecial {
-                                        Circle()
-                                            .fill(isSelected ? UsTwoTheme.onAccent : UsTwoTheme.sage)
-                                            .frame(width: 4, height: 4)
-                                    }
-                                    if hasHoliday {
-                                        Circle()
-                                            .fill(isSelected ? UsTwoTheme.onAccent : holidayTint)
-                                            .frame(width: 4, height: 4)
-                                    }
+                    Button {
+                        UsTwoHaptics.light()
+                        selectedCalendarDate = date
+                        displayedMonth = date
+                    } label: {
+                        VStack(spacing: 2) {
+                            Text(weekdays[index])
+                                .font(.system(size: calendarWeekdayFontSize, weight: .medium))
+                                .foregroundStyle(isSelected ? UsTwoTheme.onAccent : UsTwoTheme.textSecondary)
+                            Text("\(cal.component(.day, from: date))")
+                                .font(.system(size: calendarDayFontSize, weight: .semibold))
+                                .monospacedDigit()
+                                .foregroundStyle(isSelected ? UsTwoTheme.onAccent : (isToday ? UsTwoTheme.accent : UsTwoTheme.textPrimary))
+                            HStack(spacing: 3) {
+                                if hasSpecial {
+                                    Circle()
+                                        .fill(isSelected ? UsTwoTheme.onAccent : UsTwoTheme.accent)
+                                        .frame(width: 4, height: 4)
                                 }
-                                .frame(height: 4)
-                                .frame(maxWidth: .infinity)
+                                if hasRegularEvent {
+                                    Circle()
+                                        .fill(isSelected ? UsTwoTheme.onAccent : UsTwoTheme.sage)
+                                        .frame(width: 4, height: 4)
+                                }
+                                if hasHoliday {
+                                    Circle()
+                                        .fill(isSelected ? UsTwoTheme.onAccent : holidayTint)
+                                        .frame(width: 4, height: 4)
+                                }
                             }
-                            .frame(maxWidth: .infinity)
-                            .frame(height: 34)
-                            .background(isSelected ? UsTwoTheme.accent : Color.clear)
-                            .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
-                            .overlay {
-                                if isToday && !isSelected {
-                                    RoundedRectangle(cornerRadius: 9, style: .continuous)
-                                        .stroke(UsTwoTheme.accent.opacity(0.65), lineWidth: 1)
-                                }
+                            .frame(height: 5)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .frame(height: 58 * calendarWeekScale)
+                        .background(isSelected ? UsTwoTheme.accent : Color.clear)
+                        .clipShape(RoundedRectangle(cornerRadius: 23, style: .continuous))
+                        .overlay {
+                            if isToday && !isSelected {
+                                RoundedRectangle(cornerRadius: 23, style: .continuous)
+                                    .stroke(UsTwoTheme.accent.opacity(0.70), lineWidth: 1)
                             }
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Ngày \(cal.component(.day, from: date))")
-                    } else {
-                        Color.clear.frame(height: 34)
+                        .contentShape(RoundedRectangle(cornerRadius: 23, style: .continuous))
                     }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(homeCalendarDayAccessibilityLabel(date, isToday: isToday, isSelected: isSelected))
+                    .accessibilityHint("Chọn ngày này trên lịch")
+                    .frame(maxWidth: .infinity, minHeight: 58 * calendarWeekScale)
                 }
             }
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Bảy ngày trong tuần")
 
             Divider().overlay(UsTwoTheme.divider)
 
@@ -831,6 +836,7 @@ public struct HomeTabView: View {
                     }
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(UsTwoTheme.accent)
+                    .frame(minHeight: 44)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Mở Lịch chung để xem hoặc thêm hoạt động")
@@ -860,7 +866,7 @@ public struct HomeTabView: View {
                                 .font(.caption.weight(.semibold))
                                 .foregroundStyle(activity.isSpecial ? UsTwoTheme.accent : UsTwoTheme.sage)
                                 .frame(width: 30, height: 30)
-                                .background(activity.isSpecial ? UsTwoTheme.accentSoft : UsTwoTheme.surface)
+                                .background(activity.isSpecial ? UsTwoTheme.accentSoft : UsTwoTheme.surfaceElevated)
                                 .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(activity.title)
@@ -876,15 +882,12 @@ public struct HomeTabView: View {
                         }
                         .padding(.horizontal, 9)
                         .padding(.vertical, 7)
-                        .background(UsTwoTheme.surfaceElevated)
-                        .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
                     }
                 }
             }
         }
-        .usTwoCard(cornerRadius: 20, padding: 14)
+        .padding(.top, 2)
     }
-
 
     // MARK: - 5. Latest Locket Moment Shortcut Card (Routes to Tab 3 Khoảnh khắc)
 

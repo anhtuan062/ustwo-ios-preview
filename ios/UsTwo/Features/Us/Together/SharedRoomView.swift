@@ -228,14 +228,36 @@ public struct SharedRoomView: View {
 
         return GeometryReader { geo in
             ZStack {
-                CozyEditorialRoomCanvas(
-                    placements: placements,
-                    pet: pet,
-                    treeLevel: loveTree.level,
-                    treeBlooming: loveTree.isBlooming || loveTree.level >= 4,
-                    isEvening: isEvening,
-                    isLampOn: isLampOn
-                )
+                if isEditingRoom {
+                    CozyEditorialRoomCanvas(
+                        placements: placements,
+                        pet: pet,
+                        treeLevel: loveTree.level,
+                        treeBlooming: loveTree.isBlooming || loveTree.level >= 4,
+                        isEvening: isEvening,
+                        isLampOn: isLampOn
+                    )
+                } else {
+                    LinearGradient(
+                        colors: isEvening
+                            ? [Color(red: 0.20, green: 0.22, blue: 0.31), Color(red: 0.46, green: 0.39, blue: 0.36)]
+                            : [Color(red: 0.88, green: 0.93, blue: 0.94), Color(red: 0.82, green: 0.75, blue: 0.66)],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                    Interactive3DCompanionView(
+                        scene: .room(
+                            placements: placements,
+                            petSpecies: pet.species,
+                            petSleeping: pet.isSleeping,
+                            petOutfit: pet.equippedOutfit,
+                            treeLevel: loveTree.level,
+                            treeBlooming: loveTree.isBlooming || loveTree.level >= 4,
+                            isEvening: isEvening,
+                            isLampOn: isLampOn
+                        )
+                    )
+                }
 
                 // Real framed Moment thumbnail positioned right inside the wall frame
                 if let framePos,

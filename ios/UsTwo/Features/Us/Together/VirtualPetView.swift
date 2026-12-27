@@ -122,23 +122,20 @@ public struct VirtualPetView: View {
                                     Color.clear.frame(height: 26)
                                 }
 
-                                // Tap directly on the pet to cuddle / pet it!
-                                Button {
-                                    handleDirectPetTap()
-                                } label: {
-                                    IllustratedPetCanvas(
+                                Interactive3DCompanionView(
+                                    scene: .pet(
                                         species: pet.species,
                                         isSleeping: pet.isSleeping,
                                         isHungry: pet.fullness < 55,
                                         isBlinking: isBlinking,
-                                        isHappyBlush: speechBubble != nil,
+                                        isHappy: speechBubble != nil,
                                         outfit: pet.equippedOutfit,
-                                        breathe: breathe && !reduceMotion
-                                    )
-                                    .frame(width: 220, height: 180)
-                                }
-                                .buttonStyle(.plain)
-                                .accessibilityLabel("Vuốt ve \(pet.name)")
+                                        stage: pet.stage
+                                    ),
+                                    onTap: handleDirectPetTap
+                                )
+                                .frame(width: 220, height: 180)
+                                .accessibilityLabel("Thú cưng 3D của \(pet.name). Kéo để xoay, chụm để thu phóng, chạm để vuốt ve.")
                             }
 
                             if let symbol = activeEffectSymbol {

@@ -106,7 +106,6 @@ public struct ChatTabView: View {
     @State private var hasUnreadBelow = false
     @State private var hasScrolledInitially = false
     @State private var scrollToBottomTrigger = 0
-    @State private var chatScrollPosition = ScrollPosition(edge: .bottom)
     @State private var isSendingVoice = false
     @State private var copyToastText: String?
     @FocusState private var isComposerFocused: Bool
@@ -262,8 +261,10 @@ public struct ChatTabView: View {
                                 .padding(.horizontal, 12)
                                 .padding(.vertical, 8)
                             }
-                            .scrollPosition($chatScrollPosition)
-                            .defaultScrollAnchor(.bottom)
+                            // Keep the newest message attached to the composer as the keyboard changes viewport height.
+                            .defaultScrollAnchor(.bottom, for: .initialOffset)
+                            .defaultScrollAnchor(.bottom, for: .sizeChanges)
+                            .defaultScrollAnchor(.bottom, for: .alignment)
                             .scrollDismissesKeyboard(.interactively)
                             .onScrollGeometryChange(for: Bool.self) { geo in
                                 let distanceFromBottom = geo.contentSize.height - geo.visibleRect.maxY
@@ -313,9 +314,6 @@ public struct ChatTabView: View {
                             }
                             .onChange(of: scrollToBottomTrigger) { _, _ in
                                 Task { @MainActor in
-                                    withAnimation(.easeOut(duration: 0.25)) {
-                                        chatScrollPosition.scrollTo(edge: .bottom)
-                                    }
                                     try? await Task.sleep(for: .milliseconds(60))
                                     withAnimation(.easeOut(duration: 0.16)) {
                                         proxy.scrollTo("chat_bottom_anchor", anchor: .bottom)

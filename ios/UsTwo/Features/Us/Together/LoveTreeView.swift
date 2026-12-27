@@ -100,13 +100,22 @@ public struct LoveTreeView: View {
                     // Living Sunlit / Starlit Botanical Tree Stage Card
                     VStack(spacing: 14) {
                         ZStack {
-                            LivingBotanicalTreeScene(
-                                level: tree.level,
-                                isBlooming: tree.isBlooming || tree.level >= 4,
-                                isEvening: isEvening,
-                                sway: swayPhase && !reduceMotion,
-                                showWaterDrops: waterShowerActive && !reduceMotion
-                            )
+                            ZStack {
+                                LinearGradient(
+                                    colors: isEvening
+                                        ? [Color(red: 0.14, green: 0.18, blue: 0.30), Color(red: 0.28, green: 0.24, blue: 0.34), Color(red: 0.87, green: 0.79, blue: 0.69)]
+                                        : [Color(red: 0.87, green: 0.93, blue: 0.96), Color(red: 0.98, green: 0.94, blue: 0.86), Color(red: 0.95, green: 0.90, blue: 0.84)],
+                                    startPoint: .top,
+                                    endPoint: .bottom
+                                )
+                                Interactive3DCompanionView(
+                                    scene: .tree(level: tree.level, isBlooming: tree.isBlooming || tree.level >= 4)
+                                )
+                                if waterShowerActive && !reduceMotion {
+                                    WaterDropletShowerView()
+                                        .allowsHitTesting(false)
+                                }
+                            }
                             .frame(height: 284)
                             .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
                         }
