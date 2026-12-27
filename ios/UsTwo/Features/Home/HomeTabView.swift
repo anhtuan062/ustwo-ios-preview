@@ -1,5 +1,6 @@
 import AVFoundation
 import AVKit
+import CoreLocation
 import Photos
 import PhotosUI
 import SwiftUI
@@ -14,7 +15,9 @@ import UIKit
 public struct HomeTabView: View {
     @Environment(AppEnvironment.self) private var env
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
 
+    @State private var weatherService = HomeWeatherService()
     @State private var upcomingEvents: [CalendarEventItem] = []
     @State private var showCoupleEditSheet = false
     @State private var showQuickAddEventSheet = false
@@ -172,10 +175,29 @@ public struct HomeTabView: View {
                 await env.locationService.ensureDefaultSharingOnMapOpen()
                 #endif
                 await refreshDashboardData()
+                await refreshBothWeathers(force: false)
+            }
+            .onChange(of: env.locationService.lastOwnFix) { _, newFix in
+                guard let coordinate = newFix?.coordinate else { return }
+                Task { await weatherService.refreshIfNeeded(coordinate: coordinate) }
+            }
+            .onChange(of: env.locationService.partnerLocation) { _, _ in
+                Task { await refreshPartnerWeather(force: false) }
             }
             .onChange(of: env.selectedTab) { _, tab in
                 if tab == .home {
-                    Task { await refreshDashboardData() }
+                    Task {
+                        await refreshDashboardData()
+                        await refreshBothWeathers(force: false)
+                    }
+                }
+            }
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .active && env.selectedTab == .home {
+                    Task {
+                        await refreshDashboardData()
+                        await refreshBothWeathers(force: false)
+                    }
                 }
             }
         }
@@ -254,49 +276,62 @@ public struct HomeTabView: View {
         }()
 
         return VStack(alignment: .leading, spacing: 6) {
-            VStack(spacing: 14) {
-                    // Keep distance or relationship start date; hide the couple name.
-                    HStack {
-                        Spacer(minLength: 4)
-                        if let distText {
-                            HStack(spacing: 4) {
-                                Image(systemName: "location.fill")
-                                    .font(.system(size: 10, weight: .semibold))
-                                Text(distText)
-                                    .font(.caption2.weight(.semibold))
-                                    .monospacedDigit()
-                            }
-                            .foregroundStyle(.white.opacity(0.95))
+            VStack(spacing: 11) {
+                HStack {
+                    Spacer(minLength: 4)
+                    if let distText {
+                        HStack(spacing: 4) {
+                            Image(systemName: "location.fill")
+                                .font(.system(size: 10, weight: .semibold))
+                            Text(distText)
+                                .font(.caption2.weight(.semibold))
+                                .monospacedDigit()
+                        }
+                        .foregroundStyle(.white.opacity(0.95))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5.5)
+                        .background(Color.black.opacity(0.32))
+                        .clipShape(Capsule())
+                        .overlay(Capsule().stroke(Color.white.opacity(0.20), lineWidth: 0.8))
+                    } else if let start {
+                        Text("Từ \(formattedShortDayMonthYear(start))")
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(.white.opacity(0.88))
                             .padding(.horizontal, 10)
                             .padding(.vertical, 5.5)
-                            .background(Color.black.opacity(0.32))
+                            .background(Color.black.opacity(0.28))
                             .clipShape(Capsule())
-                            .overlay(Capsule().stroke(Color.white.opacity(0.20), lineWidth: 0.8))
-                        } else if let start {
-                            Text("Từ \(formattedShortDayMonthYear(start))")
-                                .font(.caption2.weight(.medium))
-                                .foregroundStyle(.white.opacity(0.88))
-                                .padding(.horizontal, 10)
-                                .padding(.vertical, 5.5)
-                                .background(Color.black.opacity(0.28))
-                                .clipShape(Capsule())
-                        }
                     }
+                }
 
-                    // Center Stage: shared relationship day counter
+                HStack(alignment: .center, spacing: 4) {
+                    VStack(spacing: 6) {
+                        AvatarBadgeView(
+                            initials: String(env.selfDisplayLabel.prefix(1)),
+                            imageData: env.resolvedSelfAvatarData,
+                            size: 60,
+                            accent: UsTwoTheme.accent,
+                            borderColor: .white.opacity(0.9),
+                            borderWidth: 2
+                        )
+                        .accessibilityLabel("Ảnh đại diện của bạn")
+                        heroWeatherBadge(weather: weatherService.current, placeholder: ownWeatherPlaceholder)
+                    }
+                    .frame(maxWidth: .infinity)
+
                     Button {
                         UsTwoHaptics.light()
                         showCoupleEditSheet = true
                     } label: {
-                        VStack(spacing: 6) {
+                        VStack(spacing: 5) {
                             Image(systemName: "heart.fill")
-                                .font(.system(size: 18, weight: .semibold))
+                                .font(.system(size: 17, weight: .semibold))
                                 .foregroundStyle(Color(red: 1.0, green: 0.72, blue: 0.76))
                                 .scaleEffect(heroPulseActive ? 1.12 : 0.96)
 
                             if let days = loveDays {
                                 Text("\(days)")
-                                    .font(UsTwoTheme.editorialDisplay(42))
+                                    .font(UsTwoTheme.editorialDisplay(40))
                                     .monospacedDigit()
                                     .foregroundStyle(.white)
                                     .shadow(color: .black.opacity(0.45), radius: 6, y: 2)
@@ -323,14 +358,31 @@ public struct HomeTabView: View {
                             }
                         }
                         .frame(maxWidth: .infinity)
-                        .padding(.vertical, 8)
+                        .padding(.vertical, 7)
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("Chỉnh sửa bộ đếm ngày \(counterLabel)")
 
+                    VStack(spacing: 6) {
+                        AvatarBadgeView(
+                            initials: String(env.partnerDisplayLabel.prefix(1)),
+                            imageData: env.resolvedPartnerAvatarData,
+                            size: 60,
+                            accent: UsTwoTheme.sage,
+                            borderColor: .white.opacity(0.9),
+                            borderWidth: 2
+                        )
+                        .accessibilityLabel("Ảnh đại diện người kia")
+                        heroWeatherBadge(
+                            weather: weatherService.partnerCurrent,
+                            placeholder: partnerCoordinate != nil ? "Đang định vị" : "Chưa chia sẻ vị trí"
+                        )
+                    }
+                    .frame(maxWidth: .infinity)
+                }
             }
             .padding(14)
-            .frame(maxWidth: .infinity, minHeight: 204)
+            .frame(maxWidth: .infinity, minHeight: 244)
             .background {
                 Color.clear
                     .overlay {
@@ -402,6 +454,68 @@ public struct HomeTabView: View {
                     .padding(.horizontal, 4)
             }
         }
+    }
+
+    private var partnerCoordinate: CLLocationCoordinate2D? {
+        guard let partner = env.locationService.partnerLocation,
+              LocationPrivacyService.isPartnerFixAuthorized(partner, now: env.clock.now),
+              let latitude = partner.latitude,
+              let longitude = partner.longitude else { return nil }
+        return CLLocationCoordinate2D(latitude: latitude, longitude: longitude)
+    }
+
+    @ViewBuilder
+    private func heroWeatherBadge(weather: WeatherSnapshot?, placeholder: String) -> some View {
+        if let weather {
+            VStack(spacing: 1) {
+                HStack(spacing: 3) {
+                    Image(systemName: weather.symbolName)
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(Color(red: 1.0, green: 0.90, blue: 0.72))
+                    Text("\(weather.temperatureC)°C")
+                        .font(.caption2.weight(.bold))
+                        .monospacedDigit()
+                        .foregroundStyle(.white)
+                }
+                Text(weather.placeName.map { "\(weather.descriptionVi) · \($0)" } ?? weather.descriptionVi)
+                    .font(.system(size: 9, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.82))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+            }
+            .frame(maxWidth: 122)
+        } else {
+            Text(placeholder)
+                .font(.system(size: 9, weight: .medium))
+                .foregroundStyle(.white.opacity(0.82))
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+        }
+    }
+
+    private var ownWeatherPlaceholder: String {
+        switch env.locationService.authorizationStatus {
+        case .denied, .restricted:
+            return "Chưa bật vị trí"
+        default:
+            return "Đang định vị"
+        }
+    }
+
+    private func refreshBothWeathers(force: Bool) async {
+        await weatherService.refreshIfNeeded(
+            coordinate: env.locationService.lastOwnFix?.coordinate,
+            force: force
+        )
+        await refreshPartnerWeather(force: force)
+    }
+
+    private func refreshPartnerWeather(force: Bool) async {
+        await weatherService.refreshPartnerIfNeeded(
+            coordinate: partnerCoordinate,
+            fallbackPlaceName: env.locationService.partnerLocation?.placeLabel,
+            force: force
+        )
     }
 
     // MARK: - 3. V11 Interactive Month Calendar Card (Full Month + Dots + Selected Day Details + Quick Add)
