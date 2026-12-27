@@ -2289,7 +2289,8 @@ private struct DecisionWheelView: View {
             startsAt: start,
             endsAt: start.addingTimeInterval(7200),
             eventKind: "date",
-            rsvpStatus: "accepted"
+            rsvpStatus: "accepted",
+            timeZoneIdentifier: env.couple?.timezone ?? "Asia/Ho_Chi_Minh"
         )
         do {
             try await env.gateway.addCalendarEvent(coupleId: cid, event: ev)

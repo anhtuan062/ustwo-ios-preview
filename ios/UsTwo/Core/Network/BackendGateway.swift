@@ -439,6 +439,7 @@ public struct CalendarEventItem: Codable, Equatable, Sendable, Identifiable {
     public var endsAt: Date
     public var eventKind: String
     public var rsvpStatus: String
+    public var timeZoneIdentifier: String? = nil
 }
 
 public struct SharedListItem: Codable, Equatable, Sendable, Identifiable {
@@ -695,6 +696,7 @@ public protocol BackendGatewayProtocol: Sendable {
     func deleteSavedPlace(id: UUID) async throws
     func fetchCalendarEvents(coupleId: UUID) async throws -> [CalendarEventItem]
     func addCalendarEvent(coupleId: UUID, event: CalendarEventItem) async throws
+    func updateCalendarEvent(coupleId: UUID, event: CalendarEventItem) async throws
     func deleteCalendarEvent(id: UUID) async throws
     func updateCalendarRSVP(eventId: UUID, status: String) async throws
     func fetchSharedLists(coupleId: UUID) async throws -> [SharedListItem]

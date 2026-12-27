@@ -1397,21 +1397,74 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
     }
 
     public func fetchCalendarEvents(coupleId: UUID) async throws -> [CalendarEventItem] {
-        struct Row: Decodable { let id: UUID; let title: String; let notes: String?; let place_name: String?; let starts_at: Date; let ends_at: Date; let event_kind: String; let rsvp_status: String }
+        struct Row: Decodable { let id: UUID; let title: String; let notes: String?; let place_name: String?; let starts_at: Date; let ends_at: Date; let event_kind: String; let rsvp_status: String; let timezone: String? }
         let supa = try client()
         let rows: [Row] = try await supa.from("calendar_events").select().eq("couple_id", value: coupleId.uuidString).order("starts_at").execute().value
-        return rows.map { CalendarEventItem(id: $0.id, title: $0.title, notes: $0.notes, placeName: $0.place_name, startsAt: $0.starts_at, endsAt: $0.ends_at, eventKind: $0.event_kind, rsvpStatus: $0.rsvp_status) }
+        return rows.map { CalendarEventItem(id: $0.id, title: $0.title, notes: $0.notes, placeName: $0.place_name, startsAt: $0.starts_at, endsAt: $0.ends_at, eventKind: $0.event_kind, rsvpStatus: $0.rsvp_status, timeZoneIdentifier: $0.timezone) }
     }
 
     public func addCalendarEvent(coupleId: UUID, event: CalendarEventItem) async throws {
-        struct Row: Encodable { let id: UUID; let couple_id: UUID; let created_by: UUID; let title: String; let notes: String?; let place_name: String?; let starts_at: Date; let ends_at: Date; let event_kind: String; let rsvp_status: String }
+        struct Existing: Decodable { let id: UUID }
+        struct Insert: Encodable { let id: UUID; let couple_id: UUID; let created_by: UUID; let title: String; let notes: String?; let place_name: String?; let starts_at: Date; let ends_at: Date; let event_kind: String; let rsvp_status: String; let timezone: String }
+        struct Update: Encodable { let title: String; let notes: String?; let place_name: String?; let starts_at: Date; let ends_at: Date; let event_kind: String; let timezone: String }
         let supa = try client()
-        guard let uidStr = secureStore.getString(forKey: KeychainStore.Key.userId), let uid = UUID(uuidString: uidStr) else { throw BackendError.unauthenticated }
-        try await supa.from("calendar_events").upsert(Row(
-            id: event.id, couple_id: coupleId, created_by: uid, title: event.title, notes: event.notes,
-            place_name: event.placeName, starts_at: event.startsAt, ends_at: event.endsAt,
-            event_kind: event.eventKind, rsvp_status: event.rsvpStatus
-        )).execute()
+        let existing: [Existing] = try await supa.from("calendar_events")
+            .select("id")
+            .eq("id", value: event.id.uuidString)
+            .eq("couple_id", value: coupleId.uuidString)
+            .limit(1)
+            .execute()
+            .value
+        let timeZone = event.timeZoneIdentifier ?? "Asia/Ho_Chi_Minh"
+
+        if existing.isEmpty {
+            guard let uidStr = secureStore.getString(forKey: KeychainStore.Key.userId),
+                  let uid = UUID(uuidString: uidStr) else { throw BackendError.unauthenticated }
+            try await supa.from("calendar_events").insert(Insert(
+                id: event.id,
+                couple_id: coupleId,
+                created_by: uid,
+                title: event.title,
+                notes: event.notes,
+                place_name: event.placeName,
+                starts_at: event.startsAt,
+                ends_at: event.endsAt,
+                event_kind: event.eventKind,
+                timezone: timeZone
+            )).execute()
+        } else {
+            try await supa.from("calendar_events").update(Update(
+                title: event.title,
+                notes: event.notes,
+                place_name: event.placeName,
+                starts_at: event.startsAt,
+                ends_at: event.endsAt,
+                event_kind: event.eventKind,
+                timezone: timeZone
+            )).eq("id", value: event.id.uuidString).eq("couple_id", value: coupleId.uuidString).execute()
+        }
+    }
+
+    public func updateCalendarEvent(coupleId: UUID, event: CalendarEventItem) async throws {
+        struct Existing: Decodable { let id: UUID }
+        struct Update: Encodable { let title: String; let notes: String?; let place_name: String?; let starts_at: Date; let ends_at: Date; let event_kind: String; let timezone: String }
+        let supa = try client()
+        let updated: [Existing] = try await supa.from("calendar_events").update(Update(
+            title: event.title,
+            notes: event.notes,
+            place_name: event.placeName,
+            starts_at: event.startsAt,
+            ends_at: event.endsAt,
+            event_kind: event.eventKind,
+            timezone: event.timeZoneIdentifier ?? "Asia/Ho_Chi_Minh"
+        )).eq("id", value: event.id.uuidString)
+            .eq("couple_id", value: coupleId.uuidString)
+            .select("id")
+            .execute()
+            .value
+        guard !updated.isEmpty else {
+            throw BackendError.forbidden("Sự kiện đã bị xóa hoặc bạn không còn quyền chỉnh sửa.")
+        }
     }
 
     public func deleteCalendarEvent(id: UUID) async throws {

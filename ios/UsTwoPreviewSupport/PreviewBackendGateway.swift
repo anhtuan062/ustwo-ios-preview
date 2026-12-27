@@ -364,6 +364,10 @@ public final class PreviewBackendGateway: BackendGatewayProtocol, @unchecked Sen
         try await simulateNetworkChecks(isWrite: true)
         await store.addCalendarEvent(event)
     }
+    public func updateCalendarEvent(coupleId: UUID, event: CalendarEventItem) async throws {
+        try await simulateNetworkChecks(isWrite: true)
+        try await store.updateCalendarEvent(event)
+    }
     public func deleteCalendarEvent(id: UUID) async throws {
         try await simulateNetworkChecks(isWrite: true)
         await store.removeCalendarEvent(id: id)
@@ -818,6 +822,12 @@ extension PreviewWorldStore {
         } else {
             calendarEvents.append(ev)
         }
+    }
+    func updateCalendarEvent(_ ev: CalendarEventItem) throws {
+        guard let idx = calendarEvents.firstIndex(where: { $0.id == ev.id }) else {
+            throw BackendError.forbidden("Sự kiện đã bị xóa hoặc không còn khả dụng.")
+        }
+        calendarEvents[idx] = ev
     }
     func removeCalendarEvent(id: UUID) { calendarEvents.removeAll { $0.id == id } }
     func upsertListItem(_ item: SharedListItem) {

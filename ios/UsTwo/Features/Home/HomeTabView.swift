@@ -1674,11 +1674,10 @@ public struct HomeTabView: View {
     }
 
     private func deleteCalendarEvent(_ ev: CalendarEventItem) async {
-        let backup = upcomingEvents
-        upcomingEvents.removeAll { $0.id == ev.id }
-        env.notificationService.cancelCalendarEventReminder(eventId: ev.id)
         do {
             try await env.gateway.deleteCalendarEvent(id: ev.id)
+            upcomingEvents.removeAll { $0.id == ev.id }
+            env.notificationService.cancelCalendarEventReminder(eventId: ev.id)
             UsTwoHaptics.light()
             withAnimation(UsTwoTheme.quickAnimation) {
                 homeToast = "Đã xóa \"\(ev.title)\"."
@@ -2400,6 +2399,7 @@ private struct QuickAddCalendarEventSheet: View {
     @State private var placeName = ""
     @State private var notes = ""
     @State private var startsAt = Date()
+    @State private var draftEventID = UUID()
     @State private var isSaving = false
     @State private var errorMessage: String?
 
@@ -2484,10 +2484,13 @@ private struct QuickAddCalendarEventSheet: View {
                     notes = existing.notes ?? ""
                     startsAt = existing.startsAt
                 } else {
+                    draftEventID = UUID()
                     isAnniversary = defaultIsAnniversary
                     startsAt = initialDate
                 }
             }
+            .environment(\.calendar, eventCalendar)
+            .environment(\.timeZone, eventCalendar.timeZone)
         }
         .presentationDetents([.medium, .large])
     }
@@ -2502,19 +2505,27 @@ private struct QuickAddCalendarEventSheet: View {
 
         let place = placeName.trimmingCharacters(in: .whitespacesAndNewlines)
         let note = notes.trimmingCharacters(in: .whitespacesAndNewlines)
+        let oldDuration = editingEvent.map { $0.endsAt.timeIntervalSince($0.startsAt) } ?? 3600
+        let duration = oldDuration > 0 ? oldDuration : 3600
         let ev = CalendarEventItem(
-            id: editingEvent?.id ?? UUID(),
+            id: editingEvent?.id ?? draftEventID,
             title: trimmedTitle,
             notes: note.isEmpty ? nil : note,
             placeName: place.isEmpty ? nil : place,
             startsAt: startsAt,
-            endsAt: startsAt.addingTimeInterval(3600),
-            eventKind: isAnniversary ? "anniversary" : "date",
-            rsvpStatus: editingEvent?.rsvpStatus ?? "accepted"
+            endsAt: startsAt.addingTimeInterval(duration),
+            eventKind: isAnniversary
+                ? "anniversary"
+                : (editingEvent?.eventKind == "anniversary" ? "date" : (editingEvent?.eventKind ?? "date")),
+            rsvpStatus: editingEvent?.rsvpStatus ?? "accepted",
+            timeZoneIdentifier: editingEvent?.timeZoneIdentifier ?? env.couple?.timezone ?? "Asia/Ho_Chi_Minh"
         )
         do {
-            try await env.gateway.addCalendarEvent(coupleId: cid, event: ev)
-            env.notificationService.cancelCalendarEventReminder(eventId: ev.id)
+            if editingEvent == nil {
+                try await env.gateway.addCalendarEvent(coupleId: cid, event: ev)
+            } else {
+                try await env.gateway.updateCalendarEvent(coupleId: cid, event: ev)
+            }
             let reminderScheduled = await env.notificationService.scheduleCalendarEventReminder(event: ev)
             onCreated(ev, reminderScheduled)
             UsTwoHaptics.success()
@@ -2522,6 +2533,14 @@ private struct QuickAddCalendarEventSheet: View {
         } catch {
             errorMessage = "Chưa lưu được sự kiện: \(error.localizedDescription)"
         }
+    }
+
+    private var eventCalendar: Calendar {
+        var value = Calendar(identifier: .gregorian)
+        value.timeZone = TimeZone(identifier: editingEvent?.timeZoneIdentifier ?? env.couple?.timezone ?? "Asia/Ho_Chi_Minh") ?? .current
+        value.locale = Locale(identifier: "vi_VN")
+        value.firstWeekday = 2
+        return value
     }
 }
 

@@ -98,6 +98,9 @@ public final class NotificationService: NSObject {
     /// Schedules local iOS reminders (15 min before + exact start time) for a calendar note/event.
     @discardableResult
     public func scheduleCalendarEventReminder(event: CalendarEventItem) async -> Bool {
+        // Replace old pending reminders after a successful event update, even if the
+        // user has since revoked notification permission.
+        cancelCalendarEventReminder(eventId: event.id)
         await refreshStatus()
         if authorizationStatus == .notDetermined {
             let granted = await requestAuthorization()
@@ -105,9 +108,9 @@ public final class NotificationService: NSObject {
         } else if authorizationStatus != .authorized && authorizationStatus != .provisional {
             return false
         }
-
-        cancelCalendarEventReminder(eventId: event.id)
         let center = UNUserNotificationCenter.current()
+        var eventCalendar = Calendar(identifier: .gregorian)
+        eventCalendar.timeZone = TimeZone(identifier: event.timeZoneIdentifier ?? "Asia/Ho_Chi_Minh") ?? .current
         let detailParts = [event.placeName, event.notes]
             .compactMap { raw -> String? in
                 guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else { return nil }
@@ -117,8 +120,10 @@ public final class NotificationService: NSObject {
 
         // Annual recurring anniversary reminder (09:00 every year on that month/day)
         if event.eventKind == "anniversary" {
-            let md = Calendar.current.dateComponents([.month, .day], from: event.startsAt)
+            let md = eventCalendar.dateComponents([.month, .day], from: event.startsAt)
             var yearlyComps = DateComponents()
+            yearlyComps.calendar = eventCalendar
+            yearlyComps.timeZone = eventCalendar.timeZone
             yearlyComps.month = md.month
             yearlyComps.day = md.day
             yearlyComps.hour = 9
@@ -151,7 +156,9 @@ public final class NotificationService: NSObject {
             preContent.title = "Sắp đến: \(event.title)"
             preContent.body = detailParts.isEmpty ? "Còn 15 phút nữa là đến giờ." : "Còn 15 phút · \(eventBody)"
             preContent.sound = .default
-            let preComps = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute, .second], from: preDate)
+            var preComps = eventCalendar.dateComponents([.year, .month, .day, .hour, .minute, .second], from: preDate)
+            preComps.calendar = eventCalendar
+            preComps.timeZone = eventCalendar.timeZone
             let preReq = UNNotificationRequest(
                 identifier: "\(calendarReminderPrefix)\(event.id.uuidString).pre15",
                 content: preContent,
@@ -166,7 +173,9 @@ public final class NotificationService: NSObject {
         atContent.title = event.title
         atContent.body = eventBody
         atContent.sound = .default
-        let atComps = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute, .second], from: event.startsAt)
+        var atComps = eventCalendar.dateComponents([.year, .month, .day, .hour, .minute, .second], from: event.startsAt)
+        atComps.calendar = eventCalendar
+        atComps.timeZone = eventCalendar.timeZone
         let atReq = UNNotificationRequest(
             identifier: "\(calendarReminderPrefix)\(event.id.uuidString).at",
             content: atContent,
