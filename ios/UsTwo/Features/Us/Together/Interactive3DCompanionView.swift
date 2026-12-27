@@ -108,7 +108,8 @@ struct Interactive3DCompanionView: View {
             return
         }
         isUsingSwiftUIFallback = false
-        if let renderedScene, Companion3DSceneBuilder.family(of: renderedScene) == Companion3DSceneBuilder.family(of: requestedScene) {
+        if let existingScene = renderedScene,
+           Companion3DSceneBuilder.family(of: existingScene) == Companion3DSceneBuilder.family(of: requestedScene) {
             let updatedModel = await Companion3DSceneBuilder.model(for: requestedScene)
             guard generation == sceneBuildGeneration else { return }
             for child in Array(orbitRoot.children) { child.removeFromParent() }
@@ -676,7 +677,11 @@ private enum Companion3DSceneBuilder {
         } else {
             buildRoomShell(in: parent, isEvening: isEvening)
         }
-        let framedTexture = if let framedPhotoData { await frameTexture(from: framedPhotoData) } else { nil }
+        let framedTexture: TextureResource? = if let framedPhotoData {
+            await frameTexture(from: framedPhotoData)
+        } else {
+            nil
+        }
         let itemModels: [String: (String, Float)] = [
             "sofa_cream": ("UstwoRoomItemSofaCream", 0.70),
             "bed_linen": ("UstwoRoomItemBedLinen", 0.56),
