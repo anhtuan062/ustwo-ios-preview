@@ -176,7 +176,6 @@ public struct SavedPlacesView: View {
                 .background(MapDesignTokens.text, in: Capsule())
                 .padding(.bottom, 16)
                 .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
-                .accessibilityLiveRegion(.polite)
         }
     }
 

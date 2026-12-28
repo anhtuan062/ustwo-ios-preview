@@ -359,6 +359,14 @@ public struct MapTabView: View {
                 guard let id = UUID(uuidString: rawID) else { return }
                 selectSavedPlace(id)
             },
+            onMapStyleStatus: { requestedSatellite, errorMessage in
+                isMapStyleLoading = false
+                guard requestedSatellite == isSatellite else { return }
+                if let errorMessage {
+                    mapStyleError = errorMessage
+                    mapStylePreference = "standard"
+                }
+            },
             onMapInteraction: { isExploringMap = true },
             onMapTap: {
                 isExploringMap = true
@@ -366,14 +374,6 @@ public struct MapTabView: View {
                     closeSelectedSavedPlace()
                 } else if !isBottomCardCollapsed {
                     setPanelCollapsed(true)
-                }
-            },
-            onMapStyleStatus: { requestedSatellite, errorMessage in
-                isMapStyleLoading = false
-                guard requestedSatellite == isSatellite else { return }
-                if let errorMessage {
-                    mapStyleError = errorMessage
-                    mapStylePreference = "standard"
                 }
             },
             onRendererUnavailable: { isMapUnavailable = $0 }
