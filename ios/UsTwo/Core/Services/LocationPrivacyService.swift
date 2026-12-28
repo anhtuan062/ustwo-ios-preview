@@ -20,6 +20,9 @@ public final class LocationPrivacyService: NSObject {
     public private(set) var partnerLocation: PartnerLocationDTO?
     public private(set) var partnerFetchError: String?
     public private(set) var pendingOfflineStopSync: Bool = false
+    public private(set) var lastPublishAttemptAt: Date?
+    public private(set) var lastSuccessfulPublishAt: Date?
+    public private(set) var ownPlaceLabel: String?
     public var onOwnLocationUpdated: ((CLLocation) -> Void)?
 
     private let manager = CLLocationManager()
@@ -27,12 +30,14 @@ public final class LocationPrivacyService: NSObject {
     private let syncEngine: SyncEngine
     private let clock: ClockProtocol
     private var activeCoupleId: UUID?
+    private var activeOwnerId: UUID?
     private var baseSharingSettings: SharingSettingsDTO = .privacyDefault
     private var hasSyncedServerGrant: Bool = false
     private var hasRequestedAlwaysUpgrade: Bool = false
-    private var lastPublishedAt: Date?
+    private var lastPublishThrottleAt: Date?
+    private var publishTask: Task<Void, Never>?
     private var lastGeocodedOwnLocation: CLLocation?
-    private var cachedOwnPlaceLabel: String?
+    private var ownGeocodeRequestID = UUID()
     private let ownGeocoder = CLGeocoder()
 
     public static let maxFreshAgeSeconds: TimeInterval = 30 * 60
@@ -48,8 +53,24 @@ public final class LocationPrivacyService: NSObject {
         self.manager.pausesLocationUpdatesAutomatically = true
     }
 
-    public func configure(coupleId: UUID, settings: SharingSettingsDTO) {
+    public func configure(coupleId: UUID, ownerId: UUID? = nil, settings: SharingSettingsDTO) {
+        let scopeChanged = activeCoupleId != coupleId || activeOwnerId != ownerId
+        if scopeChanged {
+            publishTask?.cancel()
+            publishTask = nil
+            ownGeocoder.cancelGeocode()
+            ownGeocodeRequestID = UUID()
+            lastOwnFix = nil
+            partnerLocation = nil
+            partnerFetchError = nil
+            lastPublishThrottleAt = nil
+            lastPublishAttemptAt = nil
+            lastSuccessfulPublishAt = nil
+            lastGeocodedOwnLocation = nil
+            ownPlaceLabel = nil
+        }
         self.activeCoupleId = coupleId
+        self.activeOwnerId = ownerId
         self.baseSharingSettings = settings
         self.hasSyncedServerGrant = false
         // Always-on precise continuous sharing per user requirement
@@ -60,14 +81,29 @@ public final class LocationPrivacyService: NSObject {
         applyCoreLocationMode()
     }
 
+    public var hasConfirmedShareWithPartner: Bool {
+        hasSyncedServerGrant && sharingMode != .private && !pendingOfflineStopSync
+    }
+
+    public var accuracyAuthorization: CLAccuracyAuthorization {
+        manager.accuracyAuthorization
+    }
+
     public func clearPartnerState() {
         partnerLocation = nil
         partnerFetchError = nil
     }
 
     #if USTWO_PREVIEW
-    public func seedPreviewOwnFix(location: CLLocation, liveExpiresAt: Date?) {
+    public func seedPreviewOwnFix(
+        location: CLLocation,
+        liveExpiresAt: Date?,
+        lastSuccessfulPublishAt: Date? = nil
+    ) {
         self.lastOwnFix = location
+        self.lastSuccessfulPublishAt = lastSuccessfulPublishAt
+        self.lastPublishAttemptAt = lastSuccessfulPublishAt
+        self.hasSyncedServerGrant = true
         if let exp = liveExpiresAt, exp > clock.now {
             self.sharingMode = .live
             self.liveExpiresAt = exp
@@ -133,8 +169,8 @@ public final class LocationPrivacyService: NSObject {
             }
             if !hasSyncedServerGrant {
                 try? await setMode(.smart, precision: .precise)
-            } else if let fix = lastOwnFix, (lastPublishedAt == nil || clock.now.timeIntervalSince(lastPublishedAt!) >= 20) {
-                lastPublishedAt = nil
+            } else if let fix = lastOwnFix, (lastPublishThrottleAt == nil || clock.now.timeIntervalSince(lastPublishThrottleAt!) >= 20) {
+                lastPublishThrottleAt = nil
                 handleIncomingLocation(fix)
             }
         }
@@ -159,7 +195,7 @@ public final class LocationPrivacyService: NSObject {
         self.precision = precision
         self.liveExpiresAt = nil
         self.pendingOfflineStopSync = false
-        self.lastPublishedAt = nil
+        self.lastPublishThrottleAt = nil
         applyCoreLocationMode()
         if let fix = lastOwnFix {
             handleIncomingLocation(fix)
@@ -179,6 +215,7 @@ public final class LocationPrivacyService: NSObject {
         self.sharingMode = .live
         self.precision = precision
         self.pendingOfflineStopSync = false
+        self.hasSyncedServerGrant = true
         applyCoreLocationMode()
     }
 
@@ -188,7 +225,10 @@ public final class LocationPrivacyService: NSObject {
         sharingMode = nextMode
         liveExpiresAt = nil
         grantVersion += 1
-        lastPublishedAt = nil
+        lastPublishThrottleAt = nil
+        publishTask?.cancel()
+        publishTask = nil
+        if nextMode == .private { lastPublishAttemptAt = nil }
         applyCoreLocationMode()
 
         guard let coupleId = activeCoupleId else { return }
@@ -199,8 +239,10 @@ public final class LocationPrivacyService: NSObject {
                 minGrantVersion: grantVersion
             )
             grantVersion = max(grantVersion, serverVersion)
+            hasSyncedServerGrant = true
             pendingOfflineStopSync = false
         } catch {
+            hasSyncedServerGrant = false
             syncEngine.enqueueLocationRevocation(coupleId: coupleId, minGrantVersion: grantVersion, revertToPrevious: revertToPrevious)
             pendingOfflineStopSync = true
         }
@@ -369,37 +411,19 @@ public final class LocationPrivacyService: NSObject {
         lastOwnFix = location
         onOwnLocationUpdated?(location)
 
-        guard sharingMode != .private, let coupleId = activeCoupleId else { return }
+        guard let coupleId = activeCoupleId else { return }
+        let ownerSnapshot = activeOwnerId
 
-        UIDevice.current.isBatteryMonitoringEnabled = true
-        let rawBattery = UIDevice.current.batteryLevel
-        let batteryPct = rawBattery >= 0 ? Int(rawBattery * 100) : 100
-        let interval = Self.recommendedIntervalSeconds(
-            mode: sharingMode,
-            speedMps: max(0, location.speed),
-            batteryPercent: batteryPct,
-            isLowPowerMode: ProcessInfo.processInfo.isLowPowerModeEnabled
-        )
-
-        if let last = lastPublishedAt, clock.now.timeIntervalSince(last) < interval {
-            return
-        }
-        lastPublishedAt = clock.now
-
-        let coords: (lat: Double, lng: Double)
-        if precision == .approximate {
-            coords = Self.fuzzCoordinate(lat: location.coordinate.latitude, lng: location.coordinate.longitude)
-        } else {
-            coords = (location.coordinate.latitude, location.coordinate.longitude)
-        }
-
-        let currentVersion = grantVersion
-        let speedVal: Double? = (precision == .precise && location.speed >= 0) ? location.speed : nil
-        let headingVal: Double? = (precision == .precise && location.course >= 0) ? location.course : nil
-
-        let shouldGeocode = lastGeocodedOwnLocation == nil || location.distance(from: lastGeocodedOwnLocation!) >= 200
-        if shouldGeocode && !ownGeocoder.isGeocoding {
+        let previousGeocodedLocation = lastGeocodedOwnLocation
+        let shouldGeocode = previousGeocodedLocation == nil || location.distance(from: previousGeocodedLocation!) >= 200
+        if shouldGeocode {
+            ownGeocoder.cancelGeocode()
+            let requestID = UUID()
+            ownGeocodeRequestID = requestID
             lastGeocodedOwnLocation = location
+            if previousGeocodedLocation.map({ location.distance(from: $0) >= 200 }) ?? true {
+                ownPlaceLabel = nil
+            }
             let locSnapshot = location
             ownGeocoder.reverseGeocodeLocation(locSnapshot, preferredLocale: Locale(identifier: "vi_VN")) { [weak self] placemarks, _ in
                 guard let pm = placemarks?.first else { return }
@@ -413,25 +437,88 @@ public final class LocationPrivacyService: NSObject {
                 let shortLabel = unique.prefix(2).joined(separator: ", ")
                 guard !shortLabel.isEmpty else { return }
                 Task { @MainActor [weak self] in
-                    self?.cachedOwnPlaceLabel = shortLabel
+                    guard let self,
+                          self.ownGeocodeRequestID == requestID,
+                          self.activeCoupleId == coupleId,
+                          self.activeOwnerId == ownerSnapshot,
+                          self.lastOwnFix.map({ $0.distance(from: locSnapshot) < 200 }) == true else { return }
+                    self.ownPlaceLabel = shortLabel
                 }
             }
         }
-        let resolvedPlaceLabel = cachedOwnPlaceLabel
 
-        Task {
-            _ = try? await gateway.publishLocation(
-                coupleId: coupleId,
-                grantVersion: currentVersion,
-                lat: coords.lat,
-                lng: coords.lng,
-                accuracy: location.horizontalAccuracy,
-                measuredAt: location.timestamp,
-                speed: speedVal,
-                heading: headingVal,
-                placeLabel: resolvedPlaceLabel
-            )
+        guard sharingMode != .private else { return }
+
+        UIDevice.current.isBatteryMonitoringEnabled = true
+        let rawBattery = UIDevice.current.batteryLevel
+        let batteryPct = rawBattery >= 0 ? Int(rawBattery * 100) : 100
+        let interval = Self.recommendedIntervalSeconds(
+            mode: sharingMode,
+            speedMps: max(0, location.speed),
+            batteryPercent: batteryPct,
+            isLowPowerMode: ProcessInfo.processInfo.isLowPowerModeEnabled
+        )
+
+        if let last = lastPublishThrottleAt, clock.now.timeIntervalSince(last) < interval {
+            return
         }
+        lastPublishThrottleAt = clock.now
+        lastPublishAttemptAt = clock.now
+
+        let coords: (lat: Double, lng: Double)
+        if precision == .approximate {
+            coords = Self.fuzzCoordinate(lat: location.coordinate.latitude, lng: location.coordinate.longitude)
+        } else {
+            coords = (location.coordinate.latitude, location.coordinate.longitude)
+        }
+
+        let currentVersion = grantVersion
+        let speedVal: Double? = (precision == .precise && location.speed >= 0) ? location.speed : nil
+        let headingVal: Double? = (precision == .precise && location.course >= 0) ? location.course : nil
+
+        let resolvedPlaceLabel = precision == .precise ? ownPlaceLabel : nil
+
+        let ownerID = activeOwnerId
+        let gateway = self.gateway
+        publishTask?.cancel()
+        publishTask = Task { [weak self, gateway] in
+            do {
+                let accepted = try await gateway.publishLocation(
+                    coupleId: coupleId,
+                    grantVersion: currentVersion,
+                    lat: coords.lat,
+                    lng: coords.lng,
+                    accuracy: location.horizontalAccuracy,
+                    measuredAt: location.timestamp,
+                    speed: speedVal,
+                    heading: headingVal,
+                    placeLabel: resolvedPlaceLabel
+                )
+                guard let self,
+                      Self.shouldRecordSuccessfulPublish(
+                        accepted: accepted,
+                        isCancelled: Task.isCancelled,
+                        activeCoupleMatches: self.activeCoupleId == coupleId,
+                        activeOwnerMatches: self.activeOwnerId == ownerID,
+                        grantVersionMatches: self.grantVersion == currentVersion,
+                        sharingIsActive: self.sharingMode != .private
+                      ) else { return }
+                self.lastSuccessfulPublishAt = self.clock.now
+            } catch {
+                // A failed attempt must not move the last-successful timestamp.
+            }
+        }
+    }
+
+    static func shouldRecordSuccessfulPublish(
+        accepted: Bool,
+        isCancelled: Bool,
+        activeCoupleMatches: Bool,
+        activeOwnerMatches: Bool,
+        grantVersionMatches: Bool,
+        sharingIsActive: Bool
+    ) -> Bool {
+        accepted && !isCancelled && activeCoupleMatches && activeOwnerMatches && grantVersionMatches && sharingIsActive
     }
 }
 

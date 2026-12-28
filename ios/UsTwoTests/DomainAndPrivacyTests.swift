@@ -256,6 +256,45 @@ final class DomainAndPrivacyTests: XCTestCase {
         XCTAssertTrue(LocationPrivacyService.canOpenDirectDirections(partner: freshPartner, now: now))
     }
 
+    @MainActor
+    func testLocationPublishTimestampRequiresCurrentServerAcknowledgementAndScope() {
+        func shouldRecord(
+            accepted: Bool = true,
+            cancelled: Bool = false,
+            coupleMatches: Bool = true,
+            ownerMatches: Bool = true,
+            versionMatches: Bool = true,
+            sharingActive: Bool = true
+        ) -> Bool {
+            LocationPrivacyService.shouldRecordSuccessfulPublish(
+                accepted: accepted,
+                isCancelled: cancelled,
+                activeCoupleMatches: coupleMatches,
+                activeOwnerMatches: ownerMatches,
+                grantVersionMatches: versionMatches,
+                sharingIsActive: sharingActive
+            )
+        }
+
+        XCTAssertTrue(shouldRecord())
+        XCTAssertFalse(shouldRecord(accepted: false), "A rejected publish must not advance the successful timestamp")
+        XCTAssertFalse(shouldRecord(cancelled: true), "An old cancelled task must not update the current session")
+        XCTAssertFalse(shouldRecord(coupleMatches: false), "A different couple scope must not accept the old acknowledgement")
+        XCTAssertFalse(shouldRecord(ownerMatches: false), "A different account scope must not accept the old acknowledgement")
+        XCTAssertFalse(shouldRecord(versionMatches: false), "A revoked grant version must not accept the old acknowledgement")
+        XCTAssertFalse(shouldRecord(sharingActive: false), "A private sharing mode must not record a publish success")
+    }
+
+    @MainActor
+    func testMapAlwaysPermissionBannerOnlyAppearsForWhenInUseWithoutPendingRevocation() {
+        XCTAssertTrue(MapTabView.shouldDisplayAlwaysPermissionBanner(for: .authorizedWhenInUse, pendingStopSync: false))
+        XCTAssertFalse(MapTabView.shouldDisplayAlwaysPermissionBanner(for: .authorizedAlways, pendingStopSync: false))
+        XCTAssertFalse(MapTabView.shouldDisplayAlwaysPermissionBanner(for: .notDetermined, pendingStopSync: false))
+        XCTAssertFalse(MapTabView.shouldDisplayAlwaysPermissionBanner(for: .denied, pendingStopSync: false))
+        XCTAssertFalse(MapTabView.shouldDisplayAlwaysPermissionBanner(for: .restricted, pendingStopSync: false))
+        XCTAssertFalse(MapTabView.shouldDisplayAlwaysPermissionBanner(for: .authorizedWhenInUse, pendingStopSync: true))
+    }
+
     // AC08: AppLock defers deep link until unlock completes
     @MainActor
     func testAppLockDefersDeepLinkUntilUnlocked() {

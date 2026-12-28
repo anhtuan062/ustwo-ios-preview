@@ -24,8 +24,13 @@ public struct SavedPlacesView: View {
     @State private var toastMessage: String?
     @State private var toastTask: Task<Void, Never>?
     @State private var lastSavedPlacesScopeKey: String?
+    @State private var didOpenInitialEdit = false
 
-    public init() {}
+    private let initialEditPlaceID: UUID?
+
+    public init(initialEditPlaceID: UUID? = nil) {
+        self.initialEditPlaceID = initialEditPlaceID
+    }
 
     private var places: [SavedPlaceItem] { env.savedPlaces }
     private var savedPlacesScopeKey: String {
@@ -111,7 +116,10 @@ public struct SavedPlacesView: View {
             .refreshable { await loadPlaces() }
             .onAppear {
                 lastSavedPlacesScopeKey = savedPlacesScopeKey
-                Task { await loadPlaces() }
+                Task {
+                    await loadPlaces()
+                    openInitialEditorIfAvailable(in: places)
+                }
             }
             .onChange(of: savedPlacesScopeKey) { _, newScopeKey in
                 guard lastSavedPlacesScopeKey != newScopeKey else { return }
@@ -133,6 +141,7 @@ public struct SavedPlacesView: View {
                 if let selectedPlaceID, !newPlaces.contains(where: { $0.id == selectedPlaceID }) {
                     self.selectedPlaceID = nil
                 }
+                openInitialEditorIfAvailable(in: newPlaces)
             }
             .sheet(item: $editorRoute) { route in
                 SavedPlaceEditorSheet(existing: route.existing, draftID: route.id) { item, isEditing in
@@ -322,6 +331,14 @@ public struct SavedPlacesView: View {
         editorRoute = SavedPlaceEditorRoute(existing: place)
     }
 
+    private func openInitialEditorIfAvailable(in items: [SavedPlaceItem]) {
+        guard !didOpenInitialEdit,
+              let initialEditPlaceID,
+              let place = items.first(where: { $0.id == initialEditPlaceID }) else { return }
+        didOpenInitialEdit = true
+        editorRoute = SavedPlaceEditorRoute(existing: place)
+    }
+
     private func selectPlace(_ id: UUID, scrollProxy: ScrollViewProxy) {
         UsTwoHaptics.light()
         selectedPlaceID = id
@@ -461,7 +478,7 @@ private struct SavedPlaceRow: View {
     }
 }
 
-private enum SavedPlaceIconResolver {
+enum SavedPlaceIconResolver {
     static func symbol(for name: String) -> String {
         let value = name.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: Locale(identifier: "vi_VN"))
         if contains(value, ["nha hang", "quan an", "restaurant", "food"]) { return "fork.knife" }
@@ -482,7 +499,7 @@ private enum SavedPlaceIconResolver {
     }
 }
 
-private enum SavedPlaceAddressLookup {
+enum SavedPlaceAddressLookup {
     static func reverseGeocode(latitude: Double, longitude: Double) async -> String? {
         guard latitude.isFinite, (-90...90).contains(latitude), longitude.isFinite, (-180...180).contains(longitude) else { return nil }
         let location = CLLocation(latitude: latitude, longitude: longitude)

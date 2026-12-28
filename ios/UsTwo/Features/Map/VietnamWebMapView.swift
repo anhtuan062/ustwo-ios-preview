@@ -46,13 +46,25 @@ public struct VietnamWebMapView: UIViewRepresentable {
         public let lat: Double
         public let lng: Double
         public let radiusMeters: Double
+        public let symbolName: String
+        public let isSelected: Bool
 
-        public init(id: String, name: String, lat: Double, lng: Double, radiusMeters: Double) {
+        public init(
+            id: String,
+            name: String,
+            lat: Double,
+            lng: Double,
+            radiusMeters: Double,
+            symbolName: String = "mappin",
+            isSelected: Bool = false
+        ) {
             self.id = id
             self.name = name
             self.lat = lat
             self.lng = lng
             self.radiusMeters = radiusMeters
+            self.symbolName = symbolName
+            self.isSelected = isSelected
         }
     }
 
@@ -62,11 +74,14 @@ public struct VietnamWebMapView: UIViewRepresentable {
     let savedPlaces: [SavedPlacePayload]
     let showSavedPlaces: Bool
     let isSatellite: Bool
+    let selectedSavedPlaceID: String?
     let focusTarget: FocusTarget
     let recenterToken: Int
     let reloadToken: Int
     let visibleBottomInset: Double
     let onPinSelected: (FocusTarget) -> Void
+    let onSavedPlaceSelected: (String) -> Void
+    let onMapStyleStatus: (Bool, String?) -> Void
     let onMapInteraction: () -> Void
     let onMapTap: () -> Void
     let onRendererUnavailable: (Bool) -> Void
@@ -78,11 +93,14 @@ public struct VietnamWebMapView: UIViewRepresentable {
         savedPlaces: [SavedPlacePayload] = [],
         showSavedPlaces: Bool = true,
         isSatellite: Bool = false,
+        selectedSavedPlaceID: String? = nil,
         focusTarget: FocusTarget = .both,
         recenterToken: Int,
         reloadToken: Int = 0,
         visibleBottomInset: Double = 180,
         onPinSelected: @escaping (FocusTarget) -> Void = { _ in },
+        onSavedPlaceSelected: @escaping (String) -> Void = { _ in },
+        onMapStyleStatus: @escaping (Bool, String?) -> Void = { _, _ in },
         onMapInteraction: @escaping () -> Void = {},
         onMapTap: @escaping () -> Void = {},
         onRendererUnavailable: @escaping (Bool) -> Void = { _ in }
@@ -93,11 +111,14 @@ public struct VietnamWebMapView: UIViewRepresentable {
         self.savedPlaces = savedPlaces
         self.showSavedPlaces = showSavedPlaces
         self.isSatellite = isSatellite
+        self.selectedSavedPlaceID = selectedSavedPlaceID
         self.focusTarget = focusTarget
         self.recenterToken = recenterToken
         self.reloadToken = reloadToken
         self.visibleBottomInset = visibleBottomInset
         self.onPinSelected = onPinSelected
+        self.onSavedPlaceSelected = onSavedPlaceSelected
+        self.onMapStyleStatus = onMapStyleStatus
         self.onMapInteraction = onMapInteraction
         self.onMapTap = onMapTap
         self.onRendererUnavailable = onRendererUnavailable
@@ -129,6 +150,8 @@ public struct VietnamWebMapView: UIViewRepresentable {
 
     public func updateUIView(_ webView: WKWebView, context: Context) {
         context.coordinator.onPinSelected = onPinSelected
+        context.coordinator.onSavedPlaceSelected = onSavedPlaceSelected
+        context.coordinator.onMapStyleStatus = onMapStyleStatus
         context.coordinator.onMapInteraction = onMapInteraction
         context.coordinator.onMapTap = onMapTap
         context.coordinator.onRendererUnavailable = onRendererUnavailable
@@ -156,6 +179,7 @@ public struct VietnamWebMapView: UIViewRepresentable {
             own: ownPin,
             partner: partnerPin,
             savedPlaces: showSavedPlaces ? savedPlaces : [],
+            selectedSavedPlaceID: showSavedPlaces ? selectedSavedPlaceID : nil,
             isSatellite: isSatellite,
             focusTarget: focusTarget,
             shouldRecenter: shouldRecenter,
@@ -198,6 +222,8 @@ public struct VietnamWebMapView: UIViewRepresentable {
         var lastCameraSnapshot: [String: Double]?
         var hasUserInteractedWithMap = false
         var onPinSelected: ((FocusTarget) -> Void)?
+        var onSavedPlaceSelected: ((String) -> Void)?
+        var onMapStyleStatus: ((Bool, String?) -> Void)?
         var onMapInteraction: (() -> Void)?
         var onMapTap: (() -> Void)?
         var onRendererUnavailable: ((Bool) -> Void)?
@@ -209,6 +235,13 @@ public struct VietnamWebMapView: UIViewRepresentable {
             case "pin":
                 guard let rawTarget = payload["target"] as? String, let target = FocusTarget(rawValue: rawTarget) else { return }
                 DispatchQueue.main.async { self.onPinSelected?(target) }
+            case "savedPlace":
+                guard let id = payload["id"] as? String else { return }
+                DispatchQueue.main.async { self.onSavedPlaceSelected?(id) }
+            case "styleStatus":
+                guard let satellite = payload["satellite"] as? Bool else { return }
+                let error = payload["error"] as? String
+                DispatchQueue.main.async { self.onMapStyleStatus?(satellite, error) }
             case "mapTap":
                 DispatchQueue.main.async { self.onMapTap?() }
             case "userGesture":
@@ -284,6 +317,7 @@ public struct VietnamWebMapView: UIViewRepresentable {
         own: PinPayload?,
         partner: PinPayload?,
         savedPlaces: [SavedPlacePayload],
+        selectedSavedPlaceID: String?,
         isSatellite: Bool,
         focusTarget: FocusTarget,
         shouldRecenter: Bool,
@@ -312,7 +346,9 @@ public struct VietnamWebMapView: UIViewRepresentable {
                 "name": sp.name,
                 "lat": sp.lat,
                 "lng": sp.lng,
-                "radius": sp.radiusMeters
+                "radius": sp.radiusMeters,
+                "symbol": sp.symbolName,
+                "selected": sp.isSelected
             ]
         }
         var root: [String: Any] = [
@@ -322,6 +358,7 @@ public struct VietnamWebMapView: UIViewRepresentable {
             "places": placesArr,
             "bottomInset": visibleBottomInset
         ]
+        if let selectedSavedPlaceID { root["selectedPlaceID"] = selectedSavedPlaceID }
         if let cameraSnapshot { root["camera"] = cameraSnapshot }
         if let o = dict(own, avatarChanged: ownAvatarChanged) { root["own"] = o }
         if let p = dict(partner, avatarChanged: partnerAvatarChanged) { root["partner"] = p }
@@ -361,6 +398,27 @@ public struct VietnamWebMapView: UIViewRepresentable {
                 const placeState = new Map();
                 function notify(type, extra) {
                   try { window.webkit.messageHandlers.ustwoMap.postMessage(Object.assign({ type }, extra || {})); } catch (_) {}
+                }
+
+                function savedPlaceIcon(symbol, selected) {
+                  const paths = {
+                    house: 'M3 10.5 12 3l9 7.5M5.5 9v11h13V9M9.5 20v-6h5v6',
+                    'cup.and.saucer': 'M4 9h13v5a5 5 0 0 1-5 5h-3a5 5 0 0 1-5-5V9Zm13 2h2a2 2 0 0 1 0 4h-2M8 4v2m5-3v2',
+                    'fork.knife': 'M7 3v7M4 3v4a3 3 0 0 0 6 0V3M7 10v11M16 3v18M16 3c-2 2-3 5-3 8h3',
+                    graduationcap: 'm2 9 10-5 10 5-10 5L2 9Zm4 3v5c4 3 8 3 12 0v-5m4-3v6',
+                    books: 'M4 5h4v15H4zM10 4h4v16h-4zM16 6h4v14h-4z',
+                    'books.vertical': 'M4 5h4v15H4zM10 4h4v16h-4zM16 6h4v14h-4z',
+                    briefcase: 'M4 8h16v12H4zM9 8V5h6v3M4 12h16M10 12v2h4v-2',
+                    leaf: 'M20 4C9 4 4 9 4 16c0 3 2 4 4 4 7 0 12-5 12-16ZM5 19l9-9',
+                    cart: 'M3 4h2l2.2 11h10.9l2-8H6M9 19h.01M17 19h.01',
+                    dumbbell: 'M4 9v6m4-9v12m8-12v12m4-9v6M8 12h8',
+                    'cross.case': 'M4 8h16v12H4zM9 8V5h6v3M12 11v6m-3-3h6',
+                    mappin: 'M12 21s7-6.2 7-12a7 7 0 1 0-14 0c0 5.8 7 12 7 12Zm0-9a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z'
+                  };
+                  const path = paths[symbol] || paths.mappin;
+                  const size = selected ? 42 : 36;
+                  const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="' + size + '" height="' + size + '" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" fill="#FFFCFA" stroke="#800F2F" stroke-width="' + (selected ? '1.6' : '1.2') + '"/><path d="' + path + '" fill="none" stroke="#800F2F" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+                  return { url: 'data:image/svg+xml;charset=UTF-8,' + encodeURIComponent(svg), scaledSize: new google.maps.Size(size, size), anchor: new google.maps.Point(size / 2, size / 2) };
                 }
 
                 function buildCircularIcon(avatarB64, initials, ringColor, offset, selected, cb) {
@@ -437,6 +495,8 @@ public struct VietnamWebMapView: UIViewRepresentable {
                   gmap.addListener('idle', () => {
                     if (gmap) notify('camera', { latitude: gmap.getCenter().lat(), longitude: gmap.getCenter().lng(), zoom: gmap.getZoom() || 0 });
                   });
+                  gmap.addListener('tilesloaded', () => notify('styleStatus', { satellite: gmap.getMapTypeId() === 'hybrid', error: null }));
+                  gmap.addListener('maptypeid_changed', () => notify('styleStatus', { satellite: gmap.getMapTypeId() === 'hybrid', error: null }));
                   gmap.addListener('zoom_changed', () => {
                     if (window._activeState) requestAnimationFrame(() => window.ustwoRender(window._activeState));
                   });
@@ -511,24 +571,34 @@ public struct VietnamWebMapView: UIViewRepresentable {
                     let marker = placeMarkers.get(id);
                     const radius = Number.isFinite(Number(pl.radius)) && Number(pl.radius) > 0 ? Number(pl.radius) : 150;
                     let circle = placeCircles.get(id);
-                    if (!circle) {
-                      circle = new google.maps.Circle({ map: gmap, fillColor: '#800F2F', fillOpacity: 0.12, strokeColor: '#800F2F', strokeOpacity: 0.75, strokeWeight: 1 });
-                      placeCircles.set(id, circle);
-                    }
-                    circle.setMap(gmap);
-                    circle.setCenter({ lat: pl.lat, lng: pl.lng });
-                    circle.setRadius(radius);
-                    const signature = [pl.lat, pl.lng, pl.name].join('|');
+                    const signature = [pl.lat, pl.lng, pl.name, pl.radius, pl.symbol, pl.selected ? 1 : 0].join('|');
                     if (!marker) {
-                      marker = new google.maps.Marker({ map: null, zIndex: 100 });
+                      marker = new google.maps.Marker({ map: null, zIndex: 120, optimized: true });
+                      marker.addListener('click', () => notify('savedPlace', { id }));
                       placeMarkers.set(id, marker);
                     }
                     marker.setMap(gmap);
-                    if (placeState.get(id) !== signature) {
+                    const placeChanged = placeState.get(id) !== signature;
+                    if (placeChanged) {
                       marker.setPosition({ lat: pl.lat, lng: pl.lng });
-                      marker.setLabel({ text: pl.name, color: '#211B1D', fontSize: '11px', fontWeight: '600' });
-                      marker.setIcon({ path: google.maps.SymbolPath.CIRCLE, scale: 7, fillColor: '#800F2F', fillOpacity: 0.92, strokeColor: '#fff', strokeWeight: 2 });
+                      marker.setIcon(savedPlaceIcon(pl.symbol, !!pl.selected));
+                      marker.setZIndex(pl.selected ? 160 : 120);
+                      marker.setTitle(pl.name);
+                      marker.setLabel(pl.selected ? { text: pl.name, color: '#211B1D', fontSize: '10px', fontWeight: '600' } : null);
                       placeState.set(id, signature);
+                    }
+                    if (pl.selected) {
+                      if (!circle) {
+                        circle = new google.maps.Circle({ fillColor: '#800F2F', fillOpacity: 0.12, strokeColor: '#800F2F', strokeOpacity: 0.75, strokeWeight: 1, clickable: false, zIndex: 60 });
+                        placeCircles.set(id, circle);
+                      }
+                      circle.setMap(gmap);
+                      if (placeChanged) {
+                        circle.setCenter({ lat: pl.lat, lng: pl.lng });
+                        circle.setRadius(radius);
+                      }
+                    } else if (circle) {
+                      circle.setMap(null);
                     }
                   });
                   Array.from(placeMarkers.keys()).forEach(id => {
@@ -551,7 +621,15 @@ public struct VietnamWebMapView: UIViewRepresentable {
                     partnerCircle.setCenter({ lat: state.partner.lat, lng: state.partner.lng });
                     partnerCircle.setRadius(state.partner.radius);
                   } else if (partnerCircle) partnerCircle.setMap(null);
-                  if (!didInitialCenter && !pendingRecenter && state.camera) {
+                  if (state.recenter && state.selectedPlaceID) {
+                    const selected = (state.places || []).find(place => String(place.id) === String(state.selectedPlaceID));
+                    if (selected) {
+                      pendingRecenter = false;
+                      didInitialCenter = true;
+                      gmap.panTo({ lat: selected.lat, lng: selected.lng });
+                      if ((gmap.getZoom() || 0) < 15) gmap.setZoom(15);
+                    }
+                  } else if (!didInitialCenter && !pendingRecenter && state.camera) {
                     didInitialCenter = true;
                     gmap.setCenter({ lat: state.camera.latitude, lng: state.camera.longitude });
                     gmap.setZoom(state.camera.zoom);
@@ -601,6 +679,11 @@ public struct VietnamWebMapView: UIViewRepresentable {
             .pin-leader { position:absolute; bottom:3px; height:1.5px; background:rgba(255,255,255,0.95); box-shadow:0 0 1px rgba(33,27,29,0.35); pointer-events:none; }
             .place-pill { display:inline-flex; align-items:center; gap:4px; background:rgba(255,255,255,0.95); color:#301A16; border:1.5px solid #800F2F; border-radius:999px; padding:3px 8px; font-size:10.5px; font-weight:700; white-space:nowrap; box-shadow:0 2px 8px rgba(0,0,0,0.14); transform:translate(-50%,-50%); }
             .place-dot { width:7px; height:7px; border-radius:50%; background:#800F2F; display:inline-block; }
+            .place-marker { display:flex; flex-direction:column; align-items:center; pointer-events:auto; transform:translate(-50%,-50%); }
+            .place-marker-disc { width:34px; height:34px; display:flex; align-items:center; justify-content:center; color:#800F2F; border:1.4px solid rgba(128,15,47,0.72); border-radius:50%; background:rgba(255,252,250,0.98); box-shadow:0 2px 7px rgba(0,0,0,0.16); box-sizing:border-box; }
+            .place-marker.selected .place-marker-disc { width:39px; height:39px; border-width:2px; }
+            .place-marker-disc svg { width:20px; height:20px; fill:none; stroke:#800F2F; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
+            .place-name { max-width:140px; margin-top:2px; padding:2px 7px; border-radius:99px; color:#211B1D; background:rgba(255,252,250,0.96); border:1px solid rgba(128,15,47,0.25); font-size:10px; font-weight:600; line-height:1.25; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; box-shadow:0 1px 4px rgba(0,0,0,0.12); }
             .vn-island-tag { display:inline-flex; align-items:center; gap:5px; background:rgba(255,255,255,0.94); color:#8B1125; border:1px solid rgba(139,17,37,0.35); border-radius:999px; padding:3px 9px; font-size:11px; font-weight:700; white-space:nowrap; box-shadow:0 2px 6px rgba(0,0,0,0.12); transform:translate(-50%,-50%); }
             .vn-dot { width:7px; height:7px; border-radius:50%; background:#8B1125; display:inline-block; }
           </style>
@@ -632,6 +715,23 @@ public struct VietnamWebMapView: UIViewRepresentable {
                 opacity: 0.9
               }
             );
+            satLayer.on('tileload', function() {
+              if (currentSatellite && !satelliteTilesLoaded) {
+                satelliteTilesLoaded = true;
+                satelliteStyleErrorSent = false;
+                if (satelliteStyleTimer) clearTimeout(satelliteStyleTimer);
+                notify('styleStatus', { satellite: true, error: null });
+              }
+            });
+            satLayer.on('tileerror', function() {
+              if (!currentSatellite || satelliteTilesLoaded) return;
+              satelliteTileErrors += 1;
+              if (satelliteTileErrors >= 5 && !satelliteStyleErrorSent) {
+                satelliteStyleErrorSent = true;
+                if (satelliteStyleTimer) clearTimeout(satelliteStyleTimer);
+                notify('styleStatus', { satellite: true, error: 'Không tải được ảnh vệ tinh. Kiểm tra kết nối rồi thử lại.' });
+              }
+            });
             streetLayer.addTo(map);
             let currentSatellite = false;
 
@@ -653,11 +753,31 @@ public struct VietnamWebMapView: UIViewRepresentable {
             const personAvatarCache = { own: '', partner: '' };
             const placeLayers = new Map();
             let lastState = null, didInitialCenter = false, pendingRecenter = false;
+            let satelliteTilesLoaded = false, satelliteTileErrors = 0, satelliteStyleTimer = null, satelliteStyleErrorSent = false;
             function notify(type, extra) {
               try { window.webkit.messageHandlers.ustwoMap.postMessage(Object.assign({ type: type }, extra || {})); } catch (_) {}
             }
             function escapeHTML(value) {
               return String(value || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+            }
+            function placeMarkerMarkup(symbol, selected, name) {
+              const paths = {
+                house: 'M3 10.5 12 3l9 7.5M5.5 9v11h13V9M9.5 20v-6h5v6',
+                'cup.and.saucer': 'M4 9h13v5a5 5 0 0 1-5 5h-3a5 5 0 0 1-5-5V9Zm13 2h2a2 2 0 0 1 0 4h-2M8 4v2m5-3v2',
+                'fork.knife': 'M7 3v7M4 3v4a3 3 0 0 0 6 0V3M7 10v11M16 3v18M16 3c-2 2-3 5-3 8h3',
+                graduationcap: 'm2 9 10-5 10 5-10 5L2 9Zm4 3v5c4 3 8 3 12 0v-5m4-3v6',
+                books: 'M4 5h4v15H4zM10 4h4v16h-4zM16 6h4v14h-4z',
+                'books.vertical': 'M4 5h4v15H4zM10 4h4v16h-4zM16 6h4v14h-4z',
+                briefcase: 'M4 8h16v12H4zM9 8V5h6v3M4 12h16M10 12v2h4v-2',
+                leaf: 'M20 4C9 4 4 9 4 16c0 3 2 4 4 4 7 0 12-5 12-16ZM5 19l9-9',
+                cart: 'M3 4h2l2.2 11h10.9l2-8H6M9 19h.01M17 19h.01',
+                dumbbell: 'M4 9v6m4-9v12m8-12v12m4-9v6M8 12h8',
+                'cross.case': 'M4 8h16v12H4zM9 8V5h6v3M12 11v6m-3-3h6',
+                mappin: 'M12 21s7-6.2 7-12a7 7 0 1 0-14 0c0 5.8 7 12 7 12Zm0-9a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z'
+              };
+              const path = paths[symbol] || paths.mappin;
+              const label = selected ? '<span class="place-name">' + escapeHTML(name) + '</span>' : '';
+              return '<div class="place-marker' + (selected ? ' selected' : '') + '"><span class="place-marker-disc"><svg viewBox="0 0 24 24"><path d="' + path + '"></path></svg></span>' + label + '</div>';
             }
             function makePinIcon(person, shiftPx) {
               const inner = person.avatar
@@ -715,41 +835,57 @@ public struct VietnamWebMapView: UIViewRepresentable {
               if (wantSat !== currentSatellite) {
                 currentSatellite = wantSat;
                 if (wantSat) {
+                  satelliteTilesLoaded = false; satelliteTileErrors = 0; satelliteStyleErrorSent = false;
+                  if (satelliteStyleTimer) clearTimeout(satelliteStyleTimer);
                   map.removeLayer(streetLayer); satLayer.addTo(map); satLabelsLayer.addTo(map);
+                  satelliteStyleTimer = setTimeout(function() {
+                    if (currentSatellite && !satelliteTilesLoaded && !satelliteStyleErrorSent) {
+                      satelliteStyleErrorSent = true;
+                      notify('styleStatus', { satellite: true, error: 'Không tải được ảnh vệ tinh. Kiểm tra kết nối rồi thử lại.' });
+                    }
+                  }, 8000);
                 } else {
+                  satelliteStyleErrorSent = false;
+                  if (satelliteStyleTimer) clearTimeout(satelliteStyleTimer);
                   map.removeLayer(satLayer); map.removeLayer(satLabelsLayer); streetLayer.addTo(map);
+                  notify('styleStatus', { satellite: false, error: null });
                 }
               }
               const visibleIDs = new Set();
               (state.places || []).forEach(function(place) {
                 const id = String(place.id);
                 visibleIDs.add(id);
-                const signature = [place.lat, place.lng, place.name, place.radius].join('|');
+                const signature = [place.lat, place.lng, place.name, place.radius, place.symbol, place.selected ? 1 : 0].join('|');
                 const radius = Number.isFinite(Number(place.radius)) && Number(place.radius) > 0 ? Number(place.radius) : 150;
                 let layer = placeLayers.get(id);
                 if (!layer) {
-                  const safeName = escapeHTML(place.name);
-                  const icon = L.divIcon({ className: '', html: '<div class="place-pill"><span class="place-dot"></span>' + safeName + '</div>', iconSize: [116, 26], iconAnchor: [58, 13] });
+                  const icon = L.divIcon({ className: '', html: placeMarkerMarkup(place.symbol, !!place.selected, place.name), iconSize: [44, 48], iconAnchor: [22, 24] });
                   layer = {
-                    circle: L.circle([place.lat, place.lng], { radius: radius, color: '#800F2F', weight: 1, opacity: 0.75, fillColor: '#800F2F', fillOpacity: 0.12 }).addTo(map),
-                    marker: L.marker([place.lat, place.lng], { icon: icon, interactive: false, zIndexOffset: 100 }).addTo(map),
+                    circle: null,
+                    marker: L.marker([place.lat, place.lng], { icon: icon, interactive: true, bubblingMouseEvents: false, zIndexOffset: place.selected ? 180 : 120 }).addTo(map),
                     signature: signature
                   };
+                  layer.marker.on('click', function() { notify('savedPlace', { id: id }); });
                   placeLayers.set(id, layer);
-                } else if (layer.signature !== signature) {
-                  const safeName = escapeHTML(place.name);
-                  const icon = L.divIcon({ className: '', html: '<div class="place-pill"><span class="place-dot"></span>' + safeName + '</div>', iconSize: [116, 26], iconAnchor: [58, 13] });
-                  layer.circle.setLatLng([place.lat, place.lng]);
-                  layer.circle.setRadius(radius);
+                }
+                if (layer.signature !== signature) {
+                  const icon = L.divIcon({ className: '', html: placeMarkerMarkup(place.symbol, !!place.selected, place.name), iconSize: [44, 48], iconAnchor: [22, 24] });
                   layer.marker.setLatLng([place.lat, place.lng]);
                   layer.marker.setIcon(icon);
+                  layer.marker.setZIndexOffset(place.selected ? 180 : 120);
                   layer.signature = signature;
                 }
+                if (place.selected) {
+                  if (!layer.circle) layer.circle = L.circle([place.lat, place.lng], { radius: radius, color: '#800F2F', weight: 1, opacity: 0.75, fillColor: '#800F2F', fillOpacity: 0.12, interactive: false });
+                  layer.circle.setLatLng([place.lat, place.lng]).setRadius(radius);
+                  if (!map.hasLayer(layer.circle)) layer.circle.addTo(map);
+                } else if (layer.circle && map.hasLayer(layer.circle)) map.removeLayer(layer.circle);
               });
               Array.from(placeLayers.keys()).forEach(function(id) {
                 if (!visibleIDs.has(id)) {
                   const layer = placeLayers.get(id);
-                  map.removeLayer(layer.circle); map.removeLayer(layer.marker); placeLayers.delete(id);
+                  if (layer.circle && map.hasLayer(layer.circle)) map.removeLayer(layer.circle);
+                  map.removeLayer(layer.marker); placeLayers.delete(id);
                 }
               });
               updateOverlays(state);
@@ -760,7 +896,14 @@ public struct VietnamWebMapView: UIViewRepresentable {
                 map.removeLayer(window.partnerAccuracyCircle); window.partnerAccuracyCircle = null;
               }
               const points = [state.own, state.partner].filter(Boolean).map(function(pin) { return [pin.lat, pin.lng]; });
-              if (!didInitialCenter && !pendingRecenter && state.camera) {
+              if (state.recenter && state.selectedPlaceID) {
+                const selected = (state.places || []).find(function(place) { return String(place.id) === String(state.selectedPlaceID); });
+                if (selected) {
+                  pendingRecenter = false;
+                  didInitialCenter = true;
+                  map.flyTo([selected.lat, selected.lng], Math.max(15, map.getZoom()), { duration: 0.35 });
+                }
+              } else if (!didInitialCenter && !pendingRecenter && state.camera) {
                 didInitialCenter = true;
                 map.setView([state.camera.latitude, state.camera.longitude], state.camera.zoom, { animate: false });
               } else if (points.length && (!didInitialCenter || pendingRecenter)) {

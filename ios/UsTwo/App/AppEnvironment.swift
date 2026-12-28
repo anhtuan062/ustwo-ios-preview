@@ -502,9 +502,9 @@ public final class AppEnvironment {
             settings.locationMode = .smart
             settings.locationPrecision = .precise
             self.sharingSettings = settings
-            locationService.configure(coupleId: summary.id, settings: settings)
+            locationService.configure(coupleId: summary.id, ownerId: activeUserId, settings: settings)
         } else {
-            locationService.configure(coupleId: summary.id, settings: .privacyDefault)
+            locationService.configure(coupleId: summary.id, ownerId: activeUserId, settings: .privacyDefault)
         }
         #if !USTWO_PREVIEW
         await locationService.ensureDefaultSharingOnMapOpen()
@@ -522,7 +522,8 @@ public final class AppEnvironment {
                 )
                 locationService.seedPreviewOwnFix(
                     location: loc,
-                    liveExpiresAt: own.mode == .live ? own.liveExp : nil
+                    liveExpiresAt: own.mode == .live ? own.liveExp : nil,
+                    lastSuccessfulPublishAt: clock.now.addingTimeInterval(-120)
                 )
             }
         }
