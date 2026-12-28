@@ -1162,7 +1162,7 @@ public struct HomeTabView: View {
                             UsTwoHaptics.light()
                             presentQuickAddCalendarEvent()
                         } label: {
-                            Text("Lên lịch")
+                            Text("Thêm")
                                 .font(.caption2.weight(.semibold))
                                 .foregroundStyle(holidayTint)
                                 .padding(.horizontal, 9)
@@ -1170,7 +1170,7 @@ public struct HomeTabView: View {
                                 .background(Color(red: 0.96, green: 0.78, blue: 0.34).opacity(0.20), in: Capsule())
                         }
                         .buttonStyle(.plain)
-                        .accessibilityLabel("Lên lịch vào ngày \(homeSelectedDateTitle(selectedCalendarDate))")
+                        .accessibilityLabel("Thêm sự kiện cho ngày \(homeSelectedDateTitle(selectedCalendarDate))")
                     }
                     .padding(.vertical, 3)
                 }
@@ -1241,31 +1241,8 @@ public struct HomeTabView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .contextMenu {
-            Button {
-                UsTwoHaptics.light()
-                editingCalendarEvent = event
-            } label: {
-                Label("Chỉnh sửa", systemImage: "pencil")
-            }
-
-            Button(role: .destructive) {
-                UsTwoHaptics.light()
-                pendingDeleteCalendarEvent = event
-            } label: {
-                Label("Xóa", systemImage: "trash")
-            }
-        }
         .accessibilityLabel("\(event.title), \(isAnniversary ? "kỷ niệm hằng năm" : formatTimeHHmm(event.startsAt)). Mở chi tiết sự kiện.")
-        .accessibilityHint("Nhấn giữ để chỉnh sửa hoặc xóa mục lịch này.")
-        .accessibilityAction(named: Text("Chỉnh sửa")) {
-            UsTwoHaptics.light()
-            editingCalendarEvent = event
-        }
-        .accessibilityAction(named: Text("Xóa")) {
-            UsTwoHaptics.light()
-            pendingDeleteCalendarEvent = event
-        }
+        .accessibilityHint("Chạm để xem chi tiết, chỉnh sửa hoặc xóa sự kiện.")
     }
 
     private func homeSelectedDateTitle(_ date: Date) -> String {
@@ -2243,7 +2220,7 @@ public struct MomentFullScreenView: View {
 }
 
 /// Authorized Partner Quick Detail Sheet (opened when tapping partner avatar on Home or Moments).
-private struct HomeCalendarEventDetailSheet: View {
+struct HomeCalendarEventDetailSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     let event: CalendarEventItem

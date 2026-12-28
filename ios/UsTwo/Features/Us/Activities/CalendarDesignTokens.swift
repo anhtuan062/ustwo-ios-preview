@@ -218,13 +218,7 @@ struct CalendarEventAgendaRow: View {
     let event: CalendarEventItem
     let timeZone: TimeZone
     let onOpen: () -> Void
-    let onDelete: () -> Void
     var supportingText: String? = nil
-
-    @State private var isDeleteRevealed = false
-    @GestureState private var swipeTranslation: CGFloat = 0
-
-    private let deleteActionWidth: CGFloat = 78
 
     private var timeLabel: String {
         guard event.eventKind != "anniversary" else { return "Hằng năm" }
@@ -236,29 +230,7 @@ struct CalendarEventAgendaRow: View {
     }
 
     var body: some View {
-        ZStack(alignment: .trailing) {
-            Button {
-                withAnimation(.easeOut(duration: 0.2)) {
-                    isDeleteRevealed = false
-                }
-                onDelete()
-            } label: {
-                VStack(spacing: 4) {
-                    Image(systemName: "trash.fill")
-                        .font(.system(size: 15, weight: .semibold))
-                    Text("Xóa")
-                        .font(.caption2.weight(.semibold))
-                }
-                .foregroundStyle(.white)
-                .frame(width: deleteActionWidth, height: 60)
-                .background(CalendarDesignTokens.danger, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-            }
-            .buttonStyle(.plain)
-            .padding(.trailing, 4)
-            .opacity(isDeleteRevealed ? 1 : 0)
-            .allowsHitTesting(isDeleteRevealed)
-            .accessibilityHidden(!isDeleteRevealed)
-
+        Button(action: onOpen) {
             HStack(alignment: .top, spacing: 12) {
                 Text(timeLabel)
                     .font(.body.weight(.semibold))
@@ -300,44 +272,11 @@ struct CalendarEventAgendaRow: View {
             .frame(maxWidth: .infinity, minHeight: 60, alignment: .center)
             .background(CalendarDesignTokens.background)
             .contentShape(Rectangle())
-            .offset(x: rowOffset)
-            .onTapGesture {
-                if isDeleteRevealed {
-                    withAnimation(.easeOut(duration: 0.2)) {
-                        isDeleteRevealed = false
-                    }
-                } else {
-                    onOpen()
-                }
-            }
-            .simultaneousGesture(swipeGesture)
-            .accessibilityElement(children: .combine)
-            .accessibilityLabel("\(event.title), \(timeLabel)")
-            .accessibilityHint("Chạm để chỉnh sửa. Vuốt sang trái để xóa.")
-            .accessibilityAction(named: Text("Chỉnh sửa")) { onOpen() }
-            .accessibilityAction(named: Text("Xóa")) { onDelete() }
         }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(event.title), \(timeLabel)")
+        .accessibilityHint("Chạm để xem chi tiết, chỉnh sửa hoặc xóa sự kiện.")
         .frame(minHeight: 60, alignment: .center)
-    }
-
-    private var rowOffset: CGFloat {
-        let restingOffset = isDeleteRevealed ? -deleteActionWidth : 0
-        return min(0, max(-deleteActionWidth, restingOffset + swipeTranslation))
-    }
-
-    private var swipeGesture: some Gesture {
-        DragGesture(minimumDistance: 12)
-            .updating($swipeTranslation) { value, state, _ in
-                guard abs(value.translation.width) > abs(value.translation.height) else { return }
-                state = value.translation.width
-            }
-            .onEnded { value in
-                guard abs(value.translation.width) > abs(value.translation.height) else { return }
-                let restingOffset = isDeleteRevealed ? -deleteActionWidth : 0
-                let proposedOffset = restingOffset + value.translation.width
-                withAnimation(.easeOut(duration: 0.2)) {
-                    isDeleteRevealed = proposedOffset <= -deleteActionWidth * 0.45
-                }
-            }
     }
 }

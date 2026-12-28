@@ -17,16 +17,14 @@ private struct SharedListToast: Identifiable {
     var isError = false
 }
 
-/// U42–U45 — Lịch chung, Danh sách, Quỹ chung & Tổng kết
-/// - Lịch: shared calendar, selected-day agenda, and upcoming event editor.
-/// - Danh sách: category filter, quick-add bar at bottom, undo complete, convert item to calendar event.
+/// U42–U45 — Lịch chung, quỹ chung và tổng kết.
+/// Lịch dùng lịch tháng, mục cố định, chi tiết sự kiện và trình chỉnh sửa.
 /// - Quỹ chung: Vietnamese "120.000 đ" formatting, separate Thêm thu / Ghi chi buttons, inline validation for <= 0.
 /// - Tổng kết: REAL date-range filtering (Tuần / Tháng / Năm), optional hide-location toggle, preview before share, never mixes fund/private notes.
 public struct CalendarAndListsView: View {
     @Environment(AppEnvironment.self) private var env
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ScaledMetric(relativeTo: .headline) private var monthTitleSize = 19
-    @State private var tab = 0
     @State private var events: [CalendarEventItem] = []
     @State private var isLoadingCalendar = false
     @State private var hasLoadedCalendar = false
@@ -85,6 +83,9 @@ public struct CalendarAndListsView: View {
     @State private var bannerMessage: String?
     @State private var errorBanner: String?
     @State private var pendingDeleteEvent: CalendarEventItem?
+    @State private var selectedCalendarEvent: CalendarEventItem?
+    @State private var pendingCalendarEventEdit: CalendarEventItem?
+    @State private var pendingCalendarEventDelete: CalendarEventItem?
     @State private var pendingDeleteListItem: SharedListItem?
     @State private var deletingEventIDs: Set<UUID> = []
     @State private var creatingFromListItem: SharedListItem?
@@ -120,10 +121,6 @@ public struct CalendarAndListsView: View {
             CalendarDesignTokens.background.ignoresSafeArea()
 
             VStack(spacing: 0) {
-                CalendarSegmentedControl(selection: $tab, options: ["Lịch", "Danh sách"], reduceMotion: reduceMotion)
-                    .padding(.horizontal, 20)
-                    .padding(.vertical, 12)
-
                 if let errorBanner {
                     HStack {
                         Text(errorBanner)
@@ -150,11 +147,7 @@ public struct CalendarAndListsView: View {
                     .padding(.bottom, 6)
                 }
 
-                if tab == 0 {
-                    calendarSection
-                } else {
-                    listsSection
-                }
+                calendarSection
             }
         }
         .navigationTitle("Lịch chung")
@@ -165,18 +158,16 @@ public struct CalendarAndListsView: View {
         .toolbarColorScheme(.light, for: .navigationBar)
         .tint(CalendarDesignTokens.primary)
         .toolbar {
-            if tab == 0 {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        openNewEventEditor(defaultDate: selectedDate)
-                    } label: {
-                        Image(systemName: "plus")
-                            .font(.system(size: 21, weight: .regular))
-                            .foregroundStyle(CalendarDesignTokens.primary)
-                            .frame(width: 44, height: 44)
-                    }
-                    .accessibilityLabel("Thêm sự kiện")
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    openNewEventEditor(defaultDate: selectedDate)
+                } label: {
+                    Image(systemName: "plus")
+                        .font(.system(size: 21, weight: .regular))
+                        .foregroundStyle(CalendarDesignTokens.primary)
+                        .frame(width: 44, height: 44)
                 }
+                .accessibilityLabel("Thêm sự kiện")
             }
         }
         .sheet(isPresented: $showAddEventSheet) {
@@ -219,6 +210,20 @@ public struct CalendarAndListsView: View {
             ) { month, year in
                 selectMonth(month, year: year)
             }
+        }
+        .sheet(item: $selectedCalendarEvent, onDismiss: handleCalendarDetailDismissal) { event in
+            HomeCalendarEventDetailSheet(
+                event: event,
+                timeZone: env.couple?.timezone ?? "Asia/Ho_Chi_Minh",
+                onEdit: {
+                    pendingCalendarEventEdit = event
+                    selectedCalendarEvent = nil
+                },
+                onDelete: {
+                    pendingCalendarEventDelete = event
+                    selectedCalendarEvent = nil
+                }
+            )
         }
         .sheet(item: $editingListItem) { item in
             SharedListItemEditorSheet(
@@ -679,28 +684,19 @@ public struct CalendarAndListsView: View {
             }
 
             ForEach(dayHolidays) { holiday in
-                Button {
-                    openNewEventEditor(defaultDate: selectedDate)
-                } label: {
-                    HStack(spacing: 12) {
-                        Image(systemName: holiday.symbolName)
-                            .font(.system(size: 20))
-                            .foregroundStyle(CalendarDesignTokens.primary)
-                            .frame(width: 24)
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(holiday.title).font(.body.weight(.medium)).foregroundStyle(CalendarDesignTokens.textPrimary)
-                            Text(holiday.subtitle).font(.subheadline).foregroundStyle(CalendarDesignTokens.textSecondary)
-                        }
-                        Spacer(minLength: 8)
-                        Image(systemName: "chevron.right")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(CalendarDesignTokens.textTertiary)
+                HStack(spacing: 12) {
+                    Image(systemName: holiday.symbolName)
+                        .font(.system(size: 20))
+                        .foregroundStyle(CalendarDesignTokens.primary)
+                        .frame(width: 24)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(holiday.title).font(.body.weight(.medium)).foregroundStyle(CalendarDesignTokens.textPrimary)
+                        Text(holiday.subtitle).font(.subheadline).foregroundStyle(CalendarDesignTokens.textSecondary)
                     }
-                    .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
-                    .contentShape(Rectangle())
+                    Spacer(minLength: 0)
                 }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Thêm sự kiện vào lịch cho ngày lễ \(holiday.title), \(selectedDayTitle(selectedDate))")
+                .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
+                .accessibilityElement(children: .combine)
             }
 
             if dayEvents.isEmpty && daySpecials.isEmpty && dayHolidays.isEmpty {
@@ -720,8 +716,7 @@ public struct CalendarAndListsView: View {
                     CalendarEventAgendaRow(
                         event: event,
                         timeZone: TimeZone(identifier: event.timeZoneIdentifier ?? env.couple?.timezone ?? "Asia/Ho_Chi_Minh") ?? gregorianCal.timeZone,
-                        onOpen: { openEditEventEditor(event) },
-                        onDelete: { pendingDeleteEvent = event },
+                        onOpen: { selectedCalendarEvent = event },
                         supportingText: event.eventKind == "anniversary"
                             ? "\(annualSubtitle(for: event)) · \(annualCountdownLabel(for: event.startsAt))"
                             : nil
@@ -730,17 +725,6 @@ public struct CalendarAndListsView: View {
                 }
             }
 
-            Button { openNewEventEditor(defaultDate: selectedDate) } label: {
-                HStack(spacing: 12) {
-                    Image(systemName: "plus").font(.system(size: 20))
-                    Text("Thêm").font(.body.weight(.medium))
-                    Spacer()
-                }
-                .foregroundStyle(CalendarDesignTokens.primary)
-                .frame(minHeight: 48)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
         }
         .padding(.top, 8)
     }
@@ -760,8 +744,7 @@ public struct CalendarAndListsView: View {
                         CalendarEventAgendaRow(
                             event: event,
                             timeZone: TimeZone(identifier: event.timeZoneIdentifier ?? env.couple?.timezone ?? "Asia/Ho_Chi_Minh") ?? gregorianCal.timeZone,
-                            onOpen: { openEditEventEditor(event) },
-                            onDelete: { pendingDeleteEvent = event }
+                            onOpen: { selectedCalendarEvent = event }
                         )
                         Divider().overlay(CalendarDesignTokens.divider)
                     }
@@ -956,6 +939,17 @@ public struct CalendarAndListsView: View {
         newEventDate = ev.startsAt
         newEventIsImportant = (ev.eventKind == "anniversary")
         showAddEventSheet = true
+    }
+
+    private func handleCalendarDetailDismissal() {
+        if let event = pendingCalendarEventEdit {
+            pendingCalendarEventEdit = nil
+            openEditEventEditor(event)
+        }
+        if let event = pendingCalendarEventDelete {
+            pendingCalendarEventDelete = nil
+            pendingDeleteEvent = event
+        }
     }
 
     private func saveCalendarEvent(_ event: CalendarEventItem, isEditing: Bool = false) async throws -> Bool {
