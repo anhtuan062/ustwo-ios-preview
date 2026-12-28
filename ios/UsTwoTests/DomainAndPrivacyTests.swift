@@ -322,6 +322,13 @@ final class DomainAndPrivacyTests: XCTestCase {
         XCTAssertNil(gate.evaluate(momentId: momA, imageLoaded: true, isPrimaryOrFullScreen: false, appActive: true, isUnlocked: true, isObscuredBySheet: false, visibleFraction: 1.0, now: t0))
         XCTAssertNil(gate.evaluate(momentId: momA, imageLoaded: true, isPrimaryOrFullScreen: false, appActive: true, isUnlocked: true, isObscuredBySheet: false, visibleFraction: 1.0, now: t0.addingTimeInterval(2.0)))
 
+        // A thumbnail is not proof the full hero image is rendered. The timer must restart when it fails to load.
+        XCTAssertNil(gate.evaluate(momentId: momA, imageLoaded: false, isPrimaryOrFullScreen: true, appActive: true, isUnlocked: true, isObscuredBySheet: false, visibleFraction: 1.0, now: t0))
+        XCTAssertNil(gate.evaluate(momentId: momA, imageLoaded: true, isPrimaryOrFullScreen: true, appActive: true, isUnlocked: true, isObscuredBySheet: false, visibleFraction: 0.85, now: t0.addingTimeInterval(0.9)))
+        XCTAssertNil(gate.evaluate(momentId: momA, imageLoaded: true, isPrimaryOrFullScreen: true, appActive: true, isUnlocked: true, isObscuredBySheet: false, visibleFraction: 0.85, now: t0.addingTimeInterval(1.8)))
+        XCTAssertEqual(gate.evaluate(momentId: momA, imageLoaded: true, isPrimaryOrFullScreen: true, appActive: true, isUnlocked: true, isObscuredBySheet: false, visibleFraction: 0.85, now: t0.addingTimeInterval(1.9)), momA)
+        gate.reset()
+
         // Start primary display at t0 -> at +0.9s NOT yet seen
         XCTAssertNil(gate.evaluate(momentId: momA, imageLoaded: true, isPrimaryOrFullScreen: true, appActive: true, isUnlocked: true, isObscuredBySheet: false, visibleFraction: 0.85, now: t0))
         XCTAssertNil(gate.evaluate(momentId: momA, imageLoaded: true, isPrimaryOrFullScreen: true, appActive: true, isUnlocked: true, isObscuredBySheet: false, visibleFraction: 0.85, now: t0.addingTimeInterval(0.9)))

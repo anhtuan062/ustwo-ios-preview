@@ -266,6 +266,14 @@ private struct PreviewControlPanelSheet: View {
     private func applyScenario(_ sc: PreviewScenario) async {
         guard let gw = env.gateway as? PreviewBackendGateway else { return }
         await gw.store.applyScenario(sc)
+        env.moments = []
+        env.partnerMoments = []
+        env.hasMorePartnerMoments = false
+        env.isLoadingPartnerMomentsPage = false
+        env.partnerMomentHistoryLoadError = nil
+        env.seenMomentIds = []
+        env.unseenPartnerMomentCount = 0
+        env.selectedHomeMomentId = nil
         env.messages = []
         env.lastSeq = 0
         await env.verifyDeviceAndLoadCouple()

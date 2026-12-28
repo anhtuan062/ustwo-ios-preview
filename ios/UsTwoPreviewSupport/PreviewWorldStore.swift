@@ -19,6 +19,11 @@ public enum PreviewRole: String, CaseIterable, Sendable {
 public enum PreviewScenario: String, CaseIterable, Identifiable, Sendable {
     case paired = "Đã ghép đầy đủ (chuẩn V6)"
     case longHistory125 = "Lịch sử dài (125+ ảnh đối phương)"
+    case momentsPartnerOnly = "Khoảnh khắc: Chỉ người kia"
+    case momentsMineOnly = "Khoảnh khắc: Chỉ của bạn"
+    case momentsLongCaption = "Khoảnh khắc: Chú thích dài"
+    case moments45Unseen = "Khoảnh khắc: 45 chưa xem"
+    case moments125Unseen = "Khoảnh khắc: 125 chưa xem"
     case firstTime = "Lần đầu đăng nhập"
     case pendingConfirm = "Chờ xác nhận ghép đôi"
     case emptyPhotos = "Chưa có ảnh"
@@ -553,6 +558,25 @@ public actor PreviewWorldStore {
                 }
             }
             moments.sort { ($0.createdAt, $0.id.uuidString) > ($1.createdAt, $1.id.uuidString) }
+        case .momentsPartnerOnly:
+            moments.removeAll { $0.senderId == activeRole.userId }
+        case .momentsMineOnly:
+            moments.removeAll { $0.senderId == activeRole.partner.userId }
+            seenMomentIdsByRole[activeRole] = []
+        case .momentsLongCaption:
+            if let index = moments.firstIndex(where: { $0.senderId == activeRole.partner.userId }) {
+                let item = moments[index]
+                moments[index] = MomentItem(
+                    id: item.id, coupleId: item.coupleId, senderId: item.senderId, mediaId: item.mediaId,
+                    caption: String(repeating: "Một buổi chiều bình yên bên Hồ Tây, mình muốn lưu lại khoảnh khắc này cùng bạn. ", count: 4),
+                    allowWidget: item.allowWidget, recalledAt: item.recalledAt, createdAt: item.createdAt,
+                    localThumbnailData: item.localThumbnailData, isSeenByViewer: item.isSeenByViewer
+                )
+            }
+        case .moments45Unseen:
+            seedMomentsForUnseenPreview(totalCount: 45, unseenCount: 45)
+        case .moments125Unseen:
+            seedMomentsForUnseenPreview(totalCount: 125, unseenCount: 125)
         case .firstTime:
             coupleStatus = "pending"
             confirmedRoles = []
@@ -597,6 +621,27 @@ public actor PreviewWorldStore {
             coupleStatus = "disconnected"
             confirmedRoles = []
         }
+    }
+
+    private func seedMomentsForUnseenPreview(totalCount: Int, unseenCount: Int) {
+        moments.removeAll()
+        seenMomentIdsByRole[activeRole] = []
+        let partnerId = activeRole.partner.userId
+        for index in 0..<totalCount {
+            let mediaId = UUID()
+            let photo = PreviewAssetFactory.makeSamplePhoto(index: index, title: "Khoảnh khắc #\(index + 1)")
+            mediaBlobs[mediaId] = photo
+            let isSeen = index >= unseenCount
+            let id = UUID()
+            moments.append(MomentItem(
+                id: id, coupleId: coupleId, senderId: partnerId, mediaId: mediaId,
+                caption: "Khoảnh khắc #\(index + 1)", allowWidget: true, recalledAt: nil,
+                createdAt: clock.now.addingTimeInterval(Double(-index * 300)),
+                localThumbnailData: photo, isSeenByViewer: isSeen
+            ))
+            if isSeen { seenMomentIdsByRole[activeRole, default: []].insert(id) }
+        }
+        moments.sort { ($0.createdAt, $0.id.uuidString) > ($1.createdAt, $1.id.uuidString) }
     }
 
     public func scheduleAutoReplyIfEnabled(triggerRole: PreviewRole, replyText: String) {

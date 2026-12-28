@@ -95,6 +95,7 @@ public final class AppEnvironment {
     public var partnerMoments: [MomentItem] = []
     public var hasMorePartnerMoments: Bool = false
     public var isLoadingPartnerMomentsPage: Bool = false
+    public var partnerMomentHistoryLoadError: String?
     public var seenMomentIds: Set<UUID> = []
     public var unseenPartnerMomentCount: Int = 0
     public var selectedHomeMomentId: UUID?
@@ -115,6 +116,8 @@ public final class AppEnvironment {
     public var savedMomentIds: Set<UUID> = []
     public var momentReactions: [UUID: [UUID: String]] = [:]
     public var unreadLettersCount: Int = 0
+    /// Distinguishes fully downloaded moment media from thumbnails cached with list pages.
+    private var fullResolutionMediaIds: Set<UUID> = []
 
     /// Optional user-provided Google Maps JS API key (stored in Keychain; empty -> free OSM Vietnam map with Hoàng Sa & Trường Sa).
     public var googleMapsApiKey: String {
@@ -343,9 +346,19 @@ public final class AppEnvironment {
         }
         if let data = try? await gateway.fetchMediaData(mediaId: mediaId) {
             mediaCache[mediaId] = data
+            fullResolutionMediaIds.insert(mediaId)
             return data
         }
         return nil
+    }
+
+    /// Loads the authorized full asset even when a thumbnail with the same ID is already cached.
+    public func loadFullResolutionMomentMediaData(mediaId: UUID) async -> Data? {
+        if fullResolutionMediaIds.contains(mediaId), let cached = mediaCache[mediaId] { return cached }
+        guard let data = try? await gateway.fetchMediaData(mediaId: mediaId) else { return nil }
+        mediaCache[mediaId] = data
+        fullResolutionMediaIds.insert(mediaId)
+        return data
     }
 
     // MARK: - Auth & Device Lifecycle
@@ -423,6 +436,7 @@ public final class AppEnvironment {
         locationService.clearPartnerState()
         realtime.detach()
         mediaCache.removeAll()
+        fullResolutionMediaIds.removeAll()
         widgetStore.wipeAll()
         reloadWidgetsIfEnabled()
         couple?.status = "disconnected"
@@ -455,6 +469,7 @@ public final class AppEnvironment {
         syncEngine.purgeAllPendingForUserSwitchOrRevoke()
         mediaStore.purgeAll()
         mediaCache.removeAll()
+        fullResolutionMediaIds.removeAll()
         widgetStore.wipeAll()
         reloadWidgetsIfEnabled()
         moments = []
@@ -608,7 +623,7 @@ public final class AppEnvironment {
 
             self.moments = fetchedMoments.filter { $0.recalledAt == nil }
             for m in self.moments {
-                if let d = m.localThumbnailData { mediaCache[m.mediaId] = d }
+                if let d = m.localThumbnailData, !fullResolutionMediaIds.contains(m.mediaId) { mediaCache[m.mediaId] = d }
             }
 
             mergePartnerMomentsPage(fetchedPartnerPage, isRefreshHead: true)
@@ -795,7 +810,7 @@ public final class AppEnvironment {
         let previousNewestId = partnerMoments.first?.id
         var byId = Dictionary(uniqueKeysWithValues: partnerMoments.map { ($0.id, $0) })
         for item in page.items where item.recalledAt == nil {
-            if let d = item.localThumbnailData { mediaCache[item.mediaId] = d }
+            if let d = item.localThumbnailData, !fullResolutionMediaIds.contains(item.mediaId) { mediaCache[item.mediaId] = d }
             byId[item.id] = item
         }
         // Remove any recalled moments reported missing only when explicitly recalled
@@ -832,7 +847,8 @@ public final class AppEnvironment {
         self.unseenPartnerMomentCount = max(adjustedServerUnseen, localUnseenInLoaded)
 
         // Preserve user's current selection if valid; never yank them away while reading older photo or typing!
-        if let currentId = selectedHomeMomentId, merged.contains(where: { $0.id == currentId }) {
+        if let currentId = selectedHomeMomentId,
+           merged.contains(where: { $0.id == currentId }) || moments.contains(where: { $0.id == currentId && $0.recalledAt == nil }) {
             if let newest = merged.first, let prev = previousNewestId, newest.id != prev, currentId != newest.id {
                 pendingIncomingPartnerCountBanner += 1
             }
@@ -845,7 +861,10 @@ public final class AppEnvironment {
     @discardableResult
     public func loadMorePartnerMoments(pageSize: Int = 30) async -> Bool {
         guard let couple, hasMorePartnerMoments, !isLoadingPartnerMomentsPage else { return false }
-        guard let oldest = partnerMoments.last else { return false }
+        guard let oldest = partnerMoments.last else {
+            partnerMomentHistoryLoadError = "Chưa tải được lịch sử khoảnh khắc. Hãy thử lại."
+            return false
+        }
         isLoadingPartnerMomentsPage = true
         defer { isLoadingPartnerMomentsPage = false }
         do {
@@ -857,8 +876,12 @@ public final class AppEnvironment {
             )
             mergePartnerMomentsPage(page, isRefreshHead: false)
             self.hasMorePartnerMoments = page.hasMore
+            partnerMomentHistoryLoadError = page.items.isEmpty && page.hasMore
+                ? "Chưa tải được lịch sử khoảnh khắc. Hãy thử lại."
+                : nil
             return !page.items.isEmpty
         } catch {
+            partnerMomentHistoryLoadError = "Chưa tải được lịch sử khoảnh khắc. Kiểm tra kết nối rồi thử lại."
             return false
         }
     }
@@ -887,17 +910,24 @@ public final class AppEnvironment {
 
     /// Jumps to the oldest unseen partner moment across full history (auto-paginating older pages if needed — V6-03/V6-05).
     public func jumpToOldestUnseenPartnerMoment() async -> UUID? {
+        partnerMomentHistoryLoadError = nil
         while hasMorePartnerMoments && partnerMoments.filter({ !seenMomentIds.contains($0.id) }).count < unseenPartnerMomentCount {
+            let previousOldestId = partnerMoments.last?.id
             let loaded = await loadMorePartnerMoments(pageSize: 40)
-            if !loaded { break }
+            if !loaded {
+                if hasMorePartnerMoments || partnerMomentHistoryLoadError != nil {
+                    partnerMomentHistoryLoadError = partnerMomentHistoryLoadError ?? "Chưa tải đủ lịch sử để tìm khoảnh khắc cũ nhất. Hãy thử lại."
+                    return nil
+                }
+                break
+            }
+            if hasMorePartnerMoments, partnerMoments.last?.id == previousOldestId {
+                partnerMomentHistoryLoadError = "Chưa tải thêm được khoảnh khắc cũ hơn. Hãy thử lại."
+                return nil
+            }
         }
         // Chronological oldest unseen (partnerMoments is newest-first, so .last unseen is oldest!)
-        if let oldestUnseen = partnerMoments.reversed().first(where: { !seenMomentIds.contains($0.id) }) {
-            selectedHomeMomentId = oldestUnseen.id
-            focusedMomentId = oldestUnseen.id
-            return oldestUnseen.id
-        }
-        return nil
+        return partnerMoments.reversed().first(where: { $0.recalledAt == nil && !seenMomentIds.contains($0.id) })?.id
     }
 
     /// Resolves real linked chat message ID for any moment (even outside current Chat page — V6 Section 4.3 / V6-06).
@@ -923,6 +953,7 @@ public final class AppEnvironment {
         try await gateway.updateCoupleCover(coupleId: couple.id, mediaId: mediaId)
         self.couple?.coverMediaId = mediaId
         self.mediaCache[mediaId] = processed.fullJpegData
+        fullResolutionMediaIds.insert(mediaId)
     }
 
     /// Updates self profile avatar & persists across relaunch.
@@ -939,6 +970,7 @@ public final class AppEnvironment {
         try await gateway.updateProfileAvatar(mediaId: mediaId)
         self.couple?.selfAvatarMediaId = mediaId
         self.mediaCache[mediaId] = processed.fullJpegData
+        fullResolutionMediaIds.insert(mediaId)
     }
 
     public func mergeMessages(_ incoming: [ChatMessageItem]) {

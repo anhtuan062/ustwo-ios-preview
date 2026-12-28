@@ -1840,24 +1840,33 @@ public struct MomentImageView: View {
     let contentMode: ContentMode
     let autoplayVideo: Bool
     let isVideoActive: Bool
+    let requiresFullResolutionForLoad: Bool
+    let allowsRemoteLoad: Bool
     let onLoadedChange: ((Bool) -> Void)?
     @State private var loadedData: Data?
     @State private var loadedMediaId: UUID?
     @State private var videoPosterImage: UIImage?
     @State private var cachedVideoURL: URL?
     @State private var isVideoMuted: Bool = true
+    @State private var isMediaLoading = false
+    @State private var mediaLoadFailed = false
+    @State private var retryAttempt = 0
 
     public init(
         moment: MomentItem,
         contentMode: ContentMode = .fill,
         autoplayVideo: Bool = false,
         isVideoActive: Bool = true,
+        requiresFullResolutionForLoad: Bool = false,
+        allowsRemoteLoad: Bool = true,
         onLoadedChange: ((Bool) -> Void)? = nil
     ) {
         self.moment = moment
         self.contentMode = contentMode
         self.autoplayVideo = autoplayVideo
         self.isVideoActive = isVideoActive
+        self.requiresFullResolutionForLoad = requiresFullResolutionForLoad
+        self.allowsRemoteLoad = allowsRemoteLoad
         self.onLoadedChange = onLoadedChange
     }
 
@@ -1886,7 +1895,14 @@ public struct MomentImageView: View {
                         let resolvedVideoURL = (loadedMediaId == moment.mediaId ? cachedVideoURL : nil) ?? ensureTempVideoURL(for: data)
                         if autoplayVideo, let url = resolvedVideoURL {
                             ZStack(alignment: .topLeading) {
-                                SquareVideoLoopView(videoURL: url, isMuted: isVideoMuted, isPlayingActive: isVideoActive)
+                                SquareVideoLoopView(
+                                    videoURL: url,
+                                    isMuted: isVideoMuted,
+                                    isPlayingActive: isVideoActive,
+                                    onFirstFrameReady: {
+                                        if requiresFullResolutionForLoad { onLoadedChange?(true) }
+                                    }
+                                )
                                     .id(url)
                                     .frame(width: geo.size.width, height: geo.size.height)
                                     .clipped()
@@ -1967,31 +1983,80 @@ public struct MomentImageView: View {
                             .foregroundStyle(UsTwoTheme.textSecondary)
                     }
                 } else {
-                    Image(systemName: "photo")
-                        .font(.title2)
-                        .foregroundStyle(UsTwoTheme.textSecondary)
+                    if isMediaLoading {
+                        ProgressView().tint(UsTwoTheme.textSecondary)
+                    } else {
+                        Image(systemName: "photo")
+                            .font(.title2)
+                            .foregroundStyle(UsTwoTheme.textSecondary)
+                    }
+                }
+
+                if mediaLoadFailed {
+                    VStack {
+                        Spacer()
+                        HStack(spacing: 8) {
+                            Image(systemName: "exclamationmark.triangle")
+                                .font(.system(size: 12, weight: .semibold))
+                            Text("Không tải được khoảnh khắc")
+                                .font(.caption.weight(.medium))
+                                .lineLimit(1)
+                            Spacer(minLength: 4)
+                            Button("Thử lại") {
+                                UsTwoHaptics.light()
+                                retryAttempt &+= 1
+                            }
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.white)
+                        }
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 9)
+                        .background(Color.black.opacity(0.68))
+                        .clipShape(Capsule())
+                        .padding(10)
+                    }
                 }
             }
             .frame(width: geo.size.width, height: geo.size.height)
             .clipped()
         }
         .onAppear {
-            if activeData != nil { onLoadedChange?(true) }
+            if requiresFullResolutionForLoad {
+                if loadedMediaId == moment.mediaId,
+                   let loadedData,
+                   !CameraMediaProcessor.isMP4VideoData(loadedData),
+                   UIImage(data: loadedData) != nil {
+                    onLoadedChange?(true)
+                }
+            } else if activeData != nil {
+                onLoadedChange?(true)
+            }
         }
-        .task(id: moment.mediaId) {
+        .task(id: "\(moment.mediaId.uuidString)-\(retryAttempt)") {
             let expectedId = moment.mediaId
             videoPosterImage = nil
             cachedVideoURL = nil
+            loadedData = nil
+            loadedMediaId = nil
+            isMediaLoading = true
+            mediaLoadFailed = false
+            onLoadedChange?(false)
+            if !allowsRemoteLoad {
+                loadedMediaId = expectedId
+                isMediaLoading = false
+                return
+            }
             let resolved: Data?
-            if let existing = moment.localThumbnailData ?? env.mediaCache[expectedId] {
+            if requiresFullResolutionForLoad {
+                resolved = await env.loadFullResolutionMomentMediaData(mediaId: expectedId)
+            } else if let existing = moment.localThumbnailData ?? env.mediaCache[expectedId] {
                 resolved = existing
             } else {
-                loadedData = nil
-                loadedMediaId = nil
-                onLoadedChange?(false)
                 resolved = await env.loadMediaData(mediaId: expectedId)
             }
             guard !Task.isCancelled, expectedId == moment.mediaId else { return }
+            isMediaLoading = false
             loadedMediaId = expectedId
             loadedData = resolved
             if let data = resolved, CameraMediaProcessor.isMP4VideoData(data) {
@@ -2000,7 +2065,21 @@ public struct MomentImageView: View {
                     videoPosterImage = UIImage(data: thumbBytes)
                 }
             }
-            onLoadedChange?(resolved != nil)
+            let hasRenderableMedia: Bool = {
+                guard let data = resolved else { return false }
+                if CameraMediaProcessor.isMP4VideoData(data) {
+                    return cachedVideoURL != nil || !autoplayVideo
+                }
+                return UIImage(data: data) != nil
+            }()
+            mediaLoadFailed = !hasRenderableMedia
+            if requiresFullResolutionForLoad, let data = resolved, CameraMediaProcessor.isMP4VideoData(data) {
+                // The hero reports ready only after AVPlayerLayer displays a decoded frame.
+            } else if requiresFullResolutionForLoad {
+                onLoadedChange?(hasRenderableMedia)
+            } else {
+                onLoadedChange?(hasRenderableMedia)
+            }
         }
     }
 }

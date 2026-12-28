@@ -33,18 +33,30 @@ final class UsTwoJourneyUITests: XCTestCase {
 
         // Open the latest (08:20) partner photo. Once it is fully visible for >=1 second, two remain.
         unseenBtn.tap()
-        let captureUnread = app.buttons.matching(NSPredicate(format: "label CONTAINS 'chưa xem'")).firstMatch
-        let twoUnreadPred = NSPredicate(format: "label CONTAINS '2 chưa xem'")
+        let captureUnread = app.buttons["capture_unseen_button"]
+        let twoUnreadPred = NSPredicate(format: "label CONTAINS '2 khoảnh khắc chưa xem'")
         let twoUnreadExp = XCTNSPredicateExpectation(predicate: twoUnreadPred, object: captureUnread)
         XCTAssertEqual(XCTWaiter.wait(for: [twoUnreadExp], timeout: 4.5), .completed, "V6-02: Moments feed must decrement to two unread after 08:20 qualifies (>=1s).")
+        attachScreenshot(name: "C01-Moments-Feed")
+
+        // C02: The sender selector is anchored below the filter label and exposes all three real roles.
+        let filterButton = app.buttons["moment_sender_filter_button"]
+        XCTAssertTrue(filterButton.exists, "C02: Sender filter control must be visible in the Moments header.")
+        filterButton.tap()
+        XCTAssertTrue(app.buttons["moment_filter_option_all"].waitForExistence(timeout: 3))
+        XCTAssertTrue(app.buttons["moment_filter_option_partner"].exists)
+        XCTAssertTrue(app.buttons["moment_filter_option_mine"].exists)
+        attachScreenshot(name: "C02-Moments-Sender-Filter")
+        app.buttons["moment_filter_option_all"].tap()
 
         // V6-03: Tap "2 chưa xem" -> jumps to oldest unseen (08:12), waits >=1s -> decrements to 1,
         // tap again -> 08:16 -> disappears!
         XCTAssertTrue(captureUnread.exists, "V6-03: Capture must expose the unread-moments control.")
         captureUnread.tap()
-        let oneUnreadPred = NSPredicate(format: "label CONTAINS '1 chưa xem'")
+        let oneUnreadPred = NSPredicate(format: "label CONTAINS '1 khoảnh khắc chưa xem'")
         let oneUnreadExp = XCTNSPredicateExpectation(predicate: oneUnreadPred, object: captureUnread)
         XCTAssertEqual(XCTWaiter.wait(for: [oneUnreadExp], timeout: 4.5), .completed, "V6-03: 1 unseen moment (08:16) should remain after viewing 08:12 >=1s.")
+        attachScreenshot(name: "C03-Moments-Oldest-Unseen")
         captureUnread.tap()
         let zeroUnreadPred = NSPredicate(format: "exists == false")
         let zeroUnreadExp = XCTNSPredicateExpectation(predicate: zeroUnreadPred, object: captureUnread)
