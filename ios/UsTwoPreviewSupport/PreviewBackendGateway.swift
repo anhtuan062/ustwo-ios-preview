@@ -350,14 +350,45 @@ public final class PreviewBackendGateway: BackendGatewayProtocol, @unchecked Sen
         await store.cancelPreviewDuoSession(sessionId: sessionId)
     }
 
-    public func fetchSavedPlaces() async throws -> [SavedPlaceItem] { await store.savedPlaces }
+    public func fetchSavedPlaces() async throws -> [SavedPlaceItem] {
+        try await simulateNetworkChecks()
+        let role = await store.activeRole
+        return await store.savedPlacesByRole[role] ?? []
+    }
+    public func fetchSavedPlaces(coupleId: UUID) async throws -> [SavedPlaceItem] {
+        guard coupleId == store.coupleId else { throw BackendError.forbidden("Địa điểm không thuộc cặp đôi hiện tại.") }
+        try await simulateNetworkChecks()
+        let role = await store.activeRole
+        return await store.savedPlacesByRole[role] ?? []
+    }
     public func savePlace(coupleId: UUID, place: SavedPlaceItem) async throws {
         try await simulateNetworkChecks(isWrite: true)
         await store.addSavedPlace(place)
     }
+    public func createSavedPlace(coupleId: UUID, place: SavedPlaceItem) async throws {
+        guard coupleId == store.coupleId else { throw BackendError.forbidden("Địa điểm không thuộc cặp đôi hiện tại.") }
+        try await simulateNetworkChecks(isWrite: true)
+        await store.addSavedPlace(place)
+    }
+    public func updateSavedPlace(coupleId: UUID, place: SavedPlaceItem) async throws {
+        guard coupleId == store.coupleId else { throw BackendError.forbidden("Địa điểm không thuộc cặp đôi hiện tại.") }
+        try await simulateNetworkChecks(isWrite: true)
+        guard await store.updateSavedPlace(place) else {
+            throw BackendError.forbidden("Địa điểm đã bị xóa hoặc bạn không còn quyền chỉnh sửa.")
+        }
+    }
     public func deleteSavedPlace(id: UUID) async throws {
         try await simulateNetworkChecks(isWrite: true)
-        await store.removeSavedPlace(id: id)
+        guard await store.removeSavedPlace(id: id) else {
+            throw BackendError.forbidden("Địa điểm không còn tồn tại.")
+        }
+    }
+    public func deleteSavedPlace(coupleId: UUID, id: UUID) async throws {
+        guard coupleId == store.coupleId else { throw BackendError.forbidden("Địa điểm không thuộc cặp đôi hiện tại.") }
+        try await simulateNetworkChecks(isWrite: true)
+        guard await store.removeSavedPlace(id: id) else {
+            throw BackendError.forbidden("Địa điểm không còn tồn tại.")
+        }
     }
     public func fetchCalendarEvents(coupleId: UUID) async throws -> [CalendarEventItem] { await store.calendarEvents }
     public func addCalendarEvent(coupleId: UUID, event: CalendarEventItem) async throws {
@@ -681,11 +712,21 @@ extension PreviewWorldStore {
             sharingByRole[partner]?.locationMode = .private
             return PartnerLocationDTO(shared: false, hasFix: false, mode: .private, precisionLevel: nil, latitude: nil, longitude: nil, accuracyMeters: nil, speedMps: nil, headingDeg: nil, placeLabel: nil, measuredAt: nil, receivedAt: nil, expiresAt: nil, liveExpiresAt: nil)
         }
+        let matchedPlaceName = SavedPlaceMatcher.match(
+            latitude: loc.lat,
+            longitude: loc.lng,
+            accuracyMeters: loc.acc,
+            measuredAt: loc.measuredAt,
+            precisionLevel: settings.locationPrecision,
+            now: clock.now,
+            places: savedPlacesByRole[partner] ?? []
+        )
         return PartnerLocationDTO(
             shared: true, hasFix: true, mode: loc.mode, precisionLevel: settings.locationPrecision,
             latitude: loc.lat, longitude: loc.lng, accuracyMeters: loc.acc, speedMps: nil, headingDeg: nil,
             placeLabel: loc.place, measuredAt: loc.measuredAt, receivedAt: clock.now,
-            expiresAt: clock.now.addingTimeInterval(1800), liveExpiresAt: loc.liveExp
+            expiresAt: clock.now.addingTimeInterval(1800), liveExpiresAt: loc.liveExp,
+            matchedPlaceName: matchedPlaceName
         )
     }
 
@@ -833,7 +874,18 @@ extension PreviewWorldStore {
         letters[idx].voucherRedeemedAt = clock.now
     }
 
-    func addSavedPlace(_ place: SavedPlaceItem) { savedPlaces.append(place) }
+    func addSavedPlace(_ place: SavedPlaceItem) {
+        guard !savedPlacesByRole[activeRole, default: []].contains(where: { $0.id == place.id }) else { return }
+        savedPlaces.append(place)
+        savedPlacesByRole[activeRole] = savedPlaces
+    }
+
+    func updateSavedPlace(_ place: SavedPlaceItem) -> Bool {
+        guard let index = savedPlaces.firstIndex(where: { $0.id == place.id }) else { return false }
+        savedPlaces[index] = place
+        savedPlacesByRole[activeRole] = savedPlaces
+        return true
+    }
     func addCalendarEvent(_ ev: CalendarEventItem) {
         if let idx = calendarEvents.firstIndex(where: { $0.id == ev.id }) {
             calendarEvents[idx] = ev
@@ -1125,8 +1177,11 @@ extension PreviewWorldStore {
         }
     }
 
-    func removeSavedPlace(id: UUID) {
+    func removeSavedPlace(id: UUID) -> Bool {
+        let oldCount = savedPlaces.count
         savedPlaces.removeAll { $0.id == id }
+        savedPlacesByRole[activeRole] = savedPlaces
+        return savedPlaces.count != oldCount
     }
 
     func updatePreviewCalendarRSVP(eventId: UUID, status: String) {

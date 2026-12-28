@@ -88,6 +88,8 @@ public final class AppEnvironment {
     public var sharedListsSnapshot: [SharedListItem]?
     private var activitySnapshotCoupleId: UUID?
     private var sharedListsSnapshotGeneration: UInt64 = 0
+    private var savedPlacesSnapshotCoupleId: UUID?
+    private var savedPlacesSnapshotOwnerId: UUID?
 
     // V6 Home Partner-Only Paginated Stream & Viewer-Private Seen State (Section 4.2 & 4.3)
     public var partnerMoments: [MomentItem] = []
@@ -108,6 +110,8 @@ public final class AppEnvironment {
     public var focusedLetterId: UUID?
     public var lastSeq: Int64 = 0
     public var recentTouches: [TouchEventItem] = []
+    /// Owner-only saved places used by the map and its editor; never used to label the partner.
+    public var savedPlaces: [SavedPlaceItem] = []
     public var savedMomentIds: Set<UUID> = []
     public var momentReactions: [UUID: [UUID: String]] = [:]
     public var unreadLettersCount: Int = 0
@@ -562,6 +566,13 @@ public final class AppEnvironment {
 
     public func refreshDelta() async {
         guard authRoute == .ready, let couple else { return }
+        let savedPlacesOwnerId = activeUserId
+        if savedPlacesSnapshotCoupleId != couple.id || savedPlacesSnapshotOwnerId != savedPlacesOwnerId {
+            savedPlaces = []
+            savedPlacesSnapshotCoupleId = couple.id
+            savedPlacesSnapshotOwnerId = savedPlacesOwnerId
+            autoStatus.updateSavedPlaces([])
+        }
         sharedListsSnapshotGeneration &+= 1
         let sharedListsRequestGeneration = sharedListsSnapshotGeneration
         if activitySnapshotCoupleId != couple.id {
@@ -580,7 +591,7 @@ public final class AppEnvironment {
             async let touchesList = gateway.fetchRecentTouches(coupleId: couple.id, limit: 30)
             async let calendarList = gateway.fetchCalendarEvents(coupleId: couple.id)
             async let sharedListsList = gateway.fetchSharedLists(coupleId: couple.id)
-            async let savedPlacesList = gateway.fetchSavedPlaces()
+            async let savedPlacesList = gateway.fetchSavedPlaces(coupleId: couple.id)
 
             let fetchedMoments = try await newMoments
             let fetchedPartnerPage = try await partnerPage
@@ -592,7 +603,7 @@ public final class AppEnvironment {
             let fetchedTouches = (try? await touchesList) ?? []
             let fetchedCalendarResult = try? await calendarList
             let fetchedSharedLists = try? await sharedListsList
-            let fetchedPlaces = (try? await savedPlacesList) ?? []
+            let fetchedPlaces = try? await savedPlacesList
 
             self.moments = fetchedMoments.filter { $0.recalledAt == nil }
             for m in self.moments {
@@ -621,7 +632,13 @@ public final class AppEnvironment {
             if let fetchedSharedLists, sharedListsRequestGeneration == sharedListsSnapshotGeneration {
                 sharedListsSnapshot = fetchedSharedLists
             }
-            autoStatus.updateSavedPlaces(fetchedPlaces)
+            if let fetchedPlaces,
+               self.couple?.id == couple.id,
+               self.activeUserId == savedPlacesOwnerId {
+                savedPlaces = fetchedPlaces
+                savedPlacesSnapshotCoupleId = couple.id
+                self.savedPlacesSnapshotOwnerId = savedPlacesOwnerId
+            }
             await flushPendingShortcutStatusIfAny()
             await locationService.refreshPartnerLocation()
             updateWidgetSnapshot()

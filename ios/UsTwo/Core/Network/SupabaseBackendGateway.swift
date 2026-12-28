@@ -739,6 +739,7 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
             let latitude: Double?; let longitude: Double?; let accuracy_meters: Double?
             let speed_mps: Double?; let heading_deg: Double?; let place_label: String?
             let measured_at: Date?; let received_at: Date?; let expires_at: Date?; let live_expires_at: Date?
+            let matched_place_name: String?
         }
         let supa = try client()
         let r: Res = try await supa.rpc("read_partner_location", params: ["p_couple_id": coupleId.uuidString]).execute().value
@@ -747,7 +748,8 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
             precisionLevel: r.precision_level.flatMap(LocationPrecision.init(rawValue:)),
             latitude: r.latitude, longitude: r.longitude, accuracyMeters: r.accuracy_meters,
             speedMps: r.speed_mps, headingDeg: r.heading_deg, placeLabel: r.place_label,
-            measuredAt: r.measured_at, receivedAt: r.received_at, expiresAt: r.expires_at, liveExpiresAt: r.live_expires_at
+            measuredAt: r.measured_at, receivedAt: r.received_at, expiresAt: r.expires_at, liveExpiresAt: r.live_expires_at,
+            matchedPlaceName: r.matched_place_name
         )
     }
 
@@ -1380,20 +1382,75 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
         return rows.map { SavedPlaceItem(id: $0.id, name: $0.name, latitude: $0.latitude, longitude: $0.longitude, radiusMeters: $0.radius_meters, notifyOnArrive: $0.notify_on_arrive, notifyOnDepart: $0.notify_on_depart, arriveNote: $0.arrive_note, departNote: $0.depart_note) }
     }
 
+    public func fetchSavedPlaces(coupleId: UUID) async throws -> [SavedPlaceItem] {
+        struct Row: Decodable { let id: UUID; let name: String; let latitude: Double; let longitude: Double; let radius_meters: Double; let notify_on_arrive: Bool; let notify_on_depart: Bool; let arrive_note: String?; let depart_note: String? }
+        let supa = try client()
+        guard let uidStr = secureStore.getString(forKey: KeychainStore.Key.userId), let uid = UUID(uuidString: uidStr) else { throw BackendError.unauthenticated }
+        let rows: [Row] = try await supa.from("saved_places").select()
+            .eq("couple_id", value: coupleId.uuidString)
+            .eq("owner_id", value: uid.uuidString)
+            .order("name")
+            .execute().value
+        return rows.map { SavedPlaceItem(id: $0.id, name: $0.name, latitude: $0.latitude, longitude: $0.longitude, radiusMeters: $0.radius_meters, notifyOnArrive: $0.notify_on_arrive, notifyOnDepart: $0.notify_on_depart, arriveNote: $0.arrive_note, departNote: $0.depart_note) }
+    }
+
     public func savePlace(coupleId: UUID, place: SavedPlaceItem) async throws {
-        struct Row: Encodable { let id: UUID; let owner_id: UUID; let couple_id: UUID; let name: String; let latitude: Double; let longitude: Double; let radius_meters: Double; let notify_on_arrive: Bool; let notify_on_depart: Bool; let arrive_note: String?; let depart_note: String? }
+        try await createSavedPlace(coupleId: coupleId, place: place)
+    }
+
+    public func createSavedPlace(coupleId: UUID, place: SavedPlaceItem) async throws {
+        struct Row: Encodable {
+            let id: UUID; let owner_id: UUID; let couple_id: UUID; let name: String
+            let latitude: Double; let longitude: Double; let radius_meters: Double
+            let notify_on_arrive: Bool; let notify_on_depart: Bool
+            let arrive_note: String?; let depart_note: String?
+        }
         let supa = try client()
         guard let uidStr = secureStore.getString(forKey: KeychainStore.Key.userId), let uid = UUID(uuidString: uidStr) else { throw BackendError.unauthenticated }
         try await supa.from("saved_places").upsert(Row(
             id: place.id, owner_id: uid, couple_id: coupleId, name: place.name, latitude: place.latitude,
-            longitude: place.longitude, radius_meters: place.radiusMeters, notify_on_arrive: place.notifyOnArrive,
-            notify_on_depart: place.notifyOnDepart, arrive_note: place.arriveNote, depart_note: place.departNote
-        )).execute()
+            longitude: place.longitude, radius_meters: place.radiusMeters, notify_on_arrive: false,
+            notify_on_depart: false, arrive_note: nil, depart_note: nil
+        ), onConflict: "id", ignoreDuplicates: true).execute()
+    }
+
+    public func updateSavedPlace(coupleId: UUID, place: SavedPlaceItem) async throws {
+        struct Update: Encodable { let name: String; let latitude: Double; let longitude: Double; let radius_meters: Double }
+        struct IdRow: Decodable { let id: UUID }
+        let supa = try client()
+        guard let uidStr = secureStore.getString(forKey: KeychainStore.Key.userId), let uid = UUID(uuidString: uidStr) else { throw BackendError.unauthenticated }
+        let rows: [IdRow] = try await supa.from("saved_places").update(Update(
+            name: place.name, latitude: place.latitude, longitude: place.longitude, radius_meters: place.radiusMeters
+        )).eq("id", value: place.id.uuidString)
+            .eq("couple_id", value: coupleId.uuidString)
+            .eq("owner_id", value: uid.uuidString)
+            .select("id").execute().value
+        guard rows.contains(where: { $0.id == place.id }) else {
+            throw BackendError.forbidden("Địa điểm đã bị xóa hoặc bạn không còn quyền chỉnh sửa.")
+        }
     }
 
     public func deleteSavedPlace(id: UUID) async throws {
         let supa = try client()
         try await supa.from("saved_places").delete().eq("id", value: id.uuidString).execute()
+    }
+
+    public func deleteSavedPlace(coupleId: UUID, id: UUID) async throws {
+        struct IdRow: Decodable { let id: UUID }
+        struct OwnerRow: Decodable { let id: UUID; let owner_id: UUID }
+        let supa = try client()
+        guard let uidStr = secureStore.getString(forKey: KeychainStore.Key.userId), let uid = UUID(uuidString: uidStr) else { throw BackendError.unauthenticated }
+        let rows: [IdRow] = try await supa.from("saved_places").delete()
+            .eq("id", value: id.uuidString)
+            .eq("couple_id", value: coupleId.uuidString)
+            .eq("owner_id", value: uid.uuidString)
+            .select("id").execute().value
+        guard rows.contains(where: { $0.id == id }) else {
+            let existing: [OwnerRow] = try await supa.from("saved_places").select("id,owner_id")
+                .eq("id", value: id.uuidString).eq("couple_id", value: coupleId.uuidString).execute().value
+            if existing.isEmpty { throw BackendError.forbidden("Địa điểm không còn tồn tại.") }
+            throw BackendError.forbidden("Bạn không còn quyền xóa địa điểm này.")
+        }
     }
 
     public func fetchCalendarEvents(coupleId: UUID) async throws -> [CalendarEventItem] {

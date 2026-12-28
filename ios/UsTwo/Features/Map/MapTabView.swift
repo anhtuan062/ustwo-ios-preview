@@ -21,7 +21,6 @@ public struct MapTabView: View {
     @State private var focusTarget: VietnamWebMapView.FocusTarget = .both
     @State private var isSatellite = false
     @State private var showSavedPlacesOnMap = true
-    @State private var savedPlaces: [SavedPlaceItem] = []
     @State private var showSavedPlaces = false
     @State private var isBottomCardCollapsed = true
     @State private var isRefreshingNow = false
@@ -41,6 +40,10 @@ public struct MapTabView: View {
     @ScaledMetric(relativeTo: .caption) private var panelCaptionSize: CGFloat = 12.5
     @ScaledMetric(relativeTo: .body) private var panelRowSize: CGFloat = 15.5
     @ScaledMetric(relativeTo: .body) private var selectorTextSize: CGFloat = 15
+
+    private var savedPlacesScopeKey: String {
+        "\(env.activeUserId?.uuidString ?? "none")/\(env.couple?.id.uuidString ?? "none")"
+    }
 
     public var body: some View {
         NavigationStack {
@@ -71,12 +74,11 @@ public struct MapTabView: View {
             }) {
                 NavigationStack {
                     SavedPlacesView()
-                        .toolbar {
-                            ToolbarItem(placement: .cancellationAction) {
-                                Button("Đóng") { showSavedPlaces = false }
-                            }
-                        }
                 }
+                .presentationDetents([.large])
+                .presentationDragIndicator(.visible)
+                .presentationBackground(MapDesignTokens.surface)
+                .preferredColorScheme(.light)
             }
             .onChange(of: env.locationService.lastOwnFix) { _, _ in
                 centerInitiallyWhenPossible()
@@ -96,6 +98,13 @@ public struct MapTabView: View {
                     await resolvePartnerAddressIfNeeded(for: newLoc)
                     await refreshWeatherSnapshots()
                 }
+            }
+            .onChange(of: savedPlacesScopeKey) { _, _ in
+                env.savedPlaces = []
+                resolvedPartnerAddress = nil
+                lastGeocodedPartnerLocation = nil
+                guard env.authRoute == .ready else { return }
+                Task { await loadSavedPlaces() }
             }
             .onChange(of: scenePhase) { _, phase in
                 guard phase == .active else { return }
@@ -185,11 +194,11 @@ public struct MapTabView: View {
                 vietnamIslandTag("Quần đảo Trường Sa (Việt Nam)")
             }
             if showSavedPlacesOnMap {
-                ForEach(savedPlaces) { place in
+                ForEach(env.savedPlaces) { place in
                     let coordinate = CLLocationCoordinate2D(latitude: place.latitude, longitude: place.longitude)
-                    MapCircle(center: coordinate, radius: max(40, min(place.radiusMeters, 400)))
-                        .foregroundStyle(Color.green.opacity(0.08))
-                        .stroke(Color.green.opacity(0.32), lineWidth: 1)
+                    MapCircle(center: coordinate, radius: place.radiusMeters)
+                        .foregroundStyle(MapDesignTokens.primary.opacity(0.12))
+                        .stroke(MapDesignTokens.primary.opacity(0.75), lineWidth: 1.2)
                     Annotation(place.name, coordinate: coordinate) {
                         Label(place.name, systemImage: "mappin.circle.fill")
                             .font(.caption2.weight(.semibold))
@@ -249,7 +258,7 @@ public struct MapTabView: View {
                 isSelected: focusTarget == .partner
             )
         }()
-        let placePayloads = savedPlaces.map {
+        let placePayloads = env.savedPlaces.map {
             VietnamWebMapView.SavedPlacePayload(
                 id: $0.id.uuidString,
                 name: $0.name,
@@ -523,7 +532,10 @@ public struct MapTabView: View {
                                 if !isOwn, let distance {
                                     infoRow(icon: "location", title: "Khoảng cách", value: formatVietnameseDistance(distance))
                                     let eta = estimatedTravel(distance)
-                                    infoRow(icon: eta.mode == .walk ? "figure.walk" : "car", title: eta.mode == .walk ? "Ước tính đi bộ" : "Ước tính đi xe", value: eta.text)
+                                    infoRow(icon: eta.mode == "walk" ? "figure.walk" : "car", title: eta.mode == "walk" ? "Ước tính đi bộ" : "Ước tính đi xe", value: eta.text)
+                                }
+                                if let address = expandedAddressLine(isOwn: isOwn, partner: partner, authorized: partnerAuthorized) {
+                                    infoRow(icon: "mappin.and.ellipse", title: "Địa chỉ", value: address)
                                 }
                                 if let weather = panelWeather(isOwn: isOwn) {
                                     infoRow(icon: weather.symbolName, title: "Thời tiết", value: "\(weather.temperatureC)° · \(weather.descriptionVi)")
@@ -684,7 +696,7 @@ public struct MapTabView: View {
 
     private func compactPermissionNotice(for status: CLAuthorizationStatus) -> some View {
         let isWhenInUse = status == .authorizedWhenInUse
-        HStack(spacing: 8) {
+        return HStack(spacing: 8) {
             Image(systemName: isWhenInUse ? "location.circle" : (status == .restricted ? "location.slash.circle" : "location.slash"))
                 .font(.system(size: 16, weight: .medium))
                 .foregroundStyle(MapDesignTokens.primary)
@@ -758,8 +770,11 @@ public struct MapTabView: View {
     }
 
     private func loadSavedPlaces() async {
-        if let fetched = try? await env.gateway.fetchSavedPlaces() {
-            savedPlaces = fetched
+        guard let coupleId = env.couple?.id else { return }
+        do {
+            env.savedPlaces = try await env.gateway.fetchSavedPlaces(coupleId: coupleId)
+        } catch {
+            // Keep the last successful owner-scoped pin snapshot while offline.
         }
     }
 
@@ -827,28 +842,19 @@ public struct MapTabView: View {
         }
     }
 
-    private func matchedSavedPlaceName(for partner: PartnerLocationDTO) -> String? {
-        guard let lat = partner.latitude, let lng = partner.longitude else { return nil }
-        let pLoc = CLLocation(latitude: lat, longitude: lng)
-        for place in savedPlaces {
-            let target = CLLocation(latitude: place.latitude, longitude: place.longitude)
-            if pLoc.distance(from: target) <= max(60, place.radiusMeters) {
-                return place.name
-            }
-        }
-        return nil
-    }
-
     private func partnerPlaceLine(partner: PartnerLocationDTO?, authorized: Bool) -> String {
         guard authorized, let p = partner else {
             return "Chưa có dữ liệu vị trí"
         }
-        if let savedName = matchedSavedPlaceName(for: p) {
-            if let addr = resolvedPartnerAddress {
-                return "\(savedName) · \(addr)"
-            }
-            return savedName
+        guard LocationPrivacyService.isPartnerFixFresh(p, now: env.clock.now) else {
+            return "Chưa có vị trí mới"
         }
+        if p.precisionLevel == .precise,
+           let matchedName = p.matchedPlaceName?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !matchedName.isEmpty {
+            return matchedName
+        }
+        if p.precisionLevel == .approximate { return "Khu vực gần đúng" }
         if let addr = resolvedPartnerAddress, !addr.isEmpty {
             return addr
         }
@@ -879,8 +885,38 @@ public struct MapTabView: View {
     }
 
     private var ownPlaceLine: String {
+        if let ownMatch = matchedOwnSavedPlaceName { return ownMatch }
         guard let weather = panelWeather(isOwn: true) else { return "Vị trí của bạn" }
         return weather.placeName ?? "Vị trí của bạn"
+    }
+
+    private var matchedOwnSavedPlaceName: String? {
+        guard let fix = permittedOwnFix else { return nil }
+        return SavedPlaceMatcher.match(
+            latitude: fix.coordinate.latitude,
+            longitude: fix.coordinate.longitude,
+            accuracyMeters: fix.horizontalAccuracy,
+            measuredAt: fix.timestamp,
+            precisionLevel: .precise,
+            now: env.clock.now,
+            places: env.savedPlaces
+        )
+    }
+
+    private func expandedAddressLine(isOwn: Bool, partner: PartnerLocationDTO?, authorized: Bool) -> String? {
+        if isOwn {
+            guard matchedOwnSavedPlaceName != nil else { return nil }
+            return panelWeather(isOwn: true)?.placeName
+        }
+        guard let partner, authorized,
+              LocationPrivacyService.isPartnerFixFresh(partner, now: env.clock.now),
+              partner.precisionLevel == .precise,
+              let matchedName = partner.matchedPlaceName?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !matchedName.isEmpty else { return nil }
+        let address = resolvedPartnerAddress ?? partner.placeLabel
+        guard let address, !address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              address.localizedCaseInsensitiveCompare(matchedName) != .orderedSame else { return nil }
+        return address
     }
 
     private func panelWeather(isOwn: Bool) -> WeatherSnapshot? {
@@ -1117,9 +1153,10 @@ private struct MapPinTipTriangle: Shape {
     }
 }
 
-private enum MapDesignTokens {
+enum MapDesignTokens {
     static let surface = Color(red: 1.0, green: 0.988, blue: 0.980) // #FFFCFA
     static let primary = Color(red: 0.502, green: 0.059, blue: 0.184) // #800F2F
+    static let primarySoft = Color(red: 0.976, green: 0.914, blue: 0.929) // #F9E9ED
     static let text = Color(red: 0.129, green: 0.106, blue: 0.114) // #211B1D
     static let secondary = Color(red: 0.443, green: 0.412, blue: 0.420) // #71696B
     static let divider = Color(red: 0.918, green: 0.890, blue: 0.886) // #EAE3E2

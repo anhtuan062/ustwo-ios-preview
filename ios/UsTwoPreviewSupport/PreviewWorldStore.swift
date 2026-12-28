@@ -142,6 +142,7 @@ public actor PreviewWorldStore {
     public var journal: [JournalEntryItem] = []
     public var memoryPins: [MemoryPinItem] = []
     public var letters: [LetterItem] = []
+    public var savedPlacesByRole: [PreviewRole: [SavedPlaceItem]] = [:]
     public var savedPlaces: [SavedPlaceItem] = []
     public var calendarEvents: [CalendarEventItem] = []
     public var sharedLists: [SharedListItem] = []
@@ -189,6 +190,7 @@ public actor PreviewWorldStore {
 
     public func setActiveRole(_ role: PreviewRole) {
         activeRole = role
+        savedPlaces = savedPlacesByRole[role] ?? []
     }
 
     public func cancelPendingTasks() {
@@ -419,11 +421,20 @@ public actor PreviewWorldStore {
         ))
 
         // Seed saved places & memory pins around West Lake / Hanoi
-        savedPlaces = [
-            SavedPlaceItem(id: UUID(), name: "Quán cà phê Trúc Bạch", latitude: 21.0458, longitude: 105.8422, radiusMeters: 120, notifyOnArrive: true, notifyOnDepart: false, arriveNote: "Em tới quán quen rồi", departNote: nil),
-            SavedPlaceItem(id: UUID(), name: "Nhà An (Ba Đình)", latitude: 21.0384, longitude: 105.8336, radiusMeters: 150, notifyOnArrive: true, notifyOnDepart: false, arriveNote: "Anh về tới nhà rồi", departNote: nil),
-            SavedPlaceItem(id: UUID(), name: "Đường Thanh Niên", latitude: 21.0485, longitude: 105.8375, radiusMeters: 200, notifyOnArrive: false, notifyOnDepart: false, arriveNote: nil, departNote: nil)
+        savedPlacesByRole = [
+            .an: [
+                SavedPlaceItem(id: UUID(uuidString: "a1000001-0000-0000-0000-000000000001")!, name: "Nhà", latitude: 21.0384, longitude: 105.8336, radiusMeters: 150, notifyOnArrive: false, notifyOnDepart: false, arriveNote: nil, departNote: nil),
+                SavedPlaceItem(id: UUID(uuidString: "a1000001-0000-0000-0000-000000000002")!, name: "Trường học", latitude: 21.0250, longitude: 105.8400, radiusMeters: 200, notifyOnArrive: false, notifyOnDepart: false, arriveNote: nil, departNote: nil),
+                SavedPlaceItem(id: UUID(uuidString: "a1000001-0000-0000-0000-000000000003")!, name: "Quán cà phê", latitude: 21.0458, longitude: 105.8422, radiusMeters: 100, notifyOnArrive: false, notifyOnDepart: false, arriveNote: nil, departNote: nil)
+            ],
+            .binh: [
+                SavedPlaceItem(id: UUID(uuidString: "b1000001-0000-0000-0000-000000000001")!, name: "Nhà", latitude: 21.0520, longitude: 105.8300, radiusMeters: 150, notifyOnArrive: false, notifyOnDepart: false, arriveNote: nil, departNote: nil),
+                SavedPlaceItem(id: UUID(uuidString: "b1000001-0000-0000-0000-000000000002")!, name: "Công ty", latitude: 21.0458, longitude: 105.8422, radiusMeters: 200, notifyOnArrive: false, notifyOnDepart: false, arriveNote: nil, departNote: nil),
+                SavedPlaceItem(id: UUID(uuidString: "b1000001-0000-0000-0000-000000000003")!, name: "Thư viện", latitude: 21.0310, longitude: 105.8520, radiusMeters: 100, notifyOnArrive: false, notifyOnDepart: false, arriveNote: nil, departNote: nil)
+            ]
         ]
+        activeRole = .an
+        savedPlaces = savedPlacesByRole[.an] ?? []
 
         memoryPins = [
             MemoryPinItem(id: UUID(), title: "Quán cà phê góc phố cổ", note: "Buổi sáng hoa giấy nở rực", status: "visited", latitude: 21.0458, longitude: 105.8422, visitedDate: startDate),

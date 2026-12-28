@@ -185,10 +185,46 @@ public struct PartnerLocationDTO: Codable, Equatable, Sendable {
     public let speedMps: Double?
     public let headingDeg: Double?
     public let placeLabel: String?
+    /// Owner-defined label for the partner's current place; omitted when sharing or GPS confidence is insufficient.
+    public let matchedPlaceName: String?
     public let measuredAt: Date?
     public let receivedAt: Date?
     public let expiresAt: Date?
     public let liveExpiresAt: Date?
+
+    public init(
+        shared: Bool,
+        hasFix: Bool,
+        mode: LocationSharingMode,
+        precisionLevel: LocationPrecision?,
+        latitude: Double?,
+        longitude: Double?,
+        accuracyMeters: Double?,
+        speedMps: Double?,
+        headingDeg: Double?,
+        placeLabel: String?,
+        measuredAt: Date?,
+        receivedAt: Date?,
+        expiresAt: Date?,
+        liveExpiresAt: Date?,
+        matchedPlaceName: String? = nil
+    ) {
+        self.shared = shared
+        self.hasFix = hasFix
+        self.mode = mode
+        self.precisionLevel = precisionLevel
+        self.latitude = latitude
+        self.longitude = longitude
+        self.accuracyMeters = accuracyMeters
+        self.speedMps = speedMps
+        self.headingDeg = headingDeg
+        self.placeLabel = placeLabel
+        self.measuredAt = measuredAt
+        self.receivedAt = receivedAt
+        self.expiresAt = expiresAt
+        self.liveExpiresAt = liveExpiresAt
+        self.matchedPlaceName = matchedPlaceName
+    }
 }
 
 public struct MomentItem: Codable, Equatable, Sendable, Identifiable {
@@ -699,6 +735,10 @@ public protocol BackendGatewayProtocol: Sendable {
     func fetchSavedPlaces() async throws -> [SavedPlaceItem]
     func savePlace(coupleId: UUID, place: SavedPlaceItem) async throws
     func deleteSavedPlace(id: UUID) async throws
+    func fetchSavedPlaces(coupleId: UUID) async throws -> [SavedPlaceItem]
+    func createSavedPlace(coupleId: UUID, place: SavedPlaceItem) async throws
+    func updateSavedPlace(coupleId: UUID, place: SavedPlaceItem) async throws
+    func deleteSavedPlace(coupleId: UUID, id: UUID) async throws
     func fetchCalendarEvents(coupleId: UUID) async throws -> [CalendarEventItem]
     func addCalendarEvent(coupleId: UUID, event: CalendarEventItem) async throws
     func updateCalendarEvent(coupleId: UUID, event: CalendarEventItem) async throws
@@ -742,4 +782,8 @@ public protocol BackendGatewayProtocol: Sendable {
 public extension BackendGatewayProtocol {
     func restoreAuthSession() async -> AuthSessionInfo? { nil }
     func fetchRecentTouches(coupleId: UUID, limit: Int) async throws -> [TouchEventItem] { [] }
+    func fetchSavedPlaces(coupleId: UUID) async throws -> [SavedPlaceItem] { try await fetchSavedPlaces() }
+    func createSavedPlace(coupleId: UUID, place: SavedPlaceItem) async throws { try await savePlace(coupleId: coupleId, place: place) }
+    func updateSavedPlace(coupleId: UUID, place: SavedPlaceItem) async throws { try await savePlace(coupleId: coupleId, place: place) }
+    func deleteSavedPlace(coupleId: UUID, id: UUID) async throws { try await deleteSavedPlace(id: id) }
 }

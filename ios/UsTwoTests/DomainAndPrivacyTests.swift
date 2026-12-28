@@ -4,6 +4,114 @@ import XCTest
 
 final class DomainAndPrivacyTests: XCTestCase {
 
+    func testSavedPlaceMatcherUsesFreshPreciseHighConfidenceFix() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let place = SavedPlaceItem(
+            id: UUID(), name: "Nhà", latitude: 21.0, longitude: 105.0,
+            radiusMeters: 150, notifyOnArrive: false, notifyOnDepart: false,
+            arriveNote: nil, departNote: nil
+        )
+
+        XCTAssertEqual(SavedPlaceMatcher.match(
+            latitude: 21.0, longitude: 105.0, accuracyMeters: 20,
+            measuredAt: now, precisionLevel: .precise, now: now, places: [place]
+        ), "Nhà")
+
+        XCTAssertNil(SavedPlaceMatcher.match(
+            latitude: 21.0, longitude: 105.0, accuracyMeters: 20,
+            measuredAt: now, precisionLevel: .approximate, now: now, places: [place]
+        ))
+        XCTAssertNil(SavedPlaceMatcher.match(
+            latitude: 21.0, longitude: 105.0, accuracyMeters: nil,
+            measuredAt: now, precisionLevel: .precise, now: now, places: [place]
+        ))
+        XCTAssertNil(SavedPlaceMatcher.match(
+            latitude: 21.0, longitude: 105.0, accuracyMeters: 301,
+            measuredAt: now, precisionLevel: .precise, now: now, places: [place]
+        ))
+        XCTAssertNil(SavedPlaceMatcher.match(
+            latitude: 21.0, longitude: 105.0, accuracyMeters: 20,
+            measuredAt: now.addingTimeInterval(-30 * 60 - 1), precisionLevel: .precise,
+            now: now, places: [place]
+        ))
+    }
+
+    func testSavedPlaceMatcherRequiresEntireAccuracyCircleInsideRadius() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let place = SavedPlaceItem(
+            id: UUID(), name: "Thư viện", latitude: 21.0, longitude: 105.0,
+            radiusMeters: 100, notifyOnArrive: false, notifyOnDepart: false,
+            arriveNote: nil, departNote: nil
+        )
+        let latitudeAbout65MetersAway = 21.0 + 65.0 / 111_000.0
+        let latitudeAbout75MetersAway = 21.0 + 75.0 / 111_000.0
+
+        XCTAssertEqual(SavedPlaceMatcher.match(
+            latitude: latitudeAbout65MetersAway, longitude: 105.0, accuracyMeters: 30,
+            measuredAt: now, precisionLevel: .precise, now: now, places: [place]
+        ), "Thư viện")
+        XCTAssertNil(SavedPlaceMatcher.match(
+            latitude: latitudeAbout75MetersAway, longitude: 105.0, accuracyMeters: 30,
+            measuredAt: now, precisionLevel: .precise, now: now, places: [place]
+        ))
+    }
+
+    func testSavedPlaceMatcherChoosesNearestThenNarrowerOverlappingPlace() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        func place(_ name: String, latitudeOffsetMeters: Double, radius: Double, id: String) -> SavedPlaceItem {
+            SavedPlaceItem(
+                id: UUID(uuidString: id)!, name: name,
+                latitude: 21.0 + latitudeOffsetMeters / 111_000.0, longitude: 105.0,
+                radiusMeters: radius, notifyOnArrive: false, notifyOnDepart: false,
+                arriveNote: nil, departNote: nil
+            )
+        }
+
+        let fartherButWide = place("Nhà", latitudeOffsetMeters: 35, radius: 200, id: "00000000-0000-0000-0000-000000000003")
+        let nearer = place("Quán cà phê", latitudeOffsetMeters: 10, radius: 120, id: "00000000-0000-0000-0000-000000000002")
+        XCTAssertEqual(SavedPlaceMatcher.match(
+            latitude: 21.0, longitude: 105.0, accuracyMeters: 5,
+            measuredAt: now, precisionLevel: .precise, now: now, places: [fartherButWide, nearer]
+        ), "Quán cà phê")
+
+        let widerTie = place("Nhà", latitudeOffsetMeters: 0, radius: 150, id: "00000000-0000-0000-0000-000000000001")
+        let narrowerTie = place("Công ty", latitudeOffsetMeters: 0, radius: 100, id: "00000000-0000-0000-0000-000000000002")
+        XCTAssertEqual(SavedPlaceMatcher.match(
+            latitude: 21.0, longitude: 105.0, accuracyMeters: 5,
+            measuredAt: now, precisionLevel: .precise, now: now, places: [widerTie, narrowerTie]
+        ), "Công ty")
+
+        let tiedFirst = place("Nhà An", latitudeOffsetMeters: 0, radius: 100, id: "00000000-0000-0000-0000-000000000001")
+        let tiedSecond = place("Nhà Bình", latitudeOffsetMeters: 0, radius: 100, id: "00000000-0000-0000-0000-000000000002")
+        XCTAssertEqual(SavedPlaceMatcher.match(
+            latitude: 21.0, longitude: 105.0, accuracyMeters: 5,
+            measuredAt: now, precisionLevel: .precise, now: now, places: [tiedSecond, tiedFirst]
+        ), "Nhà An")
+    }
+
+    func testSavedPlaceMatcherDoesNotMatchAgainstAnotherOwnerList() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let anHome = SavedPlaceItem(
+            id: UUID(), name: "Nhà", latitude: 21.0, longitude: 105.0,
+            radiusMeters: 150, notifyOnArrive: false, notifyOnDepart: false,
+            arriveNote: nil, departNote: nil
+        )
+        let binhHome = SavedPlaceItem(
+            id: UUID(), name: "Nhà", latitude: 22.0, longitude: 106.0,
+            radiusMeters: 150, notifyOnArrive: false, notifyOnDepart: false,
+            arriveNote: nil, departNote: nil
+        )
+
+        XCTAssertEqual(SavedPlaceMatcher.match(
+            latitude: 21.0, longitude: 105.0, accuracyMeters: 10,
+            measuredAt: now, precisionLevel: .precise, now: now, places: [anHome]
+        ), "Nhà")
+        XCTAssertNil(SavedPlaceMatcher.match(
+            latitude: 21.0, longitude: 105.0, accuracyMeters: 10,
+            measuredAt: now, precisionLevel: .precise, now: now, places: [binhHome]
+        ))
+    }
+
     // AC16: Love day counter (start date = Day 1), timezone transitions, and Feb 29 leap-year rule
     func testCoupleCalendarDayCountAndLeapYearAnniversary() throws {
         var utcCal = Calendar(identifier: .gregorian)

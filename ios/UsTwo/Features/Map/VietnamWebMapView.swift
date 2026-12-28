@@ -356,7 +356,7 @@ public struct VietnamWebMapView: UIViewRepresentable {
             <body>
               <div id="map"></div>
               <script>
-                let gmap, ownMarker, partnerMarker, partnerCircle, placeMarkers = new Map(), didInitialCenter = false, pendingRecenter = false;
+                let gmap, ownMarker, partnerMarker, partnerCircle, placeMarkers = new Map(), placeCircles = new Map(), didInitialCenter = false, pendingRecenter = false;
                 const personState = { own: null, partner: null };
                 const placeState = new Map();
                 function notify(type, extra) {
@@ -509,6 +509,15 @@ public struct VietnamWebMapView: UIViewRepresentable {
                     const id = String(pl.id);
                     visiblePlaceIDs.add(id);
                     let marker = placeMarkers.get(id);
+                    const radius = Number.isFinite(Number(pl.radius)) && Number(pl.radius) > 0 ? Number(pl.radius) : 150;
+                    let circle = placeCircles.get(id);
+                    if (!circle) {
+                      circle = new google.maps.Circle({ map: gmap, fillColor: '#800F2F', fillOpacity: 0.12, strokeColor: '#800F2F', strokeOpacity: 0.75, strokeWeight: 1 });
+                      placeCircles.set(id, circle);
+                    }
+                    circle.setMap(gmap);
+                    circle.setCenter({ lat: pl.lat, lng: pl.lng });
+                    circle.setRadius(radius);
                     const signature = [pl.lat, pl.lng, pl.name].join('|');
                     if (!marker) {
                       marker = new google.maps.Marker({ map: null, zIndex: 100 });
@@ -518,7 +527,7 @@ public struct VietnamWebMapView: UIViewRepresentable {
                     if (placeState.get(id) !== signature) {
                       marker.setPosition({ lat: pl.lat, lng: pl.lng });
                       marker.setLabel({ text: pl.name, color: '#211B1D', fontSize: '11px', fontWeight: '600' });
-                      marker.setIcon({ path: google.maps.SymbolPath.CIRCLE, scale: 7, fillColor: '#4B7A63', fillOpacity: 0.92, strokeColor: '#fff', strokeWeight: 2 });
+                      marker.setIcon({ path: google.maps.SymbolPath.CIRCLE, scale: 7, fillColor: '#800F2F', fillOpacity: 0.92, strokeColor: '#fff', strokeWeight: 2 });
                       placeState.set(id, signature);
                     }
                   });
@@ -526,6 +535,8 @@ public struct VietnamWebMapView: UIViewRepresentable {
                     if (!visiblePlaceIDs.has(id)) {
                       placeMarkers.get(id).setMap(null);
                       placeMarkers.delete(id);
+                      placeCircles.get(id)?.setMap(null);
+                      placeCircles.delete(id);
                       placeState.delete(id);
                     }
                   });
@@ -588,8 +599,8 @@ public struct VietnamWebMapView: UIViewRepresentable {
             .pin-tip { width:0; height:0; border-left:6px solid transparent; border-right:6px solid transparent; border-top:8px solid #fff; margin-top:-1px; }
             .pin-label { margin-top:2px; max-width:112px; overflow:hidden; text-overflow:ellipsis; background:rgba(255,252,250,0.98); color:#211B1D; border:1px solid rgba(33,27,29,0.12); border-radius:999px; padding:3px 8px; font-size:11.5px; font-weight:600; white-space:nowrap; box-shadow:0 2px 6px rgba(0,0,0,0.10); }
             .pin-leader { position:absolute; bottom:3px; height:1.5px; background:rgba(255,255,255,0.95); box-shadow:0 0 1px rgba(33,27,29,0.35); pointer-events:none; }
-            .place-pill { display:inline-flex; align-items:center; gap:4px; background:rgba(255,255,255,0.95); color:#301A16; border:1.5px solid #4B7A63; border-radius:999px; padding:3px 8px; font-size:10.5px; font-weight:700; white-space:nowrap; box-shadow:0 2px 8px rgba(0,0,0,0.14); transform:translate(-50%,-50%); }
-            .place-dot { width:7px; height:7px; border-radius:50%; background:#4B7A63; display:inline-block; }
+            .place-pill { display:inline-flex; align-items:center; gap:4px; background:rgba(255,255,255,0.95); color:#301A16; border:1.5px solid #800F2F; border-radius:999px; padding:3px 8px; font-size:10.5px; font-weight:700; white-space:nowrap; box-shadow:0 2px 8px rgba(0,0,0,0.14); transform:translate(-50%,-50%); }
+            .place-dot { width:7px; height:7px; border-radius:50%; background:#800F2F; display:inline-block; }
             .vn-island-tag { display:inline-flex; align-items:center; gap:5px; background:rgba(255,255,255,0.94); color:#8B1125; border:1px solid rgba(139,17,37,0.35); border-radius:999px; padding:3px 9px; font-size:11px; font-weight:700; white-space:nowrap; box-shadow:0 2px 6px rgba(0,0,0,0.12); transform:translate(-50%,-50%); }
             .vn-dot { width:7px; height:7px; border-radius:50%; background:#8B1125; display:inline-block; }
           </style>
@@ -714,12 +725,13 @@ public struct VietnamWebMapView: UIViewRepresentable {
                 const id = String(place.id);
                 visibleIDs.add(id);
                 const signature = [place.lat, place.lng, place.name, place.radius].join('|');
+                const radius = Number.isFinite(Number(place.radius)) && Number(place.radius) > 0 ? Number(place.radius) : 150;
                 let layer = placeLayers.get(id);
                 if (!layer) {
                   const safeName = escapeHTML(place.name);
                   const icon = L.divIcon({ className: '', html: '<div class="place-pill"><span class="place-dot"></span>' + safeName + '</div>', iconSize: [116, 26], iconAnchor: [58, 13] });
                   layer = {
-                    circle: L.circle([place.lat, place.lng], { radius: Math.max(40, Math.min(place.radius || 120, 400)), color: '#4B7A63', weight: 1, opacity: 0.45, fillColor: '#4B7A63', fillOpacity: 0.08 }).addTo(map),
+                    circle: L.circle([place.lat, place.lng], { radius: radius, color: '#800F2F', weight: 1, opacity: 0.75, fillColor: '#800F2F', fillOpacity: 0.12 }).addTo(map),
                     marker: L.marker([place.lat, place.lng], { icon: icon, interactive: false, zIndexOffset: 100 }).addTo(map),
                     signature: signature
                   };
@@ -728,7 +740,7 @@ public struct VietnamWebMapView: UIViewRepresentable {
                   const safeName = escapeHTML(place.name);
                   const icon = L.divIcon({ className: '', html: '<div class="place-pill"><span class="place-dot"></span>' + safeName + '</div>', iconSize: [116, 26], iconAnchor: [58, 13] });
                   layer.circle.setLatLng([place.lat, place.lng]);
-                  layer.circle.setRadius(Math.max(40, Math.min(place.radius || 120, 400)));
+                  layer.circle.setRadius(radius);
                   layer.marker.setLatLng([place.lat, place.lng]);
                   layer.marker.setIcon(icon);
                   layer.signature = signature;
