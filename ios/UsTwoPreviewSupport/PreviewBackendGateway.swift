@@ -1030,7 +1030,8 @@ extension PreviewWorldStore {
         winnerUserId: UUID?,
         status: String?
     ) -> GameSessionDTO {
-        if let (k, var s) = gameSessionsByType.first(where: { $0.value.id == sessionId }) {
+        if let (k, existing) = gameSessionsByType.first(where: { $0.value.id == sessionId }) {
+            var s = existing
             if let publicState { s.publicState = publicState }
             if let nextTurnUserId { s.currentTurnUserId = nextTurnUserId }
             if let roundNumber { s.roundNumber = roundNumber }
@@ -1053,7 +1054,8 @@ extension PreviewWorldStore {
     }
 
     func submitPreviewGameMove(sessionId: UUID, round: Int, moveIndex: Int, payload: [String: String]) throws -> Bool {
-        if let (k, var s) = gameSessionsByType.first(where: { $0.value.id == sessionId }), s.gameType == "caro" {
+        if let (k, existing) = gameSessionsByType.first(where: { $0.value.id == sessionId }), existing.gameType == "caro" {
+            var s = existing
             if let turn = s.currentTurnUserId, turn != activeRole.userId {
                 throw BackendError.forbidden("Chưa đến lượt của bạn.")
             }
