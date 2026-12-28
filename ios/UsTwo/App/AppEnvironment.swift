@@ -81,6 +81,11 @@ public final class AppEnvironment {
     public var ownStatus: PartnerStatusDTO?
     public var partnerStatus: PartnerStatusDTO?
     public var moments: [MomentItem] = []
+    /// Last successful shared activity snapshots, retained when an offline refresh fails.
+    public var calendarEventsSnapshot: [CalendarEventItem]?
+    public var sharedListsSnapshot: [SharedListItem]?
+    private var activitySnapshotCoupleId: UUID?
+    private var sharedListsSnapshotGeneration: UInt64 = 0
 
     // V6 Home Partner-Only Paginated Stream & Viewer-Private Seen State (Section 4.2 & 4.3)
     public var partnerMoments: [MomentItem] = []
@@ -554,6 +559,13 @@ public final class AppEnvironment {
 
     public func refreshDelta() async {
         guard authRoute == .ready, let couple else { return }
+        sharedListsSnapshotGeneration &+= 1
+        let sharedListsRequestGeneration = sharedListsSnapshotGeneration
+        if activitySnapshotCoupleId != couple.id {
+            activitySnapshotCoupleId = couple.id
+            calendarEventsSnapshot = nil
+            sharedListsSnapshot = nil
+        }
         do {
             async let newMoments = gateway.fetchMoments(coupleId: couple.id, limit: 60)
             async let partnerPage = gateway.fetchPartnerMomentsPage(coupleId: couple.id, beforeCreatedAt: nil, beforeId: nil, limit: 30)
@@ -564,6 +576,7 @@ public final class AppEnvironment {
             async let lettersList = gateway.fetchLetters(coupleId: couple.id)
             async let touchesList = gateway.fetchRecentTouches(coupleId: couple.id, limit: 30)
             async let calendarList = gateway.fetchCalendarEvents(coupleId: couple.id)
+            async let sharedListsList = gateway.fetchSharedLists(coupleId: couple.id)
             async let savedPlacesList = gateway.fetchSavedPlaces()
 
             let fetchedMoments = try await newMoments
@@ -574,7 +587,8 @@ public final class AppEnvironment {
             let fetchedMomentReactions = (try? await mReactions) ?? [:]
             let fetchedLetters = (try? await lettersList) ?? []
             let fetchedTouches = (try? await touchesList) ?? []
-            let fetchedCalendar = (try? await calendarList) ?? []
+            let fetchedCalendarResult = try? await calendarList
+            let fetchedSharedLists = try? await sharedListsList
             let fetchedPlaces = (try? await savedPlacesList) ?? []
 
             self.moments = fetchedMoments.filter { $0.recalledAt == nil }
@@ -595,10 +609,17 @@ public final class AppEnvironment {
             }
             self.unreadLettersCount = fetchedLetters.filter { $0.recipientId == activeUserId && $0.openedAt == nil && $0.status != "draft" && $0.status != "cancelled" }.count
             processFetchedTouches(fetchedTouches)
-            autoStatus.updateCalendarEvents(fetchedCalendar)
+            if let fetchedCalendarResult {
+                let fetchedCalendar = fetchedCalendarResult.sorted { $0.startsAt < $1.startsAt }
+                calendarEventsSnapshot = fetchedCalendar
+                autoStatus.updateCalendarEvents(fetchedCalendar)
+                await notificationService.syncCalendarEventReminders(fetchedCalendar)
+            }
+            if let fetchedSharedLists, sharedListsRequestGeneration == sharedListsSnapshotGeneration {
+                sharedListsSnapshot = fetchedSharedLists
+            }
             autoStatus.updateSavedPlaces(fetchedPlaces)
             await flushPendingShortcutStatusIfAny()
-            await notificationService.syncCalendarEventReminders(fetchedCalendar)
             await locationService.refreshPartnerLocation()
             updateWidgetSnapshot()
         } catch BackendError.deviceRevoked {
@@ -606,6 +627,12 @@ public final class AppEnvironment {
         } catch {
             // Preserve cached state when offline; OfflineStatusBanner reflects status
         }
+    }
+
+    /// Applies the current list state and invalidates older in-flight refresh results.
+    public func recordSharedListsSnapshot(_ items: [SharedListItem]) {
+        sharedListsSnapshotGeneration &+= 1
+        sharedListsSnapshot = items
     }
 
     public func reactToMoment(_ moment: MomentItem, emoji: String) async throws {

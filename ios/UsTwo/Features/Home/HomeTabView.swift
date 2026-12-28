@@ -29,8 +29,8 @@ public struct HomeTabView: View {
     @ScaledMetric(relativeTo: .largeTitle) private var heroCounterFontSize: CGFloat = 42
     @ScaledMetric(relativeTo: .caption) private var heroCounterLabelFontSize: CGFloat = 12
     @ScaledMetric(relativeTo: .caption2) private var heroDurationFontSize: CGFloat = 10.5
-    @ScaledMetric(relativeTo: .body) private var heroCoverHeight: CGFloat = 252
-    @ScaledMetric(relativeTo: .body) private var heroCounterCardHeight: CGFloat = 170
+    @ScaledMetric(relativeTo: .body) private var heroCoverHeight: CGFloat = 295
+    @ScaledMetric(relativeTo: .body) private var heroCounterCardHeight: CGFloat = 152
     @ScaledMetric(relativeTo: .caption) private var heroWeatherTemperatureFontSize: CGFloat = 12
     @ScaledMetric(relativeTo: .caption2) private var heroWeatherDetailFontSize: CGFloat = 10.5
     @ScaledMetric(relativeTo: .body) private var heroClusterScale: CGFloat = 1
@@ -307,7 +307,7 @@ public struct HomeTabView: View {
                     )
                     .shadow(color: Color(red: 0.74, green: 0.25, blue: 0.35).opacity(0.42), radius: 4)
                     .padding(.horizontal, 2)
-                    .offset(y: 12)
+                    .offset(y: heroCoverHeight * 0.24)
                     .allowsHitTesting(false)
 
                 HStack(alignment: .center, spacing: 5) {
@@ -374,7 +374,7 @@ public struct HomeTabView: View {
                 }
                 .padding(.horizontal, 7)
                 .frame(height: heroCoverHeight)
-                .offset(y: 12)
+                .offset(y: heroCoverHeight * 0.24)
             }
             .frame(maxWidth: .infinity)
             .frame(height: heroCoverHeight)
@@ -435,6 +435,9 @@ public struct HomeTabView: View {
                 Image(uiImage: image)
                     .resizable()
                     .scaledToFill()
+                    .frame(width: 64, height: 84)
+                    .clipped()
+                    .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
             } else {
                 ZStack {
                     accent.opacity(0.15)
@@ -447,7 +450,7 @@ public struct HomeTabView: View {
         .frame(width: 64, height: 84)
         .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
         .padding(5)
-        .background(Color(red: 0.99, green: 0.97, blue: 0.92))
+        .background(Color(red: 0.99, green: 0.97, blue: 0.92), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: 7, style: .continuous)
                 .stroke(
@@ -505,10 +508,14 @@ public struct HomeTabView: View {
                     .foregroundStyle(UsTwoTheme.textPrimary)
                     .lineLimit(1)
                 if let place = weather.placeName?.trimmingCharacters(in: .whitespacesAndNewlines), !place.isEmpty {
-                    Text(place)
-                        .font(.caption2)
-                        .foregroundStyle(UsTwoTheme.textSecondary)
-                        .lineLimit(1)
+                    HStack(spacing: 3) {
+                        Image(systemName: "mappin.and.ellipse")
+                            .font(.system(size: 9, weight: .semibold))
+                        Text(place)
+                            .font(.caption2)
+                            .lineLimit(1)
+                    }
+                    .foregroundStyle(UsTwoTheme.textSecondary)
                 }
                 Text("Cập nhật \(weatherFreshnessText(weather.fetchedAt))")
                     .font(.system(size: 9.5, weight: .regular))
@@ -862,11 +869,12 @@ public struct HomeTabView: View {
 
     private func homeUpcomingActivityCard(_ activity: CountdownItem) -> some View {
         HStack(spacing: 12) {
+            homeUpcomingArtwork(symbol: homeActivityArtworkSymbol(activity))
             VStack(alignment: .leading, spacing: 5) {
                 HStack(spacing: 5) {
-                    Circle()
-                        .fill(UsTwoTheme.accent)
-                        .frame(width: 5, height: 5)
+                    Image(systemName: "clock")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(UsTwoTheme.accent)
                     Text(homeActivityStatusLabel(activity))
                         .font(.caption2.weight(.semibold))
                         .monospacedDigit()
@@ -880,7 +888,7 @@ public struct HomeTabView: View {
                     .lineLimit(1)
 
                 if !activity.subtitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    Label(activity.subtitle, systemImage: activity.isSpecial ? "calendar" : "mappin")
+                    Label(activity.subtitle, systemImage: activity.isSpecial ? "calendar" : "mappin.and.ellipse")
                         .font(.caption2)
                         .foregroundStyle(UsTwoTheme.textSecondary)
                         .lineLimit(1)
@@ -888,7 +896,10 @@ public struct HomeTabView: View {
             }
 
             Spacer(minLength: 4)
-            homeUpcomingArtwork(symbol: homeActivityArtworkSymbol(activity))
+            Image(systemName: "chevron.right")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(UsTwoTheme.textSecondary.opacity(0.78))
+                .frame(width: 18, height: 44)
         }
         .padding(.horizontal, 13)
         .padding(.vertical, 10)
@@ -909,14 +920,8 @@ public struct HomeTabView: View {
                 .font(.system(size: symbol == "cup.and.saucer.fill" ? 29 : 25, weight: .regular))
                 .symbolRenderingMode(.palette)
                 .foregroundStyle(colorScheme == .dark ? Color(red: 0.94, green: 0.79, blue: 0.72) : Color(red: 0.62, green: 0.34, blue: 0.24))
-            if symbol == "cup.and.saucer.fill" {
-                Image(systemName: "sparkle")
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(UsTwoTheme.accent.opacity(0.75))
-                    .offset(x: 17, y: -16)
-            }
         }
-        .frame(width: 58, height: 58)
+        .frame(width: 46, height: 46)
         .accessibilityHidden(true)
     }
 
@@ -1007,8 +1012,10 @@ public struct HomeTabView: View {
                     let isSelected = cal.isDate(date, inSameDayAs: selectedCalendarDate)
                     let isToday = cal.isDate(date, inSameDayAs: env.clock.now)
                     let dayEvents = calendarEvents(on: date)
-                    let hasSpecial = !specialMarkers(on: date).isEmpty
+                    let dateSpecials = specialMarkers(on: date)
+                    let hasAnniversary = dateSpecials.contains { $0.id == "anniv" }
                         || dayEvents.contains { $0.eventKind == "anniversary" }
+                    let hasBirthday = dateSpecials.contains { $0.id == "self-bday" || $0.id == "partner-bday" }
                     let hasRegularEvent = dayEvents.contains { $0.eventKind != "anniversary" }
                     let hasHoliday = !holidays(on: date).isEmpty
 
@@ -1023,24 +1030,13 @@ public struct HomeTabView: View {
                                 .font(.system(size: calendarDayFontSize, weight: .semibold))
                                 .monospacedDigit()
                                 .foregroundStyle(isSelected ? UsTwoTheme.onAccent : (isToday ? UsTwoTheme.accent : UsTwoTheme.textPrimary))
-                            HStack(spacing: 3) {
-                                if hasSpecial {
-                                    Circle()
-                                        .fill(isSelected ? UsTwoTheme.onAccent : UsTwoTheme.accent)
-                                        .frame(width: 4, height: 4)
-                                }
-                                if hasRegularEvent {
-                                    Circle()
-                                        .fill(isSelected ? UsTwoTheme.onAccent : UsTwoTheme.sage)
-                                        .frame(width: 4, height: 4)
-                                }
-                                if hasHoliday {
-                                    Circle()
-                                        .fill(isSelected ? UsTwoTheme.onAccent : holidayTint)
-                                        .frame(width: 4, height: 4)
-                                }
+                            HStack(spacing: 2) {
+                                if hasAnniversary { homeCalendarMarkerIcon("heart.fill", tint: UsTwoTheme.accent, isSelected: isSelected) }
+                                if hasBirthday { homeCalendarMarkerIcon("gift.fill", tint: Color(red: 0.70, green: 0.49, blue: 0.32), isSelected: isSelected) }
+                                if hasRegularEvent { homeCalendarMarkerIcon("calendar", tint: UsTwoTheme.sage, isSelected: isSelected) }
+                                if hasHoliday { homeCalendarMarkerIcon("sparkles", tint: holidayTint, isSelected: isSelected) }
                             }
-                            .frame(height: 5)
+                            .frame(height: 9)
                         }
                         .frame(maxWidth: .infinity)
                         .frame(height: 58 * calendarWeekScale)
@@ -1086,6 +1082,8 @@ public struct HomeTabView: View {
                     Text(homeSelectedDateTitle(selectedCalendarDate))
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(UsTwoTheme.textPrimary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.76)
                     Text(lunarLabel(for: selectedCalendarDate))
                         .font(.caption2)
                         .foregroundStyle(UsTwoTheme.textSecondary)
@@ -1223,7 +1221,7 @@ public struct HomeTabView: View {
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     if let place = event.placeName, !place.isEmpty {
-                        Label(place, systemImage: "mappin")
+                        Label(place, systemImage: "mappin.and.ellipse")
                             .font(.caption2)
                             .foregroundStyle(UsTwoTheme.textSecondary)
                     }
@@ -1326,7 +1324,9 @@ public struct HomeTabView: View {
                             let isSelected = cal.isDate(date, inSameDayAs: selectedCalendarDate)
                             let isToday = cal.isDate(date, inSameDayAs: env.clock.now)
                             let dayEvents = calendarEvents(on: date)
-                            let hasSpecial = !specialMarkers(on: date).isEmpty || dayEvents.contains { $0.eventKind == "anniversary" }
+                            let dateSpecials = specialMarkers(on: date)
+                            let hasAnniversary = dateSpecials.contains { $0.id == "anniv" } || dayEvents.contains { $0.eventKind == "anniversary" }
+                            let hasBirthday = dateSpecials.contains { $0.id == "self-bday" || $0.id == "partner-bday" }
                             let hasRegular = dayEvents.contains { $0.eventKind != "anniversary" }
                             let hasHoliday = !holidays(on: date).isEmpty
 
@@ -1341,12 +1341,13 @@ public struct HomeTabView: View {
                                         .font(.system(size: 15, weight: isSelected ? .bold : .medium))
                                         .monospacedDigit()
                                         .foregroundStyle(isSelected ? UsTwoTheme.onAccent : (isToday ? UsTwoTheme.accent : UsTwoTheme.textPrimary))
-                                    HStack(spacing: 3) {
-                                        if hasSpecial { Circle().fill(isSelected ? UsTwoTheme.onAccent : UsTwoTheme.accent).frame(width: 4, height: 4) }
-                                        if hasRegular { Circle().fill(isSelected ? UsTwoTheme.onAccent : UsTwoTheme.sage).frame(width: 4, height: 4) }
-                                        if hasHoliday { Circle().fill(isSelected ? UsTwoTheme.onAccent : holidayTint).frame(width: 4, height: 4) }
+                                    HStack(spacing: 2) {
+                                        if hasAnniversary { homeCalendarMarkerIcon("heart.fill", tint: UsTwoTheme.accent, isSelected: isSelected) }
+                                        if hasBirthday { homeCalendarMarkerIcon("gift.fill", tint: Color(red: 0.70, green: 0.49, blue: 0.32), isSelected: isSelected) }
+                                        if hasRegular { homeCalendarMarkerIcon("calendar", tint: UsTwoTheme.sage, isSelected: isSelected) }
+                                        if hasHoliday { homeCalendarMarkerIcon("sparkles", tint: holidayTint, isSelected: isSelected) }
                                     }
-                                    .frame(height: 5)
+                                    .frame(height: 9)
                                 }
                                 .frame(maxWidth: .infinity)
                                 .frame(height: 44)
@@ -1369,10 +1370,11 @@ public struct HomeTabView: View {
                     }
                 }
 
-                HStack(spacing: 12) {
-                    monthPickerLegendDot(color: UsTwoTheme.accent, title: "Ngày đặc biệt")
-                    monthPickerLegendDot(color: UsTwoTheme.sage, title: "Hoạt động")
-                    monthPickerLegendDot(color: holidayTint, title: "Ngày lễ")
+                HStack(spacing: 10) {
+                    monthPickerLegendIcon(symbol: "heart.fill", color: UsTwoTheme.accent, title: "Kỷ niệm")
+                    monthPickerLegendIcon(symbol: "gift.fill", color: Color(red: 0.70, green: 0.49, blue: 0.32), title: "Sinh nhật")
+                    monthPickerLegendIcon(symbol: "calendar", color: UsTwoTheme.sage, title: "Sự kiện")
+                    monthPickerLegendIcon(symbol: "sparkles", color: holidayTint, title: "Lễ")
                 }
                 .font(.caption2)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -1394,11 +1396,22 @@ public struct HomeTabView: View {
         .presentationDragIndicator(.visible)
     }
 
-    private func monthPickerLegendDot(color: Color, title: String) -> some View {
+    private func monthPickerLegendIcon(symbol: String, color: Color, title: String) -> some View {
         HStack(spacing: 4) {
-            Circle().fill(color).frame(width: 5, height: 5)
-            Text(title).foregroundStyle(UsTwoTheme.textSecondary)
+            Image(systemName: symbol)
+                .font(.system(size: 9, weight: .semibold))
+                .foregroundStyle(color)
+            Text(title)
+                .font(.caption2)
+                .foregroundStyle(UsTwoTheme.textSecondary)
         }
+    }
+
+    private func homeCalendarMarkerIcon(_ symbol: String, tint: Color, isSelected: Bool) -> some View {
+        Image(systemName: symbol)
+            .font(.system(size: 8.5, weight: .bold))
+            .foregroundStyle(isSelected ? UsTwoTheme.onAccent : tint)
+            .accessibilityHidden(true)
     }
 
     // MARK: - 5. Latest Locket Moment Shortcut Card (Routes to Tab 3 Khoảnh khắc)
@@ -2702,7 +2715,7 @@ private struct CoupleHeroEditSheet: View {
 
                 HStack(spacing: 10) {
                     compactRowIcon("calendar")
-                    Text("Ngày bắt đầu")
+                    Text("Ngày")
                         .font(.subheadline.weight(.medium))
                         .foregroundStyle(UsTwoTheme.textPrimary)
                         .lineLimit(1)

@@ -64,11 +64,17 @@ struct CalendarSegmentedControl: View {
     }
 }
 
+struct CalendarDayMarker: Identifiable {
+    let id: String
+    let symbol: String
+    let color: Color
+}
+
 struct CalendarDayCell: View {
     let day: Int
     let isSelected: Bool
     let isToday: Bool
-    let markerColors: [Color]
+    let markers: [CalendarDayMarker]
     let accessibilityLabel: String
     let action: () -> Void
 
@@ -86,14 +92,15 @@ struct CalendarDayCell: View {
                             Circle().stroke(CalendarDesignTokens.primary.opacity(0.72), lineWidth: 1)
                         }
                     }
-                HStack(spacing: 3) {
-                    ForEach(Array(markerColors.prefix(3).enumerated()), id: \.offset) { _, color in
-                        Circle()
-                            .fill(isSelected ? Color.white.opacity(0.92) : color)
-                            .frame(width: 4, height: 4)
+                HStack(spacing: 2) {
+                    ForEach(Array(markers.prefix(4))) { marker in
+                        Image(systemName: marker.symbol)
+                            .font(.system(size: 8.5, weight: .bold))
+                            .foregroundStyle(isSelected ? Color.white.opacity(0.96) : marker.color)
+                            .accessibilityHidden(true)
                     }
                 }
-                .frame(height: 5)
+                .frame(height: 9)
             }
             .frame(maxWidth: .infinity)
             .frame(minHeight: 48)
@@ -211,10 +218,13 @@ struct CalendarEventAgendaRow: View {
     let event: CalendarEventItem
     let timeZone: TimeZone
     let onOpen: () -> Void
-    let onEdit: () -> Void
     let onDelete: () -> Void
     var supportingText: String? = nil
-    var onRSVP: ((String) -> Void)? = nil
+
+    @State private var isDeleteRevealed = false
+    @GestureState private var swipeTranslation: CGFloat = 0
+
+    private let deleteActionWidth: CGFloat = 78
 
     private var timeLabel: String {
         guard event.eventKind != "anniversary" else { return "Hằng năm" }
@@ -226,76 +236,108 @@ struct CalendarEventAgendaRow: View {
     }
 
     var body: some View {
-        HStack(alignment: .top, spacing: 12) {
-            Text(timeLabel)
-                .font(.body.weight(.semibold))
-                .monospacedDigit()
-                .foregroundStyle(CalendarDesignTokens.textPrimary)
-                .frame(width: 60, alignment: .leading)
-
-            Rectangle()
-                .fill(CalendarDesignTokens.divider)
-                .frame(width: 1, height: 42)
-
-            VStack(alignment: .leading, spacing: 3) {
-                Text(event.title)
-                    .font(.body.weight(.medium))
-                    .foregroundStyle(CalendarDesignTokens.textPrimary)
-                    .fixedSize(horizontal: false, vertical: true)
-                if let place = event.placeName?.trimmingCharacters(in: .whitespacesAndNewlines), !place.isEmpty {
-                    Label(place, systemImage: "mappin")
-                        .font(.subheadline)
-                        .foregroundStyle(CalendarDesignTokens.textSecondary)
-                        .fixedSize(horizontal: false, vertical: true)
+        ZStack(alignment: .trailing) {
+            Button {
+                withAnimation(.easeOut(duration: 0.2)) {
+                    isDeleteRevealed = false
                 }
-                if let supportingText, !supportingText.isEmpty {
-                    Text(supportingText)
-                        .font(.subheadline)
-                        .foregroundStyle(CalendarDesignTokens.textSecondary)
-                        .fixedSize(horizontal: false, vertical: true)
+                onDelete()
+            } label: {
+                VStack(spacing: 4) {
+                    Image(systemName: "trash.fill")
+                        .font(.system(size: 15, weight: .semibold))
+                    Text("Xóa")
+                        .font(.caption2.weight(.semibold))
                 }
-                if let notes = event.notes?.trimmingCharacters(in: .whitespacesAndNewlines), !notes.isEmpty {
-                    Label(notes, systemImage: "note.text")
-                        .font(.subheadline)
-                        .foregroundStyle(CalendarDesignTokens.textSecondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
+                .foregroundStyle(.white)
+                .frame(width: deleteActionWidth, height: 60)
+                .background(CalendarDesignTokens.danger, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(Rectangle())
-            .onTapGesture(perform: onOpen)
+            .buttonStyle(.plain)
+            .padding(.trailing, 4)
+            .opacity(isDeleteRevealed ? 1 : 0)
+            .allowsHitTesting(isDeleteRevealed)
+            .accessibilityHidden(!isDeleteRevealed)
 
-            Menu {
-                if let onRSVP, event.eventKind != "anniversary" {
-                    Section("Phản hồi") {
-                        Button("Đồng ý", systemImage: "checkmark") { onRSVP("accepted") }
-                            .disabled(event.rsvpStatus == "accepted")
-                        Button("Đề xuất giờ khác", systemImage: "clock.arrow.2.circlepath") { onRSVP("reschedule_requested") }
-                            .disabled(event.rsvpStatus == "reschedule_requested")
+            HStack(alignment: .top, spacing: 12) {
+                Text(timeLabel)
+                    .font(.body.weight(.semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(CalendarDesignTokens.textPrimary)
+                    .frame(width: 60, alignment: .leading)
+
+                Rectangle()
+                    .fill(CalendarDesignTokens.divider)
+                    .frame(width: 1, height: 42)
+
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(event.title)
+                        .font(.body.weight(.medium))
+                        .foregroundStyle(CalendarDesignTokens.textPrimary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if let place = event.placeName?.trimmingCharacters(in: .whitespacesAndNewlines), !place.isEmpty {
+                        Label(place, systemImage: "mappin.and.ellipse")
+                            .font(.subheadline)
+                            .foregroundStyle(CalendarDesignTokens.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    if let supportingText, !supportingText.isEmpty {
+                        Text(supportingText)
+                            .font(.subheadline)
+                            .foregroundStyle(CalendarDesignTokens.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    if let notes = event.notes?.trimmingCharacters(in: .whitespacesAndNewlines), !notes.isEmpty {
+                        Label(notes, systemImage: "note.text")
+                            .font(.subheadline)
+                            .foregroundStyle(CalendarDesignTokens.textSecondary)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                 }
-                Button("Chỉnh sửa", systemImage: "pencil", action: onEdit)
-                Button("Xóa", systemImage: "trash", role: .destructive, action: onDelete)
-            } label: {
-                Image(systemName: "ellipsis")
-                    .font(.body.weight(.semibold))
-                    .foregroundStyle(CalendarDesignTokens.textPrimary)
-                    .frame(width: 44, height: 44)
-                    .contentShape(Rectangle())
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .accessibilityLabel("Tùy chọn sự kiện \(event.title)")
+            .padding(.vertical, 6)
+            .frame(maxWidth: .infinity, minHeight: 60, alignment: .center)
+            .background(CalendarDesignTokens.background)
+            .contentShape(Rectangle())
+            .offset(x: rowOffset)
+            .onTapGesture {
+                if isDeleteRevealed {
+                    withAnimation(.easeOut(duration: 0.2)) {
+                        isDeleteRevealed = false
+                    }
+                } else {
+                    onOpen()
+                }
+            }
+            .simultaneousGesture(swipeGesture)
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel("\(event.title), \(timeLabel)")
+            .accessibilityHint("Chạm để chỉnh sửa. Vuốt sang trái để xóa.")
+            .accessibilityAction(named: Text("Chỉnh sửa")) { onOpen() }
+            .accessibilityAction(named: Text("Xóa")) { onDelete() }
         }
         .frame(minHeight: 60, alignment: .center)
-        .contentShape(Rectangle())
-        .contextMenu {
-            if let onRSVP, event.eventKind != "anniversary" {
-                Button("Đồng ý", systemImage: "checkmark") { onRSVP("accepted") }
-                    .disabled(event.rsvpStatus == "accepted")
-                Button("Đề xuất giờ khác", systemImage: "clock.arrow.2.circlepath") { onRSVP("reschedule_requested") }
-                    .disabled(event.rsvpStatus == "reschedule_requested")
+    }
+
+    private var rowOffset: CGFloat {
+        let restingOffset = isDeleteRevealed ? -deleteActionWidth : 0
+        return min(0, max(-deleteActionWidth, restingOffset + swipeTranslation))
+    }
+
+    private var swipeGesture: some Gesture {
+        DragGesture(minimumDistance: 12)
+            .updating($swipeTranslation) { value, state, _ in
+                guard abs(value.translation.width) > abs(value.translation.height) else { return }
+                state = value.translation.width
             }
-            Button("Chỉnh sửa", systemImage: "pencil", action: onEdit)
-            Button("Xóa", systemImage: "trash", role: .destructive, action: onDelete)
-        }
+            .onEnded { value in
+                guard abs(value.translation.width) > abs(value.translation.height) else { return }
+                let restingOffset = isDeleteRevealed ? -deleteActionWidth : 0
+                let proposedOffset = restingOffset + value.translation.width
+                withAnimation(.easeOut(duration: 0.2)) {
+                    isDeleteRevealed = proposedOffset <= -deleteActionWidth * 0.45
+                }
+            }
     }
 }

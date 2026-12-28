@@ -1469,8 +1469,17 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
     }
 
     public func deleteCalendarEvent(id: UUID) async throws {
+        struct Deleted: Decodable { let id: UUID }
         let supa = try client()
-        try await supa.from("calendar_events").delete().eq("id", value: id.uuidString).execute()
+        let rows: [Deleted] = try await supa.from("calendar_events")
+            .delete()
+            .eq("id", value: id.uuidString)
+            .select("id")
+            .execute()
+            .value
+        guard !rows.isEmpty else {
+            throw BackendError.forbidden("Sự kiện đã bị xóa hoặc bạn không còn quyền xóa mục này.")
+        }
     }
 
     public func updateCalendarRSVP(eventId: UUID, status: String) async throws {
@@ -1487,15 +1496,148 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
     }
 
     public func upsertSharedListItem(coupleId: UUID, item: SharedListItem) async throws {
-        struct Row: Encodable { let id: UUID; let couple_id: UUID; let created_by: UUID; let category: String; let title: String; let note: String?; let is_completed: Bool }
+        struct Existing: Decodable { let id: UUID }
+        struct Insert: Encodable { let id: UUID; let couple_id: UUID; let created_by: UUID; let category: String; let title: String; let note: String?; let is_completed: Bool }
+        struct Update: Encodable { let category: String; let title: String; let note: String?; let is_completed: Bool }
         let supa = try client()
-        guard let uidStr = secureStore.getString(forKey: KeychainStore.Key.userId), let uid = UUID(uuidString: uidStr) else { throw BackendError.unauthenticated }
-        try await supa.from("shared_lists").upsert(Row(id: item.id, couple_id: coupleId, created_by: uid, category: item.category, title: item.title, note: item.note, is_completed: item.isCompleted)).execute()
+        let existing: [Existing] = try await supa.from("shared_lists")
+            .select("id")
+            .eq("id", value: item.id.uuidString)
+            .eq("couple_id", value: coupleId.uuidString)
+            .limit(1)
+            .execute()
+            .value
+        if existing.isEmpty {
+            guard let uidStr = secureStore.getString(forKey: KeychainStore.Key.userId),
+                  let uid = UUID(uuidString: uidStr) else { throw BackendError.unauthenticated }
+            try await supa.from("shared_lists").insert(Insert(
+                id: item.id,
+                couple_id: coupleId,
+                created_by: uid,
+                category: item.category,
+                title: item.title,
+                note: item.note,
+                is_completed: item.isCompleted
+            )).execute()
+        } else {
+            let updated: [Existing] = try await supa.from("shared_lists")
+                .update(Update(category: item.category, title: item.title, note: item.note, is_completed: item.isCompleted))
+                .eq("id", value: item.id.uuidString)
+                .eq("couple_id", value: coupleId.uuidString)
+                .select("id")
+                .execute()
+                .value
+            guard !updated.isEmpty else {
+                throw BackendError.forbidden("Mục danh sách đã bị xóa hoặc bạn không còn quyền chỉnh sửa.")
+            }
+        }
     }
 
-    public func deleteSharedListItem(id: UUID) async throws {
+    public func updateSharedListItem(
+        coupleId: UUID,
+        itemId: UUID,
+        expected: SharedListItem,
+        title: String,
+        category: String,
+        note: String?
+    ) async throws -> SharedListItem {
+        struct Row: Decodable {
+            let id: UUID
+            let category: String
+            let title: String
+            let note: String?
+            let is_completed: Bool
+        }
+        struct Update: Encodable {
+            let title: String
+            let category: String
+            let note: String?
+
+            enum CodingKeys: String, CodingKey { case title, category, note }
+
+            func encode(to encoder: Encoder) throws {
+                var container = encoder.container(keyedBy: CodingKeys.self)
+                try container.encode(title, forKey: .title)
+                try container.encode(category, forKey: .category)
+                if let note {
+                    try container.encode(note, forKey: .note)
+                } else {
+                    try container.encodeNil(forKey: .note)
+                }
+            }
+        }
+        struct Existing: Decodable {
+            let id: UUID
+            let category: String
+            let title: String
+            let note: String?
+            let is_completed: Bool
+        }
+
+        guard expected.id == itemId else { throw SharedListItemUpdateError.itemNotFound }
         let supa = try client()
-        try await supa.from("shared_lists").delete().eq("id", value: id.uuidString).execute()
+        let base = supa.from("shared_lists")
+            .update(Update(title: title, category: category, note: note))
+            .eq("id", value: itemId.uuidString)
+            .eq("couple_id", value: coupleId.uuidString)
+            .eq("title", value: expected.title)
+            .eq("category", value: expected.category)
+
+        let updated: [Row]
+        if let expectedNote = expected.note {
+            updated = try await base
+                .eq("note", value: expectedNote)
+                .select("id,category,title,note,is_completed")
+                .execute()
+                .value
+        } else {
+            updated = try await base
+                .is("note", value: nil)
+                .select("id,category,title,note,is_completed")
+                .execute()
+                .value
+        }
+
+        if let row = updated.first {
+            return SharedListItem(
+                id: row.id,
+                category: row.category,
+                title: row.title,
+                note: row.note,
+                isCompleted: row.is_completed
+            )
+        }
+
+        let latest: [Existing] = try await supa.from("shared_lists")
+            .select("id,category,title,note,is_completed")
+            .eq("id", value: itemId.uuidString)
+            .eq("couple_id", value: coupleId.uuidString)
+            .limit(1)
+            .execute()
+            .value
+        guard let current = latest.first else { throw SharedListItemUpdateError.itemNotFound }
+        throw SharedListItemUpdateError.conflict(SharedListItem(
+            id: current.id,
+            category: current.category,
+            title: current.title,
+            note: current.note,
+            isCompleted: current.is_completed
+        ))
+    }
+
+    public func deleteSharedListItem(coupleId: UUID, id: UUID) async throws {
+        struct Deleted: Decodable { let id: UUID }
+        let supa = try client()
+        let rows: [Deleted] = try await supa.from("shared_lists")
+            .delete()
+            .eq("id", value: id.uuidString)
+            .eq("couple_id", value: coupleId.uuidString)
+            .select("id")
+            .execute()
+            .value
+        guard !rows.isEmpty else {
+            throw BackendError.forbidden("Mục danh sách đã bị xóa hoặc bạn không còn quyền xóa.")
+        }
     }
 
     public func fetchSharedFund(coupleId: UUID) async throws -> [SharedFundEntryItem] {

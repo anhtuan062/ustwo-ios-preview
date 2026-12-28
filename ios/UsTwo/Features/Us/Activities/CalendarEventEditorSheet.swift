@@ -42,7 +42,11 @@ struct CalendarEventEditorSheet: View {
     private let initialTitle: String
     private let initialPlaceName: String
     private let initialNotes: String
+    private let initialEvent: CalendarEventItem?
+    private let sourceListItemTitle: String?
     private let initialTime: Date
+    private let initialDuration: TimeInterval
+    private let initialRSVPStatus: String
     private let timeZoneIdentifier: String
     private let now: Date
     private let onSave: (CalendarEventItem) async throws -> Bool
@@ -57,33 +61,54 @@ struct CalendarEventEditorSheet: View {
         initialPlaceName: String = "",
         initialNotes: String = "",
         isAnniversary: Bool = false,
+        initialEvent: CalendarEventItem? = nil,
+        sourceListItemTitle: String? = nil,
         onSave: @escaping (CalendarEventItem) async throws -> Bool,
         onSaved: @escaping (CalendarEventItem, Bool) -> Void
     ) {
-        self.eventID = eventID
-        self.initialDate = defaultDate
-        self.initialMode = isAnniversary ? .anniversary : .event
-        self.initialTitle = initialTitle
-        self.initialPlaceName = initialPlaceName
-        self.initialNotes = initialNotes
-        self.timeZoneIdentifier = timeZoneIdentifier
+        let resolvedMode = initialEvent.map { $0.eventKind == "anniversary" } ?? isAnniversary
+        let resolvedDate = initialEvent?.startsAt ?? defaultDate
+        let resolvedTimeZone = initialEvent?.timeZoneIdentifier ?? timeZoneIdentifier
+        let resolvedTitle = initialEvent?.title ?? initialTitle
+        let resolvedPlaceName = initialEvent?.placeName ?? initialPlaceName
+        let resolvedNotes = initialEvent?.notes ?? initialNotes
+        let existingDuration = initialEvent.map { $0.endsAt.timeIntervalSince($0.startsAt) } ?? 3600
+        self.eventID = initialEvent?.id ?? eventID
+        self.initialDate = resolvedDate
+        self.initialMode = resolvedMode ? .anniversary : .event
+        self.initialTitle = resolvedTitle
+        self.initialPlaceName = resolvedPlaceName
+        self.initialNotes = resolvedNotes
+        self.initialEvent = initialEvent
+        self.sourceListItemTitle = sourceListItemTitle
+        self.initialDuration = existingDuration > 0 ? existingDuration : 3600
+        self.initialRSVPStatus = initialEvent?.rsvpStatus ?? "accepted"
+        self.timeZoneIdentifier = resolvedTimeZone
         self.now = now
         self.onSave = onSave
         self.onSaved = onSaved
 
-        let defaultTime = Self.defaultTime(for: defaultDate, now: now, timeZoneIdentifier: timeZoneIdentifier)
+        let defaultTime = initialEvent?.startsAt ?? Self.defaultTime(for: defaultDate, now: now, timeZoneIdentifier: resolvedTimeZone)
         self.initialTime = defaultTime
-        _mode = State(initialValue: isAnniversary ? .anniversary : .event)
-        _title = State(initialValue: initialTitle)
-        _placeName = State(initialValue: initialPlaceName)
-        _notes = State(initialValue: initialNotes)
-        _selectedDay = State(initialValue: defaultDate)
+        _mode = State(initialValue: resolvedMode ? .anniversary : .event)
+        _title = State(initialValue: resolvedTitle)
+        _placeName = State(initialValue: resolvedPlaceName)
+        _notes = State(initialValue: resolvedNotes)
+        _selectedDay = State(initialValue: resolvedDate)
         _selectedTime = State(initialValue: defaultTime)
-        _isAdditionalInfoExpanded = State(initialValue: !initialPlaceName.isEmpty || !initialNotes.isEmpty)
+        _isAdditionalInfoExpanded = State(initialValue: !resolvedPlaceName.isEmpty || !resolvedNotes.isEmpty)
     }
 
     private var timeZone: TimeZone {
         TimeZone(identifier: timeZoneIdentifier) ?? TimeZone(identifier: "Asia/Ho_Chi_Minh") ?? .current
+    }
+
+    private var editorTitle: String {
+        if initialEvent != nil {
+            return mode == .anniversary ? "Sửa kỷ niệm" : "Sửa sự kiện"
+        }
+        if sourceListItemTitle != nil { return "Tạo lịch hẹn" }
+        return mode == .anniversary ? "Thêm kỷ niệm" : "Thêm sự kiện"
     }
 
     private var calendar: Calendar {
@@ -104,9 +129,9 @@ struct CalendarEventEditorSheet: View {
 
     private var hasUnsavedChanges: Bool {
         mode != initialMode
-            || title != initialTitle
-            || placeName != initialPlaceName
-            || notes != initialNotes
+            || normalized(title) != normalized(initialTitle)
+            || normalized(placeName) != normalized(initialPlaceName)
+            || normalized(notes) != normalized(initialNotes)
             || !calendar.isDate(selectedDay, inSameDayAs: initialDate)
             || timeComponents(of: selectedTime) != timeComponents(of: initialTime)
     }
@@ -129,7 +154,12 @@ struct CalendarEventEditorSheet: View {
             && trimmedTitle.count <= 120
             && placeName.count <= 120
             && notes.count <= 1000
+            && (initialEvent == nil || hasUnsavedChanges)
             && !isSaving
+    }
+
+    private func normalized(_ value: String) -> String {
+        value.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     var body: some View {
@@ -147,11 +177,24 @@ struct CalendarEventEditorSheet: View {
 
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 24) {
-                    Text(mode == .event ? "Thêm sự kiện" : "Thêm kỷ niệm")
+                    Text(editorTitle)
                         .font(.system(.largeTitle, design: .serif, weight: .bold))
                         .foregroundStyle(CalendarDesignTokens.textPrimary)
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
+
+                    if let sourceListItemTitle {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Từ danh sách chung")
+                                .font(.body)
+                                .foregroundStyle(CalendarDesignTokens.textSecondary)
+                            Text(sourceListItemTitle)
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(CalendarDesignTokens.textPrimary)
+                                .lineLimit(2)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
 
                     CalendarSegmentedControl(
                         selection: Binding(
@@ -263,7 +306,12 @@ struct CalendarEventEditorSheet: View {
                 .background(CalendarDesignTokens.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                 .overlay {
                     RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .stroke(focusedField == .title ? CalendarDesignTokens.primary : CalendarDesignTokens.inputBorder, lineWidth: 1)
+                        .stroke(
+                            hasTitleError || trimmedTitle.count > 120
+                                ? CalendarDesignTokens.danger
+                                : (focusedField == .title ? CalendarDesignTokens.primary : CalendarDesignTokens.inputBorder),
+                            lineWidth: 1
+                        )
                 }
 
             if hasTitleError {
@@ -342,7 +390,10 @@ struct CalendarEventEditorSheet: View {
             .padding(.horizontal, 14)
             .frame(minHeight: 56)
             .background(CalendarDesignTokens.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(CalendarDesignTokens.inputBorder, lineWidth: 1))
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(
+                placeName.count > 120 ? CalendarDesignTokens.danger : CalendarDesignTokens.inputBorder,
+                lineWidth: 1
+            ))
             .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
         .buttonStyle(.plain)
@@ -374,7 +425,10 @@ struct CalendarEventEditorSheet: View {
             .padding(.horizontal, 14)
             .frame(minHeight: 56)
             .background(CalendarDesignTokens.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(CalendarDesignTokens.inputBorder, lineWidth: 1))
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(
+                notes.count > 1000 ? CalendarDesignTokens.danger : CalendarDesignTokens.inputBorder,
+                lineWidth: 1
+            ))
             .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
         .buttonStyle(.plain)
@@ -384,7 +438,7 @@ struct CalendarEventEditorSheet: View {
     private var placeField: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 12) {
-                Image(systemName: "mappin")
+                Image(systemName: "mappin.and.ellipse")
                     .font(.system(size: 20, weight: .regular))
                     .foregroundStyle(CalendarDesignTokens.textPrimary)
                     .frame(width: 24)
@@ -492,20 +546,28 @@ struct CalendarEventEditorSheet: View {
     }
 
     private var saveButton: some View {
-        Button(action: save) {
-            HStack(spacing: 10) {
-                if isSaving { ProgressView().tint(.white) }
-                Text(isSaving ? "Đang lưu…" : (mode == .event ? "Lưu sự kiện" : "Lưu kỷ niệm"))
-                    .font(.body.weight(.semibold))
+        VStack(spacing: sourceListItemTitle == nil ? 0 : 8) {
+            if sourceListItemTitle != nil {
+                Text("Mục gốc vẫn ở trong danh sách.")
+                    .font(.subheadline)
+                    .foregroundStyle(CalendarDesignTokens.textSecondary)
+                    .frame(maxWidth: .infinity, alignment: .center)
             }
-            .foregroundStyle(.white)
-            .frame(maxWidth: .infinity)
-            .frame(height: 54)
-            .contentShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
+            Button(action: save) {
+                HStack(spacing: 10) {
+                    if isSaving { ProgressView().tint(.white) }
+                    Text(isSaving ? "Đang lưu…" : saveButtonTitle)
+                        .font(.body.weight(.semibold))
+                }
+                .foregroundStyle(.white)
+                .frame(maxWidth: .infinity)
+                .frame(minHeight: 54)
+                .contentShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
+            }
+            .buttonStyle(CalendarPrimaryButtonStyle())
+            .disabled(!canSave)
+            .opacity(canSave ? 1 : 0.48)
         }
-        .buttonStyle(CalendarPrimaryButtonStyle())
-        .disabled(!canSave)
-        .opacity(canSave ? 1 : 0.48)
         .padding(.horizontal, 20)
         .padding(.top, 12)
         .padding(.bottom, 8)
@@ -533,6 +595,12 @@ struct CalendarEventEditorSheet: View {
             return ("Tròn \(elapsedYears) năm", nextDateText)
         }
         return ("Còn \(remainingDays) ngày", title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Ngày kỷ niệm đầu tiên · \(nextDateText)" : "\(title) · \(nextDateText)")
+    }
+
+    private var saveButtonTitle: String {
+        if sourceListItemTitle != nil { return "Tạo lịch hẹn" }
+        if initialEvent != nil { return "Lưu thay đổi" }
+        return mode == .anniversary ? "Lưu kỷ niệm" : "Lưu sự kiện"
     }
 
     private func nextAnnualOccurrence(of origin: Date, from today: Date) -> Date {
@@ -601,9 +669,9 @@ struct CalendarEventEditorSheet: View {
             notes: trimmedNotes.isEmpty ? nil : trimmedNotes,
             placeName: trimmedPlace.isEmpty ? nil : trimmedPlace,
             startsAt: start,
-            endsAt: start.addingTimeInterval(3600),
+            endsAt: start.addingTimeInterval(initialDuration),
             eventKind: mode == .anniversary ? "anniversary" : "date",
-            rsvpStatus: "accepted",
+            rsvpStatus: initialRSVPStatus,
             timeZoneIdentifier: timeZoneIdentifier
         )
 
@@ -657,7 +725,7 @@ struct CalendarEventEditorSheet: View {
     }
 }
 
-private struct CalendarSheetDismissAttemptObserver: UIViewControllerRepresentable {
+struct CalendarSheetDismissAttemptObserver: UIViewControllerRepresentable {
     let isDirty: Bool
     let onAttemptDismiss: () -> Void
 
@@ -695,7 +763,7 @@ private struct CalendarSheetDismissAttemptObserver: UIViewControllerRepresentabl
     }
 }
 
-private struct CalendarPrimaryButtonStyle: ButtonStyle {
+struct CalendarPrimaryButtonStyle: ButtonStyle {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func makeBody(configuration: Configuration) -> some View {

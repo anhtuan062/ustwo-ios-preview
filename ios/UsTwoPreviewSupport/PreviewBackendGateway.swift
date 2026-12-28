@@ -370,17 +370,35 @@ public final class PreviewBackendGateway: BackendGatewayProtocol, @unchecked Sen
     }
     public func deleteCalendarEvent(id: UUID) async throws {
         try await simulateNetworkChecks(isWrite: true)
-        await store.removeCalendarEvent(id: id)
+        guard await store.removeCalendarEvent(id: id) else {
+            throw BackendError.forbidden("Sự kiện đã bị xóa hoặc bạn không còn quyền xóa mục này.")
+        }
     }
     public func updateCalendarRSVP(eventId: UUID, status: String) async throws {
         try await simulateNetworkChecks(isWrite: true)
         await store.updatePreviewCalendarRSVP(eventId: eventId, status: status)
     }
     public func fetchSharedLists(coupleId: UUID) async throws -> [SharedListItem] { await store.sharedLists }
-    public func upsertSharedListItem(coupleId: UUID, item: SharedListItem) async throws { await store.upsertListItem(item) }
-    public func deleteSharedListItem(id: UUID) async throws {
+    public func upsertSharedListItem(coupleId: UUID, item: SharedListItem) async throws {
         try await simulateNetworkChecks(isWrite: true)
-        await store.removeListItem(id: id)
+        await store.upsertListItem(item)
+    }
+    public func updateSharedListItem(
+        coupleId: UUID,
+        itemId: UUID,
+        expected: SharedListItem,
+        title: String,
+        category: String,
+        note: String?
+    ) async throws -> SharedListItem {
+        try await simulateNetworkChecks(isWrite: true)
+        return try await store.updateListItem(id: itemId, expected: expected, title: title, category: category, note: note)
+    }
+    public func deleteSharedListItem(coupleId: UUID, id: UUID) async throws {
+        try await simulateNetworkChecks(isWrite: true)
+        guard await store.removeListItem(id: id) else {
+            throw BackendError.forbidden("Mục danh sách đã bị xóa hoặc bạn không còn quyền xóa.")
+        }
     }
     public func fetchSharedFund(coupleId: UUID) async throws -> [SharedFundEntryItem] { await store.fundEntries }
     public func addFundEntry(coupleId: UUID, entry: SharedFundEntryItem) async throws { await store.addFund(entry) }
@@ -829,11 +847,33 @@ extension PreviewWorldStore {
         }
         calendarEvents[idx] = ev
     }
-    func removeCalendarEvent(id: UUID) { calendarEvents.removeAll { $0.id == id } }
+    @discardableResult
+    func removeCalendarEvent(id: UUID) -> Bool {
+        let oldCount = calendarEvents.count
+        calendarEvents.removeAll { $0.id == id }
+        return calendarEvents.count < oldCount
+    }
     func upsertListItem(_ item: SharedListItem) {
         if let idx = sharedLists.firstIndex(where: { $0.id == item.id }) { sharedLists[idx] = item } else { sharedLists.insert(item, at: 0) }
     }
-    func removeListItem(id: UUID) { sharedLists.removeAll { $0.id == id } }
+    func updateListItem(id: UUID, expected: SharedListItem, title: String, category: String, note: String?) throws -> SharedListItem {
+        guard let idx = sharedLists.firstIndex(where: { $0.id == id }) else {
+            throw SharedListItemUpdateError.itemNotFound
+        }
+        let current = sharedLists[idx]
+        guard current.title == expected.title, current.category == expected.category, current.note == expected.note else {
+            throw SharedListItemUpdateError.conflict(current)
+        }
+        let updated = SharedListItem(id: current.id, category: category, title: title, note: note, isCompleted: current.isCompleted)
+        sharedLists[idx] = updated
+        return updated
+    }
+    @discardableResult
+    func removeListItem(id: UUID) -> Bool {
+        let oldCount = sharedLists.count
+        sharedLists.removeAll { $0.id == id }
+        return sharedLists.count < oldCount
+    }
     func addFund(_ entry: SharedFundEntryItem) { fundEntries.insert(entry, at: 0) }
 
     func awardPreviewCoins(key: String, amount: Int) -> Int {

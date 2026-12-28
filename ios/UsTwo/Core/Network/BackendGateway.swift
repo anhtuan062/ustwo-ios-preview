@@ -564,6 +564,11 @@ public enum BackendError: Error, LocalizedError, Equatable {
     }
 }
 
+public enum SharedListItemUpdateError: Error, Equatable, Sendable {
+    case itemNotFound
+    case conflict(SharedListItem)
+}
+
 // MARK: - Gateway Protocol
 
 public struct TouchEventItem: Codable, Equatable, Sendable, Identifiable {
@@ -701,7 +706,15 @@ public protocol BackendGatewayProtocol: Sendable {
     func updateCalendarRSVP(eventId: UUID, status: String) async throws
     func fetchSharedLists(coupleId: UUID) async throws -> [SharedListItem]
     func upsertSharedListItem(coupleId: UUID, item: SharedListItem) async throws
-    func deleteSharedListItem(id: UUID) async throws
+    func updateSharedListItem(
+        coupleId: UUID,
+        itemId: UUID,
+        expected: SharedListItem,
+        title: String,
+        category: String,
+        note: String?
+    ) async throws -> SharedListItem
+    func deleteSharedListItem(coupleId: UUID, id: UUID) async throws
     func fetchSharedFund(coupleId: UUID) async throws -> [SharedFundEntryItem]
     func addFundEntry(coupleId: UUID, entry: SharedFundEntryItem) async throws
 

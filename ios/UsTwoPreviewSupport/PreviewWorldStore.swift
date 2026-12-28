@@ -471,10 +471,10 @@ public actor PreviewWorldStore {
         ]
 
         sharedLists = [
-            SharedListItem(id: UUID(), category: "eat", title: "Phở cuốn Ngũ Xã", note: "Ăn tối cuối tuần", isCompleted: false),
-            SharedListItem(id: UUID(), category: "movie", title: "Xem phim Ghibli ngoài trời", note: "Tối thứ 7", isCompleted: false),
-            SharedListItem(id: UUID(), category: "play", title: "Đạp xe quanh Hồ Tây sáng sớm", note: nil, isCompleted: true),
-            SharedListItem(id: UUID(), category: "gift", title: "Cuộn phim Kodak Gold 200", note: "Cho máy ảnh phim", isCompleted: false)
+            SharedListItem(id: UUID(), category: "eat", title: "Cà phê ven hồ", note: "Ngắm hoàng hôn, chọn bàn ngoài trời.", isCompleted: false),
+            SharedListItem(id: UUID(), category: "play", title: "Đạp xe Hồ Tây", note: "Sáng Chủ nhật.", isCompleted: false),
+            SharedListItem(id: UUID(), category: "movie", title: "Xem phim cuối tuần", note: "Chọn suất tối.", isCompleted: false),
+            SharedListItem(id: UUID(), category: "gift", title: "Mua hoa", note: "Hoa tulip màu hồng.", isCompleted: true)
         ]
 
         fundEntries = [
