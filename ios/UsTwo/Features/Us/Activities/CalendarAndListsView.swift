@@ -1521,7 +1521,6 @@ public struct CalendarAndListsView: View {
             Task { await deleteListItem(item) }
         case .openCalendar(let date):
             withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
-                tab = 0
                 displayedMonth = date
                 selectedDate = date
             }
