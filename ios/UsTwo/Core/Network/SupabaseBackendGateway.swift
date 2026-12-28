@@ -1576,7 +1576,7 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
 
         guard expected.id == itemId else { throw SharedListItemUpdateError.itemNotFound }
         let supa = try client()
-        let base = supa.from("shared_lists")
+        let base = try supa.from("shared_lists")
             .update(Update(title: title, category: category, note: note))
             .eq("id", value: itemId.uuidString)
             .eq("couple_id", value: coupleId.uuidString)
@@ -1591,7 +1591,7 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
                 .execute()
                 .value
         } else {
-            let withoutNote = try base.is("note", value: nil)
+            let withoutNote = base.is("note", value: nil)
             updated = try await withoutNote
                 .select("id,category,title,note,is_completed")
                 .execute()
