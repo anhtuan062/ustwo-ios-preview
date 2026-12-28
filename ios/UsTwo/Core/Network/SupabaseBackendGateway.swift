@@ -1591,8 +1591,8 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
                 .execute()
                 .value
         } else {
-            updated = try await base
-                .is("note", value: nil)
+            let withoutNote = try base.is("note", value: nil)
+            updated = try await withoutNote
                 .select("id,category,title,note,is_completed")
                 .execute()
                 .value

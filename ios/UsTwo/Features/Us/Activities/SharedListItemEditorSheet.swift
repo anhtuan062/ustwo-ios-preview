@@ -5,6 +5,12 @@ struct SharedListItemDraft: Equatable {
     var category: String
     var note: String
 
+    init(title: String, category: String, note: String) {
+        self.title = title
+        self.category = category
+        self.note = note
+    }
+
     init(item: SharedListItem) {
         title = item.title
         category = item.category
@@ -96,69 +102,7 @@ struct SharedListItemEditorSheet: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack {
-                Button("Hủy", action: requestClose)
-                    .font(.body.weight(.medium))
-                    .foregroundStyle(CalendarDesignTokens.primary)
-                    .frame(minWidth: 44, minHeight: 44, alignment: .leading)
-                    .disabled(isSaving)
-                Spacer()
-            }
-            .padding(.horizontal, 20)
-            .padding(.top, 5)
-
-            ScrollViewReader { proxy in
-                ScrollView(showsIndicators: false) {
-                    VStack(alignment: .leading, spacing: 20) {
-                        Text("Sửa mục")
-                            .font(.system(.largeTitle, design: .serif, weight: .bold))
-                            .foregroundStyle(CalendarDesignTokens.textPrimary)
-                            .fixedSize(horizontal: false, vertical: true)
-
-                        titleField.id("shared-list-editor-title")
-
-                        SharedListCategoryMenu(selection: $draft.category, style: .editorRow)
-                            .disabled(isSaving || itemNoLongerExists)
-
-                        noteField.id("shared-list-editor-note")
-
-                        if let conflictItem {
-                            conflictResolution(for: conflictItem)
-                        } else if itemNoLongerExists {
-                            VStack(alignment: .leading, spacing: 10) {
-                                Text("Mục này không còn trong danh sách chung.")
-                                    .font(.subheadline)
-                                    .foregroundStyle(CalendarDesignTokens.danger)
-                                Button("Quay lại danh sách", action: close)
-                                    .font(.subheadline.weight(.semibold))
-                                    .foregroundStyle(CalendarDesignTokens.primary)
-                                    .frame(minHeight: 44, alignment: .leading)
-                            }
-                        } else if let saveError {
-                            Text(saveError)
-                                .font(.subheadline)
-                                .foregroundStyle(CalendarDesignTokens.danger)
-                                .fixedSize(horizontal: false, vertical: true)
-                                .accessibilityLiveRegion(.assertive)
-                        }
-                    }
-                    .padding(.horizontal, 20)
-                    .padding(.top, 9)
-                    .padding(.bottom, 20)
-                }
-                .scrollDismissesKeyboard(.interactively)
-                .onChange(of: focusedField) { previousField, field in
-                    if previousField == .title && field != .title { titleWasTouched = true }
-                    selectedDetent = field == nil ? .fraction(0.72) : .large
-                    guard let field else { return }
-                    let target = field == .title ? "shared-list-editor-title" : "shared-list-editor-note"
-                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) {
-                        proxy.scrollTo(target, anchor: .center)
-                    }
-                }
-            }
-        }
+        editorShell
         .background(CalendarDesignTokens.background.ignoresSafeArea())
         .safeAreaInset(edge: .bottom, spacing: 0) { saveButton }
         .toolbar {
@@ -170,14 +114,10 @@ struct SharedListItemEditorSheet: View {
         }
         .onChange(of: draft.title) { _, _ in
             titleWasTouched = true
-            if conflictItem == nil && !itemNoLongerExists { saveError = nil }
+            clearSaveErrorIfEditing()
         }
-        .onChange(of: draft.category) { _, _ in
-            if conflictItem == nil && !itemNoLongerExists { saveError = nil }
-        }
-        .onChange(of: draft.note) { _, _ in
-            if conflictItem == nil && !itemNoLongerExists { saveError = nil }
-        }
+        .onChange(of: draft.category) { _, _ in clearSaveErrorIfEditing() }
+        .onChange(of: draft.note) { _, _ in clearSaveErrorIfEditing() }
         .confirmationDialog(
             "Bỏ thay đổi?",
             isPresented: $showDiscardConfirmation,
@@ -202,6 +142,83 @@ struct SharedListItemEditorSheet: View {
         .presentationCornerRadius(26)
         .presentationBackground(CalendarDesignTokens.surface)
         .preferredColorScheme(.light)
+    }
+
+    private var editorShell: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Button("Hủy", action: requestClose)
+                    .font(.body.weight(.medium))
+                    .foregroundStyle(CalendarDesignTokens.primary)
+                    .frame(minWidth: 44, minHeight: 44, alignment: .leading)
+                    .disabled(isSaving)
+                Spacer()
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 5)
+
+            editorScrollView
+        }
+    }
+
+    private var editorScrollView: some View {
+        ScrollViewReader { proxy in
+            ScrollView(showsIndicators: false) {
+                editorFields
+            }
+            .scrollDismissesKeyboard(.interactively)
+            .onChange(of: focusedField) { previousField, field in
+                if previousField == .title && field != .title { titleWasTouched = true }
+                selectedDetent = field == nil ? .fraction(0.72) : .large
+                guard let field else { return }
+                let target = field == .title ? "shared-list-editor-title" : "shared-list-editor-note"
+                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.18)) {
+                    proxy.scrollTo(target, anchor: .center)
+                }
+            }
+        }
+    }
+
+    private var editorFields: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            Text("Sửa mục")
+                .font(.system(.largeTitle, design: .serif, weight: .bold))
+                .foregroundStyle(CalendarDesignTokens.textPrimary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            titleField.id("shared-list-editor-title")
+
+            SharedListCategoryMenu(selection: $draft.category, style: .editorRow)
+                .disabled(isSaving || itemNoLongerExists)
+
+            noteField.id("shared-list-editor-note")
+
+            if let conflictItem {
+                conflictResolution(for: conflictItem)
+            } else if itemNoLongerExists {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("Mục này không còn trong danh sách chung.")
+                        .font(.subheadline)
+                        .foregroundStyle(CalendarDesignTokens.danger)
+                    Button("Quay lại danh sách", action: close)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(CalendarDesignTokens.primary)
+                        .frame(minHeight: 44, alignment: .leading)
+                }
+            } else if let saveError {
+                Text(saveError)
+                    .font(.subheadline)
+                    .foregroundStyle(CalendarDesignTokens.danger)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(.horizontal, 20)
+        .padding(.top, 9)
+        .padding(.bottom, 20)
+    }
+
+    private func clearSaveErrorIfEditing() {
+        if conflictItem == nil && !itemNoLongerExists { saveError = nil }
     }
 
     private var titleField: some View {
@@ -236,7 +253,6 @@ struct SharedListItemEditorSheet: View {
                 Text(draft.trimmedTitle.isEmpty ? "Bạn chưa nhập tên mục." : "Tên mục quá dài.")
                     .font(.caption)
                     .foregroundStyle(CalendarDesignTokens.danger)
-                    .accessibilityLiveRegion(.assertive)
             }
         }
         .disabled(isSaving || itemNoLongerExists)
@@ -267,7 +283,6 @@ struct SharedListItemEditorSheet: View {
                 Text("Ghi chú quá dài.")
                     .font(.caption)
                     .foregroundStyle(CalendarDesignTokens.danger)
-                    .accessibilityLiveRegion(.assertive)
             }
         }
         .disabled(isSaving || itemNoLongerExists)
