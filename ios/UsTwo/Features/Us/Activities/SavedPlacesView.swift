@@ -1193,17 +1193,26 @@ private struct SavedPlaceRadiusMap: View {
                     }
                 }
             } else {
-                VStack(spacing: 8) {
-                    Image(systemName: "map")
-                        .font(.system(size: 27))
-                        .foregroundStyle(MapDesignTokens.secondary)
-                    Text("Chọn địa điểm để xem bản đồ")
-                        .font(.system(size: 14))
-                        .foregroundStyle(MapDesignTokens.secondary)
-                        .multilineTextAlignment(.center)
+                MapReader { proxy in
+                    Map(position: $cameraPosition, interactionModes: [.pan, .zoom])
+                        .mapStyle(.standard(elevation: .flat, emphasis: .muted))
+                        .simultaneousGesture(SpatialTapGesture().onEnded { value in
+                            guard let selected = proxy.convert(value.location, from: .local),
+                                  selected.latitude.isFinite, (-90...90).contains(selected.latitude),
+                                  selected.longitude.isFinite, (-180...180).contains(selected.longitude) else { return }
+                            onCoordinateSelected(selected)
+                        })
+                        .overlay(alignment: .bottom) {
+                            Label("Chạm bản đồ để đặt ghim", systemImage: "hand.tap")
+                                .font(.system(size: 13, weight: .medium))
+                                .foregroundStyle(MapDesignTokens.text)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 8)
+                                .background(MapDesignTokens.surface.opacity(0.96), in: Capsule())
+                                .padding(12)
+                                .allowsHitTesting(false)
+                        }
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(Color(red: 0.96, green: 0.95, blue: 0.92))
             }
         }
         .clipped()
