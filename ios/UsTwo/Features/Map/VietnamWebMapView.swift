@@ -73,6 +73,8 @@ public struct VietnamWebMapView: UIViewRepresentable {
     let partnerPin: PinPayload?
     let savedPlaces: [SavedPlacePayload]
     let showSavedPlaces: Bool
+    let showAllSavedPlaceRadii: Bool
+    let fitSavedPlaces: Bool
     let isSatellite: Bool
     let selectedSavedPlaceID: String?
     let focusTarget: FocusTarget
@@ -84,6 +86,7 @@ public struct VietnamWebMapView: UIViewRepresentable {
     let onMapStyleStatus: (Bool, String?) -> Void
     let onMapInteraction: () -> Void
     let onMapTap: () -> Void
+    let onMapCoordinateSelected: (Double, Double) -> Void
     let onRendererUnavailable: (Bool) -> Void
 
     public init(
@@ -92,6 +95,8 @@ public struct VietnamWebMapView: UIViewRepresentable {
         partnerPin: PinPayload?,
         savedPlaces: [SavedPlacePayload] = [],
         showSavedPlaces: Bool = true,
+        showAllSavedPlaceRadii: Bool = false,
+        fitSavedPlaces: Bool = false,
         isSatellite: Bool = false,
         selectedSavedPlaceID: String? = nil,
         focusTarget: FocusTarget = .both,
@@ -103,6 +108,7 @@ public struct VietnamWebMapView: UIViewRepresentable {
         onMapStyleStatus: @escaping (Bool, String?) -> Void = { _, _ in },
         onMapInteraction: @escaping () -> Void = {},
         onMapTap: @escaping () -> Void = {},
+        onMapCoordinateSelected: @escaping (Double, Double) -> Void = { _, _ in },
         onRendererUnavailable: @escaping (Bool) -> Void = { _ in }
     ) {
         self.googleMapsApiKey = googleMapsApiKey
@@ -110,6 +116,8 @@ public struct VietnamWebMapView: UIViewRepresentable {
         self.partnerPin = partnerPin
         self.savedPlaces = savedPlaces
         self.showSavedPlaces = showSavedPlaces
+        self.showAllSavedPlaceRadii = showAllSavedPlaceRadii
+        self.fitSavedPlaces = fitSavedPlaces
         self.isSatellite = isSatellite
         self.selectedSavedPlaceID = selectedSavedPlaceID
         self.focusTarget = focusTarget
@@ -121,6 +129,7 @@ public struct VietnamWebMapView: UIViewRepresentable {
         self.onMapStyleStatus = onMapStyleStatus
         self.onMapInteraction = onMapInteraction
         self.onMapTap = onMapTap
+        self.onMapCoordinateSelected = onMapCoordinateSelected
         self.onRendererUnavailable = onRendererUnavailable
     }
 
@@ -154,6 +163,7 @@ public struct VietnamWebMapView: UIViewRepresentable {
         context.coordinator.onMapStyleStatus = onMapStyleStatus
         context.coordinator.onMapInteraction = onMapInteraction
         context.coordinator.onMapTap = onMapTap
+        context.coordinator.onMapCoordinateSelected = onMapCoordinateSelected
         context.coordinator.onRendererUnavailable = onRendererUnavailable
         if context.coordinator.loadedKey != googleMapsApiKey || context.coordinator.lastReloadToken != reloadToken {
             context.coordinator.loadedKey = googleMapsApiKey
@@ -180,6 +190,8 @@ public struct VietnamWebMapView: UIViewRepresentable {
             partner: partnerPin,
             savedPlaces: showSavedPlaces ? savedPlaces : [],
             selectedSavedPlaceID: showSavedPlaces ? selectedSavedPlaceID : nil,
+            showAllSavedPlaceRadii: showSavedPlaces && showAllSavedPlaceRadii,
+            fitSavedPlaces: showSavedPlaces && fitSavedPlaces,
             isSatellite: isSatellite,
             focusTarget: focusTarget,
             shouldRecenter: shouldRecenter,
@@ -226,6 +238,7 @@ public struct VietnamWebMapView: UIViewRepresentable {
         var onMapStyleStatus: ((Bool, String?) -> Void)?
         var onMapInteraction: (() -> Void)?
         var onMapTap: (() -> Void)?
+        var onMapCoordinateSelected: ((Double, Double) -> Void)?
         var onRendererUnavailable: ((Bool) -> Void)?
 
         public func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
@@ -244,6 +257,12 @@ public struct VietnamWebMapView: UIViewRepresentable {
                 DispatchQueue.main.async { self.onMapStyleStatus?(satellite, error) }
             case "mapTap":
                 DispatchQueue.main.async { self.onMapTap?() }
+            case "mapCoordinate":
+                guard let latitude = payload["latitude"] as? Double,
+                      let longitude = payload["longitude"] as? Double,
+                      latitude.isFinite, (-90...90).contains(latitude),
+                      longitude.isFinite, (-180...180).contains(longitude) else { return }
+                DispatchQueue.main.async { self.onMapCoordinateSelected?(latitude, longitude) }
             case "userGesture":
                 hasUserInteractedWithMap = true
                 DispatchQueue.main.async { self.onMapInteraction?() }
@@ -318,6 +337,8 @@ public struct VietnamWebMapView: UIViewRepresentable {
         partner: PinPayload?,
         savedPlaces: [SavedPlacePayload],
         selectedSavedPlaceID: String?,
+        showAllSavedPlaceRadii: Bool,
+        fitSavedPlaces: Bool,
         isSatellite: Bool,
         focusTarget: FocusTarget,
         shouldRecenter: Bool,
@@ -356,6 +377,8 @@ public struct VietnamWebMapView: UIViewRepresentable {
             "focus": focusTarget.rawValue,
             "satellite": isSatellite,
             "places": placesArr,
+            "showAllSavedPlaceRadii": showAllSavedPlaceRadii,
+            "fitSavedPlaces": fitSavedPlaces,
             "bottomInset": visibleBottomInset
         ]
         if let selectedSavedPlaceID { root["selectedPlaceID"] = selectedSavedPlaceID }
@@ -487,7 +510,10 @@ public struct VietnamWebMapView: UIViewRepresentable {
                   });
                   window._ustwoGMapReady = true;
                   gmap.addListener('dragstart', () => notify('userGesture'));
-                  gmap.addListener('click', () => notify('mapTap'));
+                  gmap.addListener('click', event => {
+                    notify('mapTap');
+                    if (event && event.latLng) notify('mapCoordinate', { latitude: event.latLng.lat(), longitude: event.latLng.lng() });
+                  });
                   document.getElementById('map').addEventListener('wheel', () => notify('userGesture'), { passive: true });
                   document.getElementById('map').addEventListener('touchstart', event => {
                     if (event.touches && event.touches.length > 1) notify('userGesture');
@@ -587,7 +613,7 @@ public struct VietnamWebMapView: UIViewRepresentable {
                       marker.setLabel(pl.selected ? { text: pl.name, color: '#211B1D', fontSize: '10px', fontWeight: '600' } : null);
                       placeState.set(id, signature);
                     }
-                    if (pl.selected) {
+                    if (pl.selected || state.showAllSavedPlaceRadii) {
                       if (!circle) {
                         circle = new google.maps.Circle({ fillColor: '#800F2F', fillOpacity: 0.12, strokeColor: '#800F2F', strokeOpacity: 0.75, strokeWeight: 1, clickable: false, zIndex: 60 });
                         placeCircles.set(id, circle);
@@ -621,7 +647,18 @@ public struct VietnamWebMapView: UIViewRepresentable {
                     partnerCircle.setCenter({ lat: state.partner.lat, lng: state.partner.lng });
                     partnerCircle.setRadius(state.partner.radius);
                   } else if (partnerCircle) partnerCircle.setMap(null);
-                  if (state.recenter && state.selectedPlaceID) {
+                  if (state.recenter && state.fitSavedPlaces && !state.selectedPlaceID && (state.places || []).length) {
+                    const bounds = new google.maps.LatLngBounds();
+                    (state.places || []).forEach(place => bounds.extend({ lat: place.lat, lng: place.lng }));
+                    pendingRecenter = false;
+                    didInitialCenter = true;
+                    if (state.places.length === 1) {
+                      gmap.setCenter({ lat: state.places[0].lat, lng: state.places[0].lng });
+                      gmap.setZoom(15);
+                    } else {
+                      gmap.fitBounds(bounds, 30);
+                    }
+                  } else if (state.recenter && state.selectedPlaceID) {
                     const selected = (state.places || []).find(place => String(place.id) === String(state.selectedPlaceID));
                     if (selected) {
                       pendingRecenter = false;
@@ -875,7 +912,7 @@ public struct VietnamWebMapView: UIViewRepresentable {
                   layer.marker.setZIndexOffset(place.selected ? 180 : 120);
                   layer.signature = signature;
                 }
-                if (place.selected) {
+                if (place.selected || state.showAllSavedPlaceRadii) {
                   if (!layer.circle) layer.circle = L.circle([place.lat, place.lng], { radius: radius, color: '#800F2F', weight: 1, opacity: 0.75, fillColor: '#800F2F', fillOpacity: 0.12, interactive: false });
                   layer.circle.setLatLng([place.lat, place.lng]).setRadius(radius);
                   if (!map.hasLayer(layer.circle)) layer.circle.addTo(map);
@@ -896,7 +933,13 @@ public struct VietnamWebMapView: UIViewRepresentable {
                 map.removeLayer(window.partnerAccuracyCircle); window.partnerAccuracyCircle = null;
               }
               const points = [state.own, state.partner].filter(Boolean).map(function(pin) { return [pin.lat, pin.lng]; });
-              if (state.recenter && state.selectedPlaceID) {
+              if (state.recenter && state.fitSavedPlaces && !state.selectedPlaceID && (state.places || []).length) {
+                const savedPlacePoints = (state.places || []).map(function(place) { return [place.lat, place.lng]; });
+                pendingRecenter = false;
+                didInitialCenter = true;
+                if (savedPlacePoints.length === 1) map.setView(savedPlacePoints[0], 15, { animate: false });
+                else map.fitBounds(L.latLngBounds(savedPlacePoints), { padding: [22, 22], maxZoom: 16 });
+              } else if (state.recenter && state.selectedPlaceID) {
                 const selected = (state.places || []).find(function(place) { return String(place.id) === String(state.selectedPlaceID); });
                 if (selected) {
                   pendingRecenter = false;
@@ -916,7 +959,10 @@ public struct VietnamWebMapView: UIViewRepresentable {
               }
               notify('ready');
             };
-            map.on('click', function() { notify('mapTap'); });
+            map.on('click', function(event) {
+              notify('mapTap');
+              if (event && event.latlng) notify('mapCoordinate', { latitude: event.latlng.lat, longitude: event.latlng.lng });
+            });
             map.on('dragstart', function() { notify('userGesture'); });
             map.getContainer().addEventListener('wheel', function() { notify('userGesture'); }, { passive: true });
             map.getContainer().addEventListener('touchstart', function(event) {

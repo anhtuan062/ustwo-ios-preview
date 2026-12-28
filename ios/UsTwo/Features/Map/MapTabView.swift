@@ -232,81 +232,6 @@ public struct MapTabView: View {
         let ownName = env.selfDisplayLabel
         let partnerName = env.partnerDisplayLabel
 
-        #if USTWO_PREVIEW
-        Map(position: $cameraPosition) {
-            Annotation("Quần đảo Hoàng Sa (Việt Nam)", coordinate: CLLocationCoordinate2D(latitude: 16.5333, longitude: 111.6167)) {
-                vietnamIslandTag("Quần đảo Hoàng Sa (Việt Nam)")
-            }
-            Annotation("Quần đảo Trường Sa (Việt Nam)", coordinate: CLLocationCoordinate2D(latitude: 10.7233, longitude: 115.8265)) {
-                vietnamIslandTag("Quần đảo Trường Sa (Việt Nam)")
-            }
-            if showSavedPlacesOnMap {
-                ForEach(env.savedPlaces) { place in
-                    let coordinate = CLLocationCoordinate2D(latitude: place.latitude, longitude: place.longitude)
-                    if selectedSavedPlaceID == place.id {
-                        MapCircle(center: coordinate, radius: place.radiusMeters)
-                            .foregroundStyle(MapDesignTokens.primary.opacity(0.11))
-                            .stroke(MapDesignTokens.primary.opacity(0.72), lineWidth: 1.2)
-                    }
-                    Annotation("", coordinate: coordinate, anchor: .bottom) {
-                        Button { selectSavedPlace(place.id) } label: {
-                            VStack(spacing: 2) {
-                                Image(systemName: SavedPlaceIconResolver.symbol(for: place.name))
-                                    .font(.system(size: selectedSavedPlaceID == place.id ? 17 : 15, weight: .semibold))
-                                    .foregroundStyle(MapDesignTokens.primary)
-                                    .frame(width: selectedSavedPlaceID == place.id ? 36 : 32,
-                                           height: selectedSavedPlaceID == place.id ? 36 : 32)
-                                    .background(MapDesignTokens.surface, in: Circle())
-                                    .overlay(Circle().stroke(MapDesignTokens.primary.opacity(0.72), lineWidth: 1.2))
-                                    .shadow(color: .black.opacity(0.14), radius: 4, y: 2)
-                                MapPinTipTriangle()
-                                    .fill(MapDesignTokens.surface)
-                                    .frame(width: 10, height: 6)
-                                    .padding(.top, -3)
-                                if selectedSavedPlaceID == place.id {
-                                    Text(place.name)
-                                        .font(.caption2.weight(.semibold))
-                                        .foregroundStyle(MapDesignTokens.text)
-                                        .padding(.horizontal, 8)
-                                        .padding(.vertical, 3)
-                                        .background(MapDesignTokens.surface, in: Capsule())
-                                        .shadow(color: .black.opacity(0.10), radius: 3, y: 1)
-                                }
-                            }
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Địa điểm \(place.name)")
-                        .accessibilityHint(selectedSavedPlaceID == place.id ? "Đang được chọn. Chạm để mở thông tin địa điểm." : "Chạm để xem địa điểm và bán kính nhận diện.")
-                    }
-                }
-            }
-            if let own = permittedOwnFix {
-                Annotation("", coordinate: own.coordinate, anchor: .bottom) {
-                    Button { selectFocus(.own, fromAnnotation: true) } label: {
-                        v6AvatarMapPin(initials: String(ownName.prefix(1)), imageData: env.resolvedSelfAvatarData, label: "Bạn", selected: focusTarget == .own)
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-
-            if showPartnerPin, let p = partner, let lat = p.latitude, let lng = p.longitude {
-                let coord = CLLocationCoordinate2D(latitude: lat, longitude: lng)
-                if p.precisionLevel == .approximate {
-                    MapCircle(center: coord, radius: max(320, p.accuracyMeters ?? 400))
-                        .foregroundStyle(UsTwoTheme.accent.opacity(0.08))
-                        .stroke(UsTwoTheme.accent.opacity(0.32), lineWidth: 1)
-                }
-                Annotation("", coordinate: coord, anchor: .bottom) {
-                    Button { selectFocus(.partner, fromAnnotation: true) } label: {
-                        v6AvatarMapPin(initials: String(partnerName.prefix(1)), imageData: env.resolvedPartnerAvatarData, label: partnerName, selected: focusTarget == .partner)
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-        }
-        .mapStyle(isSatellite ? .imagery(elevation: .flat) : .standard(elevation: .flat, emphasis: .muted))
-        .ignoresSafeArea(edges: .top)
-        #else
         let ownPin: VietnamWebMapView.PinPayload? = permittedOwnFix.map {
             VietnamWebMapView.PinPayload(
                 lat: $0.coordinate.latitude,
@@ -379,7 +304,6 @@ public struct MapTabView: View {
             onRendererUnavailable: { isMapUnavailable = $0 }
         )
         .ignoresSafeArea(edges: .top)
-        #endif
     }
 
     private static func compactAvatarBase64(from data: Data?) -> String? {
@@ -393,46 +317,6 @@ public struct MapTabView: View {
             img.draw(in: CGRect(x: (target - drawW) / 2, y: (target - drawH) / 2, width: drawW, height: drawH))
         }
         return scaled.jpegData(compressionQuality: 0.78)?.base64EncodedString()
-    }
-
-    private func vietnamIslandTag(_ title: String) -> some View {
-        Text(title)
-            .font(.caption2.weight(.bold))
-            .foregroundStyle(UsTwoTheme.accent)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 3)
-            .background(UsTwoTheme.surface.opacity(0.95))
-            .clipShape(Capsule())
-            .overlay(Capsule().stroke(UsTwoTheme.accent.opacity(0.35), lineWidth: 1))
-    }
-
-    /// Circular avatar with a geographic pin tip and a quiet selection ring.
-    private func v6AvatarMapPin(initials: String, imageData: Data?, label: String, selected: Bool) -> some View {
-        VStack(spacing: 2) {
-            AvatarBadgeView(
-                initials: initials,
-                imageData: imageData,
-                size: selected ? 56 : 50,
-                accent: MapDesignTokens.primary,
-                borderColor: .white,
-                borderWidth: 3
-            )
-            .overlay(Circle().stroke(selected ? MapDesignTokens.primary : .clear, lineWidth: 2).padding(-3))
-            .shadow(color: .black.opacity(0.16), radius: 5, y: 2)
-            MapPinTipTriangle().fill(.white).frame(width: 13, height: 7).padding(.top, -2)
-
-            Text(label)
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(MapDesignTokens.text)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 3.5)
-                .background(MapDesignTokens.surface.opacity(0.98))
-                .clipShape(Capsule())
-                .shadow(color: .black.opacity(0.09), radius: 3, y: 1)
-                .lineLimit(1)
-        }
-        .scaleEffect(selected ? 1.04 : 1)
-        .animation(.easeInOut(duration: 0.2), value: selected)
     }
 
     private var focusTargetSwitcherBar: some View {
@@ -1347,11 +1231,7 @@ public struct MapTabView: View {
         guard mapStylePreference != next else { return }
         mapStyleError = nil
         mapStylePreference = next
-        #if USTWO_PREVIEW
-        isMapStyleLoading = false
-        #else
         isMapStyleLoading = satellite
-        #endif
     }
 
     private func selectSavedPlace(_ id: UUID) {
@@ -1520,17 +1400,6 @@ public struct MapTabView: View {
             longitudeDelta: max(0.018, (maxLng - minLng) * 2.5)
         )
         cameraPosition = .region(MKCoordinateRegion(center: center, span: span))
-    }
-}
-
-private struct MapPinTipTriangle: Shape {
-    func path(in rect: CGRect) -> Path {
-        var p = Path()
-        p.move(to: CGPoint(x: rect.minX, y: rect.minY))
-        p.addLine(to: CGPoint(x: rect.maxX, y: rect.minY))
-        p.addLine(to: CGPoint(x: rect.midX, y: rect.maxY))
-        p.closeSubpath()
-        return p
     }
 }
 

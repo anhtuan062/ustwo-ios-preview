@@ -8,6 +8,7 @@ public struct SavedPlacesView: View {
     @Environment(AppEnvironment.self) private var env
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @AppStorage("ustwo.map.preferredStyle") private var mapStylePreference = "standard"
     @ScaledMetric(relativeTo: .largeTitle) private var titleSize: CGFloat = 31
     @State private var isLoading = true
     @State private var hasLoaded = false
@@ -133,7 +134,12 @@ public struct SavedPlacesView: View {
             .padding(.bottom, 12)
         }
 
-        SavedPlacesOverviewMap(places: places, selectedPlaceID: selectedPlaceID) { id in
+        SavedPlacesOverviewMap(
+            places: places,
+            selectedPlaceID: selectedPlaceID,
+            googleMapsApiKey: env.googleMapsApiKey,
+            isSatellite: mapStylePreference == "satellite"
+        ) { id in
             selectPlace(id, scrollProxy: scrollProxy)
         }
         .frame(height: 200)
@@ -559,64 +565,43 @@ enum SavedPlaceAddressLookup {
 private struct SavedPlacesOverviewMap: View {
     let places: [SavedPlaceItem]
     let selectedPlaceID: UUID?
+    let googleMapsApiKey: String
+    let isSatellite: Bool
     let onSelect: (UUID) -> Void
-    @State private var cameraPosition: MapCameraPosition = .automatic
-    @State private var hasFittedInitialPlaces = false
+
+    private var recenterToken: Int {
+        let placeKey = places.map { "\($0.id.uuidString):\($0.latitude):\($0.longitude):\($0.radiusMeters)" }.joined(separator: "|")
+        return "\(selectedPlaceID?.uuidString ?? "all")|\(placeKey)".hashValue
+    }
 
     var body: some View {
-        Map(position: $cameraPosition, interactionModes: [.pan, .zoom]) {
-            ForEach(places) { place in
-                let coordinate = CLLocationCoordinate2D(latitude: place.latitude, longitude: place.longitude)
-                MapCircle(center: coordinate, radius: place.radiusMeters)
-                    .foregroundStyle(MapDesignTokens.primary.opacity(0.12))
-                    .stroke(MapDesignTokens.primary.opacity(0.75), lineWidth: 1.2)
-                Annotation(place.name, coordinate: coordinate, anchor: .bottom) {
-                    Button { onSelect(place.id) } label: {
-                        Image(systemName: selectedPlaceID == place.id ? "mappin.circle.fill" : "mappin.circle")
-                            .font(.system(size: selectedPlaceID == place.id ? 33 : 29, weight: .medium))
-                            .foregroundStyle(MapDesignTokens.primary)
-                            .background(.white, in: Circle())
-                            .overlay(Circle().stroke(.white, lineWidth: 2))
-                            .scaleEffect(selectedPlaceID == place.id ? 1.08 : 1)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Chọn ghim \(place.name)")
-                }
+        VietnamWebMapView(
+            googleMapsApiKey: googleMapsApiKey,
+            ownPin: nil,
+            partnerPin: nil,
+            savedPlaces: places.map {
+                VietnamWebMapView.SavedPlacePayload(
+                    id: $0.id.uuidString,
+                    name: $0.name,
+                    lat: $0.latitude,
+                    lng: $0.longitude,
+                    radiusMeters: $0.radiusMeters,
+                    symbolName: SavedPlaceIconResolver.symbol(for: $0.name),
+                    isSelected: selectedPlaceID == $0.id
+                )
+            },
+            showAllSavedPlaceRadii: true,
+            fitSavedPlaces: true,
+            isSatellite: isSatellite,
+            selectedSavedPlaceID: selectedPlaceID?.uuidString,
+            recenterToken: recenterToken,
+            visibleBottomInset: 0,
+            onSavedPlaceSelected: { rawID in
+                guard let id = UUID(uuidString: rawID) else { return }
+                onSelect(id)
             }
-        }
-        .mapStyle(.standard(elevation: .flat, emphasis: .muted))
-        .onAppear { fitAllPlaces() }
-        .onChange(of: selectedPlaceID) { _, id in
-            guard let id, let place = places.first(where: { $0.id == id }) else { return }
-            cameraPosition = .region(Self.region(center: CLLocationCoordinate2D(latitude: place.latitude, longitude: place.longitude), radius: place.radiusMeters))
-        }
+        )
         .accessibilityElement(children: .contain)
-    }
-
-    private func fitAllPlaces() {
-        guard !hasFittedInitialPlaces, !places.isEmpty else { return }
-        hasFittedInitialPlaces = true
-        let coordinates = places.map { CLLocationCoordinate2D(latitude: $0.latitude, longitude: $0.longitude) }
-        let minLatitude = coordinates.map(\.latitude).min() ?? 21.0
-        let maxLatitude = coordinates.map(\.latitude).max() ?? minLatitude
-        let minLongitude = coordinates.map(\.longitude).min() ?? 105.0
-        let maxLongitude = coordinates.map(\.longitude).max() ?? minLongitude
-        let center = CLLocationCoordinate2D(latitude: (minLatitude + maxLatitude) / 2, longitude: (minLongitude + maxLongitude) / 2)
-        let maxRadius = places.map(\.radiusMeters).max() ?? 150
-        if places.count == 1 {
-            cameraPosition = .region(Self.region(center: center, radius: maxRadius))
-        } else {
-            let latitudeDelta = max(0.008, (maxLatitude - minLatitude) * 1.45 + maxRadius * 2 / 111_000)
-            let longitudeScale = max(0.25, abs(cos(center.latitude * .pi / 180)))
-            let longitudeDelta = max(0.008, (maxLongitude - minLongitude) * 1.45 + maxRadius * 2 / (111_000 * longitudeScale))
-            cameraPosition = .region(MKCoordinateRegion(center: center, span: MKCoordinateSpan(latitudeDelta: latitudeDelta, longitudeDelta: longitudeDelta)))
-        }
-    }
-
-    private static func region(center: CLLocationCoordinate2D, radius: Double) -> MKCoordinateRegion {
-        let latitudeDelta = max(0.006, radius * 3.2 / 111_000)
-        let longitudeDelta = max(0.006, latitudeDelta / max(0.25, abs(cos(center.latitude * .pi / 180))))
-        return MKCoordinateRegion(center: center, span: MKCoordinateSpan(latitudeDelta: latitudeDelta, longitudeDelta: longitudeDelta))
     }
 }
 
@@ -624,6 +609,7 @@ private struct SavedPlaceEditorSheet: View {
     @Environment(AppEnvironment.self) private var env
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @AppStorage("ustwo.map.preferredStyle") private var mapStylePreference = "standard"
     @FocusState private var focusedField: EditorField?
     let existing: SavedPlaceItem?
     let draftID: UUID
@@ -748,7 +734,13 @@ private struct SavedPlaceEditorSheet: View {
                     searchSection
                 }
 
-                SavedPlaceRadiusMap(coordinate: coordinate, title: trimmedName.isEmpty ? "Địa điểm" : trimmedName, radius: radius) { selectedCoordinate in
+                SavedPlaceRadiusMap(
+                    coordinate: coordinate,
+                    title: trimmedName.isEmpty ? "Địa điểm" : trimmedName,
+                    radius: radius,
+                    googleMapsApiKey: env.googleMapsApiKey,
+                    isSatellite: mapStylePreference == "satellite"
+                ) { selectedCoordinate in
                     coordinate = selectedCoordinate
                     address = nil
                     locationKey = ""
@@ -1246,91 +1238,51 @@ private struct SavedPlaceRadiusMap: View {
     let coordinate: CLLocationCoordinate2D?
     let title: String
     let radius: Double
+    let googleMapsApiKey: String
+    let isSatellite: Bool
     let onCoordinateSelected: (CLLocationCoordinate2D) -> Void
-    @State private var cameraPosition: MapCameraPosition
-    @State private var visibleRegion: MKCoordinateRegion?
-    @State private var lastCoordinateKey: String
-
-    init(coordinate: CLLocationCoordinate2D?, title: String, radius: Double, onCoordinateSelected: @escaping (CLLocationCoordinate2D) -> Void) {
-        self.coordinate = coordinate
-        self.title = title
-        self.radius = radius
-        self.onCoordinateSelected = onCoordinateSelected
-        let key = coordinate.map { "\($0.latitude),\($0.longitude)" } ?? "none"
-        _lastCoordinateKey = State(initialValue: key)
-        _cameraPosition = State(initialValue: coordinate.map { .region(Self.region(center: $0, radius: radius)) } ?? .automatic)
-    }
 
     private var coordinateKey: String { coordinate.map { "\($0.latitude),\($0.longitude)" } ?? "none" }
+    private var recenterToken: Int { coordinateKey.hashValue }
 
     var body: some View {
-        Group {
-            if let coordinate {
-                MapReader { proxy in
-                    Map(position: $cameraPosition, interactionModes: [.pan, .zoom]) {
-                        MapCircle(center: coordinate, radius: radius)
-                            .foregroundStyle(MapDesignTokens.primary.opacity(0.12))
-                            .stroke(MapDesignTokens.primary.opacity(0.75), lineWidth: 1.3)
-                        Annotation(title, coordinate: coordinate, anchor: .bottom) {
-                            Image(systemName: "mappin.circle.fill")
-                                .font(.system(size: 34, weight: .medium))
-                                .foregroundStyle(MapDesignTokens.primary)
-                                .background(.white, in: Circle())
-                                .overlay(Circle().stroke(.white, lineWidth: 2))
-                                .accessibilityLabel("Ghim \(title)")
-                        }
-                    }
-                    .mapStyle(.standard(elevation: .flat, emphasis: .muted))
-                    .simultaneousGesture(SpatialTapGesture().onEnded { value in
-                        guard let selected = proxy.convert(value.location, from: .local),
-                              selected.latitude.isFinite, (-90...90).contains(selected.latitude),
-                              selected.longitude.isFinite, (-180...180).contains(selected.longitude) else { return }
-                        onCoordinateSelected(selected)
-                    })
-                    .onMapCameraChange(frequency: .onEnd) { context in visibleRegion = context.region }
-                    .onChange(of: coordinateKey) { _, newKey in
-                        guard newKey != lastCoordinateKey else { return }
-                        lastCoordinateKey = newKey
-                        cameraPosition = .region(Self.region(center: coordinate, radius: radius))
-                    }
-                    .onChange(of: radius) { _, newRadius in
-                        let required = Self.region(center: coordinate, radius: newRadius)
-                        if let visibleRegion,
-                           visibleRegion.span.latitudeDelta >= required.span.latitudeDelta,
-                           visibleRegion.span.longitudeDelta >= required.span.longitudeDelta { return }
-                        cameraPosition = .region(required)
-                    }
-                }
-            } else {
-                MapReader { proxy in
-                    Map(position: $cameraPosition, interactionModes: [.pan, .zoom])
-                        .mapStyle(.standard(elevation: .flat, emphasis: .muted))
-                        .simultaneousGesture(SpatialTapGesture().onEnded { value in
-                            guard let selected = proxy.convert(value.location, from: .local),
-                                  selected.latitude.isFinite, (-90...90).contains(selected.latitude),
-                                  selected.longitude.isFinite, (-180...180).contains(selected.longitude) else { return }
-                            onCoordinateSelected(selected)
-                        })
-                        .overlay(alignment: .bottom) {
-                            Label("Chạm bản đồ để đặt ghim", systemImage: "hand.tap")
-                                .font(.system(size: 13, weight: .medium))
-                                .foregroundStyle(MapDesignTokens.text)
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 8)
-                                .background(MapDesignTokens.surface.opacity(0.96), in: Capsule())
-                                .padding(12)
-                                .allowsHitTesting(false)
-                        }
-                }
+        VietnamWebMapView(
+            googleMapsApiKey: googleMapsApiKey,
+            ownPin: nil,
+            partnerPin: nil,
+            savedPlaces: coordinate.map {
+                [VietnamWebMapView.SavedPlacePayload(
+                    id: "editor",
+                    name: title,
+                    lat: $0.latitude,
+                    lng: $0.longitude,
+                    radiusMeters: radius,
+                    symbolName: SavedPlaceIconResolver.symbol(for: title),
+                    isSelected: true
+                )]
+            } ?? [],
+            fitSavedPlaces: coordinate != nil,
+            isSatellite: isSatellite,
+            selectedSavedPlaceID: coordinate == nil ? nil : "editor",
+            recenterToken: recenterToken,
+            visibleBottomInset: 0,
+            onMapCoordinateSelected: { latitude, longitude in
+                onCoordinateSelected(CLLocationCoordinate2D(latitude: latitude, longitude: longitude))
+            }
+        )
+        .overlay(alignment: .bottom) {
+            if coordinate == nil {
+                Label("Chạm bản đồ để đặt ghim", systemImage: "hand.tap")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(MapDesignTokens.text)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                    .background(MapDesignTokens.surface.opacity(0.96), in: Capsule())
+                    .padding(12)
+                    .allowsHitTesting(false)
             }
         }
         .clipped()
-    }
-
-    private static func region(center: CLLocationCoordinate2D, radius: Double) -> MKCoordinateRegion {
-        let latitudeDelta = max(0.006, radius * 3.2 / 111_000)
-        let longitudeDelta = max(0.006, latitudeDelta / max(0.25, abs(cos(center.latitude * .pi / 180))))
-        return MKCoordinateRegion(center: center, span: MKCoordinateSpan(latitudeDelta: latitudeDelta, longitudeDelta: longitudeDelta))
     }
 }
 
