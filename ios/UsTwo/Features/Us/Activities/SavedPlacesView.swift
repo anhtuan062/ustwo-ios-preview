@@ -63,9 +63,17 @@ public struct SavedPlacesView: View {
             handlePlacesChange(newPlaces)
         }
         .sheet(item: $editorRoute) { route in
-            SavedPlaceEditorSheet(existing: route.existing, draftID: route.id) { item, isEditing in
-                try await persistPlace(item, isEditing: isEditing)
-            }
+            SavedPlaceEditorSheet(
+                existing: route.existing,
+                draftID: route.id,
+                onSave: { item, isEditing in
+                    try await persistPlace(item, isEditing: isEditing)
+                },
+                onDelete: {
+                    guard let place = route.existing else { return false }
+                    return await deletePlace(place)
+                }
+            )
             .presentationDetents([.large])
             .presentationDragIndicator(.visible)
             .presentationBackground(MapDesignTokens.surface)
@@ -151,10 +159,6 @@ public struct SavedPlacesView: View {
                     onDelete: { requestDelete(place) }
                 )
                 .id(place.id)
-                .contextMenu {
-                    Button("Sửa", systemImage: "pencil") { openEditor(place) }
-                    Button("Xóa", systemImage: "trash", role: .destructive) { requestDelete(place) }
-                }
                 .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                     Button(role: .destructive) { requestDelete(place) } label: {
                         Label("Xóa", systemImage: "trash")
@@ -408,13 +412,14 @@ public struct SavedPlacesView: View {
         showToast(isEditing ? "Đã lưu thay đổi" : "Đã lưu địa điểm")
     }
 
-    private func deletePlace(_ place: SavedPlaceItem) async {
-        guard !deletingIDs.contains(place.id), let coupleID = env.couple?.id else { return }
+    @discardableResult
+    private func deletePlace(_ place: SavedPlaceItem) async -> Bool {
+        guard !deletingIDs.contains(place.id), let coupleID = env.couple?.id else { return false }
         deletingIDs.insert(place.id)
         defer { deletingIDs.remove(place.id) }
         do {
             try await env.gateway.deleteSavedPlace(coupleId: coupleID, id: place.id)
-            guard env.couple?.id == coupleID else { return }
+            guard env.couple?.id == coupleID else { return false }
             env.savedPlaces.removeAll { $0.id == place.id }
             addressByID.removeValue(forKey: place.id)
             addressKeyByID.removeValue(forKey: place.id)
@@ -422,8 +427,10 @@ public struct SavedPlacesView: View {
             if selectedPlaceID == place.id { selectedPlaceID = nil }
             deleteTarget = nil
             showToast("Đã xóa địa điểm")
+            return true
         } catch {
             loadError = "Chưa thể xóa địa điểm. Kiểm tra kết nối rồi thử lại."
+            return false
         }
     }
 
@@ -504,8 +511,7 @@ private struct SavedPlaceRow: View {
         .disabled(isDeleting)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(place.name), \(address), bán kính \(Int(place.radiusMeters)) mét")
-        .accessibilityHint("Chạm để chỉnh sửa. Vuốt sang trái để mở xác nhận xóa.")
-        .accessibilityAction(named: Text("Xóa địa điểm")) { onDelete() }
+        .accessibilityHint("Chạm để chỉnh sửa. Vuốt sang trái để xóa.")
     }
 }
 
@@ -622,6 +628,7 @@ private struct SavedPlaceEditorSheet: View {
     let existing: SavedPlaceItem?
     let draftID: UUID
     let onSave: (SavedPlaceItem, Bool) async throws -> Void
+    let onDelete: () async -> Bool
 
     @State private var name: String
     @State private var coordinate: CLLocationCoordinate2D?
@@ -637,8 +644,10 @@ private struct SavedPlaceEditorSheet: View {
     @State private var locationError: String?
     @State private var saveError: String?
     @State private var isSaving = false
+    @State private var isDeletingExisting = false
     @State private var radiusWasChanged = false
     @State private var showDiscardPrompt = false
+    @State private var showDeleteConfirmation = false
     @State private var showLocationSettingsPrompt = false
     @State private var locationKey = ""
 
@@ -648,10 +657,16 @@ private struct SavedPlaceEditorSheet: View {
     private let originalLongitude: Double?
     private let originalRadius: Double
 
-    init(existing: SavedPlaceItem?, draftID: UUID, onSave: @escaping (SavedPlaceItem, Bool) async throws -> Void) {
+    init(
+        existing: SavedPlaceItem?,
+        draftID: UUID,
+        onSave: @escaping (SavedPlaceItem, Bool) async throws -> Void,
+        onDelete: @escaping () async -> Bool
+    ) {
         self.existing = existing
         self.draftID = draftID
         self.onSave = onSave
+        self.onDelete = onDelete
         let initialName = existing?.name ?? ""
         let initialRadius = existing?.radiusMeters ?? 150
         originalName = initialName
@@ -789,19 +804,43 @@ private struct SavedPlaceEditorSheet: View {
         .background(MapDesignTokens.surface.ignoresSafeArea())
         .scrollDismissesKeyboard(.interactively)
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            Button { Task { await saveDraft() } } label: {
-                HStack(spacing: 9) {
-                    if isSaving { ProgressView().tint(.white) }
-                    Text(isSaving ? "Đang lưu…" : (isEditing ? "Lưu thay đổi" : "Lưu địa điểm"))
-                        .font(.system(size: 17, weight: .semibold))
+            HStack(spacing: 10) {
+                if isEditing {
+                    Button { showDeleteConfirmation = true } label: {
+                        HStack(spacing: 7) {
+                            if isDeletingExisting {
+                                ProgressView().tint(.red)
+                            } else {
+                                Image(systemName: "trash")
+                                    .font(.system(size: 16, weight: .semibold))
+                            }
+                            Text(isDeletingExisting ? "Đang xóa…" : "Xóa")
+                                .font(.system(size: 16, weight: .semibold))
+                        }
+                        .foregroundStyle(.red)
+                        .frame(minWidth: 82, minHeight: 54)
+                        .padding(.horizontal, 9)
+                        .background(Color.red.opacity(0.09), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    }
+                    .buttonStyle(UsTwoTactileButtonStyle())
+                    .disabled(isDeletingExisting || isSaving)
+                    .accessibilityLabel(isDeletingExisting ? "Đang xóa địa điểm" : "Xóa địa điểm")
                 }
-                .foregroundStyle(.white)
-                .frame(maxWidth: .infinity, minHeight: 54)
-                .background(canSave ? MapDesignTokens.primary : MapDesignTokens.primary.opacity(0.48), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+
+                Button { Task { await saveDraft() } } label: {
+                    HStack(spacing: 9) {
+                        if isSaving { ProgressView().tint(.white) }
+                        Text(isSaving ? "Đang lưu…" : (isEditing ? "Lưu thay đổi" : "Lưu địa điểm"))
+                            .font(.system(size: 17, weight: .semibold))
+                    }
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity, minHeight: 54)
+                    .background(canSave ? MapDesignTokens.primary : MapDesignTokens.primary.opacity(0.48), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                }
+                .buttonStyle(UsTwoTactileButtonStyle())
+                .disabled(!canSave)
+                .accessibilityLabel(isSaving ? "Đang lưu địa điểm" : (isEditing ? "Lưu thay đổi" : "Lưu địa điểm"))
             }
-            .buttonStyle(UsTwoTactileButtonStyle())
-            .disabled(!canSave)
-            .accessibilityLabel(isSaving ? "Đang lưu địa điểm" : (isEditing ? "Lưu thay đổi" : "Lưu địa điểm"))
             .padding(.horizontal, 18)
             .padding(.top, 10)
             .padding(.bottom, 8)
@@ -813,6 +852,14 @@ private struct SavedPlaceEditorSheet: View {
             Button("Bỏ thay đổi", role: .destructive) { dismiss() }
         } message: {
             Text("Những chỉnh sửa của bạn chưa được lưu.")
+        }
+        .confirmationDialog("Xóa địa điểm này?", isPresented: $showDeleteConfirmation, titleVisibility: .visible) {
+            Button("Xóa địa điểm", role: .destructive) { deleteExistingPlace() }
+            Button("Hủy", role: .cancel) { }
+        } message: {
+            if let existing {
+                Text("\(existing.name) sẽ bị xóa khỏi danh sách địa điểm quen thuộc của bạn.")
+            }
         }
         .alert("Chưa bật vị trí", isPresented: $showLocationSettingsPrompt) {
             Button("Hủy", role: .cancel) { }
@@ -1139,6 +1186,21 @@ private struct SavedPlaceEditorSheet: View {
     private func cancelEditing() {
         UsTwoKeyboard.dismiss()
         if isDirty { showDiscardPrompt = true } else { dismiss() }
+    }
+
+    private func deleteExistingPlace() {
+        guard existing != nil, !isDeletingExisting, !isSaving else { return }
+        isDeletingExisting = true
+        saveError = nil
+        Task { @MainActor in
+            let wasDeleted = await onDelete()
+            isDeletingExisting = false
+            if wasDeleted {
+                dismiss()
+            } else {
+                saveError = "Chưa xóa được địa điểm. Kiểm tra kết nối rồi thử lại."
+            }
+        }
     }
 
     private func saveDraft() async {

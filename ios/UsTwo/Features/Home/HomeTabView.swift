@@ -238,16 +238,32 @@ public struct HomeTabView: View {
     private var todayHeaderSection: some View {
         TimelineView(.periodic(from: .now, by: 30)) { context in
             let now = context.date
-            VStack(alignment: .leading, spacing: 2) {
-                Text(formattedFullDate(for: now))
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(UsTwoTheme.textSecondary)
-                    .lineLimit(1)
-                Text("Hôm nay")
-                    .font(UsTwoTheme.editorialDisplay(homeDateFontSize))
-                    .foregroundStyle(UsTwoTheme.textPrimary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.82)
+            HStack(alignment: .center, spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(formattedFullDate(for: now))
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(UsTwoTheme.textSecondary)
+                        .lineLimit(1)
+                    Text("Hôm nay")
+                        .font(UsTwoTheme.editorialDisplay(homeDateFontSize))
+                        .foregroundStyle(UsTwoTheme.textPrimary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.82)
+                }
+                Spacer(minLength: 4)
+                HStack(spacing: 6) {
+                    Image(systemName: "clock")
+                        .font(.system(size: 14, weight: .semibold))
+                    Text(formattedCurrentTime(for: now))
+                        .font(.subheadline.weight(.semibold))
+                        .monospacedDigit()
+                }
+                .foregroundStyle(UsTwoTheme.accent)
+                .padding(.horizontal, 11)
+                .frame(minHeight: 38)
+                .background(UsTwoTheme.accentSoft, in: Capsule())
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("Thời gian hiện tại, \(formattedCurrentTime(for: now))")
             }
         }
     }
@@ -1687,6 +1703,14 @@ public struct HomeTabView: View {
         fmt.timeZone = TimeZone(identifier: env.couple?.timezone ?? "Asia/Ho_Chi_Minh") ?? .current
         fmt.dateFormat = "dd/MM/yyyy"
         return fmt.string(from: date)
+    }
+
+    private func formattedCurrentTime(for date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "vi_VN")
+        formatter.timeZone = TimeZone(identifier: env.couple?.timezone ?? "Asia/Ho_Chi_Minh") ?? .current
+        formatter.dateFormat = "HH:mm"
+        return formatter.string(from: date)
     }
 
     private func formatTimeHHmm(_ date: Date) -> String {

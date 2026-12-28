@@ -32,19 +32,6 @@ public final class HomeWeatherService {
     public init() {}
 
     public func refreshIfNeeded(coordinate: CLLocationCoordinate2D?, force: Bool = false) async {
-        #if USTWO_PREVIEW
-        self.current = WeatherSnapshot(
-            temperatureC: 27,
-            descriptionVi: "Nắng nhẹ",
-            symbolName: "cloud.sun.fill",
-            placeName: "TP.HCM",
-            fetchedAt: Date(),
-            latitude: nil,
-            longitude: nil
-        )
-        self.lastFetchAt = Date()
-        return
-        #else
         guard let coordinate,
               coordinate.latitude.isFinite, coordinate.longitude.isFinite,
               (-90...90).contains(coordinate.latitude), (-180...180).contains(coordinate.longitude) else { return }
@@ -66,7 +53,6 @@ public final class HomeWeatherService {
             self.lastCoordinate = coordinate
         }
         if ownRequestID == requestID { ownPendingCoordinate = nil }
-        #endif
     }
 
     public func refreshPartnerIfNeeded(
@@ -74,19 +60,6 @@ public final class HomeWeatherService {
         fallbackPlaceName: String? = nil,
         force: Bool = false
     ) async {
-        #if USTWO_PREVIEW
-        self.partnerCurrent = WeatherSnapshot(
-            temperatureC: 23,
-            descriptionVi: "Dịu mát",
-            symbolName: "cloud.fill",
-            placeName: fallbackPlaceName ?? "Hà Nội",
-            fetchedAt: Date(),
-            latitude: coordinate?.latitude,
-            longitude: coordinate?.longitude
-        )
-        self.lastPartnerFetchAt = Date()
-        return
-        #else
         guard let coordinate else {
             // Privacy-safe: clear partner weather immediately if partner location is not shared/available
             self.partnerCurrent = nil
@@ -116,7 +89,6 @@ public final class HomeWeatherService {
             self.lastPartnerCoordinate = coordinate
         }
         if partnerRequestID == requestID { partnerPendingCoordinate = nil }
-        #endif
     }
 
     private func shouldFetch(
@@ -162,7 +134,7 @@ public final class HomeWeatherService {
             }
             let decoded = try JSONDecoder().decode(APIRes.self, from: data)
             let isDay = (decoded.current.is_day ?? 1) == 1
-            let mapped = Self.mapWMO(decoded.current.weather_code, isDay: isDay)
+            let mapped = Self.weatherPresentation(for: decoded.current.weather_code, isDay: isDay)
             let geocodedPlace = await reverseGeocodeCity(coordinate: coordinate)
             let cleanFallback = fallbackPlaceName?.trimmingCharacters(in: .whitespacesAndNewlines)
             let resolvedPlace = (geocodedPlace?.isEmpty == false) ? geocodedPlace : (cleanFallback?.isEmpty == false ? cleanFallback : nil)
@@ -194,24 +166,30 @@ public final class HomeWeatherService {
         return city ?? district
     }
 
-    private static func mapWMO(_ code: Int, isDay: Bool) -> (label: String, symbol: String) {
+    private static func weatherPresentation(for code: Int, isDay: Bool) -> (label: String, symbol: String) {
         switch code {
         case 0:
             return isDay ? ("Trời nắng", "sun.max.fill") : ("Đêm quang", "moon.stars.fill")
-        case 1, 2:
-            return isDay ? ("Nắng nhẹ", "cloud.sun.fill") : ("Ít mây", "cloud.moon.fill")
+        case 1:
+            return isDay ? ("Ít mây", "cloud.sun.fill") : ("Ít mây", "cloud.moon.fill")
+        case 2:
+            return isDay ? ("Mây rải rác", "cloud.sun.fill") : ("Mây rải rác", "cloud.moon.fill")
         case 3:
             return ("Nhiều mây", "cloud.fill")
         case 45, 48:
             return ("Có sương", "cloud.fog.fill")
         case 51...57:
             return ("Mưa phùn", "cloud.drizzle.fill")
-        case 61...67, 80...82:
+        case 61...65, 80...82:
             return ("Có mưa", "cloud.rain.fill")
+        case 66...67:
+            return ("Mưa lạnh", "cloud.sleet.fill")
+        case 71...77, 85...86:
+            return ("Có tuyết", "cloud.snow.fill")
         case 95...99:
             return ("Mưa giông", "cloud.bolt.rain.fill")
         default:
-            return isDay ? ("Dịu mát", "cloud.sun.fill") : ("Mát mẻ", "cloud.moon.fill")
+            return ("Chưa rõ", "questionmark.circle")
         }
     }
 }
