@@ -39,7 +39,6 @@ public struct HomeTabView: View {
     @ScaledMetric(relativeTo: .caption2) private var calendarWeekdayFontSize: CGFloat = 11
     @ScaledMetric(relativeTo: .body) private var calendarWeekScale: CGFloat = 1
 
-    @State private var weatherService = HomeWeatherService()
     @State private var upcomingEvents: [CalendarEventItem] = []
     @State private var showCoupleEditSheet = false
     @State private var showQuickAddEventSheet = false
@@ -395,7 +394,7 @@ public struct HomeTabView: View {
             HStack(spacing: 0) {
                 homeWeatherColumn(
                     title: "Bạn",
-                    weather: weatherService.current,
+                    weather: env.weatherService.current,
                     isRefreshing: isRefreshingOwnWeather,
                     placeholder: ownWeatherPlaceholder
                 )
@@ -406,7 +405,7 @@ public struct HomeTabView: View {
                     .accessibilityHidden(true)
                 homeWeatherColumn(
                     title: "Người ấy",
-                    weather: weatherService.partnerCurrent,
+                    weather: env.weatherService.partnerCurrent,
                     isRefreshing: isRefreshingPartnerWeather,
                     placeholder: partnerWeatherPlaceholder
                 )
@@ -568,13 +567,13 @@ public struct HomeTabView: View {
     private func refreshOwnWeather(coordinate: CLLocationCoordinate2D?, force: Bool = false) async {
         isRefreshingOwnWeather = true
         defer { isRefreshingOwnWeather = false }
-        await weatherService.refreshIfNeeded(coordinate: coordinate, force: force)
+        await env.weatherService.refreshIfNeeded(coordinate: coordinate, force: force)
     }
 
     private func refreshPartnerWeather(force: Bool) async {
         isRefreshingPartnerWeather = true
         defer { isRefreshingPartnerWeather = false }
-        await weatherService.refreshPartnerIfNeeded(
+        await env.weatherService.refreshPartnerIfNeeded(
             coordinate: partnerCoordinate,
             fallbackPlaceName: env.locationService.partnerLocation?.placeLabel,
             force: force

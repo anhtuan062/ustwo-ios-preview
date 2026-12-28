@@ -1,111 +1,66 @@
 import CoreLocation
 import MapKit
 import SwiftUI
+import UIKit
 
-/// Tab 2: Bản đồ — UsTwo V6 (mockups/02-Ban-do.png & Section 5.1, U06–U10, V6-10)
-/// - Full-bleed flat MapKit extending to top edge.
-/// - Clean floating white top pill: location arrow + "Đang chia sẻ · Còn 12 phút" | "Dừng" (#8B1125).
-/// - Circular photo avatar pins with white border, downward tip, soft burgundy halo, "Bạn" & partner labels.
-/// - Trailing circular recenter button + two-detent bottom sheet with real working handle,
-///   partner photo avatar, serif name, place + freshness + distance, and side-by-side solid "Chỉ đường" & blush "Chia sẻ vị trí".
+/// Map-first M01–M03: live map, privacy-safe avatar markers, location details and permission/error states.
 public struct MapTabView: View {
     @Environment(AppEnvironment.self) private var env
-    @State private var cameraPosition: MapCameraPosition = .automatic
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var cameraPosition: MapCameraPosition = .region(
+        MKCoordinateRegion(
+            center: CLLocationCoordinate2D(latitude: 14.0583, longitude: 108.2772),
+            span: MKCoordinateSpan(latitudeDelta: 9, longitudeDelta: 12)
+        )
+    )
     @State private var hasCenteredInitially = false
+    @State private var hasUserSelectedFocus = false
+    @State private var initialOwnPinWasCentered = false
+    @State private var initialPartnerPinWasCentered = false
     @State private var recenterToken = 0
     @State private var focusTarget: VietnamWebMapView.FocusTarget = .both
     @State private var isSatellite = false
     @State private var showSavedPlacesOnMap = true
     @State private var savedPlaces: [SavedPlaceItem] = []
     @State private var showSavedPlaces = false
-    @State private var isBottomCardCollapsed = false
+    @State private var isBottomCardCollapsed = true
     @State private var isRefreshingNow = false
+    @State private var isExploringMap = false
+    @State private var isMapUnavailable = false
+    @State private var mapReloadToken = 0
+    @State private var showRestrictedHelp = false
+    @State private var selfAvatarBase64: String?
+    @State private var partnerAvatarBase64: String?
+    @State private var addressRequestID = UUID()
 
     // Real Vietnamese address cache for partner coordinate (refreshes when moved > 100m)
     @State private var resolvedPartnerAddress: String?
     @State private var lastGeocodedPartnerLocation: CLLocation?
+    @ScaledMetric(relativeTo: .title2) private var panelTitleSize: CGFloat = 23
+    @ScaledMetric(relativeTo: .body) private var panelBodySize: CGFloat = 15
+    @ScaledMetric(relativeTo: .caption) private var panelCaptionSize: CGFloat = 12.5
+    @ScaledMetric(relativeTo: .body) private var panelRowSize: CGFloat = 15.5
+    @ScaledMetric(relativeTo: .body) private var selectorTextSize: CGFloat = 15
 
     public var body: some View {
         NavigationStack {
             ZStack(alignment: .top) {
                 mapCanvas
-
-                // Top floating focus bar (Bạn · Cả 2 · Người ấy) + permission/error banners
-                VStack(spacing: 8) {
+                VStack(spacing: 0) {
                     focusTargetSwitcherBar
-                    topStatusPill
-
-                    if env.locationService.pendingOfflineStopSync {
-                        inlineMapBanner(
-                            icon: "wifi.slash",
-                            text: "Đã dừng trên máy — sẽ đồng bộ thu hồi khi có mạng.",
-                            tint: UsTwoTheme.statusWarning
-                        )
-                    }
-
-                    if let fetchErr = env.locationService.partnerFetchError {
-                        HStack(spacing: 8) {
-                            Image(systemName: "exclamationmark.circle")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(UsTwoTheme.statusDanger)
-                            Text(fetchErr)
-                                .font(.caption)
-                                .foregroundStyle(UsTwoTheme.textPrimary)
-                            Spacer()
-                            Button("Thử lại") {
-                                Task { await env.locationService.refreshPartnerLocation() }
-                            }
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(UsTwoTheme.accent)
-                        }
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 8)
-                        .background(UsTwoTheme.surface.opacity(0.96))
-                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(UsTwoTheme.divider, lineWidth: 1))
-                    }
+                    Spacer()
                 }
-                .padding(.horizontal, 14)
+                .padding(.horizontal, 16)
                 #if USTWO_PREVIEW
                 .padding(.top, env.hidePreviewChromeForCapture ? 8 : 44)
                 #else
                 .padding(.top, 8)
                 #endif
 
-                // Trailing compact map tools (satellite, saved places pin toggle, manage places, refresh)
-                VStack {
-                    Spacer()
-                    HStack {
-                        Spacer()
-                        VStack(spacing: 10) {
-                            mapUtilityButton(
-                                icon: isSatellite ? "map.fill" : "globe.asia.australia.fill",
-                                label: isSatellite ? "Chuyển bản đồ đường phố" : "Chuyển bản đồ vệ tinh",
-                                active: isSatellite
-                            ) {
-                                isSatellite.toggle()
-                            }
-                            mapUtilityButton(
-                                icon: showSavedPlacesOnMap ? "mappin.circle.fill" : "mappin.slash",
-                                label: showSavedPlacesOnMap ? "Ẩn địa điểm quen trên bản đồ" : "Hiện địa điểm quen trên bản đồ",
-                                active: showSavedPlacesOnMap && !savedPlaces.isEmpty
-                            ) {
-                                showSavedPlacesOnMap.toggle()
-                            }
-                            mapUtilityButton(icon: "mappin.and.ellipse", label: "Quản lý địa điểm quen thuộc") {
-                                showSavedPlaces = true
-                            }
-                            mapUtilityButton(
-                                icon: isRefreshingNow ? "hourglass" : "arrow.clockwise",
-                                label: "Làm mới vị trí ngay"
-                            ) {
-                                Task { await refreshMapLive(recenter: false) }
-                            }
-                        }
-                        .padding(.trailing, 14)
-                        .padding(.bottom, 14)
-                    }
-                }
+                mapUtilityToolbar
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                    .padding(.top, 72)
+                    .padding(.trailing, 14)
             }
             .toolbar(.hidden, for: .navigationBar)
             .safeAreaInset(edge: .bottom, spacing: 0) {
@@ -123,50 +78,71 @@ public struct MapTabView: View {
                         }
                 }
             }
-            .onAppear {
-                #if !USTWO_PREVIEW
-                if env.locationService.authorizationStatus == .notDetermined {
-                    env.locationService.requestAlwaysPermission()
+            .onChange(of: env.locationService.lastOwnFix) { _, _ in
+                centerInitiallyWhenPossible()
+                if hasUserSelectedFocus && focusTarget == .own && permittedOwnFix != nil {
+                    recenterOnVisiblePins(target: .own)
                 }
-                #endif
-                recenterOnVisiblePins(target: focusTarget)
-            }
-            .onChange(of: env.locationService.lastOwnFix) { oldFix, newFix in
-                if oldFix == nil && newFix != nil {
-                    recenterOnVisiblePins(target: .both)
-                }
+                if env.selectedTab == .map && scenePhase == .active { Task { await refreshWeatherSnapshots() } }
             }
             .onChange(of: env.locationService.partnerLocation) { _, newLoc in
-                Task { await resolvePartnerAddressIfNeeded(for: newLoc) }
+                guard env.selectedTab == .map && scenePhase == .active else { return }
+                centerInitiallyWhenPossible()
+                if hasUserSelectedFocus && focusTarget == .partner,
+                   LocationPrivacyService.isPartnerFixAuthorized(newLoc, now: env.clock.now) {
+                    recenterOnVisiblePins(target: .partner)
+                }
+                Task {
+                    await resolvePartnerAddressIfNeeded(for: newLoc)
+                    await refreshWeatherSnapshots()
+                }
             }
-            .task(id: env.selectedTab) {
-                guard env.selectedTab == .map else { return }
+            .onChange(of: scenePhase) { _, phase in
+                guard phase == .active else { return }
+                env.locationService.refreshAuthorizationStatus()
+                env.locationService.checkLiveExpiryIfNeeded()
+            }
+            .task(id: env.selectedTab == .map && scenePhase == .active) {
+                guard env.selectedTab == .map, scenePhase == .active else { return }
                 env.locationService.checkLiveExpiryIfNeeded()
                 await seedPreviewOwnFixIfNeeded()
-                // Eagerly ensure both self & partner avatar photos are cached so pins render real avatars immediately
                 if let selfAvatarId = env.couple?.selfAvatarMediaId {
                     _ = await env.loadMediaData(mediaId: selfAvatarId)
                 }
                 if let partnerAvatarId = env.resolvedPartnerAvatarMediaId {
                     _ = await env.loadMediaData(mediaId: partnerAvatarId)
                 }
+                selfAvatarBase64 = Self.compactAvatarBase64(from: env.resolvedSelfAvatarData)
+                partnerAvatarBase64 = Self.compactAvatarBase64(from: env.resolvedPartnerAvatarData)
                 #if !USTWO_PREVIEW
                 await env.locationService.ensureDefaultSharingOnMapOpen()
                 #endif
                 await loadSavedPlaces()
-                await refreshMapLive(recenter: !hasCenteredInitially)
-                hasCenteredInitially = true
+                await refreshMapLive(recenter: false)
+                await refreshWeatherSnapshots()
+                centerInitiallyWhenPossible()
 
-                // Realtime 15-second live polling loop while Map tab stays active
-                while !Task.isCancelled && env.selectedTab == .map {
-                    try? await Task.sleep(for: .seconds(15))
-                    guard !Task.isCancelled && env.selectedTab == .map else { break }
+                while !Task.isCancelled && env.selectedTab == .map && scenePhase == .active {
+                    do { try await Task.sleep(for: .seconds(15)) } catch { break }
+                    guard !Task.isCancelled, env.selectedTab == .map, scenePhase == .active else { break }
                     env.locationService.checkLiveExpiryIfNeeded()
                     await env.locationService.refreshPartnerLocation()
                     await resolvePartnerAddressIfNeeded(for: env.locationService.partnerLocation)
                 }
             }
+            .task(id: env.resolvedSelfAvatarData) {
+                selfAvatarBase64 = Self.compactAvatarBase64(from: env.resolvedSelfAvatarData)
+            }
+            .task(id: env.resolvedPartnerAvatarData) {
+                partnerAvatarBase64 = Self.compactAvatarBase64(from: env.resolvedPartnerAvatarData)
+            }
+            .alert("Quyền vị trí bị hạn chế", isPresented: $showRestrictedHelp) {
+                Button("Đóng", role: .cancel) { }
+            } message: {
+                Text("Thiết bị hiện không cho phép UsTwo truy cập vị trí. Hãy kiểm tra Thời gian sử dụng hoặc hồ sơ quản lý thiết bị.")
+            }
         }
+        .preferredColorScheme(.light)
     }
 
     private func seedPreviewOwnFixIfNeeded() async {
@@ -208,13 +184,27 @@ public struct MapTabView: View {
             Annotation("Quần đảo Trường Sa (Việt Nam)", coordinate: CLLocationCoordinate2D(latitude: 10.7233, longitude: 115.8265)) {
                 vietnamIslandTag("Quần đảo Trường Sa (Việt Nam)")
             }
-            if let own = env.locationService.lastOwnFix {
+            if showSavedPlacesOnMap {
+                ForEach(savedPlaces) { place in
+                    let coordinate = CLLocationCoordinate2D(latitude: place.latitude, longitude: place.longitude)
+                    MapCircle(center: coordinate, radius: max(40, min(place.radiusMeters, 400)))
+                        .foregroundStyle(Color.green.opacity(0.08))
+                        .stroke(Color.green.opacity(0.32), lineWidth: 1)
+                    Annotation(place.name, coordinate: coordinate) {
+                        Label(place.name, systemImage: "mappin.circle.fill")
+                            .font(.caption2.weight(.semibold))
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 4)
+                            .background(.white.opacity(0.96), in: Capsule())
+                    }
+                }
+            }
+            if let own = permittedOwnFix {
                 Annotation("", coordinate: own.coordinate, anchor: .bottom) {
-                    v6AvatarMapPin(
-                        initials: String(ownName.prefix(1)),
-                        imageData: env.resolvedSelfAvatarData,
-                        label: "Bạn"
-                    )
+                    Button { selectFocus(.own, fromAnnotation: true) } label: {
+                        v6AvatarMapPin(initials: String(ownName.prefix(1)), imageData: env.resolvedSelfAvatarData, label: "Bạn", selected: focusTarget == .own)
+                    }
+                    .buttonStyle(.plain)
                 }
             }
 
@@ -226,25 +216,25 @@ public struct MapTabView: View {
                         .stroke(UsTwoTheme.accent.opacity(0.32), lineWidth: 1)
                 }
                 Annotation("", coordinate: coord, anchor: .bottom) {
-                    v6AvatarMapPin(
-                        initials: String(partnerName.prefix(1)),
-                        imageData: env.resolvedPartnerAvatarData,
-                        label: partnerName
-                    )
+                    Button { selectFocus(.partner, fromAnnotation: true) } label: {
+                        v6AvatarMapPin(initials: String(partnerName.prefix(1)), imageData: env.resolvedPartnerAvatarData, label: partnerName, selected: focusTarget == .partner)
+                    }
+                    .buttonStyle(.plain)
                 }
             }
         }
-        .mapStyle(.standard(elevation: .flat, emphasis: .muted))
+        .mapStyle(isSatellite ? .imagery(elevation: .flat) : .standard(elevation: .flat, emphasis: .muted))
         .ignoresSafeArea(edges: .top)
         #else
-        let ownPin: VietnamWebMapView.PinPayload? = env.locationService.lastOwnFix.map {
+        let ownPin: VietnamWebMapView.PinPayload? = permittedOwnFix.map {
             VietnamWebMapView.PinPayload(
                 lat: $0.coordinate.latitude,
                 lng: $0.coordinate.longitude,
                 label: "Bạn",
                 initials: String(ownName.prefix(1)),
-                avatarBase64: Self.compactAvatarBase64(from: env.resolvedSelfAvatarData),
-                accuracyRadiusMeters: nil
+                avatarBase64: selfAvatarBase64,
+                accuracyRadiusMeters: nil,
+                isSelected: focusTarget == .own
             )
         }
         let partnerPin: VietnamWebMapView.PinPayload? = {
@@ -254,17 +244,11 @@ public struct MapTabView: View {
                 lng: lng,
                 label: partnerName,
                 initials: String(partnerName.prefix(1)),
-                avatarBase64: Self.compactAvatarBase64(from: env.resolvedPartnerAvatarData),
-                accuracyRadiusMeters: p.precisionLevel == .approximate ? max(320, p.accuracyMeters ?? 400) : nil
+                avatarBase64: partnerAvatarBase64,
+                accuracyRadiusMeters: p.precisionLevel == .approximate ? max(320, p.accuracyMeters ?? 400) : nil,
+                isSelected: focusTarget == .partner
             )
         }()
-
-        let safeDistMeters = LocationPrivacyService.safeDistanceMeters(
-            ownLocation: env.locationService.lastOwnFix,
-            partner: partner,
-            now: now
-        )
-        let distBadgeText = safeDistMeters.map { formatVietnameseDistance($0) }
         let placePayloads = savedPlaces.map {
             VietnamWebMapView.SavedPlacePayload(
                 id: $0.id.uuidString,
@@ -282,9 +266,17 @@ public struct MapTabView: View {
             savedPlaces: placePayloads,
             showSavedPlaces: showSavedPlacesOnMap,
             isSatellite: isSatellite,
-            distanceLabel: distBadgeText,
             focusTarget: focusTarget,
-            recenterToken: recenterToken
+            recenterToken: recenterToken,
+            reloadToken: mapReloadToken,
+            visibleBottomInset: isBottomCardCollapsed ? 118 : 410,
+            onPinSelected: { target in selectFocus(target, fromAnnotation: true) },
+            onMapInteraction: { isExploringMap = true },
+            onMapTap: {
+                isExploringMap = true
+                if !isBottomCardCollapsed { setPanelCollapsed(true) }
+            },
+            onRendererUnavailable: { isMapUnavailable = $0 }
         )
         .ignoresSafeArea(edges: .top)
         #endif
@@ -314,395 +306,455 @@ public struct MapTabView: View {
             .overlay(Capsule().stroke(UsTwoTheme.accent.opacity(0.35), lineWidth: 1))
     }
 
-    /// V6 Circular photo avatar pin with white ring, pointer tip, soft burgundy halo & pill label (02-Ban-do.png)
-    private func v6AvatarMapPin(initials: String, imageData: Data?, label: String) -> some View {
+    /// Circular avatar with a geographic pin tip and a quiet selection ring.
+    private func v6AvatarMapPin(initials: String, imageData: Data?, label: String, selected: Bool) -> some View {
         VStack(spacing: 2) {
-            ZStack(alignment: .bottom) {
-                // Soft burgundy accuracy halo
-                Circle()
-                    .fill(UsTwoTheme.accent.opacity(0.18))
-                    .frame(width: 66, height: 66)
-                    .offset(y: 12)
-
-                VStack(spacing: -2) {
-                    AvatarBadgeView(
-                        initials: initials,
-                        imageData: imageData,
-                        size: 50,
-                        accent: UsTwoTheme.accent,
-                        borderColor: .white,
-                        borderWidth: 3
-                    )
-                    .shadow(color: Color.black.opacity(0.14), radius: 5, y: 2)
-
-                    MapPinTipTriangle()
-                        .fill(.white)
-                        .frame(width: 14, height: 8)
-                }
-            }
+            AvatarBadgeView(
+                initials: initials,
+                imageData: imageData,
+                size: selected ? 56 : 50,
+                accent: MapDesignTokens.primary,
+                borderColor: .white,
+                borderWidth: 3
+            )
+            .overlay(Circle().stroke(selected ? MapDesignTokens.primary : .clear, lineWidth: 2).padding(-3))
+            .shadow(color: .black.opacity(0.16), radius: 5, y: 2)
+            MapPinTipTriangle().fill(.white).frame(width: 13, height: 7).padding(.top, -2)
 
             Text(label)
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(UsTwoTheme.textPrimary)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(MapDesignTokens.text)
                 .padding(.horizontal, 10)
-                .padding(.vertical, 3)
-                .background(UsTwoTheme.surface.opacity(0.96))
+                .padding(.vertical, 3.5)
+                .background(MapDesignTokens.surface.opacity(0.98))
                 .clipShape(Capsule())
-                .shadow(color: Color.black.opacity(0.08), radius: 3, y: 1)
+                .shadow(color: .black.opacity(0.09), radius: 3, y: 1)
+                .lineLimit(1)
         }
+        .scaleEffect(selected ? 1.04 : 1)
+        .animation(.easeInOut(duration: 0.2), value: selected)
     }
-
-    // MARK: - Top Floating Status Pill (Only shows if permission needed; otherwise clean continuous map)
-
-    @ViewBuilder
-    private var topStatusPill: some View {
-        let auth = env.locationService.authorizationStatus
-        let needsPermission = (auth == .notDetermined || auth == .denied || auth == .restricted)
-        let needsAlwaysUpgrade = (auth == .authorizedWhenInUse)
-        if needsPermission || needsAlwaysUpgrade {
-            HStack(spacing: 10) {
-                Image(systemName: needsAlwaysUpgrade ? "location.circle.fill" : "location")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(UsTwoTheme.accent)
-                    .accessibilityHidden(true)
-
-                Text(needsAlwaysUpgrade ? "Bật Luôn luôn để cập nhật ngầm khi đóng app" : "Cần quyền vị trí để chia sẻ liên tục")
-                    .font(.system(size: 13.5, weight: .medium))
-                    .foregroundStyle(UsTwoTheme.textPrimary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.82)
-
-                Spacer(minLength: 6)
-
-                Rectangle()
-                    .fill(UsTwoTheme.divider)
-                    .frame(width: 1, height: 20)
-
-                Button {
-                    UsTwoHaptics.medium()
-                    if auth == .notDetermined {
-                        env.locationService.requestAlwaysPermission()
-                    } else if needsAlwaysUpgrade && !env.locationService.hasPromptedAlwaysUpgrade {
-                        env.locationService.requestAlwaysPermission()
-                    } else if let url = URL(string: UIApplication.openSettingsURLString) {
-                        UIApplication.shared.open(url)
-                    }
-                } label: {
-                    Text(needsAlwaysUpgrade ? "Cài đặt" : "Cho phép")
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(UsTwoTheme.accent)
-                        .padding(.horizontal, 6)
-                        .frame(minHeight: 34)
-                }
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 8)
-            .background(UsTwoTheme.surface.opacity(0.97))
-            .clipShape(Capsule())
-            .shadow(color: Color.black.opacity(0.08), radius: 10, y: 3)
-            .overlay(Capsule().stroke(UsTwoTheme.divider, lineWidth: 0.7))
-        }
-    }
-
-    private func inlineMapBanner(icon: String, text: String, tint: Color) -> some View {
-        HStack(spacing: 8) {
-            Image(systemName: icon)
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(tint)
-            Text(text)
-                .font(.caption)
-                .foregroundStyle(UsTwoTheme.textPrimary)
-            Spacer()
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .background(UsTwoTheme.surface.opacity(0.96))
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(UsTwoTheme.divider, lineWidth: 1))
-    }
-
-    // MARK: - Top Floating Focus Switcher (Bạn · Cả 2 · Người ấy)
 
     private var focusTargetSwitcherBar: some View {
-        HStack(spacing: 4) {
-            focusPillButton(title: "Bạn", target: .own, avatarData: env.resolvedSelfAvatarData, initials: String(env.selfDisplayLabel.prefix(1)))
-            focusPillButton(title: "Cả 2", target: .both, avatarData: nil, initials: nil)
-            focusPillButton(title: env.partnerDisplayLabel, target: .partner, avatarData: env.resolvedPartnerAvatarData, initials: String(env.partnerDisplayLabel.prefix(1)))
+        HStack(spacing: 3) {
+            focusPillButton(title: "Bạn", target: .own)
+            focusPillButton(title: "Cả hai", target: .both)
+            focusPillButton(title: env.partnerDisplayLabel, target: .partner)
         }
         .padding(4)
-        .background(UsTwoTheme.surface.opacity(0.96))
-        .clipShape(Capsule())
-        .shadow(color: Color.black.opacity(0.10), radius: 10, y: 3)
-        .overlay(Capsule().stroke(UsTwoTheme.divider, lineWidth: 0.7))
+        .frame(maxWidth: 320, minHeight: 48)
+        .background(MapDesignTokens.surface.opacity(0.98), in: Capsule())
+        .overlay(Capsule().stroke(MapDesignTokens.divider.opacity(0.55), lineWidth: 0.7))
+        .shadow(color: .black.opacity(0.10), radius: 10, y: 3)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Hiển thị bản đồ")
     }
 
-    private func focusPillButton(
-        title: String,
-        target: VietnamWebMapView.FocusTarget,
-        avatarData: Data?,
-        initials: String?
-    ) -> some View {
+    private func focusPillButton(title: String, target: VietnamWebMapView.FocusTarget) -> some View {
         let selected = focusTarget == target
         return Button {
-            UsTwoHaptics.light()
-            recenterOnVisiblePins(target: target)
+            selectFocus(target)
         } label: {
-            HStack(spacing: 5) {
-                if let initials {
-                    AvatarBadgeView(
-                        initials: initials,
-                        imageData: avatarData,
-                        size: 20,
-                        accent: target == .partner ? UsTwoTheme.accent : UsTwoTheme.sage,
-                        borderColor: selected ? .white : UsTwoTheme.divider,
-                        borderWidth: 1
-                    )
-                } else {
-                    Image(systemName: "scope")
-                        .font(.system(size: 11, weight: .semibold))
-                }
-                Text(title)
-                    .font(.caption.weight(.semibold))
-                    .lineLimit(1)
-            }
-            .foregroundStyle(selected ? UsTwoTheme.onAccent : UsTwoTheme.textPrimary)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
-            .background(selected ? UsTwoTheme.accent : Color.clear)
-            .clipShape(Capsule())
+            Text(title)
+                .font(.system(size: selectorTextSize, weight: selected ? .semibold : .medium))
+                .lineLimit(1)
+                .minimumScaleFactor(0.78)
+                .foregroundStyle(selected ? .white : MapDesignTokens.text)
+                .frame(maxWidth: .infinity, minHeight: 40)
+                .padding(.horizontal, 5)
+                .background(selected ? MapDesignTokens.primary : .clear, in: Capsule())
+                .contentShape(Capsule())
         }
         .buttonStyle(.plain)
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
-    private func mapUtilityButton(icon: String, label: String, active: Bool = false, action: @escaping () -> Void) -> some View {
+    private var mapUtilityToolbar: some View {
+        VStack(spacing: 0) {
+            mapUtilityItem(icon: "square.3.layers.3d", label: isSatellite ? "Bản đồ vệ tinh" : "Bản đồ đường phố", active: isSatellite) {
+                isSatellite.toggle()
+            }
+            toolbarDivider
+            mapUtilityItem(icon: showSavedPlacesOnMap ? "mappin" : "mappin.slash", label: showSavedPlacesOnMap ? "Ẩn địa điểm quen thuộc" : "Hiện địa điểm quen thuộc", active: showSavedPlacesOnMap) {
+                showSavedPlacesOnMap.toggle()
+            }
+            toolbarDivider
+            mapUtilityItem(icon: "bookmark", label: "Quản lý địa điểm quen thuộc") {
+                showSavedPlaces = true
+            }
+            toolbarDivider
+            mapUtilityItem(icon: "arrow.clockwise", label: "Làm mới vị trí", showsProgress: isRefreshingNow) {
+                Task { await refreshMapLive(recenter: false) }
+            }
+        }
+        .padding(.vertical, 3)
+        .frame(width: 48)
+        .background(MapDesignTokens.surface.opacity(0.98), in: RoundedRectangle(cornerRadius: 17, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 17, style: .continuous).stroke(MapDesignTokens.divider.opacity(0.6), lineWidth: 0.7))
+        .shadow(color: .black.opacity(0.12), radius: 10, y: 3)
+        .accessibilityLabel("Công cụ bản đồ")
+    }
+
+    private var toolbarDivider: some View {
+        Rectangle().fill(MapDesignTokens.divider).frame(width: 30, height: 0.7).accessibilityHidden(true)
+    }
+
+    private func mapUtilityItem(
+        icon: String,
+        label: String,
+        active: Bool = false,
+        showsProgress: Bool = false,
+        action: @escaping () -> Void
+    ) -> some View {
         Button {
+            guard !showsProgress else { return }
             UsTwoHaptics.light()
             action()
         } label: {
-            Image(systemName: icon)
-                .font(.system(size: 17, weight: .semibold))
-                .foregroundStyle(active ? UsTwoTheme.onAccent : UsTwoTheme.textPrimary)
-                .frame(width: UsTwoTheme.minTouchSize, height: UsTwoTheme.minTouchSize)
-                .background(active ? UsTwoTheme.accent : UsTwoTheme.surface.opacity(0.97))
-                .clipShape(Circle())
-                .shadow(color: Color.black.opacity(0.12), radius: 8, y: 2)
-                .overlay(Circle().stroke(active ? Color.clear : UsTwoTheme.divider, lineWidth: 0.6))
+            Group {
+                if showsProgress {
+                    ProgressView().tint(MapDesignTokens.primary)
+                } else {
+                    Image(systemName: icon)
+                        .font(.system(size: 18, weight: .medium))
+                        .foregroundStyle(active ? MapDesignTokens.primary : MapDesignTokens.text)
+                }
+            }
+            .frame(width: 46, height: 46)
+            .contentShape(Rectangle())
         }
-        .buttonStyle(UsTwoTactileButtonStyle())
+        .buttonStyle(.plain)
+        .disabled(showsProgress)
         .accessibilityLabel(label)
     }
 
-    // MARK: - V6 Two-Detent Bottom Partner Sheet (02-Ban-do.png)
-
     private var bottomPartnerSheet: some View {
+        let auth = displayAuthorizationStatus
+        let isOwn = focusTarget == .own
         let now = env.clock.now
         let partner = env.locationService.partnerLocation
-        let partnerName = env.partnerDisplayLabel
-        let hasAuthorizedFix = LocationPrivacyService.isPartnerFixAuthorized(partner, now: now)
-        let isFresh = LocationPrivacyService.isPartnerFixFresh(partner, now: now)
-        let safeDist = LocationPrivacyService.safeDistanceMeters(
-            ownLocation: env.locationService.lastOwnFix,
+        let partnerAuthorized = LocationPrivacyService.isPartnerFixAuthorized(partner, now: now)
+        let partnerFresh = LocationPrivacyService.isPartnerFixFresh(partner, now: now)
+        let distance = LocationPrivacyService.safeDistanceMeters(
+            ownLocation: permittedOwnFix,
             partner: partner,
             now: now
         )
+        let canRoute = !isOwn && LocationPrivacyService.canOpenDirectDirections(partner: partner, now: now)
+        let ownPermissionMissing = auth == .notDetermined || auth == .denied || auth == .restricted
+        let name = isOwn ? "Bạn" : env.partnerDisplayLabel
+        let avatar = isOwn ? env.resolvedSelfAvatarData : env.resolvedPartnerAvatarData
+        let initials = String((isOwn ? env.selfDisplayLabel : env.partnerDisplayLabel).prefix(1))
 
-        return VStack(alignment: .leading, spacing: 0) {
-            // Working grabber handle (taps & vertical drag toggle expanded/collapsed detent!)
-            Button {
-                withAnimation(UsTwoTheme.quickAnimation) {
-                    isBottomCardCollapsed.toggle()
-                }
-            } label: {
-                HStack {
-                    Spacer()
-                    Capsule()
-                        .fill(UsTwoTheme.textSecondary.opacity(0.32))
-                        .frame(width: 36, height: 4)
-                    Spacer()
-                }
-                .padding(.top, 10)
-                .padding(.bottom, 8)
-                .contentShape(Rectangle())
+        return VStack(spacing: 0) {
+            panelHandle
+            if env.locationService.pendingOfflineStopSync {
+                inlineNotice(icon: "wifi.slash", text: "Đã dừng trên máy; sẽ đồng bộ thu hồi khi có mạng.")
+                    .padding(.horizontal, 18)
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel(isBottomCardCollapsed ? "Mở rộng bảng vị trí" : "Thu gọn bảng vị trí")
-
-            if env.locationService.authorizationStatus == .denied || env.locationService.authorizationStatus == .restricted {
-                HStack(spacing: 10) {
-                    Image(systemName: "location.slash")
-                        .font(.subheadline)
-                        .foregroundStyle(UsTwoTheme.statusWarning)
-                    Text("Chưa bật quyền Vị trí. Chat vẫn hoạt động bình thường.")
-                        .font(.caption)
-                        .foregroundStyle(UsTwoTheme.textSecondary)
-                    Spacer()
-                    Button("Cài đặt") {
-                        if let url = URL(string: UIApplication.openSettingsURLString) {
-                            UIApplication.shared.open(url)
+            if ownPermissionMissing && (isOwn || !partnerAuthorized) {
+                permissionPanel(for: auth)
+            } else if !isOwn && !partnerAuthorized {
+                unavailablePartnerPanel(name: name)
+            } else {
+                VStack(alignment: .leading, spacing: 0) {
+                    Button {
+                        togglePanel()
+                    } label: {
+                        HStack(spacing: 12) {
+                            AvatarBadgeView(
+                                initials: initials,
+                                imageData: avatar,
+                                size: 54,
+                                accent: MapDesignTokens.primary,
+                                borderColor: .white,
+                                borderWidth: 2
+                            )
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(name)
+                                    .font(.system(size: panelTitleSize, weight: .bold, design: .serif))
+                                    .foregroundStyle(MapDesignTokens.text)
+                                    .lineLimit(1)
+                                Text(isOwn ? ownPlaceLine : partnerPlaceLine(partner: partner, authorized: partnerAuthorized))
+                                    .font(.system(size: panelBodySize, weight: .regular))
+                                    .foregroundStyle(MapDesignTokens.text)
+                                    .lineLimit(1)
+                                    .truncationMode(.tail)
+                                Text(isOwn ? ownFreshnessLine : partnerFreshnessLine(partner: partner, authorized: partnerAuthorized, fresh: partnerFresh, distance: distance, now: now))
+                                    .font(.system(size: panelCaptionSize, weight: .regular))
+                                    .monospacedDigit()
+                                    .foregroundStyle(MapDesignTokens.secondary)
+                                    .lineLimit(1)
+                            }
+                            Spacer(minLength: 3)
+                            Image(systemName: isBottomCardCollapsed ? "chevron.up" : "chevron.down")
+                                .font(.system(size: 17, weight: .semibold))
+                                .foregroundStyle(MapDesignTokens.secondary)
+                                .frame(width: 44, height: 48)
+                                .contentShape(Rectangle())
                         }
+                        .padding(.horizontal, 18)
+                        .padding(.bottom, isBottomCardCollapsed ? 12 : 10)
+                        .contentShape(Rectangle())
                     }
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(UsTwoTheme.accent)
+                    .buttonStyle(.plain)
+                    .accessibilityHint(isBottomCardCollapsed ? "Mở thông tin chi tiết" : "Thu gọn thông tin")
+
+                    if !isBottomCardCollapsed {
+                        ScrollView(showsIndicators: false) {
+                            VStack(spacing: 0) {
+                                if let error = env.locationService.partnerFetchError, !isOwn {
+                                    retryNotice(text: "Không thể cập nhật vị trí", detail: error)
+                                }
+                                if auth == .authorizedWhenInUse {
+                                    HStack(spacing: 7) {
+                                        Image(systemName: "location.circle")
+                                        Text("Bật quyền Luôn luôn để cập nhật vị trí khi ứng dụng chạy nền.")
+                                        Spacer(minLength: 4)
+                                        Button("Cài đặt") { openSettings() }
+                                            .fontWeight(.semibold)
+                                            .foregroundStyle(MapDesignTokens.primary)
+                                    }
+                                    .font(.system(size: 12.5))
+                                    .foregroundStyle(MapDesignTokens.secondary)
+                                    .padding(.vertical, 9)
+                                }
+                                if !isOwn, let distance {
+                                    infoRow(icon: "location", title: "Khoảng cách", value: formatVietnameseDistance(distance))
+                                    let eta = estimatedTravel(distance)
+                                    infoRow(icon: eta.mode == .walk ? "figure.walk" : "car", title: eta.mode == .walk ? "Ước tính đi bộ" : "Ước tính đi xe", value: eta.text)
+                                }
+                                if let weather = panelWeather(isOwn: isOwn) {
+                                    infoRow(icon: weather.symbolName, title: "Thời tiết", value: "\(weather.temperatureC)° · \(weather.descriptionVi)")
+                                }
+                                if !isOwn, let battery = partnerBatteryDescription {
+                                    infoRow(icon: battery.isCharging ? "battery.100percent.bolt" : "battery.75percent", title: "Pin", value: battery.text)
+                                }
+                                if permittedOwnFix == nil && !ownPermissionMissing {
+                                    inlineNotice(icon: "location.circle", text: "Đang xác định vị trí của bạn. Vị trí sẽ xuất hiện khi có tín hiệu GPS.")
+                                    Button("Thử lại") { env.locationService.requestLocationRefresh() }
+                                        .font(.system(size: 14, weight: .semibold))
+                                        .foregroundStyle(MapDesignTokens.primary)
+                                        .frame(maxWidth: .infinity, minHeight: 44)
+                                }
+                                if canRoute {
+                                    Button {
+                                        openDirectionsToCurrentPartner()
+                                    } label: {
+                                        Label("Chỉ đường", systemImage: "arrow.turn.up.right")
+                                            .font(.system(size: 17, weight: .semibold))
+                                            .foregroundStyle(.white)
+                                            .frame(maxWidth: .infinity, minHeight: 54)
+                                            .background(MapDesignTokens.primary, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                                    }
+                                    .buttonStyle(UsTwoTactileButtonStyle())
+                                    .padding(.top, 15)
+                                    .accessibilityHint("Mở chỉ đường đến vị trí đã chia sẻ gần nhất của \(env.partnerDisplayLabel)")
+                                }
+                            }
+                            .padding(.horizontal, 18)
+                            .padding(.bottom, 15)
+                        }
+                        .frame(maxHeight: 365)
+                    }
                 }
-                .padding(.horizontal, 16)
-                .padding(.bottom, 8)
             }
-
-            // Partner identity, real address & speed/ETA meta chips
-            let movementLabel = partnerMovementLabel(partner: partner, authorized: hasAuthorizedFix, fresh: isFresh)
-            let etaLabel = safeDist.map { formatEstimatedTravelTime($0) }
-
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(alignment: .center, spacing: 14) {
-                    AvatarBadgeView(
-                        initials: String(partnerName.prefix(1)),
-                        imageData: env.resolvedPartnerAvatarData,
-                        size: 54,
-                        accent: UsTwoTheme.accent,
-                        borderColor: UsTwoTheme.accent.opacity(0.35),
-                        borderWidth: 1.5
-                    )
-
-                    VStack(alignment: .leading, spacing: 3) {
-                        HStack(spacing: 6) {
-                            Text(partnerName)
-                                .font(UsTwoTheme.editorialTitle(22))
-                                .foregroundStyle(UsTwoTheme.textPrimary)
-                                .lineLimit(1)
-
-                        }
-
-                        Text(partnerPlaceLine(partner: partner, authorized: hasAuthorizedFix))
-                            .font(.system(size: 14, weight: .medium))
-                            .foregroundStyle(UsTwoTheme.textPrimary.opacity(0.88))
-                            .lineLimit(2)
-
-                        if let metaLine = partnerFreshnessAndDistance(partner: partner, authorized: hasAuthorizedFix, fresh: isFresh, dist: safeDist, now: now) {
-                            Text(metaLine)
-                                .font(.caption)
-                                .monospacedDigit()
-                                .foregroundStyle(UsTwoTheme.textSecondary)
-                                .lineLimit(1)
-                        }
-                    }
-
+            if auth == .authorizedWhenInUse || (ownPermissionMissing && !isOwn && partnerAuthorized) {
+                compactPermissionNotice(for: auth)
+                    .padding(.horizontal, 18)
+            }
+            if isMapUnavailable {
+                HStack(spacing: 8) {
+                    Image(systemName: "map.fill").foregroundStyle(MapDesignTokens.primary)
+                    Text("Bản đồ chưa tải được")
+                        .font(.system(size: 13.5))
+                        .foregroundStyle(MapDesignTokens.secondary)
                     Spacer(minLength: 4)
+                    Button("Tải lại") { mapReloadToken += 1 }
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .foregroundStyle(MapDesignTokens.primary)
                 }
-
-                // Speed / Movement + Travel ETA pill strip
-                if movementLabel != nil || etaLabel != nil {
-                    HStack(spacing: 8) {
-                        if let movementLabel {
-                            HStack(spacing: 4) {
-                                Image(systemName: movementLabel.symbol)
-                                    .font(.caption2.weight(.semibold))
-                                Text(movementLabel.text)
-                                    .font(.caption2.weight(.semibold))
-                            }
-                            .foregroundStyle(UsTwoTheme.textPrimary)
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 5)
-                            .background(UsTwoTheme.surfaceElevated)
-                            .clipShape(Capsule())
-                        }
-                        if let etaLabel {
-                            HStack(spacing: 4) {
-                                Image(systemName: "scooter")
-                                    .font(.caption2.weight(.semibold))
-                                    .foregroundStyle(UsTwoTheme.accent)
-                                Text(etaLabel)
-                                    .font(.caption2.weight(.semibold))
-                                    .foregroundStyle(UsTwoTheme.accent)
-                            }
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 5)
-                            .background(UsTwoTheme.accentSoft)
-                            .clipShape(Capsule())
-                        }
-                        Spacer(minLength: 0)
-                    }
-                }
-            }
-            .padding(.horizontal, 18)
-            .padding(.bottom, isBottomCardCollapsed ? 14 : 14)
-
-            if !isBottomCardCollapsed {
-                let auth = env.locationService.authorizationStatus
-                let needsPermission = (auth == .notDetermined || auth == .denied || auth == .restricted)
-                let partnerCoords: (Double, Double)? = {
-                    if let p = partner, let lat = p.latitude, let lng = p.longitude {
-                        return (lat, lng)
-                    }
-                    return nil
-                }()
-
-                VStack(spacing: 8) {
-                    if needsPermission {
-                        Button {
-                            UsTwoHaptics.medium()
-                            if auth == .notDetermined {
-                                env.locationService.requestWhenInUsePermission()
-                            } else if let url = URL(string: UIApplication.openSettingsURLString) {
-                                UIApplication.shared.open(url)
-                            }
-                        } label: {
-                            HStack(spacing: 8) {
-                                Image(systemName: "location.fill")
-                                    .font(.system(size: 15, weight: .semibold))
-                                Text(auth == .notDetermined ? "Cho phép truy cập vị trí" : "Bật quyền vị trí trong Cài đặt")
-                                    .font(.system(size: 15.5, weight: .semibold))
-                            }
-                            .foregroundStyle(UsTwoTheme.onAccent)
-                            .frame(maxWidth: .infinity, minHeight: 46)
-                            .background(UsTwoTheme.accent)
-                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                        }
-                        .buttonStyle(UsTwoTactileButtonStyle())
-                    } else {
-                        Button {
-                            UsTwoHaptics.light()
-                            if let (lat, lng) = partnerCoords {
-                                openDirectionsInGoogleMaps(lat: lat, lng: lng)
-                            } else {
-                                Task { await env.locationService.refreshPartnerLocation() }
-                            }
-                        } label: {
-                            HStack(spacing: 8) {
-                                Image(systemName: partnerCoords != nil ? "arrow.turn.up.right" : "arrow.clockwise")
-                                    .font(.system(size: 15, weight: .semibold))
-                                Text(partnerCoords != nil ? "Chỉ đường (Google Maps)" : "Cập nhật vị trí của \(partnerName)")
-                                    .font(.system(size: 15.5, weight: .semibold))
-                            }
-                            .foregroundStyle(UsTwoTheme.onAccent)
-                            .frame(maxWidth: .infinity, minHeight: 46)
-                            .background(UsTwoTheme.accent)
-                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                        }
-                        .buttonStyle(UsTwoTactileButtonStyle())
-                        .accessibilityHint(partnerCoords != nil ? "Mở Google Maps chỉ đường đến \(partnerName)" : "Tải lại tọa độ mới nhất của \(partnerName)")
-                    }
-                }
-                .padding(.horizontal, 16)
-                .padding(.bottom, 14)
+                .padding(.horizontal, 18)
+                .frame(minHeight: 44)
             }
         }
-        .background(
-            UnevenRoundedRectangle(topLeadingRadius: 22, bottomLeadingRadius: 0, bottomTrailingRadius: 0, topTrailingRadius: 22, style: .continuous)
-                .fill(UsTwoTheme.background)
-                .shadow(color: Color.black.opacity(0.08), radius: 12, y: -3)
-        )
-        .gesture(
-            DragGesture(minimumDistance: 16)
-                .onEnded { val in
-                    withAnimation(UsTwoTheme.quickAnimation) {
-                        if val.translation.height > 25 {
-                            isBottomCardCollapsed = true
-                        } else if val.translation.height < -25 {
-                            isBottomCardCollapsed = false
-                        }
-                    }
+        .padding(.bottom, 5)
+        .background {
+            UnevenRoundedRectangle(topLeadingRadius: 24, bottomLeadingRadius: 0, bottomTrailingRadius: 0, topTrailingRadius: 24, style: .continuous)
+                .fill(MapDesignTokens.surface)
+                .shadow(color: .black.opacity(0.11), radius: 14, y: -3)
+        }
+        .overlay(alignment: .top) {
+            Rectangle().fill(MapDesignTokens.divider.opacity(0.65)).frame(height: 0.6).padding(.top, 0.5).allowsHitTesting(false)
+        }
+    }
+
+    private var panelHandle: some View {
+        Button { togglePanel() } label: {
+            Capsule()
+                .fill(Color.gray.opacity(0.34))
+                .frame(width: 38, height: 5)
+                .frame(maxWidth: .infinity, minHeight: 26)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .simultaneousGesture(DragGesture(minimumDistance: 14).onEnded { value in
+            if value.translation.height < -24 { setPanelCollapsed(false) }
+            if value.translation.height > 24 { setPanelCollapsed(true) }
+        })
+        .accessibilityLabel(isBottomCardCollapsed ? "Mở rộng bảng thông tin vị trí" : "Thu gọn bảng thông tin vị trí")
+    }
+
+    @ViewBuilder
+    private func permissionPanel(for status: CLAuthorizationStatus) -> some View {
+        let isRestricted = status == .restricted
+        VStack(spacing: 6) {
+            Image(systemName: isRestricted ? "location.slash.circle" : "location.slash")
+                .font(.system(size: 36, weight: .regular))
+                .foregroundStyle(MapDesignTokens.secondary)
+                .padding(.top, 2)
+                .accessibilityHidden(true)
+            Text(status == .notDetermined ? "Cho phép truy cập vị trí" : (isRestricted ? "Vị trí đang bị hạn chế" : "Chưa bật vị trí"))
+                .font(.system(size: panelTitleSize, weight: .semibold))
+                .foregroundStyle(MapDesignTokens.text)
+                .multilineTextAlignment(.center)
+            Text(status == .notDetermined
+                 ? "UsTwo cần vị trí của bạn để hiển thị khoảng cách giữa hai đứa."
+                 : (isRestricted ? "Thiết bị hiện không cho phép UsTwo truy cập vị trí." : "Bật vị trí để xem khoảng cách giữa hai đứa."))
+                .font(.system(size: panelBodySize))
+                .foregroundStyle(MapDesignTokens.secondary)
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 24)
+            Button {
+                UsTwoHaptics.medium()
+                if status == .notDetermined {
+                    env.locationService.requestWhenInUsePermission()
+                } else if isRestricted {
+                    showRestrictedHelp = true
+                } else {
+                    openSettings()
                 }
-        )
+            } label: {
+                Text(status == .notDetermined ? "Cho phép truy cập" : (isRestricted ? "Xem hướng dẫn" : "Mở Cài đặt"))
+                    .font(.system(size: panelBodySize + 1, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity, minHeight: 50)
+                    .background(MapDesignTokens.primary, in: RoundedRectangle(cornerRadius: 15, style: .continuous))
+            }
+            .buttonStyle(UsTwoTactileButtonStyle())
+            .padding(.horizontal, 18)
+            .padding(.top, 9)
+            .padding(.bottom, 14)
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    private func unavailablePartnerPanel(name: String) -> some View {
+        let hasError = env.locationService.partnerFetchError != nil
+        return VStack(spacing: 7) {
+            Image(systemName: hasError ? "wifi.exclamationmark" : "location.magnifyingglass")
+                .font(.system(size: 32, weight: .regular))
+                .foregroundStyle(MapDesignTokens.secondary)
+                .padding(.top, 2)
+            Text(hasError ? "Không thể cập nhật vị trí" : "Chưa có vị trí của \(name)")
+                .font(.system(size: panelTitleSize - 2, weight: .semibold))
+                .foregroundStyle(MapDesignTokens.text)
+                .multilineTextAlignment(.center)
+            Text(hasError ? "Thông tin sẽ được thử tải lại khi kết nối ổn định." : "Thông tin sẽ được cập nhật khi có dữ liệu mới.")
+                .font(.system(size: panelBodySize - 0.5))
+                .foregroundStyle(MapDesignTokens.secondary)
+                .multilineTextAlignment(.center)
+            Button {
+                Task { await refreshMapLive(recenter: false) }
+            } label: {
+                Text("Thử lại")
+                    .font(.system(size: panelBodySize + 1, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity, minHeight: 48)
+                    .background(MapDesignTokens.primary, in: RoundedRectangle(cornerRadius: 15, style: .continuous))
+            }
+            .buttonStyle(UsTwoTactileButtonStyle())
+            .padding(.horizontal, 18)
+            .padding(.top, 8)
+            .padding(.bottom, 14)
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    private func compactPermissionNotice(for status: CLAuthorizationStatus) -> some View {
+        let isWhenInUse = status == .authorizedWhenInUse
+        HStack(spacing: 8) {
+            Image(systemName: isWhenInUse ? "location.circle" : (status == .restricted ? "location.slash.circle" : "location.slash"))
+                .font(.system(size: 16, weight: .medium))
+                .foregroundStyle(MapDesignTokens.primary)
+                .accessibilityHidden(true)
+            Text(isWhenInUse
+                 ? "Vị trí cập nhật khi mở ứng dụng."
+                 : (status == .notDetermined ? "Cho phép vị trí để xem khoảng cách." : "Bật vị trí để xem khoảng cách."))
+                .font(.system(size: panelCaptionSize + 1, weight: .regular))
+                .foregroundStyle(MapDesignTokens.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 3)
+            Button(isWhenInUse ? "Cài đặt" : (status == .notDetermined ? "Cho phép" : (status == .restricted ? "Hướng dẫn" : "Cài đặt"))) {
+                if status == .notDetermined { env.locationService.requestWhenInUsePermission() }
+                else if status == .restricted { showRestrictedHelp = true }
+                else { openSettings() }
+            }
+            .font(.system(size: 13.5, weight: .semibold))
+            .foregroundStyle(MapDesignTokens.primary)
+            .frame(minHeight: 44)
+        }
+        .accessibilityElement(children: .contain)
+    }
+
+    private func infoRow(icon: String, title: String, value: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Image(systemName: icon)
+                .font(.system(size: 18, weight: .regular))
+                .foregroundStyle(MapDesignTokens.text)
+                .frame(width: 22)
+                .accessibilityHidden(true)
+            Text(title)
+                .font(.system(size: panelRowSize, weight: .regular))
+                .foregroundStyle(MapDesignTokens.text)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 6)
+            Text(value)
+                .font(.system(size: panelRowSize, weight: .medium))
+                .foregroundStyle(MapDesignTokens.text)
+                .multilineTextAlignment(.trailing)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(minHeight: 49)
+        .overlay(alignment: .bottom) { Rectangle().fill(MapDesignTokens.divider).frame(height: 0.7) }
+        .accessibilityElement(children: .combine)
+    }
+
+    private func inlineNotice(icon: String, text: String) -> some View {
+        HStack(alignment: .top, spacing: 9) {
+            Image(systemName: icon).font(.system(size: 15, weight: .medium)).foregroundStyle(MapDesignTokens.secondary)
+            Text(text).font(.system(size: 13.5)).foregroundStyle(MapDesignTokens.secondary)
+            Spacer(minLength: 0)
+        }
+        .padding(.vertical, 9)
+        .accessibilityElement(children: .combine)
+    }
+
+    private func retryNotice(text: String, detail: String) -> some View {
+        HStack(alignment: .top, spacing: 9) {
+            Image(systemName: "exclamationmark.circle").foregroundStyle(MapDesignTokens.primary)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(text).font(.system(size: 14, weight: .medium)).foregroundStyle(MapDesignTokens.text)
+                Text(detail).font(.system(size: 12.5)).foregroundStyle(MapDesignTokens.secondary).lineLimit(2)
+            }
+            Spacer(minLength: 0)
+            Button("Thử lại") { Task { await refreshMapLive(recenter: false) } }
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(MapDesignTokens.primary)
+        }
+        .padding(.vertical, 10)
+        .accessibilityElement(children: .contain)
     }
 
     private func loadSavedPlaces() async {
@@ -715,17 +767,24 @@ public struct MapTabView: View {
         guard !isRefreshingNow else { return }
         isRefreshingNow = true
         defer { isRefreshingNow = false }
+        env.locationService.requestLocationRefresh()
         await env.locationService.refreshPartnerLocation()
         await resolvePartnerAddressIfNeeded(for: env.locationService.partnerLocation)
-        if recenter {
-            recenterOnVisiblePins(target: focusTarget)
-        }
+        await refreshWeatherSnapshots()
+        if recenter && !isExploringMap { recenterOnVisiblePins(target: focusTarget) }
     }
 
     private func resolvePartnerAddressIfNeeded(for partner: PartnerLocationDTO?) async {
         guard let p = partner,
               LocationPrivacyService.isPartnerFixAuthorized(p, now: env.clock.now),
               let lat = p.latitude, let lng = p.longitude else {
+            addressRequestID = UUID()
+            resolvedPartnerAddress = nil
+            lastGeocodedPartnerLocation = nil
+            return
+        }
+        guard p.precisionLevel != .approximate else {
+            addressRequestID = UUID()
             resolvedPartnerAddress = nil
             lastGeocodedPartnerLocation = nil
             return
@@ -734,10 +793,20 @@ public struct MapTabView: View {
         if let prev = lastGeocodedPartnerLocation, prev.distance(from: loc) < 100, resolvedPartnerAddress != nil {
             return
         }
+        let requestID = UUID()
+        addressRequestID = requestID
+        if lastGeocodedPartnerLocation.map({ $0.distance(from: loc) >= 100 }) ?? true {
+            resolvedPartnerAddress = nil
+        }
         let geocoder = CLGeocoder()
         let viLocale = Locale(identifier: "vi_VN")
         if let placemarks = try? await geocoder.reverseGeocodeLocation(loc, preferredLocale: viLocale),
-           let pm = placemarks.first {
+           let pm = placemarks.first,
+           addressRequestID == requestID,
+           let latest = env.locationService.partnerLocation,
+           let latestLat = latest.latitude, let latestLng = latest.longitude,
+           CLLocation(latitude: latestLat, longitude: latestLng).distance(from: loc) < 100,
+           LocationPrivacyService.isPartnerFixAuthorized(latest, now: env.clock.now) {
             let street: String? = {
                 let parts = [pm.subThoroughfare, pm.thoroughfare].compactMap { s -> String? in
                     guard let t = s?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty else { return nil }
@@ -772,65 +841,121 @@ public struct MapTabView: View {
 
     private func partnerPlaceLine(partner: PartnerLocationDTO?, authorized: Bool) -> String {
         guard authorized, let p = partner else {
-            return "Chưa chia sẻ vị trí"
+            return "Chưa có dữ liệu vị trí"
         }
         if let savedName = matchedSavedPlaceName(for: p) {
             if let addr = resolvedPartnerAddress {
-                return "Đang ở \(savedName) · \(addr)"
+                return "\(savedName) · \(addr)"
             }
-            return "Đang ở \(savedName)"
+            return savedName
         }
         if let addr = resolvedPartnerAddress, !addr.isEmpty {
             return addr
         }
-        return p.placeLabel ?? (p.precisionLevel == .approximate ? "Khu vực gần đúng" : "Đang định vị địa chỉ...")
+        return p.placeLabel ?? (p.precisionLevel == .approximate ? "Khu vực gần đúng" : "Đang tìm địa chỉ…")
     }
 
-    private func partnerMovementLabel(partner: PartnerLocationDTO?, authorized: Bool, fresh: Bool) -> (symbol: String, text: String)? {
-        guard authorized, fresh, let p = partner else { return nil }
-        guard let speed = p.speedMps, speed >= 0 else {
-            return ("figure.stand", "Đang dừng")
-        }
-        if speed < 0.6 {
-            return ("figure.stand", "Đang dừng")
-        } else if speed < 2.8 {
-            return ("figure.walk", "Đang đi bộ")
+    private var permittedOwnFix: CLLocation? {
+        #if USTWO_PREVIEW
+        return env.locationService.lastOwnFix
+        #else
+        guard env.locationService.authorizationStatus == .authorizedAlways
+                || env.locationService.authorizationStatus == .authorizedWhenInUse else { return nil }
+        guard let fix = env.locationService.lastOwnFix else { return nil }
+        let age = env.clock.now.timeIntervalSince(fix.timestamp)
+        guard age >= -60, age <= LocationPrivacyService.maxFreshAgeSeconds,
+              fix.coordinate.latitude.isFinite, fix.coordinate.longitude.isFinite,
+              (-90...90).contains(fix.coordinate.latitude), (-180...180).contains(fix.coordinate.longitude) else { return nil }
+        return fix
+        #endif
+    }
+
+    private var displayAuthorizationStatus: CLAuthorizationStatus {
+        #if USTWO_PREVIEW
+        return env.locationService.lastOwnFix == nil ? env.locationService.authorizationStatus : .authorizedAlways
+        #else
+        return env.locationService.authorizationStatus
+        #endif
+    }
+
+    private var ownPlaceLine: String {
+        guard let weather = panelWeather(isOwn: true) else { return "Vị trí của bạn" }
+        return weather.placeName ?? "Vị trí của bạn"
+    }
+
+    private func panelWeather(isOwn: Bool) -> WeatherSnapshot? {
+        let snapshot = isOwn ? env.weatherService.current : env.weatherService.partnerCurrent
+        guard let snapshot else { return nil }
+        #if USTWO_PREVIEW
+        return snapshot
+        #else
+        let coordinate: CLLocationCoordinate2D?
+        if isOwn {
+            coordinate = permittedOwnFix?.coordinate
+        } else if let partner = env.locationService.partnerLocation,
+                  LocationPrivacyService.isPartnerFixAuthorized(partner, now: env.clock.now),
+                  let latitude = partner.latitude, let longitude = partner.longitude {
+            coordinate = CLLocationCoordinate2D(latitude: latitude, longitude: longitude)
         } else {
-            let kmh = max(10, Int((speed * 3.6).rounded()))
-            return ("car.fill", "Đang di chuyển ~\(kmh) km/h")
+            coordinate = nil
         }
+        guard let coordinate, let latitude = snapshot.latitude, let longitude = snapshot.longitude else { return nil }
+        let location = CLLocation(latitude: latitude, longitude: longitude)
+        let current = CLLocation(latitude: coordinate.latitude, longitude: coordinate.longitude)
+        return current.distance(from: location) <= 3_000 ? snapshot : nil
+        #endif
     }
 
-    private func formatEstimatedTravelTime(_ meters: Double) -> String {
+    private var ownFreshnessLine: String {
+        guard let fix = permittedOwnFix else { return "Chưa có tín hiệu GPS" }
+        return "Vị trí cập nhật \(relativeMeasurementTime(fix.timestamp, now: env.clock.now))"
+    }
+
+    private func partnerFreshnessLine(
+        partner: PartnerLocationDTO?,
+        authorized: Bool,
+        fresh: Bool,
+        distance: Double?,
+        now: Date
+    ) -> String {
+        guard authorized, let measured = partner?.measuredAt else { return "Thời điểm GPS chưa rõ" }
+        let update = fresh ? "Vị trí cập nhật \(relativeMeasurementTime(measured, now: now))" : "Vị trí đo lúc \(measured.formatted(date: .omitted, time: .shortened))"
+        guard fresh, let distance else { return update }
+        return "Vị trí cập nhật \(relativeMeasurementTime(measured, now: now)) · Cách \(formatVietnameseDistance(distance))"
+    }
+
+    private func relativeMeasurementTime(_ date: Date, now: Date) -> String {
+        let seconds = now.timeIntervalSince(date)
+        guard seconds >= -60 else { return "thời gian không hợp lệ" }
+        if seconds < 60 { return "vừa xong" }
+        let minutes = Int(seconds / 60)
+        if minutes < 60 { return "\(minutes) phút trước" }
+        let hours = minutes / 60
+        return hours < 24 ? "\(hours) giờ trước" : date.formatted(date: .abbreviated, time: .shortened)
+    }
+
+    private func estimatedTravel(_ meters: Double) -> (mode: String, text: String) {
         if meters < 450 {
             let mins = max(1, Int((meters / 75.0).rounded()))
-            return "~\(mins) phút đi bộ"
+            return ("walk", "\(mins) phút")
         }
-        // ~25 km/h (~417 m/min) realistic Vietnamese urban motorbike/car speed
         let mins = max(2, Int((meters / 417.0).rounded()))
         if mins >= 60 {
             let h = mins / 60
             let rem = mins % 60
-            return rem > 0 ? "~\(h)g \(rem)p đi xe" : "~\(h) giờ đi xe"
+            return ("drive", rem > 0 ? "\(h) giờ \(rem) phút" : "\(h) giờ")
         }
-        return "~\(mins) phút đi xe"
+        return ("drive", "\(mins) phút")
     }
 
-    private func partnerFreshnessAndDistance(partner: PartnerLocationDTO?, authorized: Bool, fresh: Bool, dist: Double?, now: Date) -> String? {
-        guard authorized, let p = partner else { return nil }
-        var parts: [String] = []
-        if let measured = p.measuredAt {
-            if !fresh {
-                parts.append("Cập nhật lúc \(measured.formatted(date: .omitted, time: .shortened))")
-            } else {
-                let mins = Int(max(0, now.timeIntervalSince(measured) / 60))
-                parts.append(mins < 1 ? "Vừa xong" : "\(mins) phút trước")
-            }
-        }
-        if let dist {
-            parts.append("Cách \(formatVietnameseDistance(dist))")
-        }
-        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    private var partnerBatteryDescription: (text: String, isCharging: Bool)? {
+        guard let status = env.partnerStatus,
+              let level = status.batteryLevel, (0...100).contains(level),
+              let measured = status.batteryMeasuredAt else { return nil }
+        let age = env.clock.now.timeIntervalSince(measured)
+        guard age >= -60, age <= 30 * 60 else { return nil }
+        let charging = status.isCharging
+        return ("\(level)%" + (charging == true ? " · Đang sạc" : ""), charging == true)
     }
 
     private func formatVietnameseDistance(_ meters: Double) -> String {
@@ -842,6 +967,11 @@ public struct MapTabView: View {
     }
 
     private func openDirectionsInGoogleMaps(lat: Double, lng: Double) {
+        let destination = CLLocationCoordinate2D(latitude: lat, longitude: lng)
+        guard lat.isFinite, lng.isFinite, (-90...90).contains(lat), (-180...180).contains(lng) else { return }
+        guard let partner = env.locationService.partnerLocation,
+              LocationPrivacyService.canOpenDirectDirections(partner: partner, now: env.clock.now),
+              partner.latitude == destination.latitude, partner.longitude == destination.longitude else { return }
         if let appURL = URL(string: "comgooglemaps://?daddr=\(lat),\(lng)&directionsmode=driving"),
            UIApplication.shared.canOpenURL(appURL) {
             UIApplication.shared.open(appURL)
@@ -850,11 +980,92 @@ public struct MapTabView: View {
         }
     }
 
+    private func openDirectionsToCurrentPartner() {
+        guard let partner = env.locationService.partnerLocation,
+              LocationPrivacyService.canOpenDirectDirections(partner: partner, now: env.clock.now),
+              let lat = partner.latitude, let lng = partner.longitude else { return }
+        openDirectionsInGoogleMaps(lat: lat, lng: lng)
+    }
+
+    private func openSettings() {
+        guard let url = URL(string: UIApplication.openSettingsURLString) else { return }
+        UIApplication.shared.open(url)
+    }
+
+    private func refreshWeatherSnapshots() async {
+        let ownCoordinate = permittedOwnFix?.coordinate
+        await env.weatherService.refreshIfNeeded(coordinate: ownCoordinate)
+        let partner = env.locationService.partnerLocation
+        let partnerCoordinate: CLLocationCoordinate2D? = {
+            guard LocationPrivacyService.isPartnerFixAuthorized(partner, now: env.clock.now),
+                  let latitude = partner?.latitude, let longitude = partner?.longitude else { return nil }
+            return CLLocationCoordinate2D(latitude: latitude, longitude: longitude)
+        }()
+        await env.weatherService.refreshPartnerIfNeeded(
+            coordinate: partnerCoordinate,
+            fallbackPlaceName: partner?.placeLabel
+        )
+    }
+
+    private func centerInitiallyWhenPossible() {
+        guard !isExploringMap else { return }
+        let hasOwn = permittedOwnFix != nil
+        let hasPartner = LocationPrivacyService.isPartnerFixAuthorized(env.locationService.partnerLocation, now: env.clock.now)
+        guard hasOwn || hasPartner else { return }
+        if !hasCenteredInitially {
+            recenterOnVisiblePins(target: hasUserSelectedFocus ? focusTarget : .both)
+            hasCenteredInitially = true
+            initialOwnPinWasCentered = hasOwn
+            initialPartnerPinWasCentered = hasPartner
+        } else if focusTarget == .both
+                    && ((hasOwn && !initialOwnPinWasCentered) || (hasPartner && !initialPartnerPinWasCentered)) {
+            recenterOnVisiblePins(target: .both)
+            initialOwnPinWasCentered = initialOwnPinWasCentered || hasOwn
+            initialPartnerPinWasCentered = initialPartnerPinWasCentered || hasPartner
+        }
+    }
+
+    private func selectFocus(_ target: VietnamWebMapView.FocusTarget, fromAnnotation: Bool = false) {
+        UsTwoHaptics.light()
+        hasUserSelectedFocus = true
+        focusTarget = target
+        isExploringMap = false
+        if target == .partner || fromAnnotation { setPanelCollapsed(false) }
+        recenterOnVisiblePins(target: target)
+        if target == .own {
+            Task { await env.weatherService.refreshIfNeeded(coordinate: permittedOwnFix?.coordinate) }
+        } else if target == .partner || target == .both {
+            Task { await refreshWeatherSnapshots() }
+        }
+    }
+
+    private func togglePanel() {
+        setPanelCollapsed(!isBottomCardCollapsed)
+    }
+
+    private func setPanelCollapsed(_ collapsed: Bool) {
+        let reduceMotion = UIAccessibility.isReduceMotionEnabled
+        if reduceMotion {
+            isBottomCardCollapsed = collapsed
+        } else {
+            withAnimation(.spring(response: 0.32, dampingFraction: 0.88)) { isBottomCardCollapsed = collapsed }
+        }
+        UsTwoHaptics.light()
+    }
+
     private func recenterOnVisiblePins(target: VietnamWebMapView.FocusTarget = .both) {
+        let validPartner = env.locationService.partnerLocation.flatMap { partner -> CLLocationCoordinate2D? in
+            guard LocationPrivacyService.isPartnerFixAuthorized(partner, now: env.clock.now),
+                  let latitude = partner.latitude, let longitude = partner.longitude else { return nil }
+            return CLLocationCoordinate2D(latitude: latitude, longitude: longitude)
+        }
+        if target == .own && permittedOwnFix == nil { return }
+        if target == .partner && validPartner == nil { return }
         focusTarget = target
         recenterToken += 1
+        isExploringMap = false
         var coords: [CLLocationCoordinate2D] = []
-        if let own = env.locationService.lastOwnFix {
+        if let own = permittedOwnFix {
             if target == .own {
                 cameraPosition = .region(MKCoordinateRegion(
                     center: own.coordinate,
@@ -864,10 +1075,7 @@ public struct MapTabView: View {
             }
             coords.append(own.coordinate)
         }
-        if let p = env.locationService.partnerLocation,
-           LocationPrivacyService.isPartnerFixAuthorized(p, now: env.clock.now),
-           let lat = p.latitude, let lng = p.longitude {
-            let pCoord = CLLocationCoordinate2D(latitude: lat, longitude: lng)
+        if let pCoord = validPartner {
             if target == .partner {
                 cameraPosition = .region(MKCoordinateRegion(
                     center: pCoord,
@@ -877,10 +1085,7 @@ public struct MapTabView: View {
             }
             coords.append(pCoord)
         }
-        guard !coords.isEmpty else {
-            cameraPosition = .automatic
-            return
-        }
+        guard !coords.isEmpty else { return }
         if coords.count == 1 {
             cameraPosition = .region(MKCoordinateRegion(
                 center: coords[0],
@@ -910,4 +1115,12 @@ private struct MapPinTipTriangle: Shape {
         p.closeSubpath()
         return p
     }
+}
+
+private enum MapDesignTokens {
+    static let surface = Color(red: 1.0, green: 0.988, blue: 0.980) // #FFFCFA
+    static let primary = Color(red: 0.502, green: 0.059, blue: 0.184) // #800F2F
+    static let text = Color(red: 0.129, green: 0.106, blue: 0.114) // #211B1D
+    static let secondary = Color(red: 0.443, green: 0.412, blue: 0.420) // #71696B
+    static let divider = Color(red: 0.918, green: 0.890, blue: 0.886) // #EAE3E2
 }

@@ -84,6 +84,19 @@ public final class LocationPrivacyService: NSObject {
         manager.requestAlwaysAuthorization()
     }
 
+    /// Re-reads the OS authorization after returning from Settings; CoreLocation remains the source of truth.
+    public func refreshAuthorizationStatus() {
+        authorizationStatus = manager.authorizationStatus
+    }
+
+    /// Requests one current fix using the existing CLLocationManager and current OS permission.
+    public func requestLocationRefresh() {
+        refreshAuthorizationStatus()
+        guard authorizationStatus == .authorizedAlways || authorizationStatus == .authorizedWhenInUse else { return }
+        manager.requestLocation()
+        if sharingMode != .private { manager.startUpdatingLocation() }
+    }
+
     public var hasPromptedAlwaysUpgrade: Bool {
         hasRequestedAlwaysUpgrade
     }
@@ -219,7 +232,10 @@ public final class LocationPrivacyService: NSObject {
     // MARK: - Canonical Freshness & Privacy Helpers (Single Source of Truth for Map, Home, Distance & Directions)
 
     public static func isPartnerFixAuthorized(_ partner: PartnerLocationDTO?, now: Date) -> Bool {
-        guard let p = partner, p.shared, p.hasFix, p.latitude != nil, p.longitude != nil else { return false }
+        guard let p = partner, p.shared, p.hasFix,
+              let latitude = p.latitude, let longitude = p.longitude,
+              latitude.isFinite, longitude.isFinite,
+              (-90...90).contains(latitude), (-180...180).contains(longitude) else { return false }
         if let exp = p.expiresAt, now >= exp { return false }
         if p.mode == .live, let liveExp = p.liveExpiresAt, now >= liveExp { return false }
         return true
@@ -234,8 +250,14 @@ public final class LocationPrivacyService: NSObject {
     }
 
     public static func canOpenDirectDirections(partner: PartnerLocationDTO?, now: Date) -> Bool {
-        guard let p = partner, p.latitude != nil, p.longitude != nil else { return false }
-        return p.shared && p.hasFix
+        guard isPartnerFixFresh(partner, now: now),
+              let p = partner,
+              let latitude = p.latitude, let longitude = p.longitude,
+              latitude.isFinite, longitude.isFinite,
+              (-90...90).contains(latitude), (-180...180).contains(longitude),
+              let accuracy = p.accuracyMeters,
+              accuracy.isFinite, accuracy >= 0, accuracy <= maxDistanceAccuracyMeters else { return false }
+        return true
     }
 
     public static func recommendedIntervalSeconds(
@@ -277,11 +299,16 @@ public final class LocationPrivacyService: NSObject {
               isPartnerFixFresh(partner, now: now),
               let p = partner,
               let pLat = p.latitude, let pLng = p.longitude,
+              pLat.isFinite, pLng.isFinite,
+              (-90...90).contains(pLat), (-180...180).contains(pLng),
               let pAcc = p.accuracyMeters else { return nil }
 
-        guard now.timeIntervalSince(own.timestamp) <= maxFreshAgeSeconds,
-              own.horizontalAccuracy >= 0 && own.horizontalAccuracy <= maxDistanceAccuracyMeters,
-              pAcc <= maxDistanceAccuracyMeters else {
+        let ownAge = now.timeIntervalSince(own.timestamp)
+        guard ownAge >= -60 && ownAge <= maxFreshAgeSeconds,
+              own.coordinate.latitude.isFinite, own.coordinate.longitude.isFinite,
+              (-90...90).contains(own.coordinate.latitude), (-180...180).contains(own.coordinate.longitude),
+              own.horizontalAccuracy.isFinite, own.horizontalAccuracy >= 0 && own.horizontalAccuracy <= maxDistanceAccuracyMeters,
+              pAcc.isFinite, pAcc >= 0 && pAcc <= maxDistanceAccuracyMeters else {
             return nil
         }
         let partnerLoc = CLLocation(latitude: pLat, longitude: pLng)

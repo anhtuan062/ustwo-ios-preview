@@ -62,6 +62,8 @@ public final class AppEnvironment {
     public let syncEngine: SyncEngine
     public let realtime: RealtimeCoordinator
     public let locationService: LocationPrivacyService
+    /// Shared cached weather snapshots for Home and Map, so changing tabs does not create duplicate fetchers.
+    public let weatherService: HomeWeatherService
     public let notificationService: NotificationService
     public let voiceHaptic: VoiceAndHapticService
     public let autoStatus: AutoStatusService
@@ -152,6 +154,7 @@ public final class AppEnvironment {
         self.syncEngine = SyncEngine(gateway: resolvedGateway, mediaStore: self.mediaStore, clock: clock, modelContext: modelContext)
         self.realtime = RealtimeCoordinator()
         self.locationService = LocationPrivacyService(gateway: resolvedGateway, syncEngine: self.syncEngine, clock: clock)
+        self.weatherService = HomeWeatherService()
         self.notificationService = NotificationService(config: effectiveConfig, gateway: resolvedGateway, secureStore: secureStore)
         self.voiceHaptic = VoiceAndHapticService()
         self.autoStatus = AutoStatusService()

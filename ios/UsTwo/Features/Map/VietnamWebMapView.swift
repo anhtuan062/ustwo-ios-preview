@@ -19,6 +19,25 @@ public struct VietnamWebMapView: UIViewRepresentable {
         public let initials: String
         public let avatarBase64: String?
         public let accuracyRadiusMeters: Double?
+        public let isSelected: Bool
+
+        public init(
+            lat: Double,
+            lng: Double,
+            label: String,
+            initials: String,
+            avatarBase64: String?,
+            accuracyRadiusMeters: Double?,
+            isSelected: Bool = false
+        ) {
+            self.lat = lat
+            self.lng = lng
+            self.label = label
+            self.initials = initials
+            self.avatarBase64 = avatarBase64
+            self.accuracyRadiusMeters = accuracyRadiusMeters
+            self.isSelected = isSelected
+        }
     }
 
     public struct SavedPlacePayload: Equatable {
@@ -43,9 +62,14 @@ public struct VietnamWebMapView: UIViewRepresentable {
     let savedPlaces: [SavedPlacePayload]
     let showSavedPlaces: Bool
     let isSatellite: Bool
-    let distanceLabel: String?
     let focusTarget: FocusTarget
     let recenterToken: Int
+    let reloadToken: Int
+    let visibleBottomInset: Double
+    let onPinSelected: (FocusTarget) -> Void
+    let onMapInteraction: () -> Void
+    let onMapTap: () -> Void
+    let onRendererUnavailable: (Bool) -> Void
 
     public init(
         googleMapsApiKey: String,
@@ -54,9 +78,14 @@ public struct VietnamWebMapView: UIViewRepresentable {
         savedPlaces: [SavedPlacePayload] = [],
         showSavedPlaces: Bool = true,
         isSatellite: Bool = false,
-        distanceLabel: String? = nil,
         focusTarget: FocusTarget = .both,
-        recenterToken: Int
+        recenterToken: Int,
+        reloadToken: Int = 0,
+        visibleBottomInset: Double = 180,
+        onPinSelected: @escaping (FocusTarget) -> Void = { _ in },
+        onMapInteraction: @escaping () -> Void = {},
+        onMapTap: @escaping () -> Void = {},
+        onRendererUnavailable: @escaping (Bool) -> Void = { _ in }
     ) {
         self.googleMapsApiKey = googleMapsApiKey
         self.ownPin = ownPin
@@ -64,9 +93,14 @@ public struct VietnamWebMapView: UIViewRepresentable {
         self.savedPlaces = savedPlaces
         self.showSavedPlaces = showSavedPlaces
         self.isSatellite = isSatellite
-        self.distanceLabel = distanceLabel
         self.focusTarget = focusTarget
         self.recenterToken = recenterToken
+        self.reloadToken = reloadToken
+        self.visibleBottomInset = visibleBottomInset
+        self.onPinSelected = onPinSelected
+        self.onMapInteraction = onMapInteraction
+        self.onMapTap = onMapTap
+        self.onRendererUnavailable = onRendererUnavailable
     }
 
     public func makeCoordinator() -> Coordinator {
@@ -76,52 +110,173 @@ public struct VietnamWebMapView: UIViewRepresentable {
     public func makeUIView(context: Context) -> WKWebView {
         let config = WKWebViewConfiguration()
         config.allowsInlineMediaPlayback = true
+        config.userContentController.add(context.coordinator, name: "ustwoMap")
         let webView = WKWebView(frame: .zero, configuration: config)
         webView.navigationDelegate = context.coordinator
         webView.scrollView.isScrollEnabled = false
         webView.isOpaque = false
         webView.backgroundColor = UIColor(red: 0.96, green: 0.95, blue: 0.93, alpha: 1.0)
         context.coordinator.loadedKey = googleMapsApiKey
+        context.coordinator.lastReloadToken = reloadToken
         webView.loadHTMLString(Self.buildHTML(googleMapsApiKey: googleMapsApiKey), baseURL: URL(string: "https://ustwo.local"))
         return webView
     }
 
+    public static func dismantleUIView(_ webView: WKWebView, coordinator: Coordinator) {
+        webView.configuration.userContentController.removeScriptMessageHandler(forName: "ustwoMap")
+        webView.navigationDelegate = nil
+    }
+
     public func updateUIView(_ webView: WKWebView, context: Context) {
-        if context.coordinator.loadedKey != googleMapsApiKey {
+        context.coordinator.onPinSelected = onPinSelected
+        context.coordinator.onMapInteraction = onMapInteraction
+        context.coordinator.onMapTap = onMapTap
+        context.coordinator.onRendererUnavailable = onRendererUnavailable
+        if context.coordinator.loadedKey != googleMapsApiKey || context.coordinator.lastReloadToken != reloadToken {
             context.coordinator.loadedKey = googleMapsApiKey
+            context.coordinator.lastReloadToken = reloadToken
             context.coordinator.isReady = false
+            context.coordinator.lastPayload = nil
+            if context.coordinator.lastCameraSnapshot == nil {
+                context.coordinator.lastRecenterToken = -1
+            }
+            context.coordinator.hasAvatarSnapshot = false
+            context.coordinator.didAutoRecoverAfterTermination = false
             webView.loadHTMLString(Self.buildHTML(googleMapsApiKey: googleMapsApiKey), baseURL: URL(string: "https://ustwo.local"))
         }
 
         let shouldRecenter = context.coordinator.lastRecenterToken != recenterToken
+        let ownAvatarChanged = !context.coordinator.hasAvatarSnapshot
+            || context.coordinator.lastOwnPinPresent != (ownPin != nil)
+            || context.coordinator.lastOwnAvatar != ownPin?.avatarBase64
+        let partnerAvatarChanged = !context.coordinator.hasAvatarSnapshot
+            || context.coordinator.lastPartnerPinPresent != (partnerPin != nil)
+            || context.coordinator.lastPartnerAvatar != partnerPin?.avatarBase64
         let payload = Self.encodeStateJSON(
             own: ownPin,
             partner: partnerPin,
             savedPlaces: showSavedPlaces ? savedPlaces : [],
             isSatellite: isSatellite,
-            distanceLabel: distanceLabel,
             focusTarget: focusTarget,
-            shouldRecenter: shouldRecenter
+            shouldRecenter: shouldRecenter,
+            visibleBottomInset: visibleBottomInset,
+            cameraSnapshot: context.coordinator.lastCameraSnapshot,
+            ownAvatarChanged: ownAvatarChanged,
+            partnerAvatarChanged: partnerAvatarChanged
         )
+        context.coordinator.hasAvatarSnapshot = true
+        context.coordinator.lastOwnPinPresent = ownPin != nil
+        context.coordinator.lastPartnerPinPresent = partnerPin != nil
+        context.coordinator.lastOwnAvatar = ownPin?.avatarBase64
+        context.coordinator.lastPartnerAvatar = partnerPin?.avatarBase64
         context.coordinator.lastRecenterToken = recenterToken
-        context.coordinator.pendingScript = "window.ustwoRender && window.ustwoRender(\(payload));"
+        let js = "window.ustwoRender && window.ustwoRender(\(payload));"
+        if payload != context.coordinator.lastPayload {
+            context.coordinator.lastPayload = payload
+            context.coordinator.pendingScript = js
+        }
 
-        if context.coordinator.isReady, let js = context.coordinator.pendingScript {
-            webView.evaluateJavaScript(js, completionHandler: nil)
+        if context.coordinator.isReady, let pending = context.coordinator.pendingScript {
+            webView.evaluateJavaScript(pending, completionHandler: nil)
+            context.coordinator.pendingScript = nil
         }
     }
 
-    public final class Coordinator: NSObject, WKNavigationDelegate {
+    public final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         var isReady = false
         var loadedKey = ""
         var lastRecenterToken = -1
+        var lastReloadToken = -1
+        var lastPayload: String?
         var pendingScript: String?
+        var hasAvatarSnapshot = false
+        var lastOwnPinPresent = false
+        var lastPartnerPinPresent = false
+        var lastOwnAvatar: String?
+        var lastPartnerAvatar: String?
+        var didAutoRecoverAfterTermination = false
+        var lastCameraSnapshot: [String: Double]?
+        var hasUserInteractedWithMap = false
+        var onPinSelected: ((FocusTarget) -> Void)?
+        var onMapInteraction: (() -> Void)?
+        var onMapTap: (() -> Void)?
+        var onRendererUnavailable: ((Bool) -> Void)?
+
+        public func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+            guard message.name == "ustwoMap", let payload = message.body as? [String: Any],
+                  let type = payload["type"] as? String else { return }
+            switch type {
+            case "pin":
+                guard let rawTarget = payload["target"] as? String, let target = FocusTarget(rawValue: rawTarget) else { return }
+                DispatchQueue.main.async { self.onPinSelected?(target) }
+            case "mapTap":
+                DispatchQueue.main.async { self.onMapTap?() }
+            case "userGesture":
+                hasUserInteractedWithMap = true
+                DispatchQueue.main.async { self.onMapInteraction?() }
+            case "rendererError":
+                DispatchQueue.main.async { self.onRendererUnavailable?(true) }
+            case "ready":
+                DispatchQueue.main.async { self.onRendererUnavailable?(false) }
+            case "camera":
+                guard let latitude = payload["latitude"] as? Double,
+                      let longitude = payload["longitude"] as? Double,
+                      let zoom = payload["zoom"] as? Double,
+                      latitude.isFinite, (-90...90).contains(latitude),
+                      longitude.isFinite, (-180...180).contains(longitude),
+                      zoom.isFinite, (0...22).contains(zoom), hasUserInteractedWithMap else { return }
+                lastCameraSnapshot = ["latitude": latitude, "longitude": longitude, "zoom": zoom]
+            default:
+                break
+            }
+        }
 
         public func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             isReady = true
+            onRendererUnavailable?(false)
             if let js = pendingScript {
                 webView.evaluateJavaScript(js, completionHandler: nil)
+                pendingScript = nil
             }
+        }
+
+        public func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+            isReady = false
+            onRendererUnavailable?(true)
+        }
+
+        public func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+            isReady = false
+            onRendererUnavailable?(true)
+        }
+
+        public func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+            isReady = false
+            onRendererUnavailable?(true)
+            guard !didAutoRecoverAfterTermination else { return }
+            didAutoRecoverAfterTermination = true
+            hasAvatarSnapshot = false
+            if let payload = lastPayload,
+               let data = payload.data(using: .utf8),
+               var state = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
+                if var own = state["own"] as? [String: Any] {
+                    own["avatarChanged"] = true
+                    own["avatar"] = lastOwnAvatar ?? ""
+                    state["own"] = own
+                }
+                if var partner = state["partner"] as? [String: Any] {
+                    partner["avatarChanged"] = true
+                    partner["avatar"] = lastPartnerAvatar ?? ""
+                    state["partner"] = partner
+                }
+                if let lastCameraSnapshot { state["camera"] = lastCameraSnapshot }
+                state["recenter"] = false
+                if let restored = try? JSONSerialization.data(withJSONObject: state),
+                   let json = String(data: restored, encoding: .utf8) {
+                    pendingScript = "window.ustwoRender && window.ustwoRender(\(json));"
+                }
+            }
+            webView.loadHTMLString(VietnamWebMapView.buildHTML(googleMapsApiKey: loadedKey), baseURL: URL(string: "https://ustwo.local"))
         }
     }
 
@@ -130,20 +285,25 @@ public struct VietnamWebMapView: UIViewRepresentable {
         partner: PinPayload?,
         savedPlaces: [SavedPlacePayload],
         isSatellite: Bool,
-        distanceLabel: String?,
         focusTarget: FocusTarget,
-        shouldRecenter: Bool
+        shouldRecenter: Bool,
+        visibleBottomInset: Double,
+        cameraSnapshot: [String: Double]?,
+        ownAvatarChanged: Bool,
+        partnerAvatarChanged: Bool
     ) -> String {
-        func dict(_ p: PinPayload?) -> [String: Any]? {
+        func dict(_ p: PinPayload?, avatarChanged: Bool) -> [String: Any]? {
             guard let p else { return nil }
             var d: [String: Any] = [
                 "lat": p.lat,
                 "lng": p.lng,
                 "label": p.label,
-                "initials": p.initials
+                "initials": p.initials,
+                "avatarChanged": avatarChanged
             ]
-            if let b64 = p.avatarBase64 { d["avatar"] = b64 }
+            if avatarChanged { d["avatar"] = p.avatarBase64 ?? "" }
             if let r = p.accuracyRadiusMeters { d["radius"] = r }
+            d["selected"] = p.isSelected
             return d
         }
         let placesArr: [[String: Any]] = savedPlaces.map { sp in
@@ -159,11 +319,12 @@ public struct VietnamWebMapView: UIViewRepresentable {
             "recenter": shouldRecenter,
             "focus": focusTarget.rawValue,
             "satellite": isSatellite,
-            "places": placesArr
+            "places": placesArr,
+            "bottomInset": visibleBottomInset
         ]
-        if let o = dict(own) { root["own"] = o }
-        if let p = dict(partner) { root["partner"] = p }
-        if let d = distanceLabel, !d.isEmpty { root["distanceLabel"] = d }
+        if let cameraSnapshot { root["camera"] = cameraSnapshot }
+        if let o = dict(own, avatarChanged: ownAvatarChanged) { root["own"] = o }
+        if let p = dict(partner, avatarChanged: partnerAvatarChanged) { root["partner"] = p }
         guard let data = try? JSONSerialization.data(withJSONObject: root),
               let str = String(data: data, encoding: .utf8) else {
             return "{}"
@@ -195,50 +356,58 @@ public struct VietnamWebMapView: UIViewRepresentable {
             <body>
               <div id="map"></div>
               <script>
-                let gmap, ownMarker, partnerMarker, partnerCircle, connectLine, distMarker, placeMarkers = [], didInitialCenter = false;
+                let gmap, ownMarker, partnerMarker, partnerCircle, placeMarkers = new Map(), didInitialCenter = false, pendingRecenter = false;
+                const personState = { own: null, partner: null };
+                const placeState = new Map();
+                function notify(type, extra) {
+                  try { window.webkit.messageHandlers.ustwoMap.postMessage(Object.assign({ type }, extra || {})); } catch (_) {}
+                }
 
-                function buildCircularIcon(avatarB64, initials, ringColor, cb) {
+                function buildCircularIcon(avatarB64, initials, ringColor, offset, selected, cb) {
                   const size = 96;
                   const canvas = document.createElement('canvas');
-                  canvas.width = size; canvas.height = size + 14;
+                  canvas.width = size + 80; canvas.height = size + 14;
                   const ctx = canvas.getContext('2d');
                   function drawPin(img) {
                     ctx.clearRect(0, 0, canvas.width, canvas.height);
+                    const anchorX = canvas.width / 2;
+                    const centerX = anchorX + (offset || 0) * 2;
+                    const radius = selected ? 46 : 42;
                     // Pointer tip
                     ctx.beginPath();
-                    ctx.moveTo(size / 2 - 10, size - 8);
-                    ctx.lineTo(size / 2 + 10, size - 8);
-                    ctx.lineTo(size / 2, size + 10);
+                    ctx.moveTo(centerX - 10, size - 8);
+                    ctx.lineTo(centerX + 10, size - 8);
+                    ctx.lineTo(anchorX, size + 10);
                     ctx.closePath();
                     ctx.fillStyle = ringColor;
                     ctx.fill();
                     // Outer ring
                     ctx.beginPath();
-                    ctx.arc(size / 2, size / 2, size / 2 - 4, 0, Math.PI * 2);
+                    ctx.arc(centerX, size / 2, radius, 0, Math.PI * 2);
                     ctx.fillStyle = ringColor;
                     ctx.fill();
                     // Inner photo or initials
                     ctx.save();
                     ctx.beginPath();
-                    ctx.arc(size / 2, size / 2, size / 2 - 10, 0, Math.PI * 2);
+                    ctx.arc(centerX, size / 2, radius - 6, 0, Math.PI * 2);
                     ctx.clip();
                     if (img) {
-                      ctx.drawImage(img, 8, 8, size - 16, size - 16);
+                      ctx.drawImage(img, centerX - radius + 6, size / 2 - radius + 6, (radius - 6) * 2, (radius - 6) * 2);
                     } else {
                       ctx.fillStyle = '#8B1125';
-                      ctx.fillRect(0, 0, size, size);
+                      ctx.fillRect(centerX - radius + 6, size / 2 - radius + 6, (radius - 6) * 2, (radius - 6) * 2);
                       ctx.fillStyle = '#fff';
                       ctx.font = 'bold 34px -apple-system, sans-serif';
                       ctx.textAlign = 'center';
                       ctx.textBaseline = 'middle';
-                      ctx.fillText((initials || '?').slice(0, 1), size / 2, size / 2 + 2);
+                      ctx.fillText((initials || '?').slice(0, 1), centerX, size / 2 + 2);
                     }
                     ctx.restore();
                     cb({
                       url: canvas.toDataURL('image/png'),
-                      scaledSize: new google.maps.Size(48, 55),
-                      anchor: new google.maps.Point(24, 55),
-                      labelOrigin: new google.maps.Point(24, 65)
+                      scaledSize: new google.maps.Size(88, 55),
+                      anchor: new google.maps.Point(44, 55),
+                      labelOrigin: new google.maps.Point(44 + (offset || 0), 65)
                     });
                   }
                   if (avatarB64) {
@@ -258,6 +427,20 @@ public struct VietnamWebMapView: UIViewRepresentable {
                     disableDefaultUI: true,
                     gestureHandling: 'greedy'
                   });
+                  window._ustwoGMapReady = true;
+                  gmap.addListener('dragstart', () => notify('userGesture'));
+                  gmap.addListener('click', () => notify('mapTap'));
+                  document.getElementById('map').addEventListener('wheel', () => notify('userGesture'), { passive: true });
+                  document.getElementById('map').addEventListener('touchstart', event => {
+                    if (event.touches && event.touches.length > 1) notify('userGesture');
+                  }, { passive: true });
+                  gmap.addListener('idle', () => {
+                    if (gmap) notify('camera', { latitude: gmap.getCenter().lat(), longitude: gmap.getCenter().lng(), zoom: gmap.getZoom() || 0 });
+                  });
+                  gmap.addListener('zoom_changed', () => {
+                    if (window._activeState) requestAnimationFrame(() => window.ustwoRender(window._activeState));
+                  });
+                  notify('ready');
                   // Sovereignty markers for Quần đảo Hoàng Sa & Trường Sa (Việt Nam)
                   [
                     { lat: 16.5333, lng: 111.6167, title: 'Quần đảo Hoàng Sa (Việt Nam)' },
@@ -273,91 +456,114 @@ public struct VietnamWebMapView: UIViewRepresentable {
                   if (window._pendingState) window.ustwoRender(window._pendingState);
                 }
 
+                function mercatorPixelDistance(a, b) {
+                  if (!gmap) return Infinity;
+                  const zoom = gmap.getZoom() || 15;
+                  const scale = 256 * Math.pow(2, zoom);
+                  const x1 = (a.lng + 180) / 360 * scale;
+                  const x2 = (b.lng + 180) / 360 * scale;
+                  const lat1 = Math.max(-85, Math.min(85, a.lat)) * Math.PI / 180;
+                  const lat2 = Math.max(-85, Math.min(85, b.lat)) * Math.PI / 180;
+                  const y1 = (1 - Math.log(Math.tan(lat1) + 1 / Math.cos(lat1)) / Math.PI) / 2 * scale;
+                  const y2 = (1 - Math.log(Math.tan(lat2) + 1 / Math.cos(lat2)) / Math.PI) / 2 * scale;
+                  return Math.hypot(x1 - x2, y1 - y2);
+                }
+                function setPerson(target, person, offset) {
+                  let marker = target === 'own' ? ownMarker : partnerMarker;
+                  if (!person) {
+                    if (marker) marker.setMap(null);
+                    personState[target] = null;
+                    return;
+                  }
+                  const pos = { lat: person.lat, lng: person.lng };
+                  const old = personState[target];
+                  const avatar = person.avatarChanged ? (person.avatar || '') : ((old && old.avatar) || '');
+                  const iconSig = [avatar, person.initials || '', person.selected ? '1' : '0', offset].join('|');
+                  if (!marker) {
+                    marker = new google.maps.Marker({ map: gmap, zIndex: target === 'partner' ? 500 : 300 });
+                    marker.addListener('click', () => notify('pin', { target }));
+                    if (target === 'own') ownMarker = marker; else partnerMarker = marker;
+                  }
+                  marker.setMap(gmap);
+                  marker.setPosition(pos);
+                  marker.setLabel({ text: person.label || (target === 'own' ? 'Bạn' : 'Người ấy'), color: '#211B1D', fontWeight: '600', fontSize: '11px' });
+                  const oldSig = old && old.iconSig;
+                  if (iconSig !== oldSig) {
+                    const generation = (marker._ustwoIconGeneration || 0) + 1;
+                    marker._ustwoIconGeneration = generation;
+                    buildCircularIcon(avatar, person.initials, person.selected ? '#800F2F' : '#FFFFFF', offset, !!person.selected, icon => {
+                      if (marker._ustwoIconGeneration === generation) marker.setIcon(icon);
+                    });
+                  }
+                  personState[target] = { iconSig, avatar };
+                }
                 window.ustwoRender = function(state) {
                   window._pendingState = state;
                   if (!gmap) return;
-                  gmap.setMapTypeId(state.satellite ? 'hybrid' : 'roadmap');
-                  if (ownMarker) { ownMarker.setMap(null); ownMarker = null; }
-                  if (partnerMarker) { partnerMarker.setMap(null); partnerMarker = null; }
-                  if (partnerCircle) { partnerCircle.setMap(null); partnerCircle = null; }
-                  if (connectLine) { connectLine.setMap(null); connectLine = null; }
-                  if (distMarker) { distMarker.setMap(null); distMarker = null; }
-                  placeMarkers.forEach(m => m.setMap(null));
-                  placeMarkers = [];
-
-                  // Saved places
+                  if (state.recenter) pendingRecenter = true;
+                  window._activeState = Object.assign({}, state, { recenter: false });
+                  const wantType = state.satellite ? 'hybrid' : 'roadmap';
+                  if (gmap.getMapTypeId() !== wantType) gmap.setMapTypeId(wantType);
+                  const visiblePlaceIDs = new Set();
                   (state.places || []).forEach(pl => {
-                    const pm = new google.maps.Marker({
-                      position: { lat: pl.lat, lng: pl.lng },
-                      map: gmap,
-                      label: { text: pl.name, color: '#301A16', fontSize: '11px', fontWeight: '600' },
-                      icon: { path: google.maps.SymbolPath.CIRCLE, scale: 7, fillColor: '#4B7A63', fillOpacity: 0.92, strokeColor: '#fff', strokeWeight: 2 }
-                    });
-                    placeMarkers.push(pm);
+                    const id = String(pl.id);
+                    visiblePlaceIDs.add(id);
+                    let marker = placeMarkers.get(id);
+                    const signature = [pl.lat, pl.lng, pl.name].join('|');
+                    if (!marker) {
+                      marker = new google.maps.Marker({ map: null, zIndex: 100 });
+                      placeMarkers.set(id, marker);
+                    }
+                    marker.setMap(gmap);
+                    if (placeState.get(id) !== signature) {
+                      marker.setPosition({ lat: pl.lat, lng: pl.lng });
+                      marker.setLabel({ text: pl.name, color: '#211B1D', fontSize: '11px', fontWeight: '600' });
+                      marker.setIcon({ path: google.maps.SymbolPath.CIRCLE, scale: 7, fillColor: '#4B7A63', fillOpacity: 0.92, strokeColor: '#fff', strokeWeight: 2 });
+                      placeState.set(id, signature);
+                    }
                   });
-
-                  const pts = [];
-                  if (state.own) {
-                    const pos = { lat: state.own.lat, lng: state.own.lng };
-                    pts.push(pos);
-                    buildCircularIcon(state.own.avatar, state.own.initials, '#FFFFFF', icon => {
-                      ownMarker = new google.maps.Marker({
-                        position: pos, map: gmap, icon, zIndex: 200,
-                        label: { text: state.own.label || 'Bạn', color: '#301A16', fontWeight: '700', fontSize: '11px' }
-                      });
-                    });
-                  }
-                  if (state.partner) {
-                    const pos = { lat: state.partner.lat, lng: state.partner.lng };
-                    pts.push(pos);
-                    buildCircularIcon(state.partner.avatar, state.partner.initials, '#8B1125', icon => {
-                      partnerMarker = new google.maps.Marker({
-                        position: pos, map: gmap, icon, zIndex: 500,
-                        label: { text: state.partner.label || 'Người ấy', color: '#8B1125', fontWeight: '700', fontSize: '11px' }
-                      });
-                    });
-                    if (state.partner.radius) {
-                      partnerCircle = new google.maps.Circle({
-                        center: pos, radius: state.partner.radius, map: gmap,
-                        fillColor: '#8B1125', fillOpacity: 0.10, strokeColor: '#8B1125', strokeOpacity: 0.35, strokeWeight: 1
-                      });
+                  Array.from(placeMarkers.keys()).forEach(id => {
+                    if (!visiblePlaceIDs.has(id)) {
+                      placeMarkers.get(id).setMap(null);
+                      placeMarkers.delete(id);
+                      placeState.delete(id);
                     }
-                  }
-                  if (state.own && state.partner) {
-                    const lineSymbol = { path: 'M 0,-1 0,1', strokeOpacity: 0.85, scale: 3 };
-                    connectLine = new google.maps.Polyline({
-                      path: [{ lat: state.own.lat, lng: state.own.lng }, { lat: state.partner.lat, lng: state.partner.lng }],
-                      strokeOpacity: 0,
-                      strokeColor: '#8B1125',
-                      icons: [{ icon: lineSymbol, offset: '0', repeat: '14px' }],
-                      map: gmap
-                    });
-                    if (state.distanceLabel) {
-                      const mid = { lat: (state.own.lat + state.partner.lat) / 2, lng: (state.own.lng + state.partner.lng) / 2 };
-                      distMarker = new google.maps.Marker({
-                        position: mid, map: gmap, clickable: false,
-                        icon: { path: google.maps.SymbolPath.CIRCLE, scale: 0 },
-                        label: { text: state.distanceLabel, color: '#8B1125', fontSize: '11px', fontWeight: '700' }
-                      });
-                    }
-                  }
-                  if (pts.length > 0 && (!didInitialCenter || state.recenter)) {
+                  });
+                  const points = [state.own, state.partner].filter(Boolean).map(p => ({ lat: p.lat, lng: p.lng }));
+                  let overlap = false;
+                  if (state.own && state.partner) overlap = mercatorPixelDistance(state.own, state.partner) < 72;
+                  setPerson('own', state.own, overlap ? -16 : 0);
+                  setPerson('partner', state.partner, overlap ? 16 : 0);
+                  if (state.partner && state.partner.radius) {
+                    if (!partnerCircle) partnerCircle = new google.maps.Circle({ map: null, fillColor: '#800F2F', fillOpacity: 0.08, strokeColor: '#800F2F', strokeOpacity: 0.26, strokeWeight: 1 });
+                    partnerCircle.setMap(gmap);
+                    partnerCircle.setCenter({ lat: state.partner.lat, lng: state.partner.lng });
+                    partnerCircle.setRadius(state.partner.radius);
+                  } else if (partnerCircle) partnerCircle.setMap(null);
+                  if (!didInitialCenter && !pendingRecenter && state.camera) {
+                    didInitialCenter = true;
+                    gmap.setCenter({ lat: state.camera.latitude, lng: state.camera.longitude });
+                    gmap.setZoom(state.camera.zoom);
+                  } else if (points.length && (!didInitialCenter || pendingRecenter)) {
+                    pendingRecenter = false;
                     didInitialCenter = true;
                     if (state.focus === 'own' && state.own) {
                       gmap.panTo({ lat: state.own.lat, lng: state.own.lng }); gmap.setZoom(16);
                     } else if (state.focus === 'partner' && state.partner) {
                       gmap.panTo({ lat: state.partner.lat, lng: state.partner.lng }); gmap.setZoom(16);
-                    } else if (pts.length === 1) {
-                      gmap.setCenter(pts[0]); gmap.setZoom(15);
+                    } else if (points.length === 1) {
+                      gmap.setCenter(points[0]); gmap.setZoom(15);
                     } else {
-                      const b = new google.maps.LatLngBounds();
-                      pts.forEach(p => b.extend(p));
-                      gmap.fitBounds(b, { top: 100, bottom: 220, left: 50, right: 50 });
+                      const bounds = new google.maps.LatLngBounds();
+                      points.forEach(point => bounds.extend(point));
+                      gmap.fitBounds(bounds, { top: 108, bottom: Math.max(220, state.bottomInset + 64), left: 56, right: 74 });
                     }
                   }
+                  notify('ready');
                 };
               </script>
-              <script async defer src="https://maps.googleapis.com/maps/api/js?key=\(escapedKey)&language=vi&region=VN&callback=initGMap"></script>
+            <script async defer src="https://maps.googleapis.com/maps/api/js?key=\(escapedKey)&language=vi&region=VN&callback=initGMap" onerror="window.webkit.messageHandlers.ustwoMap.postMessage({type:'rendererError'})"></script>
+            <script>setTimeout(function(){ if (!window._ustwoGMapReady) window.webkit.messageHandlers.ustwoMap.postMessage({type:'rendererError'}); }, 12000);</script>
             </body>
             </html>
             """
@@ -374,12 +580,14 @@ public struct VietnamWebMapView: UIViewRepresentable {
           <style>
             html,body,#map { margin:0; padding:0; width:100%; height:100%; background:#f5f2ed; font-family:-apple-system,BlinkMacSystemFont,sans-serif; }
             .leaflet-control-attribution { font-size:9px !important; opacity:0.65; }
-            .pin-wrap { display:flex; flex-direction:column; align-items:center; transform:translate(-50%,-100%); }
-            .pin-avatar { width:46px; height:46px; border-radius:50%; border:3px solid #fff; box-shadow:0 4px 12px rgba(0,0,0,0.26); background:#8B1125; color:#fff; font-weight:700; font-size:18px; display:flex; align-items:center; justify-content:center; overflow:hidden; }
+            .pin-root { position:relative; width:116px; height:88px; pointer-events:auto; }
+            .pin-wrap { position:absolute; left:58px; bottom:0; display:flex; flex-direction:column; align-items:center; transform:translateX(calc(-50% + var(--shift))); }
+            .pin-avatar { width:50px; height:50px; border-radius:50%; border:3px solid #fff; box-shadow:0 4px 12px rgba(0,0,0,0.22); background:#F9E9ED; color:#800F2F; font-weight:700; font-size:18px; display:flex; align-items:center; justify-content:center; overflow:hidden; box-sizing:border-box; }
+            .pin-avatar.selected { width:56px; height:56px; border-color:#800F2F !important; }
             .pin-avatar img { width:100%; height:100%; object-fit:cover; }
             .pin-tip { width:0; height:0; border-left:6px solid transparent; border-right:6px solid transparent; border-top:8px solid #fff; margin-top:-1px; }
-            .pin-label { margin-top:2px; background:rgba(252,248,243,0.96); color:#301A16; border:1px solid rgba(48,26,22,0.14); border-radius:999px; padding:2px 9px; font-size:11.5px; font-weight:600; white-space:nowrap; box-shadow:0 2px 6px rgba(0,0,0,0.12); }
-            .dist-pill { display:inline-flex; align-items:center; gap:4px; background:rgba(139,17,37,0.94); color:#fff; border:1.5px solid rgba(255,255,255,0.9); border-radius:999px; padding:3px 9px; font-size:11px; font-weight:700; white-space:nowrap; box-shadow:0 3px 10px rgba(0,0,0,0.22); transform:translate(-50%,-50%); }
+            .pin-label { margin-top:2px; max-width:112px; overflow:hidden; text-overflow:ellipsis; background:rgba(255,252,250,0.98); color:#211B1D; border:1px solid rgba(33,27,29,0.12); border-radius:999px; padding:3px 8px; font-size:11.5px; font-weight:600; white-space:nowrap; box-shadow:0 2px 6px rgba(0,0,0,0.10); }
+            .pin-leader { position:absolute; bottom:3px; height:1.5px; background:rgba(255,255,255,0.95); box-shadow:0 0 1px rgba(33,27,29,0.35); pointer-events:none; }
             .place-pill { display:inline-flex; align-items:center; gap:4px; background:rgba(255,255,255,0.95); color:#301A16; border:1.5px solid #4B7A63; border-radius:999px; padding:3px 8px; font-size:10.5px; font-weight:700; white-space:nowrap; box-shadow:0 2px 8px rgba(0,0,0,0.14); transform:translate(-50%,-50%); }
             .place-dot { width:7px; height:7px; border-radius:50%; background:#4B7A63; display:inline-block; }
             .vn-island-tag { display:inline-flex; align-items:center; gap:5px; background:rgba(255,255,255,0.94); color:#8B1125; border:1px solid rgba(139,17,37,0.35); border-radius:999px; padding:3px 9px; font-size:11px; font-weight:700; white-space:nowrap; box-shadow:0 2px 6px rgba(0,0,0,0.12); transform:translate(-50%,-50%); }
@@ -388,7 +596,7 @@ public struct VietnamWebMapView: UIViewRepresentable {
         </head>
         <body>
           <div id="map"></div>
-          <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+          <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" onerror="window.webkit.messageHandlers.ustwoMap.postMessage({type:'rendererError'})"></script>
           <script>
             const map = L.map('map', { zoomControl: false, attributionControl: true }).setView([14.0583, 108.2772], 6);
 
@@ -429,124 +637,142 @@ public struct VietnamWebMapView: UIViewRepresentable {
               L.marker([isl.lat, isl.lng], { icon, interactive: false, zIndexOffset: 900 }).addTo(map);
             });
 
-            let ownMarker = null, partnerMarker = null, partnerCircle = null, connectLine = null, distBadge = null, placeLayers = [], didInitialCenter = false;
-
-            function makePinIcon(p, shiftPx, isPartner) {
-              const inner = p.avatar
-                ? `<img src="data:image/jpeg;base64,${p.avatar}" />`
-                : `${(p.initials || '?').slice(0, 1)}`;
-              const safeLabel = (p.label || '').replace(/</g, '&lt;');
-              const ringColor = isPartner ? '#8B1125' : '#FFFFFF';
-              const shiftStyle = shiftPx ? `margin-left:${shiftPx}px;` : '';
-              return L.divIcon({
-                className: '',
-                html: `<div class="pin-wrap" style="${shiftStyle}"><div class="pin-avatar" style="border-color:${ringColor};">${inner}</div><div class="pin-tip" style="border-top-color:${ringColor};"></div><div class="pin-label">${safeLabel}</div></div>`,
-                iconSize: [0, 0]
-              });
+            const personMarkers = { own: null, partner: null };
+            const personSignatures = { own: '', partner: '' };
+            const personAvatarCache = { own: '', partner: '' };
+            const placeLayers = new Map();
+            let lastState = null, didInitialCenter = false, pendingRecenter = false;
+            function notify(type, extra) {
+              try { window.webkit.messageHandlers.ustwoMap.postMessage(Object.assign({ type: type }, extra || {})); } catch (_) {}
             }
-
+            function escapeHTML(value) {
+              return String(value || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+            }
+            function makePinIcon(person, shiftPx) {
+              const inner = person.avatar
+                ? '<img src="data:image/jpeg;base64,' + person.avatar + '" />'
+                : escapeHTML((person.initials || '?').slice(0, 1));
+              const label = escapeHTML(person.label || '');
+              const start = Math.min(58, 58 + shiftPx);
+              const leader = shiftPx ? '<span class="pin-leader" style="left:' + start + 'px;width:' + Math.abs(shiftPx) + 'px;"></span>' : '';
+              const selected = person.selected ? ' selected' : '';
+              const html = '<div class="pin-root">' + leader +
+                '<div class="pin-wrap" style="--shift:' + shiftPx + 'px;"><div class="pin-avatar' + selected + '">' + inner +
+                '</div><div class="pin-tip"></div><div class="pin-label">' + label + '</div></div></div>';
+              return L.divIcon({ className: '', html: html, iconSize: [116, 88], iconAnchor: [58, 88] });
+            }
+            function setPerson(target, person, shiftPx) {
+              let marker = personMarkers[target];
+              if (!person) {
+                if (marker) { map.removeLayer(marker); personMarkers[target] = null; personSignatures[target] = ''; personAvatarCache[target] = ''; }
+                return;
+              }
+              const avatar = person.avatarChanged ? (person.avatar || '') : personAvatarCache[target];
+              const displayPerson = Object.assign({}, person, { avatar: avatar });
+              const signature = [person.lat, person.lng, person.label, person.initials, avatar, person.selected ? 1 : 0, shiftPx].join('|');
+              if (!marker) {
+                marker = L.marker([person.lat, person.lng], { icon: makePinIcon(displayPerson, shiftPx), zIndexOffset: target === 'partner' ? 500 : 300 }).addTo(map);
+                marker.on('click', function() { notify('pin', { target: target }); });
+                personMarkers[target] = marker;
+                personSignatures[target] = signature;
+                personAvatarCache[target] = avatar;
+                return;
+              }
+              marker.setLatLng([person.lat, person.lng]);
+              if (personSignatures[target] !== signature) {
+                marker.setIcon(makePinIcon(displayPerson, shiftPx));
+                personSignatures[target] = signature;
+              }
+              personAvatarCache[target] = avatar;
+            }
+            function updateOverlays(state) {
+              if (!state.own || !state.partner) {
+                setPerson('own', state.own, 0);
+                setPerson('partner', state.partner, 0);
+                return;
+              }
+              const ownPoint = map.latLngToContainerPoint([state.own.lat, state.own.lng]);
+              const partnerPoint = map.latLngToContainerPoint([state.partner.lat, state.partner.lng]);
+              const collides = ownPoint.distanceTo(partnerPoint) < 78;
+              setPerson('own', state.own, collides ? -29 : 0);
+              setPerson('partner', state.partner, collides ? 29 : 0);
+            }
             window.ustwoRender = function(state) {
-              // Toggle Street vs Satellite layer cleanly
+              lastState = Object.assign({}, state, { recenter: false });
+              if (state.recenter) pendingRecenter = true;
               const wantSat = !!state.satellite;
               if (wantSat !== currentSatellite) {
                 currentSatellite = wantSat;
                 if (wantSat) {
-                  map.removeLayer(streetLayer);
-                  satLayer.addTo(map);
-                  satLabelsLayer.addTo(map);
+                  map.removeLayer(streetLayer); satLayer.addTo(map); satLabelsLayer.addTo(map);
                 } else {
-                  map.removeLayer(satLayer);
-                  map.removeLayer(satLabelsLayer);
-                  streetLayer.addTo(map);
+                  map.removeLayer(satLayer); map.removeLayer(satLabelsLayer); streetLayer.addTo(map);
                 }
               }
-
-              if (ownMarker) { map.removeLayer(ownMarker); ownMarker = null; }
-              if (partnerMarker) { map.removeLayer(partnerMarker); partnerMarker = null; }
-              if (partnerCircle) { map.removeLayer(partnerCircle); partnerCircle = null; }
-              if (connectLine) { map.removeLayer(connectLine); connectLine = null; }
-              if (distBadge) { map.removeLayer(distBadge); distBadge = null; }
-              placeLayers.forEach(l => map.removeLayer(l));
-              placeLayers = [];
-
-              // Render Saved Places pins + subtle geofence rings
-              (state.places || []).forEach(pl => {
-                const safeName = (pl.name || '').replace(/</g, '&lt;');
-                const ring = L.circle([pl.lat, pl.lng], {
-                  radius: Math.max(40, Math.min(pl.radius || 120, 400)),
-                  color: '#4B7A63', weight: 1, opacity: 0.45, fillColor: '#4B7A63', fillOpacity: 0.08
-                }).addTo(map);
-                const pIcon = L.divIcon({
-                  className: '',
-                  html: `<div class="place-pill"><span class="place-dot"></span>${safeName}</div>`,
-                  iconSize: [0, 0]
-                });
-                const pm = L.marker([pl.lat, pl.lng], { icon: pIcon, interactive: false, zIndexOffset: 100 }).addTo(map);
-                placeLayers.push(ring, pm);
+              const visibleIDs = new Set();
+              (state.places || []).forEach(function(place) {
+                const id = String(place.id);
+                visibleIDs.add(id);
+                const signature = [place.lat, place.lng, place.name, place.radius].join('|');
+                let layer = placeLayers.get(id);
+                if (!layer) {
+                  const safeName = escapeHTML(place.name);
+                  const icon = L.divIcon({ className: '', html: '<div class="place-pill"><span class="place-dot"></span>' + safeName + '</div>', iconSize: [116, 26], iconAnchor: [58, 13] });
+                  layer = {
+                    circle: L.circle([place.lat, place.lng], { radius: Math.max(40, Math.min(place.radius || 120, 400)), color: '#4B7A63', weight: 1, opacity: 0.45, fillColor: '#4B7A63', fillOpacity: 0.08 }).addTo(map),
+                    marker: L.marker([place.lat, place.lng], { icon: icon, interactive: false, zIndexOffset: 100 }).addTo(map),
+                    signature: signature
+                  };
+                  placeLayers.set(id, layer);
+                } else if (layer.signature !== signature) {
+                  const safeName = escapeHTML(place.name);
+                  const icon = L.divIcon({ className: '', html: '<div class="place-pill"><span class="place-dot"></span>' + safeName + '</div>', iconSize: [116, 26], iconAnchor: [58, 13] });
+                  layer.circle.setLatLng([place.lat, place.lng]);
+                  layer.circle.setRadius(Math.max(40, Math.min(place.radius || 120, 400)));
+                  layer.marker.setLatLng([place.lat, place.lng]);
+                  layer.marker.setIcon(icon);
+                  layer.signature = signature;
+                }
               });
-
-              const pts = [];
-              let overlapShift = 0;
-              let distM = 0;
-              if (state.own && state.partner) {
-                distM = map.distance([state.own.lat, state.own.lng], [state.partner.lat, state.partner.lng]);
-                if (distM < 35) { overlapShift = 28; }
-              }
-              if (state.own) {
-                pts.push([state.own.lat, state.own.lng]);
-                ownMarker = L.marker([state.own.lat, state.own.lng], {
-                  icon: makePinIcon(state.own, -overlapShift, false),
-                  zIndexOffset: 300
-                }).addTo(map);
-              }
-              if (state.partner) {
-                pts.push([state.partner.lat, state.partner.lng]);
-                partnerMarker = L.marker([state.partner.lat, state.partner.lng], {
-                  icon: makePinIcon(state.partner, overlapShift, true),
-                  zIndexOffset: 500
-                }).addTo(map);
-                if (state.partner.radius) {
-                  partnerCircle = L.circle([state.partner.lat, state.partner.lng], {
-                    radius: state.partner.radius,
-                    color: '#8B1125', weight: 1, opacity: 0.4, fillColor: '#8B1125', fillOpacity: 0.1
-                  }).addTo(map);
+              Array.from(placeLayers.keys()).forEach(function(id) {
+                if (!visibleIDs.has(id)) {
+                  const layer = placeLayers.get(id);
+                  map.removeLayer(layer.circle); map.removeLayer(layer.marker); placeLayers.delete(id);
                 }
+              });
+              updateOverlays(state);
+              if (state.partner && state.partner.radius) {
+                if (!window.partnerAccuracyCircle) window.partnerAccuracyCircle = L.circle([state.partner.lat, state.partner.lng], { radius: state.partner.radius, color: '#800F2F', weight: 1, opacity: 0.35, fillColor: '#800F2F', fillOpacity: 0.08 }).addTo(map);
+                else window.partnerAccuracyCircle.setLatLng([state.partner.lat, state.partner.lng]).setRadius(state.partner.radius);
+              } else if (window.partnerAccuracyCircle) {
+                map.removeLayer(window.partnerAccuracyCircle); window.partnerAccuracyCircle = null;
               }
-
-              // Dashed burgundy couple connector + midpoint distance badge
-              if (state.own && state.partner && distM >= 40) {
-                connectLine = L.polyline([[state.own.lat, state.own.lng], [state.partner.lat, state.partner.lng]], {
-                  color: '#8B1125',
-                  weight: 2.5,
-                  opacity: 0.85,
-                  dashArray: '6, 8'
-                }).addTo(map);
-                if (state.distanceLabel) {
-                  const midLat = (state.own.lat + state.partner.lat) / 2;
-                  const midLng = (state.own.lng + state.partner.lng) / 2;
-                  const safeDist = String(state.distanceLabel).replace(/</g, '&lt;');
-                  const dIcon = L.divIcon({
-                    className: '',
-                    html: `<div class="dist-pill">♥ ${safeDist}</div>`,
-                    iconSize: [0, 0]
-                  });
-                  distBadge = L.marker([midLat, midLng], { icon: dIcon, interactive: false, zIndexOffset: 420 }).addTo(map);
-                }
-              }
-
-              if (pts.length > 0 && (!didInitialCenter || state.recenter)) {
+              const points = [state.own, state.partner].filter(Boolean).map(function(pin) { return [pin.lat, pin.lng]; });
+              if (!didInitialCenter && !pendingRecenter && state.camera) {
                 didInitialCenter = true;
-                if (state.focus === 'own' && state.own) {
-                  map.flyTo([state.own.lat, state.own.lng], 16, { duration: 0.65 });
-                } else if (state.focus === 'partner' && state.partner) {
-                  map.flyTo([state.partner.lat, state.partner.lng], 16, { duration: 0.65 });
-                } else if (pts.length === 1) {
-                  map.setView(pts[0], 15, { animate: true });
-                } else {
-                  map.fitBounds(L.latLngBounds(pts), { paddingTopLeft: [48, 108], paddingBottomRight: [48, 220], maxZoom: 16 });
-                }
+                map.setView([state.camera.latitude, state.camera.longitude], state.camera.zoom, { animate: false });
+              } else if (points.length && (!didInitialCenter || pendingRecenter)) {
+                pendingRecenter = false;
+                didInitialCenter = true;
+                if (state.focus === 'own' && state.own) map.flyTo([state.own.lat, state.own.lng], 16, { duration: 0.42 });
+                else if (state.focus === 'partner' && state.partner) map.flyTo([state.partner.lat, state.partner.lng], 16, { duration: 0.42 });
+                else if (points.length === 1) map.setView(points[0], 15, { animate: true });
+                else map.fitBounds(L.latLngBounds(points), { paddingTopLeft: [52, 108], paddingBottomRight: [58, Math.max(220, state.bottomInset + 68)], maxZoom: 16 });
               }
+              notify('ready');
             };
+            map.on('click', function() { notify('mapTap'); });
+            map.on('dragstart', function() { notify('userGesture'); });
+            map.getContainer().addEventListener('wheel', function() { notify('userGesture'); }, { passive: true });
+            map.getContainer().addEventListener('touchstart', function(event) {
+              if (event.touches && event.touches.length > 1) notify('userGesture');
+            }, { passive: true });
+            map.on('zoomend', function() { if (lastState) updateOverlays(lastState); });
+            map.on('moveend', function() {
+              const center = map.getCenter();
+              notify('camera', { latitude: center.lat, longitude: center.lng, zoom: map.getZoom() });
+            });
+            notify('ready');
           </script>
         </body>
         </html>

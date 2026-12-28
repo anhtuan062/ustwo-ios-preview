@@ -10,6 +10,8 @@ public struct WeatherSnapshot: Equatable, Sendable {
     public let symbolName: String
     public let placeName: String?
     public let fetchedAt: Date
+    public let latitude: Double?
+    public let longitude: Double?
 }
 
 @MainActor
@@ -22,6 +24,10 @@ public final class HomeWeatherService {
     private var lastCoordinate: CLLocationCoordinate2D?
     private var lastPartnerFetchAt: Date?
     private var lastPartnerCoordinate: CLLocationCoordinate2D?
+    private var ownRequestID = UUID()
+    private var partnerRequestID = UUID()
+    private var ownPendingCoordinate: CLLocationCoordinate2D?
+    private var partnerPendingCoordinate: CLLocationCoordinate2D?
 
     public init() {}
 
@@ -32,20 +38,34 @@ public final class HomeWeatherService {
             descriptionVi: "Nắng nhẹ",
             symbolName: "cloud.sun.fill",
             placeName: "TP.HCM",
-            fetchedAt: Date()
+            fetchedAt: Date(),
+            latitude: nil,
+            longitude: nil
         )
         self.lastFetchAt = Date()
         return
         #else
-        guard let coordinate else { return }
+        guard let coordinate,
+              coordinate.latitude.isFinite, coordinate.longitude.isFinite,
+              (-90...90).contains(coordinate.latitude), (-180...180).contains(coordinate.longitude) else { return }
+        if let pending = ownPendingCoordinate, !force,
+           CLLocation(latitude: pending.latitude, longitude: pending.longitude)
+            .distance(from: CLLocation(latitude: coordinate.latitude, longitude: coordinate.longitude)) < 500 {
+            return
+        }
         guard shouldFetch(newCoordinate: coordinate, prevCoordinate: lastCoordinate, lastFetch: lastFetchAt, hasValue: current != nil, force: force) else {
             return
         }
+        let requestID = UUID()
+        ownRequestID = requestID
+        ownPendingCoordinate = coordinate
         if let snap = await fetchSnapshot(for: coordinate, fallbackPlaceName: nil) {
+            guard ownRequestID == requestID else { return }
             self.current = snap
             self.lastFetchAt = Date()
             self.lastCoordinate = coordinate
         }
+        if ownRequestID == requestID { ownPendingCoordinate = nil }
         #endif
     }
 
@@ -60,7 +80,9 @@ public final class HomeWeatherService {
             descriptionVi: "Dịu mát",
             symbolName: "cloud.fill",
             placeName: fallbackPlaceName ?? "Hà Nội",
-            fetchedAt: Date()
+            fetchedAt: Date(),
+            latitude: coordinate?.latitude,
+            longitude: coordinate?.longitude
         )
         self.lastPartnerFetchAt = Date()
         return
@@ -70,16 +92,30 @@ public final class HomeWeatherService {
             self.partnerCurrent = nil
             self.lastPartnerCoordinate = nil
             self.lastPartnerFetchAt = nil
+            self.partnerRequestID = UUID()
+            self.partnerPendingCoordinate = nil
+            return
+        }
+        guard coordinate.latitude.isFinite, coordinate.longitude.isFinite,
+              (-90...90).contains(coordinate.latitude), (-180...180).contains(coordinate.longitude) else { return }
+        if let pending = partnerPendingCoordinate, !force,
+           CLLocation(latitude: pending.latitude, longitude: pending.longitude)
+            .distance(from: CLLocation(latitude: coordinate.latitude, longitude: coordinate.longitude)) < 500 {
             return
         }
         guard shouldFetch(newCoordinate: coordinate, prevCoordinate: lastPartnerCoordinate, lastFetch: lastPartnerFetchAt, hasValue: partnerCurrent != nil, force: force) else {
             return
         }
+        let requestID = UUID()
+        partnerRequestID = requestID
+        partnerPendingCoordinate = coordinate
         if let snap = await fetchSnapshot(for: coordinate, fallbackPlaceName: fallbackPlaceName) {
+            guard partnerRequestID == requestID else { return }
             self.partnerCurrent = snap
             self.lastPartnerFetchAt = Date()
             self.lastPartnerCoordinate = coordinate
         }
+        if partnerRequestID == requestID { partnerPendingCoordinate = nil }
         #endif
     }
 
@@ -135,7 +171,9 @@ public final class HomeWeatherService {
                 descriptionVi: mapped.label,
                 symbolName: mapped.symbol,
                 placeName: resolvedPlace,
-                fetchedAt: Date()
+                fetchedAt: Date(),
+                latitude: coordinate.latitude,
+                longitude: coordinate.longitude
             )
         } catch {
             return nil
