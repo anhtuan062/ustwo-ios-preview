@@ -39,145 +39,177 @@ public struct SavedPlacesView: View {
 
     public var body: some View {
         ScrollViewReader { scrollProxy in
-            ScrollView(showsIndicators: false) {
-                VStack(alignment: .leading, spacing: 0) {
-                    header
-                        .padding(.top, 8)
-                    Text("Địa điểm quen thuộc")
-                        .font(.system(size: titleSize, weight: .bold, design: .serif))
-                        .foregroundStyle(MapDesignTokens.text)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.top, 8)
-                        .padding(.bottom, 20)
+            rootScrollView(scrollProxy: scrollProxy)
+        }
+    }
 
-                    if let loadError, places.isEmpty {
-                        loadFailure(loadError)
-                    } else if isLoading && places.isEmpty {
-                        ProgressView("Đang tải địa điểm…")
-                            .frame(maxWidth: .infinity, minHeight: 160)
-                            .tint(MapDesignTokens.primary)
-                    } else if places.isEmpty {
-                        emptyState
-                    } else {
-                        if let loadError {
-                            HStack(spacing: 9) {
-                                Image(systemName: "wifi.exclamationmark")
-                                Text(loadError).fixedSize(horizontal: false, vertical: true)
-                                Spacer(minLength: 0)
-                                Button("Thử lại") { Task { await loadPlaces() } }
-                                    .fontWeight(.semibold)
-                            }
-                            .font(.system(size: 13.5))
-                            .foregroundStyle(MapDesignTokens.secondary)
-                            .padding(.bottom, 12)
-                        }
-
-                        SavedPlacesOverviewMap(places: places, selectedPlaceID: selectedPlaceID) { id in
-                            selectPlace(id, scrollProxy: scrollProxy)
-                        }
-                        .frame(height: 200)
-                        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                        .accessibilityLabel("Bản đồ các địa điểm quen thuộc của bạn")
-                        .padding(.bottom, 16)
-
-                        LazyVStack(spacing: 0) {
-                            ForEach(places) { place in
-                                SavedPlaceRow(
-                                    place: place,
-                                    address: addressText(for: place),
-                                    isHighlighted: highlightedPlaceID == place.id,
-                                    isDeleting: deletingIDs.contains(place.id),
-                                    onTap: { openEditor(place) },
-                                    onDelete: { requestDelete(place) }
-                                )
-                                .id(place.id)
-                                .contextMenu {
-                                    Button("Sửa", systemImage: "pencil") { openEditor(place) }
-                                    Button("Xóa", systemImage: "trash", role: .destructive) { requestDelete(place) }
-                                }
-                                .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                                    Button(role: .destructive) { requestDelete(place) } label: {
-                                        Label("Xóa", systemImage: "trash")
-                                    }
-                                    .disabled(deletingIDs.contains(place.id))
-                                }
-                            }
-                        }
-
-                        footer
-                            .padding(.top, 14)
-                            .padding(.bottom, 28)
-                    }
-                }
-                .padding(.horizontal, 18)
-                .padding(.bottom, 20)
+    private func rootScrollView(scrollProxy: ScrollViewProxy) -> some View {
+        ScrollView(showsIndicators: false) {
+            VStack(alignment: .leading, spacing: 0) {
+                header.padding(.top, 8)
+                titleView
+                placesContent(scrollProxy: scrollProxy)
             }
-            .background(MapDesignTokens.surface.ignoresSafeArea())
-            .refreshable { await loadPlaces() }
-            .onAppear {
-                lastSavedPlacesScopeKey = savedPlacesScopeKey
-                Task {
-                    await loadPlaces()
-                    openInitialEditorIfAvailable(in: places)
-                }
+            .padding(.horizontal, 18)
+            .padding(.bottom, 20)
+        }
+        .background(MapDesignTokens.surface.ignoresSafeArea())
+        .refreshable { await loadPlaces() }
+        .onAppear(perform: loadInitialPlaces)
+        .onChange(of: savedPlacesScopeKey) { _, newScopeKey in
+            handleSavedPlacesScopeChange(newScopeKey)
+        }
+        .onChange(of: places) { _, newPlaces in
+            handlePlacesChange(newPlaces)
+        }
+        .sheet(item: $editorRoute) { route in
+            SavedPlaceEditorSheet(existing: route.existing, draftID: route.id) { item, isEditing in
+                try await persistPlace(item, isEditing: isEditing)
             }
-            .onChange(of: savedPlacesScopeKey) { _, newScopeKey in
-                guard lastSavedPlacesScopeKey != newScopeKey else { return }
-                lastSavedPlacesScopeKey = newScopeKey
-                env.savedPlaces = []
-                addressByID = [:]
-                addressKeyByID = [:]
-                resolvingAddressIDs = []
-                selectedPlaceID = nil
-                highlightedPlaceID = nil
-                hasLoaded = false
-                isLoading = env.authRoute == .ready
-                loadError = nil
-                guard env.authRoute == .ready else { return }
-                Task { await loadPlaces() }
-            }
-            .onChange(of: places) { _, newPlaces in
-                resolveAddresses(for: newPlaces)
-                if let selectedPlaceID, !newPlaces.contains(where: { $0.id == selectedPlaceID }) {
-                    self.selectedPlaceID = nil
-                }
-                openInitialEditorIfAvailable(in: newPlaces)
-            }
-            .sheet(item: $editorRoute) { route in
-                SavedPlaceEditorSheet(existing: route.existing, draftID: route.id) { item, isEditing in
-                    try await persistPlace(item, isEditing: isEditing)
-                }
-                .presentationDetents([.large])
-                .presentationDragIndicator(.visible)
-                .presentationBackground(MapDesignTokens.surface)
-                .preferredColorScheme(.light)
-            }
-            .confirmationDialog("Xóa địa điểm?", isPresented: $isDeleteConfirmationPresented, titleVisibility: .visible) {
-                Button("Xóa địa điểm", role: .destructive) {
-                    guard let target = deleteTarget else { return }
-                    Task { await deletePlace(target) }
-                }
-                Button("Hủy", role: .cancel) { deleteTarget = nil }
-            } message: {
-                if let deleteTarget {
-                    Text("“\(deleteTarget.name)” sẽ bị xóa khỏi danh sách của bạn. Tên địa điểm này sẽ không còn hiển thị trên bản đồ khi bạn ở đây.")
-                }
-            }
-            .overlay(alignment: .bottom) {
-                if let toastMessage {
-                    Text(toastMessage)
-                        .font(.system(size: 14, weight: .medium))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 11)
-                        .background(MapDesignTokens.text, in: Capsule())
-                        .padding(.bottom, 16)
-                        .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
-                        .accessibilityLiveRegion(.polite)
-                }
-            }
+            .presentationDetents([.large])
+            .presentationDragIndicator(.visible)
+            .presentationBackground(MapDesignTokens.surface)
             .preferredColorScheme(.light)
         }
+        .confirmationDialog("Xóa địa điểm?", isPresented: $isDeleteConfirmationPresented, titleVisibility: .visible) {
+            Button("Xóa địa điểm", role: .destructive) {
+                guard let target = deleteTarget else { return }
+                Task { await deletePlace(target) }
+            }
+            Button("Hủy", role: .cancel) { deleteTarget = nil }
+        } message: {
+            if let deleteTarget {
+                Text("“\(deleteTarget.name)” sẽ bị xóa khỏi danh sách của bạn. Tên địa điểm này sẽ không còn hiển thị trên bản đồ khi bạn ở đây.")
+            }
+        }
+        .overlay(alignment: .bottom) { toastOverlay }
+        .preferredColorScheme(.light)
+    }
+
+    private var titleView: some View {
+        Text("Địa điểm quen thuộc")
+            .font(.system(size: titleSize, weight: .bold, design: .serif))
+            .foregroundStyle(MapDesignTokens.text)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.top, 8)
+            .padding(.bottom, 20)
+    }
+
+    @ViewBuilder
+    private func placesContent(scrollProxy: ScrollViewProxy) -> some View {
+        if let loadError, places.isEmpty {
+            loadFailure(loadError)
+        } else if isLoading && places.isEmpty {
+            ProgressView("Đang tải địa điểm…")
+                .frame(maxWidth: .infinity, minHeight: 160)
+                .tint(MapDesignTokens.primary)
+        } else if places.isEmpty {
+            emptyState
+        } else {
+            savedPlacesContent(scrollProxy: scrollProxy)
+        }
+    }
+
+    @ViewBuilder
+    private func savedPlacesContent(scrollProxy: ScrollViewProxy) -> some View {
+        if let loadError {
+            HStack(spacing: 9) {
+                Image(systemName: "wifi.exclamationmark")
+                Text(loadError).fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                Button("Thử lại") { Task { await loadPlaces() } }
+                    .fontWeight(.semibold)
+            }
+            .font(.system(size: 13.5))
+            .foregroundStyle(MapDesignTokens.secondary)
+            .padding(.bottom, 12)
+        }
+
+        SavedPlacesOverviewMap(places: places, selectedPlaceID: selectedPlaceID) { id in
+            selectPlace(id, scrollProxy: scrollProxy)
+        }
+        .frame(height: 200)
+        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .accessibilityLabel("Bản đồ các địa điểm quen thuộc của bạn")
+        .padding(.bottom, 16)
+
+        savedPlaceRows
+        footer
+            .padding(.top, 14)
+            .padding(.bottom, 28)
+    }
+
+    private var savedPlaceRows: some View {
+        LazyVStack(spacing: 0) {
+            ForEach(places) { place in
+                SavedPlaceRow(
+                    place: place,
+                    address: addressText(for: place),
+                    isHighlighted: highlightedPlaceID == place.id,
+                    isDeleting: deletingIDs.contains(place.id),
+                    onTap: { openEditor(place) },
+                    onDelete: { requestDelete(place) }
+                )
+                .id(place.id)
+                .contextMenu {
+                    Button("Sửa", systemImage: "pencil") { openEditor(place) }
+                    Button("Xóa", systemImage: "trash", role: .destructive) { requestDelete(place) }
+                }
+                .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                    Button(role: .destructive) { requestDelete(place) } label: {
+                        Label("Xóa", systemImage: "trash")
+                    }
+                    .disabled(deletingIDs.contains(place.id))
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var toastOverlay: some View {
+        if let toastMessage {
+            Text(toastMessage)
+                .font(.system(size: 14, weight: .medium))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 11)
+                .background(MapDesignTokens.text, in: Capsule())
+                .padding(.bottom, 16)
+                .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+                .accessibilityLiveRegion(.polite)
+        }
+    }
+
+    private func loadInitialPlaces() {
+        lastSavedPlacesScopeKey = savedPlacesScopeKey
+        Task {
+            await loadPlaces()
+            openInitialEditorIfAvailable(in: places)
+        }
+    }
+
+    private func handleSavedPlacesScopeChange(_ newScopeKey: String) {
+        guard lastSavedPlacesScopeKey != newScopeKey else { return }
+        lastSavedPlacesScopeKey = newScopeKey
+        env.savedPlaces = []
+        addressByID = [:]
+        addressKeyByID = [:]
+        resolvingAddressIDs = []
+        selectedPlaceID = nil
+        highlightedPlaceID = nil
+        hasLoaded = false
+        isLoading = env.authRoute == .ready
+        loadError = nil
+        guard env.authRoute == .ready else { return }
+        Task { await loadPlaces() }
+    }
+
+    private func handlePlacesChange(_ newPlaces: [SavedPlaceItem]) {
+        resolveAddresses(for: newPlaces)
+        if let selectedPlaceID, !newPlaces.contains(where: { $0.id == selectedPlaceID }) {
+            self.selectedPlaceID = nil
+        }
+        openInitialEditorIfAvailable(in: newPlaces)
     }
 
     private var header: some View {
@@ -1196,12 +1228,11 @@ private struct SavedPlaceRadiusMap: View {
                     })
                     .onMapCameraChange(frequency: .onEnd) { context in visibleRegion = context.region }
                     .onChange(of: coordinateKey) { _, newKey in
-                        guard newKey != lastCoordinateKey, let coordinate else { return }
+                        guard newKey != lastCoordinateKey else { return }
                         lastCoordinateKey = newKey
                         cameraPosition = .region(Self.region(center: coordinate, radius: radius))
                     }
                     .onChange(of: radius) { _, newRadius in
-                        guard let coordinate else { return }
                         let required = Self.region(center: coordinate, radius: newRadius)
                         if let visibleRegion,
                            visibleRegion.span.latitudeDelta >= required.span.latitudeDelta,

@@ -349,10 +349,10 @@ public struct MapTabView: View {
             savedPlaces: placePayloads,
             showSavedPlaces: showSavedPlacesOnMap,
             isSatellite: isSatellite,
+            selectedSavedPlaceID: selectedSavedPlaceID?.uuidString,
             focusTarget: focusTarget,
             recenterToken: recenterToken,
             reloadToken: mapReloadToken,
-            selectedSavedPlaceID: selectedSavedPlaceID?.uuidString,
             visibleBottomInset: selectedSavedPlace != nil ? 285 : (isBottomCardCollapsed ? 118 : (focusTarget == .own ? 330 : 410)),
             onPinSelected: { target in selectFocus(target, fromAnnotation: true) },
             onSavedPlaceSelected: { rawID in
