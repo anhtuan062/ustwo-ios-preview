@@ -43,6 +43,7 @@ public struct HomeTabView: View {
     @State private var showCoupleEditSheet = false
     @State private var showQuickAddEventSheet = false
     @State private var quickAddDefaultsToAnniversary = false
+    @State private var quickAddEventDraftID = UUID()
     @State private var homeToast: String?
     @State private var isLoadingDashboard = false
     @State private var calendarLoadError: String?
@@ -138,22 +139,30 @@ public struct HomeTabView: View {
                 homeMonthPickerSheet
             }
             .sheet(isPresented: $showQuickAddEventSheet) {
-                QuickAddCalendarEventSheet(
-                    initialDate: selectedCalendarDate,
-                    editingEvent: nil,
-                    defaultIsAnniversary: quickAddDefaultsToAnniversary
-                ) { created, reminderScheduled in
-                    handleSavedCalendarEvent(created, isEdit: false, reminderScheduled: reminderScheduled)
-                }
+                CalendarEventEditorSheet(
+                    eventID: quickAddEventDraftID,
+                    defaultDate: selectedCalendarDate,
+                    timeZoneIdentifier: env.couple?.timezone ?? "Asia/Ho_Chi_Minh",
+                    now: env.clock.now,
+                    isAnniversary: quickAddDefaultsToAnniversary,
+                    onSave: { event in try await persistCalendarEvent(event, isEdit: false) },
+                    onSaved: { event, reminderScheduled in
+                        handleSavedCalendarEvent(event, isEdit: false, reminderScheduled: reminderScheduled)
+                    }
+                )
             }
             .sheet(item: $editingCalendarEvent) { target in
-                QuickAddCalendarEventSheet(
-                    initialDate: target.startsAt,
-                    editingEvent: target,
-                    defaultIsAnniversary: target.eventKind == "anniversary"
-                ) { updated, reminderScheduled in
-                    handleSavedCalendarEvent(updated, isEdit: true, reminderScheduled: reminderScheduled)
-                }
+                CalendarEventEditorSheet(
+                    eventID: target.id,
+                    defaultDate: target.startsAt,
+                    timeZoneIdentifier: target.timeZoneIdentifier ?? env.couple?.timezone ?? "Asia/Ho_Chi_Minh",
+                    now: env.clock.now,
+                    initialEvent: target,
+                    onSave: { event in try await persistCalendarEvent(event, isEdit: true) },
+                    onSaved: { event, reminderScheduled in
+                        handleSavedCalendarEvent(event, isEdit: true, reminderScheduled: reminderScheduled)
+                    }
+                )
             }
             .sheet(item: $selectedCalendarEvent, onDismiss: handleCalendarDetailDismissal) { event in
                 HomeCalendarEventDetailSheet(
@@ -828,8 +837,7 @@ public struct HomeTabView: View {
             } else {
                 Button {
                     selectHomeCalendarDate(env.clock.now)
-                    quickAddDefaultsToAnniversary = false
-                    showQuickAddEventSheet = true
+                    presentQuickAddCalendarEvent()
                 } label: {
                     homeAgendaStatusCard(
                         title: "Chưa có mốc sắp tới",
@@ -1090,8 +1098,7 @@ public struct HomeTabView: View {
                 Spacer(minLength: 4)
                 Button {
                     UsTwoHaptics.light()
-                    quickAddDefaultsToAnniversary = false
-                    showQuickAddEventSheet = true
+                    presentQuickAddCalendarEvent()
                 } label: {
                     Label("Ghi chú", systemImage: "plus")
                         .font(.caption.weight(.semibold))
@@ -1153,8 +1160,7 @@ public struct HomeTabView: View {
                         Spacer(minLength: 4)
                         Button {
                             UsTwoHaptics.light()
-                            quickAddDefaultsToAnniversary = false
-                            showQuickAddEventSheet = true
+                            presentQuickAddCalendarEvent()
                         } label: {
                             Text("Lên lịch")
                                 .font(.caption2.weight(.semibold))
@@ -1590,6 +1596,24 @@ public struct HomeTabView: View {
             calendarLoadError = error.localizedDescription
         }
         await partnerLocTask
+    }
+
+    private func presentQuickAddCalendarEvent(defaultIsAnniversary: Bool = false) {
+        quickAddEventDraftID = UUID()
+        quickAddDefaultsToAnniversary = defaultIsAnniversary
+        showQuickAddEventSheet = true
+    }
+
+    private func persistCalendarEvent(_ event: CalendarEventItem, isEdit: Bool) async throws -> Bool {
+        guard let coupleID = env.couple?.id else {
+            throw BackendError.forbidden("Không tìm thấy cặp đôi hiện tại.")
+        }
+        if isEdit {
+            try await env.gateway.updateCalendarEvent(coupleId: coupleID, event: event)
+        } else {
+            try await env.gateway.addCalendarEvent(coupleId: coupleID, event: event)
+        }
+        return await env.notificationService.scheduleCalendarEventReminder(event: event)
     }
 
     private func handleSavedCalendarEvent(_ ev: CalendarEventItem, isEdit: Bool, reminderScheduled: Bool) {
@@ -2332,166 +2356,6 @@ private struct HomeCalendarEventDetailSheet: View {
         }
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
-    }
-}
-
-/// Inline Quick-Add Calendar Event & Annual Anniversary sheet launched right from Tab 1's Month Calendar.
-private struct QuickAddCalendarEventSheet: View {
-    @Environment(AppEnvironment.self) private var env
-    @Environment(\.dismiss) private var dismiss
-
-    let initialDate: Date
-    let editingEvent: CalendarEventItem?
-    let defaultIsAnniversary: Bool
-    let onCreated: (CalendarEventItem, Bool) -> Void
-
-    @State private var isAnniversary = false
-    @State private var title = ""
-    @State private var placeName = ""
-    @State private var notes = ""
-    @State private var startsAt = Date()
-    @State private var draftEventID = UUID()
-    @State private var isSaving = false
-    @State private var errorMessage: String?
-
-    private let anniversarySuggestions = [
-        "Ngày chính thức yêu",
-        "Lần đầu gặp nhau",
-        "Ngày tỏ tình",
-        "Chuyến đi đầu tiên",
-        "Ngày cầu hôn"
-    ]
-
-    var body: some View {
-        NavigationStack {
-            Form {
-                Section("Loại sự kiện") {
-                    Picker("Loại", selection: $isAnniversary) {
-                        Text("Ghi chú lịch").tag(false)
-                        Text("Ngày kỷ niệm").tag(true)
-                    }
-                    .pickerStyle(.segmented)
-                }
-
-                Section(
-                    header: Text(isAnniversary ? "Thông tin ngày kỷ niệm" : (editingEvent == nil ? "Sự kiện hoặc ghi chú mới" : "Chỉnh sửa sự kiện")),
-                    footer: Text(isAnniversary
-                        ? "Tự động lặp lại mỗi năm trên lịch, tự đếm số ngày đã qua và nhắc vào 9:00 sáng hằng năm."
-                        : "Hiển thị trên lịch chung và nhắc trước 15 phút.")
-                ) {
-                    TextField(isAnniversary ? "VD: Ngày chính thức yêu" : "Tiêu đề sự kiện", text: $title)
-
-                    if isAnniversary {
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 6) {
-                                ForEach(anniversarySuggestions, id: \.self) { chip in
-                                    Button(chip) {
-                                        UsTwoHaptics.light()
-                                        title = chip
-                                    }
-                                    .font(.caption.weight(.medium))
-                                    .foregroundStyle(title == chip ? UsTwoTheme.onAccent : UsTwoTheme.accent)
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 5)
-                                    .background(title == chip ? UsTwoTheme.accent : UsTwoTheme.accentSoft)
-                                    .clipShape(Capsule())
-                                    .buttonStyle(.plain)
-                                }
-                            }
-                            .padding(.vertical, 2)
-                        }
-                        DatePicker("Ngày kỷ niệm", selection: $startsAt, displayedComponents: .date)
-                    } else {
-                        DatePicker("Thời gian", selection: $startsAt, displayedComponents: [.date, .hourAndMinute])
-                    }
-
-                    TextField("Địa điểm", text: $placeName)
-                    TextField("Ghi chú", text: $notes, axis: .vertical)
-                        .lineLimit(2...4)
-                }
-
-                if let errorMessage {
-                    Section {
-                        Text(errorMessage).font(.footnote).foregroundStyle(UsTwoTheme.statusDanger)
-                    }
-                }
-            }
-            .navigationTitle(editingEvent == nil ? (isAnniversary ? "Thêm ngày kỷ niệm" : "Thêm sự kiện") : "Chỉnh sửa")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Đóng") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(isSaving ? "Đang lưu" : "Lưu") {
-                        Task { await save() }
-                    }
-                    .disabled(isSaving || title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                }
-            }
-            .onAppear {
-                if let existing = editingEvent {
-                    isAnniversary = (existing.eventKind == "anniversary")
-                    title = existing.title
-                    placeName = existing.placeName ?? ""
-                    notes = existing.notes ?? ""
-                    startsAt = existing.startsAt
-                } else {
-                    draftEventID = UUID()
-                    isAnniversary = defaultIsAnniversary
-                    startsAt = initialDate
-                }
-            }
-            .environment(\.calendar, eventCalendar)
-            .environment(\.timeZone, eventCalendar.timeZone)
-        }
-        .presentationDetents([.medium, .large])
-    }
-
-    private func save() async {
-        guard let cid = env.couple?.id else { return }
-        let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedTitle.isEmpty else { return }
-        isSaving = true
-        errorMessage = nil
-        defer { isSaving = false }
-
-        let place = placeName.trimmingCharacters(in: .whitespacesAndNewlines)
-        let note = notes.trimmingCharacters(in: .whitespacesAndNewlines)
-        let oldDuration = editingEvent.map { $0.endsAt.timeIntervalSince($0.startsAt) } ?? 3600
-        let duration = oldDuration > 0 ? oldDuration : 3600
-        let ev = CalendarEventItem(
-            id: editingEvent?.id ?? draftEventID,
-            title: trimmedTitle,
-            notes: note.isEmpty ? nil : note,
-            placeName: place.isEmpty ? nil : place,
-            startsAt: startsAt,
-            endsAt: startsAt.addingTimeInterval(duration),
-            eventKind: isAnniversary
-                ? "anniversary"
-                : (editingEvent?.eventKind == "anniversary" ? "date" : (editingEvent?.eventKind ?? "date")),
-            rsvpStatus: editingEvent?.rsvpStatus ?? "accepted",
-            timeZoneIdentifier: editingEvent?.timeZoneIdentifier ?? env.couple?.timezone ?? "Asia/Ho_Chi_Minh"
-        )
-        do {
-            if editingEvent == nil {
-                try await env.gateway.addCalendarEvent(coupleId: cid, event: ev)
-            } else {
-                try await env.gateway.updateCalendarEvent(coupleId: cid, event: ev)
-            }
-            let reminderScheduled = await env.notificationService.scheduleCalendarEventReminder(event: ev)
-            onCreated(ev, reminderScheduled)
-            UsTwoHaptics.success()
-            dismiss()
-        } catch {
-            errorMessage = "Chưa lưu được sự kiện: \(error.localizedDescription)"
-        }
-    }
-
-    private var eventCalendar: Calendar {
-        var value = Calendar(identifier: .gregorian)
-        value.timeZone = TimeZone(identifier: editingEvent?.timeZoneIdentifier ?? env.couple?.timezone ?? "Asia/Ho_Chi_Minh") ?? .current
-        value.locale = Locale(identifier: "vi_VN")
-        value.firstWeekday = 2
-        return value
     }
 }
 
