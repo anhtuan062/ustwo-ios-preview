@@ -57,8 +57,8 @@ final class UsTwoJourneyUITests: XCTestCase {
         settle(3.2)
         attachScreenshot(name: "V6-M04-Map-Light")
 
-        // Tab 3: Chụp (03-Chup.png) & M07 SendPhoto
-        let captureTab = tabBar.buttons["Chụp"]
+        // Tab 3: Khoảnh khắc (03-Khoanh-khac.png) & M07 SendPhoto
+        let captureTab = tabBar.buttons["Khoảnh khắc"]
         XCTAssertTrue(captureTab.waitForExistence(timeout: 4))
         captureTab.tap()
         settle(0.9)
@@ -89,7 +89,7 @@ final class UsTwoJourneyUITests: XCTestCase {
         attachScreenshot(name: "V6-M05-Us-Light")
 
         // Return to Home & verify selection preserved (V6-01)
-        let homeTab = tabBar.buttons["Trang chủ"]
+        let homeTab = tabBar.buttons["Hôm nay"]
         XCTAssertTrue(homeTab.waitForExistence(timeout: 4))
         homeTab.tap()
         settle(0.5)
