@@ -73,7 +73,7 @@ public struct WidgetAndNotifySettingsView: View {
             .scrollDismissesKeyboard(.interactively)
         }
         .navigationBarTitleDisplayMode(.inline)
-        .usTwoKeyboardDismissToolbar(label: "Xong")
+        .usTwoKeyboardDismissToolbar(label: "Ẩn")
         .onAppear {
             pairingPurpose = activeSection == 0 ? "widgetkit" : "notify"
         }

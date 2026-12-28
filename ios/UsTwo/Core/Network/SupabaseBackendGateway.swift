@@ -773,13 +773,29 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
     }
 
     public func fetchMediaData(mediaId: UUID) async throws -> Data {
-        struct MediaRow: Decodable { let storage_path: String; let thumbnail_path: String?; let is_one_time: Bool }
+        struct MediaRow: Decodable { let storage_path: String; let is_one_time: Bool }
         let supa = try client()
-        let rows: [MediaRow] = try await supa.from("media").select("storage_path,thumbnail_path,is_one_time").eq("id", value: mediaId.uuidString).limit(1).execute().value
+        let rows: [MediaRow] = try await supa.from("media").select("storage_path,is_one_time").eq("id", value: mediaId.uuidString).limit(1).execute().value
         guard let row = rows.first else { throw BackendError.forbidden("Nội dung không còn khả dụng.") }
         guard !row.is_one_time else { throw BackendError.forbidden("Nội dung chỉ xem 1 lần phải mở bằng xác nhận riêng.") }
-        // Download full EXIF-stripped 1600px asset (storage_path) for crisp display; fallback to thumbnail_path only if empty
-        let path = row.storage_path.isEmpty ? (row.thumbnail_path ?? row.storage_path) : row.storage_path
+        // This loader is for display/export assets. A missing main asset must not silently
+        // return a small poster and contaminate the full-resolution cache.
+        guard !row.storage_path.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw BackendError.forbidden("Tệp ảnh hoặc video gốc không còn khả dụng.")
+        }
+        return try await supa.storage.from("ustwo-media").download(path: row.storage_path)
+    }
+
+    public func fetchMediaThumbnailData(mediaId: UUID) async throws -> Data {
+        struct MediaRow: Decodable { let storage_path: String; let thumbnail_path: String?; let is_one_time: Bool }
+        let supa = try client()
+        let rows: [MediaRow] = try await supa.from("media")
+            .select("storage_path,thumbnail_path,is_one_time")
+            .eq("id", value: mediaId.uuidString)
+            .limit(1).execute().value
+        guard let row = rows.first else { throw BackendError.forbidden("Nội dung không còn khả dụng.") }
+        guard !row.is_one_time else { throw BackendError.forbidden("Nội dung chỉ xem 1 lần phải mở bằng xác nhận riêng.") }
+        let path = row.thumbnail_path.flatMap { $0.isEmpty ? nil : $0 } ?? row.storage_path
         return try await supa.storage.from("ustwo-media").download(path: path)
     }
 
@@ -863,7 +879,7 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
         }
     }
 
-    public func finalizeMoment(coupleId: UUID, clientMomentId: String, mediaId: UUID, caption: String?, allowWidget: Bool) async throws -> (momentId: UUID, messageId: UUID) {
+    public func finalizeMoment(coupleId: UUID, clientMomentId: String, mediaId: UUID, caption: String?, allowWidget: Bool) async throws -> (momentId: UUID, messageId: UUID?) {
         struct Params: Encodable { let p_couple_id: UUID; let p_client_moment_id: String; let p_media_id: UUID; let p_caption: String?; let p_allow_widget: Bool }
         struct Res: Decodable { let moment_id: UUID; let message_id: UUID? }
         let supa = try client()
@@ -871,14 +887,27 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
             p_couple_id: coupleId, p_client_moment_id: clientMomentId, p_media_id: mediaId, p_caption: caption, p_allow_widget: allowWidget
         )).execute().value
         triggerNotificationDispatch()
-        return (res.moment_id, res.message_id ?? res.moment_id)
+        return (res.moment_id, res.message_id)
     }
 
     public func fetchMoments(coupleId: UUID, limit: Int) async throws -> [MomentItem] {
-        struct Row: Decodable { let id: UUID; let couple_id: UUID; let sender_id: UUID; let media_id: UUID; let caption: String?; let allow_widget: Bool; let recalled_at: Date?; let created_at: Date }
+        struct MediaMeta: Decodable { let media_kind: String; let duration_seconds: Double? }
+        struct Row: Decodable {
+            let id: UUID; let couple_id: UUID; let sender_id: UUID; let media_id: UUID
+            let caption: String?; let allow_widget: Bool; let recalled_at: Date?; let created_at: Date
+            let media: MediaMeta?
+        }
         let supa = try client()
-        let rows: [Row] = try await supa.from("moments").select().eq("couple_id", value: coupleId.uuidString).order("created_at", ascending: false).limit(limit).execute().value
-        return rows.map { MomentItem(id: $0.id, coupleId: $0.couple_id, senderId: $0.sender_id, mediaId: $0.media_id, caption: $0.caption, allowWidget: $0.allow_widget, recalledAt: $0.recalled_at, createdAt: $0.created_at) }
+        let rows: [Row] = try await supa.from("moments")
+            .select("id,couple_id,sender_id,media_id,caption,allow_widget,recalled_at,created_at,media(media_kind,duration_seconds)")
+            .eq("couple_id", value: coupleId.uuidString)
+            .order("created_at", ascending: false)
+            .limit(limit).execute().value
+        return rows.map {
+            MomentItem(id: $0.id, coupleId: $0.couple_id, senderId: $0.sender_id, mediaId: $0.media_id,
+                       mediaKind: $0.media?.media_kind, durationSeconds: $0.media?.duration_seconds,
+                       caption: $0.caption, allowWidget: $0.allow_widget, recalledAt: $0.recalled_at, createdAt: $0.created_at)
+        }
     }
 
     public func fetchPartnerMomentsPage(coupleId: UUID, beforeCreatedAt: Date?, beforeId: UUID?, limit: Int) async throws -> MomentPageResult {
@@ -892,6 +921,8 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
             let id: UUID; let couple_id: UUID; let sender_id: UUID; let media_id: UUID
             let caption: String?; let allow_widget: Bool; let recalled_at: Date?; let created_at: Date
             let is_seen: Bool?
+            let media_kind: String?
+            let duration_seconds: Double?
         }
         let supa = try client()
         let rows: [Row] = try await supa.rpc(
@@ -902,6 +933,7 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
         let trimmed = Array(rows.prefix(limit)).map {
             MomentItem(
                 id: $0.id, coupleId: $0.couple_id, senderId: $0.sender_id, mediaId: $0.media_id,
+                mediaKind: $0.media_kind, durationSeconds: $0.duration_seconds,
                 caption: $0.caption, allowWidget: $0.allow_widget, recalledAt: $0.recalled_at,
                 createdAt: $0.created_at, isSeenByViewer: $0.is_seen
             )
@@ -911,15 +943,71 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
         return MomentPageResult(items: trimmed, hasMore: hasMore, unseenTotalCount: unseenTotal)
     }
 
-    public func fetchMomentById(coupleId: UUID, momentId: UUID) async throws -> MomentItem? {
-        struct Row: Decodable { let id: UUID; let couple_id: UUID; let sender_id: UUID; let media_id: UUID; let caption: String?; let allow_widget: Bool; let recalled_at: Date?; let created_at: Date }
+    public func fetchPartnerMomentSummary(coupleId: UUID) async throws -> PartnerMomentSummary {
+        struct Row: Decodable {
+            let total_count: Int
+            let photo_count: Int
+            let video_count: Int
+        }
         let supa = try client()
-        let rows: [Row] = try await supa.from("moments").select()
+        let rows: [Row] = try await supa.rpc(
+            "fetch_partner_moment_summary",
+            params: ["p_couple_id": coupleId.uuidString]
+        ).execute().value
+        let row = rows.first
+        return PartnerMomentSummary(
+            totalCount: row?.total_count ?? 0,
+            photoCount: row?.photo_count ?? 0,
+            videoCount: row?.video_count ?? 0
+        )
+    }
+
+    public func fetchOwnMomentsPage(coupleId: UUID, senderId: UUID, beforeCreatedAt: Date?, beforeId: UUID?, limit: Int) async throws -> MomentPageResult {
+        struct Params: Encodable {
+            let p_couple_id: UUID
+            let p_sender_id: UUID
+            let p_before_created_at: Date?
+            let p_before_id: UUID?
+            let p_limit: Int
+        }
+        struct Row: Decodable {
+            let id: UUID; let couple_id: UUID; let sender_id: UUID; let media_id: UUID
+            let caption: String?; let allow_widget: Bool; let recalled_at: Date?; let created_at: Date
+            let media_kind: String?; let duration_seconds: Double?
+        }
+        let supa = try client()
+        let rows: [Row] = try await supa.rpc(
+            "fetch_own_moments_page",
+            params: Params(p_couple_id: coupleId, p_sender_id: senderId, p_before_created_at: beforeCreatedAt, p_before_id: beforeId, p_limit: limit + 1)
+        ).execute().value
+        let hasMore = rows.count > limit
+        let items = Array(rows.prefix(limit)).map {
+            MomentItem(
+                id: $0.id, coupleId: $0.couple_id, senderId: $0.sender_id, mediaId: $0.media_id,
+                mediaKind: $0.media_kind, durationSeconds: $0.duration_seconds,
+                caption: $0.caption, allowWidget: $0.allow_widget, recalledAt: $0.recalled_at, createdAt: $0.created_at
+            )
+        }
+        return MomentPageResult(items: items, hasMore: hasMore, unseenTotalCount: 0)
+    }
+
+    public func fetchMomentById(coupleId: UUID, momentId: UUID) async throws -> MomentItem? {
+        struct MediaMeta: Decodable { let media_kind: String; let duration_seconds: Double? }
+        struct Row: Decodable {
+            let id: UUID; let couple_id: UUID; let sender_id: UUID; let media_id: UUID
+            let caption: String?; let allow_widget: Bool; let recalled_at: Date?; let created_at: Date
+            let media: MediaMeta?
+        }
+        let supa = try client()
+        let rows: [Row] = try await supa.from("moments")
+            .select("id,couple_id,sender_id,media_id,caption,allow_widget,recalled_at,created_at,media(media_kind,duration_seconds)")
             .eq("couple_id", value: coupleId.uuidString)
             .eq("id", value: momentId.uuidString)
             .limit(1).execute().value
         guard let r = rows.first, r.recalled_at == nil else { return nil }
-        return MomentItem(id: r.id, coupleId: r.couple_id, senderId: r.sender_id, mediaId: r.media_id, caption: r.caption, allowWidget: r.allow_widget, recalledAt: r.recalled_at, createdAt: r.created_at)
+        return MomentItem(id: r.id, coupleId: r.couple_id, senderId: r.sender_id, mediaId: r.media_id,
+                          mediaKind: r.media?.media_kind, durationSeconds: r.media?.duration_seconds,
+                          caption: r.caption, allowWidget: r.allow_widget, recalledAt: r.recalled_at, createdAt: r.created_at)
     }
 
     public func markMomentSeen(coupleId: UUID, momentId: UUID) async throws {

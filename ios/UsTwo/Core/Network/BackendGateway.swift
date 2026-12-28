@@ -232,6 +232,8 @@ public struct MomentItem: Codable, Equatable, Sendable, Identifiable {
     public let coupleId: UUID
     public let senderId: UUID
     public let mediaId: UUID
+    public let mediaKind: String?
+    public let durationSeconds: Double?
     public let caption: String?
     public let allowWidget: Bool
     public let recalledAt: Date?
@@ -244,6 +246,8 @@ public struct MomentItem: Codable, Equatable, Sendable, Identifiable {
         coupleId: UUID,
         senderId: UUID,
         mediaId: UUID,
+        mediaKind: String? = nil,
+        durationSeconds: Double? = nil,
         caption: String?,
         allowWidget: Bool,
         recalledAt: Date?,
@@ -255,6 +259,8 @@ public struct MomentItem: Codable, Equatable, Sendable, Identifiable {
         self.coupleId = coupleId
         self.senderId = senderId
         self.mediaId = mediaId
+        self.mediaKind = mediaKind
+        self.durationSeconds = durationSeconds
         self.caption = caption
         self.allowWidget = allowWidget
         self.recalledAt = recalledAt
@@ -273,6 +279,18 @@ public struct MomentPageResult: Equatable, Sendable {
         self.items = items
         self.hasMore = hasMore
         self.unseenTotalCount = unseenTotalCount
+    }
+}
+
+public struct PartnerMomentSummary: Equatable, Sendable {
+    public let totalCount: Int
+    public let photoCount: Int
+    public let videoCount: Int
+
+    public init(totalCount: Int, photoCount: Int, videoCount: Int) {
+        self.totalCount = totalCount
+        self.photoCount = photoCount
+        self.videoCount = videoCount
     }
 }
 
@@ -683,10 +701,13 @@ public protocol BackendGatewayProtocol: Sendable {
     // Media, Moments & Chat
     func reserveAndUploadMedia(coupleId: UUID, kind: String, mimeType: String, data: Data, thumbnailData: Data?, durationSeconds: Double?, isOneTime: Bool, unlockAt: Date?) async throws -> UUID
     func fetchMediaData(mediaId: UUID) async throws -> Data
+    func fetchMediaThumbnailData(mediaId: UUID) async throws -> Data
     func openOneTimeMedia(messageId: UUID) async throws -> Data
-    func finalizeMoment(coupleId: UUID, clientMomentId: String, mediaId: UUID, caption: String?, allowWidget: Bool) async throws -> (momentId: UUID, messageId: UUID)
+    func finalizeMoment(coupleId: UUID, clientMomentId: String, mediaId: UUID, caption: String?, allowWidget: Bool) async throws -> (momentId: UUID, messageId: UUID?)
     func fetchMoments(coupleId: UUID, limit: Int) async throws -> [MomentItem]
     func fetchPartnerMomentsPage(coupleId: UUID, beforeCreatedAt: Date?, beforeId: UUID?, limit: Int) async throws -> MomentPageResult
+    func fetchOwnMomentsPage(coupleId: UUID, senderId: UUID, beforeCreatedAt: Date?, beforeId: UUID?, limit: Int) async throws -> MomentPageResult
+    func fetchPartnerMomentSummary(coupleId: UUID) async throws -> PartnerMomentSummary
     func fetchMomentById(coupleId: UUID, momentId: UUID) async throws -> MomentItem?
     func markMomentSeen(coupleId: UUID, momentId: UUID) async throws
     func fetchUnseenPartnerMomentsCount(coupleId: UUID) async throws -> Int
@@ -781,6 +802,15 @@ public protocol BackendGatewayProtocol: Sendable {
 
 public extension BackendGatewayProtocol {
     func restoreAuthSession() async -> AuthSessionInfo? { nil }
+    func fetchPartnerMomentSummary(coupleId: UUID) async throws -> PartnerMomentSummary {
+        PartnerMomentSummary(totalCount: 0, photoCount: 0, videoCount: 0)
+    }
+    func fetchMediaThumbnailData(mediaId: UUID) async throws -> Data {
+        try await fetchMediaData(mediaId: mediaId)
+    }
+    func fetchOwnMomentsPage(coupleId: UUID, senderId: UUID, beforeCreatedAt: Date?, beforeId: UUID?, limit: Int) async throws -> MomentPageResult {
+        MomentPageResult(items: [], hasMore: false, unseenTotalCount: 0)
+    }
     func fetchRecentTouches(coupleId: UUID, limit: Int) async throws -> [TouchEventItem] { [] }
     func fetchSavedPlaces(coupleId: UUID) async throws -> [SavedPlaceItem] { try await fetchSavedPlaces() }
     func createSavedPlace(coupleId: UUID, place: SavedPlaceItem) async throws { try await savePlace(coupleId: coupleId, place: place) }

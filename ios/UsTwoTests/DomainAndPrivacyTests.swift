@@ -1,3 +1,4 @@
+import AVFoundation
 import CoreLocation
 import XCTest
 @testable import UsTwo
@@ -346,6 +347,109 @@ final class DomainAndPrivacyTests: XCTestCase {
         XCTAssertNil(gate.evaluate(momentId: momB, imageLoaded: true, isPrimaryOrFullScreen: true, appActive: true, isUnlocked: true, isObscuredBySheet: false, visibleFraction: 0.59, now: t0.addingTimeInterval(5.0)))
     }
 
+    func testC21VisibilityGateRequiresDecodedFrameThresholdAndQualifiesOnlyOnce() {
+        var gate = MomentVisibilityGate(requiredSeconds: 1.0)
+        let momentId = UUID()
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+
+        XCTAssertNil(gate.evaluate(
+            momentId: momentId, imageLoaded: false, isPrimaryOrFullScreen: true,
+            appActive: true, isUnlocked: true, isObscuredBySheet: false,
+            visibleFraction: 1, now: start
+        ))
+        XCTAssertNil(gate.evaluate(
+            momentId: momentId, imageLoaded: true, isPrimaryOrFullScreen: true,
+            appActive: true, isUnlocked: true, isObscuredBySheet: false,
+            visibleFraction: 0.59, now: start.addingTimeInterval(1)
+        ))
+        XCTAssertNil(gate.evaluate(
+            momentId: momentId, imageLoaded: true, isPrimaryOrFullScreen: true,
+            appActive: true, isUnlocked: true, isObscuredBySheet: false,
+            visibleFraction: 0.60, now: start.addingTimeInterval(2)
+        ))
+        XCTAssertNil(gate.evaluate(
+            momentId: momentId, imageLoaded: true, isPrimaryOrFullScreen: true,
+            appActive: true, isUnlocked: true, isObscuredBySheet: false,
+            visibleFraction: 0.60, now: start.addingTimeInterval(2.99)
+        ))
+        XCTAssertEqual(gate.evaluate(
+            momentId: momentId, imageLoaded: true, isPrimaryOrFullScreen: true,
+            appActive: true, isUnlocked: true, isObscuredBySheet: false,
+            visibleFraction: 0.60, now: start.addingTimeInterval(3)
+        ), momentId)
+        XCTAssertNil(gate.evaluate(
+            momentId: momentId, imageLoaded: true, isPrimaryOrFullScreen: true,
+            appActive: true, isUnlocked: true, isObscuredBySheet: false,
+            visibleFraction: 0.60, now: start.addingTimeInterval(4)
+        ), "A continuously visible moment must qualify only once per gate run.")
+    }
+
+    func testC14BTrimSelectionMovesAndClampsAgainstOriginalDuration() {
+        var selection = CameraMediaProcessor.VideoTrimSelection(
+            sourceDuration: 120,
+            startTime: 45,
+            endTime: 60
+        )
+        XCTAssertEqual(selection.startTime, 45, accuracy: 0.001)
+        XCTAssertEqual(selection.endTime, 60, accuracy: 0.001)
+        XCTAssertEqual(selection.selectedDuration, 15, accuracy: 0.001)
+
+        selection.move(by: 30)
+        XCTAssertEqual(selection.startTime, 75, accuracy: 0.001)
+        XCTAssertEqual(selection.endTime, 90, accuracy: 0.001)
+
+        selection.move(by: 100)
+        XCTAssertEqual(selection.startTime, 105, accuracy: 0.001)
+        XCTAssertEqual(selection.endTime, 120, accuracy: 0.001)
+
+        selection.setEnd(180)
+        XCTAssertLessThanOrEqual(selection.endTime, 120)
+        XCTAssertLessThanOrEqual(selection.selectedDuration, 15.001)
+    }
+
+    func testC14BTrimSelectionSupportsShortRangesWithinShortSource() {
+        var selection = CameraMediaProcessor.VideoTrimSelection(sourceDuration: 12)
+        XCTAssertEqual(selection.endTime, 12, accuracy: 0.001)
+
+        selection.setStart(3)
+        selection.setEnd(8)
+        XCTAssertEqual(selection.startTime, 3, accuracy: 0.001)
+        XCTAssertEqual(selection.endTime, 8, accuracy: 0.001)
+        XCTAssertEqual(selection.selectedDuration, 5, accuracy: 0.001)
+    }
+
+    func testChatTrimExportsExact28To40RangeFromTimestamped45SecondFixture() async throws {
+        let fixture = try XCTUnwrap(Bundle(for: DomainAndPrivacyTests.self).url(
+            forResource: "T10Trim45s",
+            withExtension: "mp4"
+        ))
+        let sourceAsset = AVURLAsset(url: fixture)
+        let sourceDurationTime = try await sourceAsset.load(.duration)
+        XCTAssertEqual(sourceDurationTime.seconds, 45, accuracy: 0.05)
+
+        var selection = CameraMediaProcessor.VideoTrimSelection(sourceDuration: sourceDurationTime.seconds)
+        selection.move(by: 28)
+        selection.setEnd(40)
+        XCTAssertEqual(selection.startTime, 28, accuracy: 0.001)
+        XCTAssertEqual(selection.endTime, 40, accuracy: 0.001)
+        XCTAssertEqual(selection.selectedDuration, 12, accuracy: 0.001)
+
+        let range = CMTimeRange(
+            start: CMTime(seconds: selection.startTime, preferredTimescale: 600),
+            duration: CMTime(seconds: selection.selectedDuration, preferredTimescale: 600)
+        )
+        let maybeProcessed = await CameraMediaProcessor.processVideo(
+            inputURL: fixture,
+            selectedTimeRange: range,
+            maxDurationSeconds: 15,
+            preserveAspectRatio: true
+        )
+        let processed = try XCTUnwrap(maybeProcessed)
+        XCTAssertTrue(CameraMediaProcessor.isMP4VideoData(processed.mp4Data))
+        XCTAssertGreaterThan(processed.thumbnailJpegData.count, 0)
+        XCTAssertEqual(processed.durationSeconds, 12, accuracy: 0.25)
+    }
+
     // V6-03 / V6-20: MomentSeenStore isolates seen & saved state strictly by (viewerId, coupleId, pairVersion)
     func testV6MomentSeenStoreViewerIsolationAndDurableBookmarks() throws {
         let suiteName = "ustwo.v6.test.\(UUID().uuidString)"
@@ -414,5 +518,104 @@ final class DomainAndPrivacyTests: XCTestCase {
         XCTAssertEqual(overridden.supabaseURL?.absoluteString, "https://demo123.supabase.co")
         XCTAssertEqual(overridden.supabasePublishableKey, "sb_publishable_valid_key_123")
         XCTAssertTrue(AppConfig.hasRuntimeOverride(in: store))
+    }
+
+    func testChatStickerCatalogKeepsTheSixStableServerKeysAndAssets() {
+        XCTAssertEqual(ChatStickerCatalog.keys, [
+            "hug_bear", "miss_cloud", "coffee_date", "sleep_moon", "cheer_star", "sorry_flower"
+        ])
+        XCTAssertEqual(ChatStickerCatalog.all.map(\.title), [
+            "Ôm một cái", "Nhớ nhiều", "Đi cà phê nha", "Ngủ ngon nhé", "Cố lên", "Làm hòa nhé"
+        ])
+        for sticker in ChatStickerCatalog.all {
+            XCTAssertEqual(sticker.assetName, sticker.key)
+            XCTAssertEqual(ChatStickerCatalog.sticker(forKey: sticker.key), sticker)
+        }
+        XCTAssertNil(ChatStickerCatalog.sticker(forKey: "unknown_server_value"))
+    }
+
+    func testVoiceDurationPolicyRejectsEmptyNonFiniteAndOverLimitFiles() {
+        XCTAssertFalse(VoiceRecordingPolicy.isValidDuration(0))
+        XCTAssertFalse(VoiceRecordingPolicy.isValidDuration(-1))
+        XCTAssertFalse(VoiceRecordingPolicy.isValidDuration(.infinity))
+        XCTAssertFalse(VoiceRecordingPolicy.isValidDuration(180.001))
+        XCTAssertTrue(VoiceRecordingPolicy.isValidDuration(0.08))
+        XCTAssertTrue(VoiceRecordingPolicy.isValidDuration(180))
+    }
+
+    func testWaveformResamplingKeepsTheWholeEnvelopeAndHasAQuietFloor() {
+        XCTAssertEqual(VoiceWaveformAnalyzer.resample([0.1, 0.2, 0.9, 0.3], count: 2), [0.2, 0.9])
+        XCTAssertEqual(VoiceWaveformAnalyzer.resample([], count: 3), [0.1, 0.1, 0.1])
+        XCTAssertEqual(VoiceWaveformAnalyzer.resample([0.4], count: 3), [0.4, 0.4, 0.4])
+    }
+
+    func testVoiceFixtureDurationAndWaveformCoverBeginningSilenceAndEnd() throws {
+        let url = try XCTUnwrap(Bundle(for: DomainAndPrivacyTests.self).url(
+            forResource: "T08PreviewAudio",
+            withExtension: "wav"
+        ))
+        let data = try Data(contentsOf: url)
+        let duration = try XCTUnwrap(VoiceAndHapticService.audioDuration(for: data))
+        XCTAssertEqual(duration, 12, accuracy: 0.2)
+
+        let waveform = try VoiceWaveformAnalyzer.envelope(url: url, barCount: 24)
+        XCTAssertEqual(waveform.count, 24)
+        XCTAssertGreaterThan(waveform[0], 0.25)
+        XCTAssertEqual(waveform[6], 0.1, accuracy: 0.02)
+        XCTAssertGreaterThan(waveform[23], 0.25)
+    }
+
+    func testTargetedOutboxRetrySelectsOnlyTheRequestedClientMessage() {
+        let coupleId = UUID()
+        let senderId = UUID()
+        let other = OutboxItem(clientId: "msg-other", coupleId: coupleId, senderId: senderId, itemKind: "message", messageKind: "text")
+        let requested = OutboxItem(clientId: "msg-requested", coupleId: coupleId, senderId: senderId, itemKind: "message", messageKind: "voice")
+        let third = OutboxItem(clientId: "msg-third", coupleId: coupleId, senderId: senderId, itemKind: "message", messageKind: "sticker")
+
+        XCTAssertEqual(OutboxQueueSelection.select([other, requested, third], clientId: "msg-requested").map(\.clientId), ["msg-requested"])
+        XCTAssertEqual(OutboxQueueSelection.select([other, requested, third], clientId: nil).map(\.clientId), ["msg-other", "msg-requested", "msg-third"])
+    }
+
+    func testChatMediaOutboxPolicyKeepsOneTimeOnlyOnPhotoAndRequiresRealFiles() {
+        XCTAssertTrue(OutboxMessagePayloadPolicy.isValid(kind: "photo", hasLocalMedia: true, stickerKey: nil, isOneTime: true))
+        XCTAssertTrue(OutboxMessagePayloadPolicy.isValid(kind: "photo", hasLocalMedia: true, stickerKey: nil, isOneTime: false))
+        XCTAssertTrue(OutboxMessagePayloadPolicy.isValid(kind: "video", hasLocalMedia: true, stickerKey: nil, isOneTime: false))
+        XCTAssertTrue(OutboxMessagePayloadPolicy.isValid(kind: "voice", hasLocalMedia: true, stickerKey: nil, isOneTime: false))
+        XCTAssertTrue(OutboxMessagePayloadPolicy.isValid(kind: "sticker", hasLocalMedia: false, stickerKey: "hug_bear", isOneTime: false))
+        XCTAssertFalse(OutboxMessagePayloadPolicy.isValid(kind: "video", hasLocalMedia: true, stickerKey: nil, isOneTime: true))
+        XCTAssertFalse(OutboxMessagePayloadPolicy.isValid(kind: "voice", hasLocalMedia: false, stickerKey: nil, isOneTime: false))
+        XCTAssertFalse(OutboxMessagePayloadPolicy.isValid(kind: "sticker", hasLocalMedia: true, stickerKey: "hug_bear", isOneTime: false))
+        XCTAssertFalse(OutboxMessagePayloadPolicy.isValid(kind: "sticker", hasLocalMedia: false, stickerKey: "unknown", isOneTime: false))
+    }
+
+    func testChatMediaDraftKeepsCaptionPrivacyAndCancelsStaleSelection() {
+        XCTAssertTrue(ChatMediaDraftPolicy.keepsOneTimePrivacy(isVideo: false, replacingExistingMedia: true, previousValue: true))
+        XCTAssertFalse(ChatMediaDraftPolicy.keepsOneTimePrivacy(isVideo: true, replacingExistingMedia: true, previousValue: true))
+        XCTAssertFalse(ChatMediaDraftPolicy.keepsOneTimePrivacy(isVideo: false, replacingExistingMedia: false, previousValue: true))
+        XCTAssertFalse(ChatMediaDraftPolicy.isDirty(caption: "  ", oneTime: false, videoRangeChanged: false))
+        XCTAssertTrue(ChatMediaDraftPolicy.isDirty(caption: "Lời nhắn", oneTime: false, videoRangeChanged: false))
+        XCTAssertTrue(ChatMediaDraftPolicy.isDirty(caption: "", oneTime: true, videoRangeChanged: false))
+        XCTAssertTrue(ChatMediaDraftPolicy.isCaptionWithinLimit(String(repeating: "á", count: 4_000)))
+        XCTAssertFalse(ChatMediaDraftPolicy.isCaptionWithinLimit(String(repeating: "á", count: 4_001)))
+
+        let request = UUID()
+        let couple = UUID()
+        let sender = UUID()
+        XCTAssertTrue(ChatMediaDraftPolicy.mayCommit(
+            requestId: request, currentRequestId: request, coupleId: couple,
+            currentCoupleId: couple, senderId: sender, currentSenderId: sender
+        ))
+        XCTAssertFalse(ChatMediaDraftPolicy.mayCommit(
+            requestId: request, currentRequestId: UUID(), coupleId: couple,
+            currentCoupleId: couple, senderId: sender, currentSenderId: sender
+        ))
+    }
+
+    func testProtectedMediaReadDistinguishesMissingFileFromEmptyData() throws {
+        let store = ProtectedMediaStore(userNamespace: "test-\(UUID().uuidString.lowercased())")
+        XCTAssertThrowsError(try store.readProtectedData(filename: "missing.m4a")) { error in
+            XCTAssertEqual(error as? ProtectedMediaReadError, .missing)
+        }
+        store.purgeAll()
     }
 }

@@ -176,13 +176,31 @@ public final class PreviewBackendGateway: BackendGatewayProtocol, @unchecked Sen
 
     public func reserveAndUploadMedia(coupleId: UUID, kind: String, mimeType: String, data: Data, thumbnailData: Data?, durationSeconds: Double?, isOneTime: Bool, unlockAt: Date?) async throws -> UUID {
         try await simulateNetworkChecks(isWrite: true)
-        return await store.storeMediaBlob(thumbnailData ?? data)
+        return await store.storeMediaBlob(data, thumbnailData: thumbnailData)
     }
 
     public func fetchMediaData(mediaId: UUID) async throws -> Data {
         try await simulateNetworkChecks(isWrite: false)
+        if await store.unavailableFullMediaIds.contains(mediaId) {
+            throw BackendError.networkUnavailable
+        }
         if let data = await store.mediaBlobs[mediaId] { return data }
         return PreviewAssetFactory.makeSamplePhoto(index: 0, title: "Ảnh mẫu", isLandscape: false)
+    }
+
+    public func fetchMediaThumbnailData(mediaId: UUID) async throws -> Data {
+        try await simulateNetworkChecks(isWrite: false)
+        if let thumbnail = await store.mediaThumbnailBlobs[mediaId] { return thumbnail }
+        guard let data = await store.mediaBlobs[mediaId] else {
+            throw BackendError.networkUnavailable
+        }
+        if CameraMediaProcessor.isMP4VideoData(data) {
+            guard let poster = await Task.detached(priority: .utility, operation: {
+                CameraMediaProcessor.extractVideoThumbnailData(fromMP4Data: data, maxDimension: 420)
+            }).value else { throw BackendError.networkUnavailable }
+            return poster
+        }
+        return data
     }
 
     public func openOneTimeMedia(messageId: UUID) async throws -> Data {
@@ -190,7 +208,7 @@ public final class PreviewBackendGateway: BackendGatewayProtocol, @unchecked Sen
         return try await store.consumeOneTimeMedia(messageId: messageId)
     }
 
-    public func finalizeMoment(coupleId: UUID, clientMomentId: String, mediaId: UUID, caption: String?, allowWidget: Bool) async throws -> (momentId: UUID, messageId: UUID) {
+    public func finalizeMoment(coupleId: UUID, clientMomentId: String, mediaId: UUID, caption: String?, allowWidget: Bool) async throws -> (momentId: UUID, messageId: UUID?) {
         try await simulateNetworkChecks(isWrite: true)
         return await store.finalizePreviewMoment(clientMomentId: clientMomentId, mediaId: mediaId, caption: caption, allowWidget: allowWidget)
     }
@@ -730,24 +748,27 @@ extension PreviewWorldStore {
         )
     }
 
-    func storeMediaBlob(_ data: Data) -> UUID {
+    func storeMediaBlob(_ data: Data, thumbnailData: Data? = nil) -> UUID {
         let id = UUID()
         mediaBlobs[id] = data
+        if let thumbnailData { mediaThumbnailBlobs[id] = thumbnailData }
         return id
     }
 
-    func finalizePreviewMoment(clientMomentId: String, mediaId: UUID, caption: String?, allowWidget: Bool) -> (UUID, UUID) {
+    func finalizePreviewMoment(clientMomentId: String, mediaId: UUID, caption: String?, allowWidget: Bool) -> (UUID, UUID?) {
         if let existing = moments.first(where: { $0.mediaId == mediaId }) {
-            let msgId = messages.first(where: { $0.momentId == existing.id })?.id ?? UUID()
-            return (existing.id, msgId)
+            return (existing.id, messages.first(where: { $0.momentId == existing.id })?.id)
         }
-        let mom = MomentItem(id: UUID(), coupleId: coupleId, senderId: activeRole.userId, mediaId: mediaId, caption: caption, allowWidget: allowWidget, recalledAt: nil, createdAt: clock.now, localThumbnailData: mediaBlobs[mediaId])
+        let mediaData = mediaBlobs[mediaId] ?? Data()
+        let mom = MomentItem(
+            id: UUID(), coupleId: coupleId, senderId: activeRole.userId, mediaId: mediaId,
+            mediaKind: CameraMediaProcessor.isMP4VideoData(mediaData) ? "video" : "photo",
+            durationSeconds: nil,
+            caption: caption, allowWidget: allowWidget, recalledAt: nil, createdAt: clock.now,
+            localThumbnailData: mediaThumbnailBlobs[mediaId] ?? mediaBlobs[mediaId]
+        )
         moments.insert(mom, at: 0)
-        seqCounter += 1
-        let msg = ChatMessageItem(id: UUID(), seq: seqCounter, clientMessageId: "moment:\(clientMomentId)", coupleId: coupleId, senderId: activeRole.userId, kind: "moment", body: caption, mediaId: mediaId, momentId: mom.id, replyToMessageId: nil, stickerKey: nil, isPinned: false, isFavorite: false, isOneTime: false, disappearAfterSeconds: nil, expiresAt: nil, scheduledFor: nil, editedAt: nil, recalledAt: nil, reactions: [:], deliveryState: .sent, createdAt: clock.now)
-        messages.append(msg)
-        scheduleAutoReplyIfEnabled(triggerRole: activeRole, replyText: "Ảnh đẹp quá trời luôn 😍")
-        return (mom.id, msg.id)
+        return (mom.id, nil)
     }
 
     func visibleMessagesForActiveRole(afterSeq: Int64) -> [ChatMessageItem] {

@@ -368,7 +368,7 @@ public struct VirtualPetView: View {
             .scrollDismissesKeyboard(.interactively)
             .navigationTitle("Tùy chỉnh thú cưng")
             .navigationBarTitleDisplayMode(.inline)
-            .usTwoKeyboardDismissToolbar(label: "Xong")
+            .usTwoKeyboardDismissToolbar(label: "Ẩn")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Đóng") { showEditSheet = false } }
                 ToolbarItem(placement: .confirmationAction) {

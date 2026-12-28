@@ -51,6 +51,18 @@ public enum AppAuthRoute: Equatable {
 @MainActor
 @Observable
 public final class AppEnvironment {
+    private struct MediaCacheScope: Equatable {
+        let viewerId: UUID?
+        let coupleId: UUID
+        let pairVersion: Int
+    }
+
+    private struct InFlightMediaRequest {
+        let token: UUID
+        let epoch: UUID
+        let task: Task<Data?, Never>
+    }
+
     public private(set) var config: AppConfig
     private let baseConfig: AppConfig
     public let clock: ClockProtocol
@@ -72,6 +84,10 @@ public final class AppEnvironment {
     // Navigation & Auth State (per-tab path persistence, B06 / U05 / V6)
     public var authRoute: AppAuthRoute = .login
     public var selectedTab: MainTab = .home
+#if USTWO_PREVIEW
+    /// Selects a T07/T08 composer scene in Preview Mode without changing production routing.
+    public var previewChatComposerState: String?
+#endif
     public var usPath: [UsRoute] = []
     public var activeUserId: UUID?
     public var couple: CoupleSummary?
@@ -93,6 +109,9 @@ public final class AppEnvironment {
 
     // V6 Home Partner-Only Paginated Stream & Viewer-Private Seen State (Section 4.2 & 4.3)
     public var partnerMoments: [MomentItem] = []
+    public var hasMoreOwnMoments: Bool = true
+    public var isLoadingOwnMomentsPage: Bool = false
+    public var ownMomentHistoryLoadError: String?
     public var hasMorePartnerMoments: Bool = false
     public var isLoadingPartnerMomentsPage: Bool = false
     public var partnerMomentHistoryLoadError: String?
@@ -100,7 +119,6 @@ public final class AppEnvironment {
     public var unseenPartnerMomentCount: Int = 0
     public var selectedHomeMomentId: UUID?
     public var draftRepliesByMomentId: [UUID: String] = [:]
-    public var cameraReplyContext: MomentItem?
     public var pendingOpenCameraSheet: Bool = false
     public var pendingIncomingPartnerCountBanner: Int = 0
 
@@ -115,9 +133,14 @@ public final class AppEnvironment {
     public var savedPlaces: [SavedPlaceItem] = []
     public var savedMomentIds: Set<UUID> = []
     public var momentReactions: [UUID: [UUID: String]] = [:]
+    private var momentReactionRequestTokens: [UUID: UUID] = [:]
     public var unreadLettersCount: Int = 0
     /// Distinguishes fully downloaded moment media from thumbnails cached with list pages.
     private var fullResolutionMediaIds: Set<UUID> = []
+    @ObservationIgnored private var mediaCacheScope: MediaCacheScope?
+    @ObservationIgnored private var mediaRequestEpoch = UUID()
+    @ObservationIgnored private var fullMediaRequests: [UUID: InFlightMediaRequest] = [:]
+    @ObservationIgnored private var thumbnailRequests: [UUID: InFlightMediaRequest] = [:]
 
     /// Optional user-provided Google Maps JS API key (stored in Keychain; empty -> free OSM Vietnam map with Hoàng Sa & Trường Sa).
     public var googleMapsApiKey: String {
@@ -134,6 +157,7 @@ public final class AppEnvironment {
 
     // Authorized in-memory media thumbnail cache (wiped on lock/logout/role switch; never holds one-time items!)
     public var mediaCache: [UUID: Data] = [:]
+    public var mediaThumbnailCache: [UUID: Data] = [:]
 
     // Preview clean-screenshot mode & Dark Mode QA override
     public var hidePreviewChromeForCapture: Bool = false
@@ -340,25 +364,111 @@ public final class AppEnvironment {
 
     public func loadMediaData(mediaId: UUID) async -> Data? {
         if let cached = mediaCache[mediaId] { return cached }
-        if let mom = moments.first(where: { $0.mediaId == mediaId }), let data = mom.localThumbnailData {
-            mediaCache[mediaId] = data
+        let epoch = mediaRequestEpoch
+        if let request = fullMediaRequests[mediaId], request.epoch == epoch {
+            let data = await request.task.value
+            guard epoch == mediaRequestEpoch,
+                  fullMediaRequests[mediaId]?.token == request.token || mediaCache[mediaId] != nil else { return nil }
+            if let data {
+                mediaCache[mediaId] = data
+                fullResolutionMediaIds.insert(mediaId)
+            }
             return data
         }
-        if let data = try? await gateway.fetchMediaData(mediaId: mediaId) {
+        let token = UUID()
+        let gateway = self.gateway
+        let task = Task<Data?, Never> { try? await gateway.fetchMediaData(mediaId: mediaId) }
+        fullMediaRequests[mediaId] = InFlightMediaRequest(token: token, epoch: epoch, task: task)
+        let data = await task.value
+        guard epoch == mediaRequestEpoch, fullMediaRequests[mediaId]?.token == token else { return nil }
+        if fullMediaRequests[mediaId]?.token == token { fullMediaRequests.removeValue(forKey: mediaId) }
+        if let data {
             mediaCache[mediaId] = data
             fullResolutionMediaIds.insert(mediaId)
+        }
+        return data
+    }
+
+    public func loadMediaThumbnailData(mediaId: UUID) async -> Data? {
+        if let cached = mediaThumbnailCache[mediaId] { return cached }
+        if let moment = moments.first(where: { $0.mediaId == mediaId }), let thumbnail = moment.localThumbnailData {
+            mediaThumbnailCache[mediaId] = thumbnail
+            return thumbnail
+        }
+        if let moment = partnerMoments.first(where: { $0.mediaId == mediaId }), let thumbnail = moment.localThumbnailData {
+            mediaThumbnailCache[mediaId] = thumbnail
+            return thumbnail
+        }
+        let epoch = mediaRequestEpoch
+        if let request = thumbnailRequests[mediaId], request.epoch == epoch {
+            let thumbnail = await request.task.value
+            guard epoch == mediaRequestEpoch,
+                  thumbnailRequests[mediaId]?.token == request.token || mediaThumbnailCache[mediaId] != nil else { return nil }
+            if let thumbnail { mediaThumbnailCache[mediaId] = thumbnail }
+            return thumbnail
+        }
+        let token = UUID()
+        let gateway = self.gateway
+        let task = Task<Data?, Never> { @MainActor in
+            guard let data = try? await gateway.fetchMediaThumbnailData(mediaId: mediaId) else { return nil }
+            if CameraMediaProcessor.isMP4VideoData(data) {
+                return await Task.detached(priority: .utility, operation: {
+                    CameraMediaProcessor.extractVideoThumbnailData(fromMP4Data: data, maxDimension: 420)
+                }).value
+            }
             return data
         }
-        return nil
+        thumbnailRequests[mediaId] = InFlightMediaRequest(token: token, epoch: epoch, task: task)
+        let thumbnail = await task.value
+        guard epoch == mediaRequestEpoch, thumbnailRequests[mediaId]?.token == token else { return nil }
+        if thumbnailRequests[mediaId]?.token == token { thumbnailRequests.removeValue(forKey: mediaId) }
+        if let thumbnail { mediaThumbnailCache[mediaId] = thumbnail }
+        return thumbnail
     }
 
     /// Loads the authorized full asset even when a thumbnail with the same ID is already cached.
     public func loadFullResolutionMomentMediaData(mediaId: UUID) async -> Data? {
         if fullResolutionMediaIds.contains(mediaId), let cached = mediaCache[mediaId] { return cached }
-        guard let data = try? await gateway.fetchMediaData(mediaId: mediaId) else { return nil }
-        mediaCache[mediaId] = data
-        fullResolutionMediaIds.insert(mediaId)
-        return data
+        return await loadMediaData(mediaId: mediaId)
+    }
+
+    /// Drops only the scoped media caches for a recalled moment. Avatar, cover and other moment data stay intact.
+    public func purgeMomentMediaCache(mediaId: UUID) {
+        cancelMediaRequests(mediaId: mediaId)
+        mediaCache.removeValue(forKey: mediaId)
+        mediaThumbnailCache.removeValue(forKey: mediaId)
+        fullResolutionMediaIds.remove(mediaId)
+    }
+
+    private func cancelMediaRequests(mediaId: UUID? = nil) {
+        if let mediaId {
+            fullMediaRequests.removeValue(forKey: mediaId)?.task.cancel()
+            thumbnailRequests.removeValue(forKey: mediaId)?.task.cancel()
+            return
+        }
+        mediaRequestEpoch = UUID()
+        fullMediaRequests.values.forEach { $0.task.cancel() }
+        thumbnailRequests.values.forEach { $0.task.cancel() }
+        fullMediaRequests.removeAll()
+        thumbnailRequests.removeAll()
+    }
+
+    private func setMediaCacheScope(for summary: CoupleSummary) {
+        let next = MediaCacheScope(viewerId: activeUserId, coupleId: summary.id, pairVersion: summary.pairVersion)
+        guard mediaCacheScope != next else { return }
+        cancelMediaRequests()
+        mediaCache.removeAll()
+        mediaThumbnailCache.removeAll()
+        fullResolutionMediaIds.removeAll()
+        mediaCacheScope = next
+    }
+
+    private func clearMediaCache() {
+        cancelMediaRequests()
+        mediaCache.removeAll()
+        mediaThumbnailCache.removeAll()
+        fullResolutionMediaIds.removeAll()
+        mediaCacheScope = nil
     }
 
     // MARK: - Auth & Device Lifecycle
@@ -367,16 +477,19 @@ public final class AppEnvironment {
         guard authRoute != .unconfigured else { return }
         guard let session = await gateway.restoreAuthSession() else {
             activeUserId = nil
+            syncEngine.updateActiveSenderForReconnect(nil)
             authRoute = .login
             return
         }
         activeUserId = session.userId
+        syncEngine.updateActiveSenderForReconnect(session.userId)
         await verifyDeviceAndLoadCouple()
     }
 
     public func signIn(email: String, password: String) async throws {
         let session = try await gateway.signIn(email: email, password: password)
         activeUserId = session.userId
+        syncEngine.updateActiveSenderForReconnect(session.userId)
         await verifyDeviceAndLoadCouple()
     }
 
@@ -401,6 +514,7 @@ public final class AppEnvironment {
             secureStore.delete(forKey: KeychainStore.Key.refreshToken)
             secureStore.delete(forKey: KeychainStore.Key.deviceSessionId)
             activeUserId = nil
+            syncEngine.updateActiveSenderForReconnect(nil)
             globalBannerMessage = BackendError.unauthenticated.localizedDescription
             authRoute = .login
         } catch {
@@ -435,8 +549,7 @@ public final class AppEnvironment {
         await locationService.stopSharingImmediately(revertToPrevious: false)
         locationService.clearPartnerState()
         realtime.detach()
-        mediaCache.removeAll()
-        fullResolutionMediaIds.removeAll()
+        clearMediaCache()
         widgetStore.wipeAll()
         reloadWidgetsIfEnabled()
         couple?.status = "disconnected"
@@ -468,12 +581,14 @@ public final class AppEnvironment {
         locationService.clearPartnerState()
         syncEngine.purgeAllPendingForUserSwitchOrRevoke()
         mediaStore.purgeAll()
-        mediaCache.removeAll()
-        fullResolutionMediaIds.removeAll()
+        clearMediaCache()
         widgetStore.wipeAll()
         reloadWidgetsIfEnabled()
         moments = []
         partnerMoments = []
+        hasMoreOwnMoments = false
+        isLoadingOwnMomentsPage = false
+        ownMomentHistoryLoadError = nil
         hasMorePartnerMoments = false
         seenMomentIds = []
         savedMomentIds = []
@@ -483,12 +598,12 @@ public final class AppEnvironment {
         unseenPartnerMomentCount = 0
         selectedHomeMomentId = nil
         draftRepliesByMomentId = [:]
-        cameraReplyContext = nil
         pendingIncomingPartnerCountBanner = 0
         messages = []
         usPath = []
         couple = nil
         activeUserId = nil
+        syncEngine.updateActiveSenderForReconnect(nil)
         replyingToMessage = nil
         focusedMomentId = nil
         focusedMessageId = nil
@@ -512,6 +627,7 @@ public final class AppEnvironment {
     }
 
     private func bootstrapActiveCouple(_ summary: CoupleSummary) async {
+        setMediaCacheScope(for: summary)
         realtime.attach(coupleId: summary.id)
         if var settings = try? await gateway.fetchSharingSettings(coupleId: summary.id) {
             settings.locationMode = .smart
@@ -555,7 +671,6 @@ public final class AppEnvironment {
         self.partnerMoments = []
         self.selectedHomeMomentId = nil
         self.draftRepliesByMomentId = [:]
-        self.cameraReplyContext = nil
         // Preload avatars & couple cover asynchronously without blocking launch
         await preloadIdentityMedia(for: summary)
         #if !USTWO_PREVIEW
@@ -622,8 +737,12 @@ public final class AppEnvironment {
             let fetchedPlaces = try? await savedPlacesList
 
             self.moments = fetchedMoments.filter { $0.recalledAt == nil }
+            hasMoreOwnMoments = true
+            ownMomentHistoryLoadError = nil
             for m in self.moments {
-                if let d = m.localThumbnailData, !fullResolutionMediaIds.contains(m.mediaId) { mediaCache[m.mediaId] = d }
+                if let d = m.localThumbnailData {
+                    mediaThumbnailCache[m.mediaId] = d
+                }
             }
 
             mergePartnerMomentsPage(fetchedPartnerPage, isRefreshHead: true)
@@ -673,23 +792,49 @@ public final class AppEnvironment {
 
     public func reactToMoment(_ moment: MomentItem, emoji: String) async throws {
         guard let couple, let uid = activeUserId else { return }
+        let previous = momentReactions[moment.id]
+        let requestToken = UUID()
+        momentReactionRequestTokens[moment.id] = requestToken
         var map = momentReactions[moment.id] ?? [:]
         map[uid] = emoji
         momentReactions[moment.id] = map
-        try await gateway.reactToMoment(coupleId: couple.id, momentId: moment.id, emoji: emoji)
+        do {
+            try await gateway.reactToMoment(coupleId: couple.id, momentId: moment.id, emoji: emoji)
+            if momentReactionRequestTokens[moment.id] == requestToken {
+                momentReactionRequestTokens.removeValue(forKey: moment.id)
+            }
+        } catch {
+            if momentReactionRequestTokens[moment.id] == requestToken {
+                momentReactions[moment.id] = previous
+                momentReactionRequestTokens.removeValue(forKey: moment.id)
+            }
+            throw error
+        }
     }
 
     public func deleteMoment(_ moment: MomentItem) async throws {
         guard moment.senderId == activeUserId else {
-            throw BackendError.forbidden("Chỉ người đăng mới có thể xóa khoảnh khắc này.")
+            throw BackendError.forbidden("Chỉ người đăng mới có thể thu hồi khoảnh khắc này.")
         }
         try await gateway.deleteMoment(momentId: moment.id)
         moments.removeAll { $0.id == moment.id }
         partnerMoments.removeAll { $0.id == moment.id }
         momentReactions.removeValue(forKey: moment.id)
         savedMomentIds.remove(moment.id)
+        seenMomentIds.remove(moment.id)
+        draftRepliesByMomentId.removeValue(forKey: moment.id)
+        cancelMediaRequests(mediaId: moment.mediaId)
+        mediaCache.removeValue(forKey: moment.mediaId)
+        mediaThumbnailCache.removeValue(forKey: moment.mediaId)
+        fullResolutionMediaIds.remove(moment.mediaId)
         if selectedHomeMomentId == moment.id {
-            selectedHomeMomentId = moments.first?.id
+            var candidates: [UUID: MomentItem] = [:]
+            for candidate in moments + partnerMoments where candidate.recalledAt == nil {
+                candidates[candidate.id] = candidate
+            }
+            selectedHomeMomentId = candidates.values.sorted {
+                ($0.createdAt, $0.id.uuidString) > ($1.createdAt, $1.id.uuidString)
+            }.first?.id
         }
         for idx in messages.indices where messages[idx].momentId == moment.id {
             messages[idx].recalledAt = clock.now
@@ -810,7 +955,9 @@ public final class AppEnvironment {
         let previousNewestId = partnerMoments.first?.id
         var byId = Dictionary(uniqueKeysWithValues: partnerMoments.map { ($0.id, $0) })
         for item in page.items where item.recalledAt == nil {
-            if let d = item.localThumbnailData, !fullResolutionMediaIds.contains(item.mediaId) { mediaCache[item.mediaId] = d }
+            if let d = item.localThumbnailData {
+                mediaThumbnailCache[item.mediaId] = d
+            }
             byId[item.id] = item
         }
         // Remove any recalled moments reported missing only when explicitly recalled
@@ -857,6 +1004,45 @@ public final class AppEnvironment {
         }
     }
 
+    /// Loads the next page of the current user's own archive without changing the active feed selection.
+    @discardableResult
+    public func loadMoreOwnMoments(pageSize: Int = 30) async -> Bool {
+        guard let couple, let uid = activeUserId,
+              hasMoreOwnMoments, !isLoadingOwnMomentsPage else { return false }
+        let oldestOwn = moments
+            .filter { $0.senderId == uid && $0.recalledAt == nil }
+            .sorted { ($0.createdAt, $0.id.uuidString) < ($1.createdAt, $1.id.uuidString) }
+            .first
+        isLoadingOwnMomentsPage = true
+        ownMomentHistoryLoadError = nil
+        defer { isLoadingOwnMomentsPage = false }
+        do {
+            let page = try await gateway.fetchOwnMomentsPage(
+                coupleId: couple.id,
+                senderId: uid,
+                beforeCreatedAt: oldestOwn?.createdAt,
+                beforeId: oldestOwn?.id,
+                limit: pageSize
+            )
+            guard self.couple?.id == couple.id, self.activeUserId == uid else { return false }
+            var byId = Dictionary(uniqueKeysWithValues: moments.map { ($0.id, $0) })
+            for item in page.items where item.recalledAt == nil && item.senderId == uid {
+                byId[item.id] = item
+            }
+            moments = byId.values.sorted {
+                ($0.createdAt, $0.id.uuidString) > ($1.createdAt, $1.id.uuidString)
+            }
+            hasMoreOwnMoments = page.hasMore
+            if page.items.isEmpty && page.hasMore {
+                ownMomentHistoryLoadError = "Chưa tải được lịch sử của bạn. Hãy thử lại."
+            }
+            return !page.items.isEmpty
+        } catch {
+            ownMomentHistoryLoadError = "Chưa tải được lịch sử của bạn. Kiểm tra kết nối rồi thử lại."
+            return false
+        }
+    }
+
     /// Loads next older cursor page of partner moments (supports 125+ history cleanly without duplicate or scroll jump).
     @discardableResult
     public func loadMorePartnerMoments(pageSize: Int = 30) async -> Bool {
@@ -900,7 +1086,11 @@ public final class AppEnvironment {
 
         do {
             try await gateway.markMomentSeen(coupleId: couple.id, momentId: target.id)
+            guard activeUserId == uid, self.couple?.id == couple.id,
+                  self.couple?.pairVersion == couple.pairVersion else { return }
             if let freshCount = try? await gateway.fetchUnseenPartnerMomentsCount(coupleId: couple.id) {
+                guard activeUserId == uid, self.couple?.id == couple.id,
+                      self.couple?.pairVersion == couple.pairVersion else { return }
                 unseenPartnerMomentCount = freshCount
             }
         } catch {
@@ -953,6 +1143,7 @@ public final class AppEnvironment {
         try await gateway.updateCoupleCover(coupleId: couple.id, mediaId: mediaId)
         self.couple?.coverMediaId = mediaId
         self.mediaCache[mediaId] = processed.fullJpegData
+        self.mediaThumbnailCache[mediaId] = processed.thumbnailJpegData
         fullResolutionMediaIds.insert(mediaId)
     }
 
@@ -970,6 +1161,7 @@ public final class AppEnvironment {
         try await gateway.updateProfileAvatar(mediaId: mediaId)
         self.couple?.selfAvatarMediaId = mediaId
         self.mediaCache[mediaId] = processed.fullJpegData
+        self.mediaThumbnailCache[mediaId] = processed.thumbnailJpegData
         fullResolutionMediaIds.insert(mediaId)
     }
 
@@ -1123,7 +1315,6 @@ public final class AppEnvironment {
         case .map:
             selectedTab = .map
         case .capture:
-            cameraReplyContext = nil
             pendingOpenCameraSheet = true
             selectedTab = .capture
         case .touch(kind: _):
@@ -1212,12 +1403,6 @@ public final class AppEnvironment {
             )
         }
         selectedTab = .chat
-    }
-
-    public func openCameraReply(for moment: MomentItem) {
-        cameraReplyContext = moment
-        pendingOpenCameraSheet = true
-        selectedTab = .capture
     }
 
     public func toggleSaveMoment(_ moment: MomentItem) {

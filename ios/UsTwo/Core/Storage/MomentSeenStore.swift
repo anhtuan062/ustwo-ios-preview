@@ -94,6 +94,7 @@ public struct MomentVisibilityGate: Equatable, Sendable {
     public let requiredSeconds: TimeInterval
     public private(set) var trackedMomentId: UUID?
     public private(set) var startedAt: Date?
+    public private(set) var qualifiedMomentId: UUID?
 
     public init(requiredSeconds: TimeInterval = 1.0) {
         self.requiredSeconds = requiredSeconds
@@ -102,6 +103,7 @@ public struct MomentVisibilityGate: Equatable, Sendable {
     public mutating func reset() {
         trackedMomentId = nil
         startedAt = nil
+        qualifiedMomentId = nil
     }
 
     /// Evaluates current visibility snapshot at `now`. Returns the qualified `momentId` ONLY once continuous
@@ -140,6 +142,8 @@ public struct MomentVisibilityGate: Equatable, Sendable {
         }
 
         if now.timeIntervalSince(start) >= requiredSeconds {
+            guard qualifiedMomentId != momentId else { return nil }
+            qualifiedMomentId = momentId
             return momentId
         }
         return nil

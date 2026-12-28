@@ -9,6 +9,30 @@ public enum OutboxDeliveryOutcome: Equatable, Sendable {
     case failed(String)
 }
 
+enum OutboxQueueSelection {
+    static func select(_ items: [OutboxItem], clientId: String?) -> [OutboxItem] {
+        guard let clientId else { return items }
+        return items.filter { $0.clientId == clientId }
+    }
+}
+
+enum OutboxMessagePayloadPolicy {
+    static func isValid(kind: String, hasLocalMedia: Bool, stickerKey: String?, isOneTime: Bool) -> Bool {
+        switch kind {
+        case "sticker":
+            return !hasLocalMedia && !isOneTime && stickerKey.map { ChatStickerCatalog.sticker(forKey: $0) != nil } == true
+        case "voice":
+            return hasLocalMedia && !isOneTime && stickerKey == nil
+        case "photo":
+            return hasLocalMedia && stickerKey == nil
+        case "video":
+            return hasLocalMedia && !isOneTime && stickerKey == nil
+        default:
+            return false
+        }
+    }
+}
+
 /// Durable offline queue & cursor backfill coordinator (T03 / AC07 / AC10 / B04 / U15).
 /// - Supports both SwiftData persistence AND in-memory fallback (for Preview/tests without SwiftData container).
 /// - Tracks exact `clientId` outcomes so UI distinguishes confirmed vs queuedOffline vs failed (never false success).
@@ -36,6 +60,7 @@ public final class SyncEngine {
     private var memoryRevocations: [PendingLocationRevocation] = []
     private var pendingFollowUpFlush = false
     private var pendingFollowUpSenderId: UUID?
+    private var activeSenderIdForReconnect: UUID?
 
     public init(
         gateway: BackendGatewayProtocol,
@@ -67,6 +92,10 @@ public final class SyncEngine {
         self.isOnline = online
     }
 
+    public func updateActiveSenderForReconnect(_ senderId: UUID?) {
+        activeSenderIdForReconnect = senderId
+    }
+
     private func startPathMonitoring() {
         monitor.pathUpdateHandler = { [weak self] path in
             let reachable = path.status == .satisfied
@@ -74,8 +103,8 @@ public final class SyncEngine {
                 guard let self else { return }
                 let transitionedOnline = !self.isOnline && reachable
                 self.isOnline = reachable
-                if transitionedOnline {
-                    await self.flushAllPending()
+                if transitionedOnline, let senderId = self.activeSenderIdForReconnect {
+                    await self.flushAllPending(activeSenderId: senderId)
                 }
             }
         }
@@ -120,6 +149,62 @@ public final class SyncEngine {
         return item
     }
 
+    /// Chat sticker, voice and picked-media sends use this checked path so UI state is not cleared until SwiftData has saved.
+    @discardableResult
+    public func enqueueMessageDurably(
+        coupleId: UUID,
+        senderId: UUID,
+        kind: String,
+        body: String?,
+        localMediaFilename: String? = nil,
+        replyTo: UUID? = nil,
+        stickerKey: String? = nil,
+        isOneTime: Bool = false,
+        existingClientId: String? = nil
+    ) throws -> OutboxItem {
+        guard OutboxMessagePayloadPolicy.isValid(
+            kind: kind,
+            hasLocalMedia: localMediaFilename != nil,
+            stickerKey: stickerKey,
+            isOneTime: isOneTime
+        ) else {
+            throw BackendError.serverError("Nội dung media hoặc chế độ riêng tư không hợp lệ.")
+        }
+        let clientId = existingClientId ?? "msg-\(UUID().uuidString.lowercased())"
+        if let existing = fetchOutboxItems().first(where: { $0.clientId == clientId }) {
+            guard existing.itemKind == "message",
+                  existing.messageKind == kind,
+                  existing.coupleId == coupleId,
+                  existing.senderId == senderId,
+                  existing.replyToMessageId == replyTo,
+                  existing.stickerKey == stickerKey,
+                  existing.isOneTime == isOneTime,
+                  existing.body == body,
+                  existing.localMediaFilename == localMediaFilename else {
+                throw BackendError.serverError("Mã tin nhắn đã thuộc một nội dung khác.")
+            }
+            return existing
+        }
+
+        let item = OutboxItem(
+            clientId: clientId,
+            coupleId: coupleId,
+            senderId: senderId,
+            itemKind: "message",
+            messageKind: kind,
+            body: body,
+            localMediaFilename: localMediaFilename,
+            replyToMessageId: replyTo,
+            stickerKey: stickerKey,
+            isOneTime: isOneTime,
+            state: "pending",
+            createdAt: clock.now
+        )
+        try insertOutboxDurably(item)
+        itemOutcomes[clientId] = .queuedOffline
+        return item
+    }
+
     public func enqueueMoment(
         coupleId: UUID,
         senderId: UUID,
@@ -128,8 +213,37 @@ public final class SyncEngine {
         allowWidget: Bool,
         existingClientId: String? = nil
     ) -> OutboxItem {
-        let cid = existingClientId ?? "mom-\(UUID().uuidString.lowercased())"
+        var cid = existingClientId ?? "mom-\(UUID().uuidString.lowercased())"
         if let existing = fetchOutboxItems().first(where: { $0.clientId == cid }) {
+            guard existing.itemKind == "moment",
+                  existing.coupleId == coupleId,
+                  existing.senderId == senderId else {
+                cid = "mom-\(UUID().uuidString.lowercased())"
+                return enqueueMoment(
+                    coupleId: coupleId,
+                    senderId: senderId,
+                    localMediaFilename: localMediaFilename,
+                    caption: caption,
+                    allowWidget: allowWidget,
+                    existingClientId: cid
+                )
+            }
+
+            existing.body = caption
+            existing.allowWidget = allowWidget
+            if existing.uploadedMediaId == nil {
+                if let previousFilename = existing.localMediaFilename, previousFilename != localMediaFilename {
+                    mediaStore.remove(filename: previousFilename)
+                }
+                existing.localMediaFilename = localMediaFilename
+            } else {
+                mediaStore.remove(filename: localMediaFilename)
+            }
+            existing.state = "pending"
+            existing.lastError = nil
+            saveContext()
+            itemOutcomes[cid] = .queuedOffline
+            refreshCounts()
             return existing
         }
         let item = OutboxItem(
@@ -170,26 +284,33 @@ public final class SyncEngine {
     }
 
     public func flushItem(clientId: String, activeSenderId: UUID? = nil) async -> OutboxDeliveryOutcome {
-        // Wait cleanly if a concurrent flush is already in flight so rapid back-to-back sends never report false queuedOffline
+        // A retry is scoped to its client ID. It waits for the current pass, then sends only that item.
         var waits = 0
         while isSyncing && waits < 60 {
-            pendingFollowUpFlush = true
-            if let activeSenderId { pendingFollowUpSenderId = activeSenderId }
             try? await Task.sleep(for: .milliseconds(100))
             waits += 1
         }
-        await flushAllPending(activeSenderId: activeSenderId)
-        return itemOutcomes[clientId] ?? (isOnline ? .confirmed : .queuedOffline)
+        guard !isSyncing else { return itemOutcomes[clientId] ?? .queuedOffline }
+        await flushPendingItems(activeSenderId: activeSenderId, onlyClientId: clientId)
+        // A missing outcome is never proof of server confirmation. The queue can still
+        // be waiting behind another flush or a persistence failure.
+        return itemOutcomes[clientId] ?? .queuedOffline
     }
 
     public func flushAllPending(activeSenderId: UUID? = nil) async {
+        let senderId = activeSenderId ?? activeSenderIdForReconnect
+        await flushPendingItems(activeSenderId: senderId, onlyClientId: nil)
+    }
+
+    private func flushPendingItems(activeSenderId: UUID?, onlyClientId: String?) async {
+        if let activeSenderId { activeSenderIdForReconnect = activeSenderId }
         if isSyncing {
             pendingFollowUpFlush = true
             if let activeSenderId { pendingFollowUpSenderId = activeSenderId }
             return
         }
         if !isOnline {
-            for item in fetchOutboxItems() {
+            for item in OutboxQueueSelection.select(fetchOutboxItems(), clientId: onlyClientId) {
                 itemOutcomes[item.clientId] = .queuedOffline
             }
             refreshCounts()
@@ -212,23 +333,25 @@ public final class SyncEngine {
         }
 
         // PRIORITY 1: Flush offline location revocations BEFORE any message/moment send (AC10 / B03)
-        let revocations = fetchRevocations()
-        for rev in revocations {
-            do {
-                _ = try await gateway.stopLocationSharing(
-                    coupleId: rev.coupleId,
-                    revertToPrevious: rev.revertToPrevious,
-                    minGrantVersion: rev.minGrantVersion
-                )
-                deleteRevocation(rev)
-            } catch {
-                lastSyncError = error.localizedDescription
-                return
+        if onlyClientId == nil {
+            let revocations = fetchRevocations()
+            for rev in revocations {
+                do {
+                    _ = try await gateway.stopLocationSharing(
+                        coupleId: rev.coupleId,
+                        revertToPrevious: rev.revertToPrevious,
+                        minGrantVersion: rev.minGrantVersion
+                    )
+                    deleteRevocation(rev)
+                } catch {
+                    lastSyncError = error.localizedDescription
+                    return
+                }
             }
         }
 
         // PRIORITY 2: Flush durable outbox items for active sender only (B04)
-        let items = fetchOutboxItems()
+        let items = OutboxQueueSelection.select(fetchOutboxItems(), clientId: onlyClientId)
         for item in items where item.state != "sending" {
             if let activeSenderId, item.senderId != activeSenderId {
                 continue
@@ -236,20 +359,57 @@ public final class SyncEngine {
             item.state = "sending"
             saveContext()
             do {
-                var uploadedMediaId: UUID?
-                if let filename = item.localMediaFilename,
-                   let data = mediaStore.readData(filename: filename) {
+                guard item.itemKind == "moment" || item.itemKind == "message" else {
+                    throw BackendError.serverError("Loại mục trong hàng đợi không được hỗ trợ: \(item.itemKind).")
+                }
+                var uploadedMediaId = item.uploadedMediaId
+                if uploadedMediaId == nil, let filename = item.localMediaFilename {
+                    let data: Data
+                    do {
+                        data = try mediaStore.readProtectedData(filename: filename)
+                    } catch {
+                        throw BackendError.serverError("Không đọc được tệp đính kèm trong hàng đợi: \(error.localizedDescription)")
+                    }
+                    guard !data.isEmpty else {
+                        throw BackendError.serverError("Tệp đính kèm trong hàng đợi đang rỗng. Hãy chọn lại nội dung.")
+                    }
                     let isVoice = item.messageKind == "voice"
                     let isVideo = item.messageKind == "video" || filename.lowercased().hasSuffix(".mp4") || CameraMediaProcessor.isMP4VideoData(data)
                     let mediaKind: String = isVoice ? "voice" : (isVideo ? "video" : "photo")
                     let mimeType: String = isVoice ? "audio/m4a" : (isVideo ? "video/mp4" : "image/jpeg")
                     let compactThumb: Data?
-                    if isVoice {
+                    if isVoice || item.isOneTime {
                         compactThumb = nil
                     } else if isVideo {
+                        guard CameraMediaProcessor.isMP4VideoData(data) else {
+                            throw BackendError.serverError("Tệp video trong hàng đợi bị lỗi. Hãy chọn lại video.")
+                        }
                         compactThumb = CameraMediaProcessor.extractVideoThumbnailData(fromMP4Data: data, maxDimension: 720)
+                    } else if item.itemKind == "moment" {
+                        guard let processed = CameraMediaProcessor.sanitizeAndCompress(imageData: data, maxDimension: 420, quality: 0.72) else {
+                            throw BackendError.serverError("Tệp ảnh trong hàng đợi bị lỗi. Hãy chọn lại ảnh.")
+                        }
+                        compactThumb = processed.thumbnailJpegData
                     } else {
                         compactThumb = CameraMediaProcessor.sanitizeAndCompress(imageData: data, maxDimension: 420, quality: 0.72)?.thumbnailJpegData ?? data
+                    }
+                    let durationSeconds: Double?
+                    if isVoice {
+                        guard let filename = item.localMediaFilename,
+                              let sourceURL = mediaStore.fileURL(filename: filename),
+                              let measured = await VoiceAndHapticService.audioDuration(for: sourceURL),
+                              VoiceRecordingPolicy.isValidDuration(measured) else {
+                            throw BackendError.serverError("Tệp ghi âm không hợp lệ hoặc vượt quá 3 phút.")
+                        }
+                        _ = try await Task.detached(priority: .utility) {
+                            try VoiceWaveformAnalyzer.envelope(url: sourceURL, barCount: 8)
+                        }.value
+                        durationSeconds = measured
+                    } else if isVideo, let filename = item.localMediaFilename,
+                       let sourceURL = mediaStore.fileURL(filename: filename) {
+                        durationSeconds = await CameraMediaProcessor.videoDurationSeconds(inputURL: sourceURL)
+                    } else {
+                        durationSeconds = nil
                     }
                     uploadedMediaId = try await gateway.reserveAndUploadMedia(
                         coupleId: item.coupleId,
@@ -257,13 +417,23 @@ public final class SyncEngine {
                         mimeType: mimeType,
                         data: data,
                         thumbnailData: compactThumb,
-                        durationSeconds: nil,
+                        durationSeconds: durationSeconds,
                         isOneTime: item.isOneTime,
                         unlockAt: item.scheduledFor
                     )
+                    item.uploadedMediaId = uploadedMediaId
+                    try saveContextOrThrow()
                 }
 
-                if item.itemKind == "moment", let mediaId = uploadedMediaId {
+                if item.localMediaFilename != nil, uploadedMediaId == nil {
+                    throw BackendError.serverError("Không tìm thấy tệp đính kèm trong hàng đợi trên thiết bị.")
+                }
+
+                switch item.itemKind {
+                case "moment":
+                    guard let mediaId = uploadedMediaId else {
+                        throw BackendError.serverError("Khoảnh khắc đang chờ thiếu tệp video hoặc ảnh gốc trên thiết bị.")
+                    }
                     _ = try await gateway.finalizeMoment(
                         coupleId: item.coupleId,
                         clientMomentId: item.clientId,
@@ -271,7 +441,7 @@ public final class SyncEngine {
                         caption: item.body,
                         allowWidget: item.allowWidget
                     )
-                } else {
+                case "message":
                     _ = try await gateway.sendMessage(
                         coupleId: item.coupleId,
                         clientMessageId: item.clientId,
@@ -284,6 +454,8 @@ public final class SyncEngine {
                         disappearSeconds: item.disappearAfterSeconds,
                         scheduledFor: item.scheduledFor
                     )
+                default:
+                    throw BackendError.serverError("Loại mục trong hàng đợi không được hỗ trợ: \(item.itemKind).")
                 }
 
                 if let filename = item.localMediaFilename {
@@ -311,6 +483,7 @@ public final class SyncEngine {
     }
 
     public func purgeAllPendingForUserSwitchOrRevoke() {
+        activeSenderIdForReconnect = nil
         if let ctx = modelContext {
             if let items = try? ctx.fetch(FetchDescriptor<OutboxItem>()) {
                 items.forEach { ctx.delete($0) }
@@ -332,6 +505,22 @@ public final class SyncEngine {
         if let ctx = modelContext {
             ctx.insert(item)
             try? ctx.save()
+        } else {
+            memoryItems.append(item)
+        }
+        refreshCounts()
+    }
+
+    private func insertOutboxDurably(_ item: OutboxItem) throws {
+        if let ctx = modelContext {
+            ctx.insert(item)
+            do {
+                try ctx.save()
+            } catch {
+                ctx.delete(item)
+                try? ctx.save()
+                throw error
+            }
         } else {
             memoryItems.append(item)
         }
@@ -372,6 +561,10 @@ public final class SyncEngine {
 
     private func saveContext() {
         try? modelContext?.save()
+    }
+
+    private func saveContextOrThrow() throws {
+        try modelContext?.save()
     }
 
     private func refreshCounts() {

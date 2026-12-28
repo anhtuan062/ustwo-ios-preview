@@ -87,7 +87,7 @@ public struct ProfileHubView: View {
         }
         .navigationTitle("Hồ sơ")
         .navigationBarTitleDisplayMode(.inline)
-        .usTwoKeyboardDismissToolbar(label: "Xong")
+        .usTwoKeyboardDismissToolbar(label: "Ẩn")
         .sheet(isPresented: $showPrivateNotesSheet) {
             PrivateNotesVaultSheet(notes: $privateNotes)
         }

@@ -11,6 +11,8 @@ public final class OutboxItem {
     public var messageKind: String
     public var body: String?
     public var localMediaFilename: String?
+    /// Reused across retries so an uploaded asset is not reserved again when finalization fails.
+    public var uploadedMediaId: UUID?
     public var allowWidget: Bool
     public var replyToMessageId: UUID?
     public var stickerKey: String?
@@ -30,6 +32,7 @@ public final class OutboxItem {
         messageKind: String,
         body: String? = nil,
         localMediaFilename: String? = nil,
+        uploadedMediaId: UUID? = nil,
         allowWidget: Bool = false,
         replyToMessageId: UUID? = nil,
         stickerKey: String? = nil,
@@ -48,6 +51,7 @@ public final class OutboxItem {
         self.messageKind = messageKind
         self.body = body
         self.localMediaFilename = localMediaFilename
+        self.uploadedMediaId = uploadedMediaId
         self.allowWidget = allowWidget
         self.replyToMessageId = replyToMessageId
         self.stickerKey = stickerKey

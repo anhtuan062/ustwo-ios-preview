@@ -1,5 +1,6 @@
 import AVFoundation
 import AVKit
+import Photos
 import PhotosUI
 import SwiftUI
 import UIKit
@@ -19,9 +20,11 @@ private struct PickedVideoTransferable: Transferable {
         FileRepresentation(contentType: .movie) { movie in
             SentTransferredFile(movie.url)
         } importing: { received in
+            let fileExtension = received.file.pathExtension.lowercased().isEmpty
+                ? "mov"
+                : received.file.pathExtension.lowercased()
             let copyURL = FileManager.default.temporaryDirectory
-                .appendingPathComponent("ustwo_pick_\(UUID().uuidString.lowercased()).mov")
-            try? FileManager.default.removeItem(at: copyURL)
+                .appendingPathComponent("ustwo_pick_\(UUID().uuidString.lowercased()).\(fileExtension)")
             try FileManager.default.copyItem(at: received.file, to: copyURL)
             return Self(url: copyURL)
         }
@@ -173,8 +176,15 @@ private struct SquareAVPlayerLayerView: UIViewRepresentable {
 /// Tab 3: Khoảnh khắc — Locket-style Moments Feed + 1-Tap Full-Screen 1:1 Camera & Video (V10)
 /// - Default opens directly into the Locket moments stream (1:1 rounded frame, filter All/Partner/Mine, 3-column history grid,
 ///   quick reply & emoji reactions, video autoplay with sound toggle, and a prominent Locket shutter button).
-/// - Tapping the Locket shutter button (or opening Camera from Home/Chat/Reply-Camera) launches `LocketCameraModalView`
+/// - Tapping the Locket shutter button (or opening Camera from Home or Chat) launches `LocketCameraModalView`
 ///   with exact 1:1 viewfinder framing, interactive library cropper, 0.5x–6x zoom, and 15s MP4 video capture.
+private struct MomentHistorySection: Identifiable {
+    let day: Date
+    let title: String
+    let moments: [MomentItem]
+    var id: Date { day }
+}
+
 public struct CaptureTabView: View {
     @Environment(AppEnvironment.self) private var env
     @Environment(\.scenePhase) private var scenePhase
@@ -197,6 +207,7 @@ public struct CaptureTabView: View {
     @State private var isGridMode = false
     @State private var showCameraSheet = false
     @State private var fullScreenMoment: MomentItem?
+    @State private var momentVideoSession = MomentVideoPlaybackSession()
     @State private var pendingDeleteMoment: MomentItem?
     @State private var showPartnerDetailSheet = false
     @State private var showReactionPicker = false
@@ -208,8 +219,11 @@ public struct CaptureTabView: View {
     @State private var feedInteractionRevision = 0
     @State private var isSendingReply = false
     @State private var inlineReplyError: String?
+    @State private var replyToastText: String?
+    @State private var replyToastClientId: String?
     @State private var burstEmoji: String?
     @State private var showBurstAnimation = false
+    @State private var reactingMomentIds: Set<UUID> = []
     @State private var primaryImageLoadedMomentId: UUID?
     @State private var seenTickerTask: Task<Void, Never>?
     @State private var visibilityGate = MomentVisibilityGate(requiredSeconds: 1.0)
@@ -237,6 +251,47 @@ public struct CaptureTabView: View {
     }
 
     private var filteredMoments: [MomentItem] { moments(matching: filter) }
+
+    private var availableMomentIds: [UUID] {
+        Array(Set((env.moments + env.partnerMoments).filter { $0.recalledAt == nil }.map(\.id)))
+            .sorted { $0.uuidString < $1.uuidString }
+    }
+
+    private var oldestLoadedOwnMomentId: UUID? {
+        guard let uid = env.activeUserId else { return nil }
+        return env.moments
+            .filter { $0.senderId == uid && $0.recalledAt == nil }
+            .min { ($0.createdAt, $0.id.uuidString) < ($1.createdAt, $1.id.uuidString) }?.id
+    }
+
+    private var historySections: [MomentHistorySection] {
+        let calendar = Calendar.current
+        let grouped = Dictionary(grouping: filteredMoments) { calendar.startOfDay(for: $0.createdAt) }
+        let today = calendar.startOfDay(for: Date())
+        let yesterday = calendar.date(byAdding: .day, value: -1, to: today)
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "vi_VN")
+        formatter.timeZone = .current
+        formatter.dateFormat = "d MMMM yyyy"
+
+        return grouped.keys.sorted(by: >).map { day in
+            let title: String
+            if day == today {
+                title = "Hôm nay"
+            } else if day == yesterday {
+                title = "Hôm qua"
+            } else {
+                title = formatter.string(from: day)
+            }
+            return MomentHistorySection(
+                day: day,
+                title: title,
+                moments: (grouped[day] ?? []).sorted {
+                    ($0.createdAt, $0.id.uuidString) > ($1.createdAt, $1.id.uuidString)
+                }
+            )
+        }
+    }
 
     private var chronologicalMoments: [MomentItem] {
         filteredMoments.reversed()
@@ -287,32 +342,81 @@ public struct CaptureTabView: View {
                     }
                 }
             }
+            .overlay(alignment: .top) {
+                if let replyToastText {
+                    HStack(spacing: 10) {
+                        Image(systemName: "checkmark.circle.fill")
+                            .foregroundStyle(UsTwoTheme.accent)
+                        Text(replyToastText)
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(UsTwoTheme.textPrimary)
+                            .lineLimit(2)
+                        Spacer(minLength: 4)
+                        if replyToastClientId != nil {
+                            Button("Xem trong Chat") {
+                                if let id = replyToastClientId,
+                                   let message = env.messages.first(where: { $0.clientMessageId == id }) {
+                                    env.focusedMessageId = message.id
+                                }
+                                env.selectedTab = .chat
+                                self.replyToastText = nil
+                            }
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(UsTwoTheme.accent)
+                        }
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 11)
+                    .background(UsTwoTheme.surfaceElevated, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(UsTwoTheme.divider, lineWidth: 1))
+                    .shadow(color: .black.opacity(0.08), radius: 12, y: 5)
+                    .padding(.horizontal, 16)
+                    .padding(.top, 6)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+                }
+            }
             .toolbar(.hidden, for: .navigationBar)
             .usTwoKeyboardDismissToolbar(label: "Ẩn")
-            .fullScreenCover(isPresented: $showCameraSheet, onDismiss: {
-                if env.cameraReplyContext != nil {
-                    env.cameraReplyContext = nil
-                }
-            }) {
+            .fullScreenCover(isPresented: $showCameraSheet) {
                 LocketCameraModalView(onClose: {
                     showCameraSheet = false
                 })
             }
             .fullScreenCover(item: $fullScreenMoment) { moment in
-                MomentFullScreenView(moment: moment)
+                MomentFullScreenView(
+                    moment: moment,
+                    navigationMoments: filteredMoments,
+                    onMomentChange: { next in
+                        env.selectedHomeMomentId = next.id
+                        fullScreenMoment = next
+                    },
+                    videoSession: momentVideoSession
+                )
             }
             .sheet(isPresented: $showPartnerDetailSheet) {
-                PartnerProfileSheet()
+                PartnerProfileSheet(
+                    onShowAll: {
+                        showPartnerDetailSheet = false
+                        filter = .partner
+                        isGridMode = true
+                    },
+                    onSelectMoment: { moment in
+                        env.selectedHomeMomentId = moment.id
+                        showPartnerDetailSheet = false
+                        filter = .partner
+                        isGridMode = false
+                    }
+                )
             }
             .confirmationDialog(
-                "Xóa khoảnh khắc này?",
+                "Thu hồi khoảnh khắc?",
                 isPresented: Binding(
                     get: { pendingDeleteMoment != nil },
                     set: { if !$0 { pendingDeleteMoment = nil } }
                 ),
                 titleVisibility: .visible
             ) {
-                Button("Xóa vĩnh viễn", role: .destructive) {
+                Button("Thu hồi", role: .destructive) {
                     if let target = pendingDeleteMoment {
                         pendingDeleteMoment = nil
                         Task {
@@ -320,14 +424,16 @@ public struct CaptureTabView: View {
                                 try await env.deleteMoment(target)
                                 UsTwoHaptics.success()
                             } catch {
-                                inlineReplyError = "Chưa xóa được khoảnh khắc: \(error.localizedDescription)"
+                                inlineReplyError = "Chưa thu hồi được khoảnh khắc: \(error.localizedDescription)"
                             }
                         }
                     }
                 }
                 Button("Hủy", role: .cancel) { pendingDeleteMoment = nil }
             } message: {
-                Text("Ảnh hoặc video này sẽ bị gỡ khỏi Khoảnh khắc, Album và Widget của cả hai.")
+                Text(pendingDeleteMoment?.mediaKind == "video"
+                    ? "Video này sẽ không còn xuất hiện trong Khoảnh khắc và Album của hai bạn."
+                    : "Ảnh này sẽ không còn xuất hiện trong Khoảnh khắc và Album của hai bạn.")
             }
             .onAppear {
                 if env.selectedHomeMomentId == nil {
@@ -346,12 +452,22 @@ public struct CaptureTabView: View {
                     consumePendingCameraLaunchIfNeeded()
                 }
             }
-            .onChange(of: env.cameraReplyContext?.id) { _, newId in
-                if newId != nil {
-                    showCameraSheet = true
-                }
+            .onChange(of: env.activeUserId) { _, _ in
+                momentVideoSession.invalidate()
+                fullScreenMoment = nil
+            }
+            .onChange(of: env.couple?.id) { _, _ in
+                momentVideoSession.invalidate()
+                fullScreenMoment = nil
+            }
+            .onChange(of: env.couple?.pairVersion) { _, _ in
+                momentVideoSession.invalidate()
+                fullScreenMoment = nil
+                visibilityGate.reset()
+                primaryImageLoadedMomentId = nil
             }
             .onChange(of: env.selectedTab) { _, tab in
+                showReactionPicker = false
                 if tab == .capture {
                     consumePendingCameraLaunchIfNeeded()
                     restartSeenLoop()
@@ -360,12 +476,38 @@ public struct CaptureTabView: View {
                     stopSeenLoop()
                 }
             }
+            .onChange(of: availableMomentIds) { _, ids in
+                if let playingMomentId = momentVideoSession.momentId, !ids.contains(playingMomentId) {
+                    if let mediaId = momentVideoSession.mediaId {
+                        env.purgeMomentMediaCache(mediaId: mediaId)
+                    }
+                    momentVideoSession.invalidate(momentId: playingMomentId)
+                }
+                if let openMoment = fullScreenMoment, !ids.contains(openMoment.id) {
+                    fullScreenMoment = nil
+                }
+            }
             .onChange(of: env.selectedHomeMomentId) { _, newId in
                 feedInteractionRevision &+= 1
                 primaryImageLoadedMomentId = nil
                 primaryVisibleFraction = 0
                 unseenJumpError = nil
                 visibilityGate.reset()
+            }
+            .onChange(of: selectedMoment?.mediaId) { _, mediaId in
+                if momentVideoSession.mediaId != mediaId {
+                    if let previousMediaId = momentVideoSession.mediaId {
+                        env.purgeMomentMediaCache(mediaId: previousMediaId)
+                    }
+                    momentVideoSession.invalidate()
+                    primaryImageLoadedMomentId = nil
+                }
+            }
+            .onChange(of: env.appLock.isUnlocked) { _, unlocked in
+                guard !unlocked, let mediaId = momentVideoSession.mediaId else { return }
+                momentVideoSession.invalidate()
+                env.purgeMomentMediaCache(mediaId: mediaId)
+                primaryImageLoadedMomentId = nil
             }
             .onChange(of: isReplyFocused) { _, focused in
                 if focused {
@@ -377,7 +519,7 @@ public struct CaptureTabView: View {
     }
 
     private func consumePendingCameraLaunchIfNeeded() {
-        if env.pendingOpenCameraSheet || env.cameraReplyContext != nil {
+        if env.pendingOpenCameraSheet {
             feedInteractionRevision &+= 1
             env.pendingOpenCameraSheet = false
             showCameraSheet = true
@@ -402,6 +544,7 @@ public struct CaptureTabView: View {
                     UsTwoHaptics.light()
                     isReplyFocused = false
                     UsTwoKeyboard.dismiss()
+                    showReactionPicker = false
                     if !isGridMode {
                         visibilityGate.reset()
                         primaryVisibleFraction = 0
@@ -526,6 +669,7 @@ public struct CaptureTabView: View {
     private func setMomentFilter(_ selection: MomentFilter) {
         let matching = moments(matching: selection)
         let currentId = env.selectedHomeMomentId
+        showReactionPicker = false
         feedInteractionRevision &+= 1
         withAnimation(.easeInOut(duration: 0.18)) { filter = selection }
         if let currentId, matching.contains(where: { $0.id == currentId }) { return }
@@ -583,32 +727,6 @@ public struct CaptureTabView: View {
 
                         locketCaption(for: moment)
 
-                        // 3. Inline Reaction Bar (optional)
-                        if showReactionPicker {
-                            HStack(spacing: 8) {
-                                ForEach(reactionChoices, id: \.self) { emoji in
-                                    Button {
-                                        showReactionPicker = false
-                                        UsTwoHaptics.light()
-                                        Task { await sendMomentReaction(emoji, for: moment) }
-                                    } label: {
-                                        Text(emoji)
-                                            .font(.title3)
-                                            .frame(width: 40, height: 40)
-                                            .background(UsTwoTheme.surface)
-                                            .clipShape(Circle())
-                                            .overlay(Circle().stroke(UsTwoTheme.divider, lineWidth: 1))
-                                    }
-                                    .buttonStyle(.plain)
-                                }
-                                Spacer()
-                            }
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 6)
-                            .background(UsTwoTheme.surfaceElevated)
-                            .clipShape(Capsule())
-                        }
-
                         if let inlineReplyError {
                             Text(inlineReplyError)
                                 .font(.caption)
@@ -636,6 +754,24 @@ public struct CaptureTabView: View {
                 .refreshable {
                     await env.refreshDelta()
                 }
+                .overlay {
+                    if showReactionPicker {
+                        GeometryReader { pickerGeometry in
+                            Color.clear
+                                .contentShape(Rectangle())
+                                .onTapGesture {
+                                    withAnimation(.easeOut(duration: 0.14)) { showReactionPicker = false }
+                                }
+                                .accessibilityHidden(true)
+                            reactionPicker(for: moment)
+                                .position(
+                                    x: pickerGeometry.size.width / 2,
+                                    y: max(34, pickerGeometry.size.height - 34)
+                                )
+                        }
+                        .transition(.scale(scale: 0.88).combined(with: .opacity))
+                    }
+                }
                 .safeAreaInset(edge: .bottom, spacing: 0) {
                     locketBottomDock(for: moment)
                 }
@@ -650,7 +786,6 @@ public struct CaptureTabView: View {
                         subtitle: "Chụp một tấm ảnh để bắt đầu album của hai đứa.",
                         actionTitle: "Chụp ảnh"
                     ) {
-                        env.cameraReplyContext = nil
                         showCameraSheet = true
                     }
                     .padding(.top, 56)
@@ -663,25 +798,67 @@ public struct CaptureTabView: View {
         }
     }
 
+    @ViewBuilder
     private func locketHeroCard(moment: MomentItem, side: CGFloat) -> some View {
         let reactions = Array((env.momentReactions[moment.id] ?? [:]).values)
 
-        return ZStack {
-            MomentImageView(
-                moment: moment,
-                contentMode: .fill,
-                autoplayVideo: true,
-                isVideoActive: env.selectedTab == .capture && fullScreenMoment == nil && !showCameraSheet,
-                requiresFullResolutionForLoad: true
-            ) { loaded in
-                if loaded {
-                    primaryImageLoadedMomentId = moment.id
-                } else if primaryImageLoadedMomentId == moment.id {
-                    primaryImageLoadedMomentId = nil
+        let media = Group {
+            if moment.mediaKind?.lowercased() == "video" {
+                MomentInlineVideoView(
+                    moment: moment,
+                    session: momentVideoSession,
+                    isActive: env.selectedTab == .capture && fullScreenMoment == nil && !showCameraSheet
+                        && primaryVisibleFraction >= 0.60 && scenePhase == .active && env.appLock.isUnlocked,
+                    onFirstFrameReady: { primaryImageLoadedMomentId = moment.id },
+                    onOpenFullScreen: {
+                        feedInteractionRevision &+= 1
+                        fullScreenMoment = moment
+                    },
+                    onDoubleTap: { Task { await sendMomentReaction("❤️", for: moment) } },
+                    onSwipe: { stepMoment(delta: $0) }
+                )
+                .frame(width: side, height: side)
+            } else {
+                MomentImageView(
+                    moment: moment,
+                    contentMode: .fill,
+                    autoplayVideo: false,
+                    isVideoActive: false,
+                    requiresFullResolutionForLoad: true
+                ) { loaded in
+                    if loaded {
+                        primaryImageLoadedMomentId = moment.id
+                    } else if primaryImageLoadedMomentId == moment.id {
+                        primaryImageLoadedMomentId = nil
+                    }
                 }
+                .frame(width: side, height: side)
+                .contentShape(Rectangle())
+                .gesture(
+                    TapGesture(count: 2)
+                        .exclusively(before: TapGesture(count: 1))
+                        .onEnded { result in
+                            switch result {
+                            case .first: Task { await sendMomentReaction("❤️", for: moment) }
+                            case .second:
+                                feedInteractionRevision &+= 1
+                                fullScreenMoment = moment
+                            @unknown default: break
+                            }
+                        }
+                )
+                .simultaneousGesture(
+                    DragGesture(minimumDistance: 36, coordinateSpace: .local)
+                        .onEnded { val in
+                            guard abs(val.translation.width) > abs(val.translation.height) * 1.2 else { return }
+                            stepMoment(delta: val.translation.width < 0 ? 1 : -1)
+                        }
+                )
             }
-            .id(moment.id)
-            .frame(width: side, height: side)
+        }
+
+        ZStack {
+            media
 
             if !reactions.isEmpty {
                 VStack {
@@ -714,30 +891,15 @@ public struct CaptureTabView: View {
         .contentShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Khoảnh khắc của \(moment.senderId == env.activeUserId ? "Bạn" : env.partnerDisplayLabel), \(momentTimestamp(moment.createdAt))")
-        .accessibilityHint("Chạm để xem toàn màn hình, chạm hai lần để thả tim, vuốt ngang để chuyển khoảnh khắc")
+        .accessibilityHint(moment.mediaKind?.lowercased() == "video"
+            ? "Nút phát, tua và âm thanh nằm trong video. Chạm ngoài điều khiển để xem toàn màn hình."
+            : "Chạm để xem toàn màn hình, chạm hai lần để thả tim, vuốt ngang để chuyển khoảnh khắc")
         .accessibilityAddTraits(.isButton)
         .background {
             GeometryReader { geometry in
                 Color.clear.preference(key: CaptureHeroFramePreferenceKey.self, value: geometry.frame(in: .named("captureMomentFeed")))
             }
         }
-        .highPriorityGesture(
-            TapGesture(count: 2).onEnded {
-                UsTwoHaptics.light()
-                Task { await sendMomentReaction("❤️", for: moment) }
-            }
-        )
-        .onTapGesture(count: 1) {
-            feedInteractionRevision &+= 1
-            fullScreenMoment = moment
-        }
-        .gesture(
-            DragGesture(minimumDistance: 36, coordinateSpace: .local)
-                .onEnded { val in
-                    guard abs(val.translation.width) > abs(val.translation.height) * 1.2 else { return }
-                    stepMoment(delta: val.translation.width < 0 ? 1 : -1)
-                }
-        )
     }
 
     private func locketAuthorRow(for moment: MomentItem) -> some View {
@@ -749,6 +911,7 @@ public struct CaptureTabView: View {
             Button {
                 if !isMine {
                     feedInteractionRevision &+= 1
+                    showReactionPicker = false
                     showPartnerDetailSheet = true
                 }
             } label: {
@@ -787,7 +950,7 @@ public struct CaptureTabView: View {
                         UsTwoHaptics.light()
                         pendingDeleteMoment = moment
                     } label: {
-                        Label("Xóa khoảnh khắc", systemImage: "trash")
+                        Label("Thu hồi khoảnh khắc", systemImage: "arrow.uturn.backward")
                     }
                 } else {
                     Button {
@@ -900,9 +1063,15 @@ public struct CaptureTabView: View {
             if isPartnerMoment {
                 HStack(spacing: 8) {
                     let myReaction = env.activeUserId.flatMap { env.momentReactions[moment.id]?[$0] }
-                    Image(systemName: myReaction == "❤️" ? "heart.fill" : "heart")
-                        .font(.system(size: 24, weight: .regular))
-                        .foregroundStyle(myReaction == "❤️" ? UsTwoTheme.accent : UsTwoTheme.textPrimary)
+                    Group {
+                        if let myReaction, myReaction != "❤️" {
+                            Text(myReaction).font(.system(size: 24))
+                        } else {
+                            Image(systemName: myReaction == "❤️" ? "heart.fill" : "heart")
+                                .font(.system(size: 24, weight: .regular))
+                                .foregroundStyle(myReaction == "❤️" ? UsTwoTheme.accent : UsTwoTheme.textPrimary)
+                        }
+                    }
                         .frame(width: 44, height: 44)
                         .contentShape(Rectangle())
                         .gesture(
@@ -936,9 +1105,10 @@ public struct CaptureTabView: View {
                         }
 
                     HStack(spacing: 4) {
-                        TextField("Trả lời \(env.partnerDisplayLabel)…", text: draftBinding)
+                        TextField("Trả lời \(env.partnerDisplayLabel)…", text: draftBinding, axis: .vertical)
                             .font(.subheadline)
                             .foregroundStyle(UsTwoTheme.textPrimary)
+                            .lineLimit(1...3)
                             .focused($isReplyFocused)
                             .submitLabel(.send)
                             .onSubmit {
@@ -981,6 +1151,32 @@ public struct CaptureTabView: View {
         .background(UsTwoTheme.background)
     }
 
+    private func reactionPicker(for moment: MomentItem) -> some View {
+        HStack(spacing: 0) {
+            ForEach(reactionChoices, id: \.self) { emoji in
+                Button {
+                    withAnimation(.easeOut(duration: 0.14)) { showReactionPicker = false }
+                    UsTwoHaptics.light()
+                    Task { await sendMomentReaction(emoji, for: moment) }
+                } label: {
+                    Text(emoji)
+                        .font(.system(size: 29))
+                        .frame(width: 44, height: 48)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Gửi cảm xúc \(emoji)")
+            }
+        }
+        .padding(.horizontal, 7)
+        .padding(.vertical, 4)
+        .background(UsTwoTheme.surfaceElevated, in: Capsule())
+        .overlay(Capsule().stroke(UsTwoTheme.divider.opacity(0.7), lineWidth: 0.7))
+        .shadow(color: .black.opacity(0.12), radius: 12, y: 4)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Chọn cảm xúc")
+    }
+
     // MARK: - Locket 3-Column History Grid
 
     private var locketHistoryGrid: some View {
@@ -996,45 +1192,164 @@ public struct CaptureTabView: View {
                 ScrollView {
                     UsTwoEmptyStateView(
                         icon: "photo.on.rectangle",
-                        title: "Chưa có khoảnh khắc nào",
-                        subtitle: "Bấm nút chụp bên dưới để lưu lại khoảnh khắc đầu tiên."
+                        title: filter == .all ? "Chưa có khoảnh khắc nào" : (filter == .mine ? "Bạn chưa đăng khoảnh khắc" : "Người ấy chưa đăng khoảnh khắc"),
+                        subtitle: filter == .all
+                            ? "Chụp một tấm ảnh để lưu lại kỷ niệm của hai đứa."
+                            : (filter == .mine ? "Chụp ảnh đầu tiên để lưu lại khoảnh khắc của bạn." : "Chọn Tất cả để xem những khoảnh khắc của hai bạn.")
                     )
                     .padding(.top, 60)
+                    if filter == .partner {
+                        Button("Xem tất cả") { filter = .all }
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(UsTwoTheme.accent)
+                            .frame(maxWidth: .infinity)
+                    } else if filter == .mine {
+                        Button("Chụp ảnh đầu tiên") {
+                            UsTwoHaptics.medium()
+                            feedInteractionRevision &+= 1
+                            showCameraSheet = true
+                        }
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(UsTwoTheme.accent)
+                        .frame(maxWidth: .infinity)
+                    }
+                    if env.ownMomentHistoryLoadError != nil {
+                        Button("Thử tải lại") { Task { await env.loadMoreOwnMoments() } }
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(UsTwoTheme.accent)
+                            .frame(maxWidth: .infinity)
+                    }
                 }
             } else {
-                ScrollView(showsIndicators: false) {
-                    LazyVGrid(columns: cols, spacing: 6) {
-                        ForEach(items) { item in
-                            let isUnseen = item.senderId != env.activeUserId && !env.seenMomentIds.contains(item.id)
-                            Button {
-                                UsTwoHaptics.light()
-                                env.selectedHomeMomentId = item.id
-                                withAnimation(UsTwoTheme.quickAnimation) {
-                                    isGridMode = false
-                                }
-                            } label: {
-                                ZStack(alignment: .topTrailing) {
-                                    MomentImageView(moment: item, contentMode: .fill, autoplayVideo: false)
-                                        .aspectRatio(1, contentMode: .fit)
-                                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                                    if isUnseen {
-                                        Circle()
-                                            .fill(UsTwoTheme.accent)
-                                            .frame(width: 9, height: 9)
-                                            .overlay(Circle().stroke(.white, lineWidth: 1.5))
-                                            .padding(6)
+                ScrollViewReader { proxy in
+                    ScrollView(showsIndicators: false) {
+                        LazyVStack(alignment: .leading, spacing: 16) {
+                            ForEach(historySections) { section in
+                                VStack(alignment: .leading, spacing: 8) {
+                                    Text(section.title)
+                                        .font(.headline.weight(.semibold))
+                                        .foregroundStyle(UsTwoTheme.textPrimary)
+                                        .padding(.horizontal, 1)
+
+                                    LazyVGrid(columns: cols, spacing: 6) {
+                                        ForEach(section.moments) { item in
+                                            let isUnseen = item.senderId != env.activeUserId && !env.seenMomentIds.contains(item.id)
+                                            Button {
+                                                UsTwoHaptics.light()
+                                                env.selectedHomeMomentId = item.id
+                                                withAnimation(UsTwoTheme.quickAnimation) {
+                                                    isGridMode = false
+                                                }
+                                            } label: {
+                                                ZStack(alignment: .topTrailing) {
+                                                    MomentImageView(moment: item, contentMode: .fill, autoplayVideo: false)
+                                                        .frame(maxWidth: .infinity)
+                                                        .aspectRatio(1, contentMode: .fill)
+                                                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                                                    if item.mediaKind == "video" {
+                                                        HStack(spacing: 4) {
+                                                            Image(systemName: "video.fill")
+                                                                .font(.system(size: 9, weight: .bold))
+                                                            if let duration = item.durationSeconds {
+                                                                Text(videoDurationLabel(duration))
+                                                                    .font(.system(size: 10, weight: .semibold).monospacedDigit())
+                                                            }
+                                                        }
+                                                        .foregroundStyle(.white)
+                                                        .padding(6)
+                                                        .background(.black.opacity(0.55), in: Capsule())
+                                                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+                                                        .padding(6)
+                                                    }
+                                                    if isUnseen {
+                                                        Circle()
+                                                            .fill(UsTwoTheme.accent)
+                                                            .frame(width: 9, height: 9)
+                                                            .overlay(Circle().stroke(.white, lineWidth: 1.5))
+                                                            .padding(6)
+                                                    }
+                                                    if item.id == env.selectedHomeMomentId {
+                                                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                                            .stroke(UsTwoTheme.accent, lineWidth: 2)
+                                                            .padding(1)
+                                                            .allowsHitTesting(false)
+                                                    }
+                                                }
+                                            }
+                                            .buttonStyle(.plain)
+                                            .id(item.id)
+                                            .accessibilityLabel("Khoảnh khắc, \(momentTimestamp(item.createdAt))\(isUnseen ? ", chưa xem" : "")")
+                                            .onAppear {
+                                                if filter != .mine,
+                                                   item.id == env.partnerMoments.last?.id,
+                                                   env.hasMorePartnerMoments,
+                                                   !env.isLoadingPartnerMomentsPage,
+                                                   env.partnerMomentHistoryLoadError == nil {
+                                                    Task { await env.loadMorePartnerMoments() }
+                                                }
+                                                if item.id == oldestLoadedOwnMomentId,
+                                                   env.hasMoreOwnMoments,
+                                                   !env.isLoadingOwnMomentsPage,
+                                                   env.ownMomentHistoryLoadError == nil {
+                                                    Task { await env.loadMoreOwnMoments() }
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }
-                            .buttonStyle(.plain)
+                            if filter != .mine && env.hasMorePartnerMoments {
+                                if env.isLoadingPartnerMomentsPage {
+                                    ProgressView()
+                                        .frame(maxWidth: .infinity)
+                                        .padding(.vertical, 14)
+                                } else if env.partnerMomentHistoryLoadError != nil {
+                                    Button("Tải thêm khoảnh khắc") {
+                                        Task { await env.loadMorePartnerMoments() }
+                                    }
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(UsTwoTheme.accent)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 14)
+                                }
+                            }
+                            if env.hasMoreOwnMoments {
+                                if env.isLoadingOwnMomentsPage {
+                                    ProgressView()
+                                        .frame(maxWidth: .infinity)
+                                        .padding(.vertical, 14)
+                                } else if env.ownMomentHistoryLoadError != nil {
+                                    Button("Tải thêm khoảnh khắc của bạn") {
+                                        Task { await env.loadMoreOwnMoments() }
+                                    }
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(UsTwoTheme.accent)
+                                    .frame(maxWidth: .infinity)
+                                    .padding(.vertical, 14)
+                                }
+                            }
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.top, 4)
+                        .padding(.bottom, 96)
+                    }
+                    .onAppear {
+                        if let selected = env.selectedHomeMomentId, items.contains(where: { $0.id == selected }) {
+                            proxy.scrollTo(selected, anchor: .center)
                         }
                     }
-                    .padding(.horizontal, 14)
-                    .padding(.bottom, 96)
+                    .onChange(of: filter) { _, _ in
+                        guard let firstId = historySections.first?.moments.first?.id else { return }
+                        withAnimation(UsTwoTheme.quickAnimation) { proxy.scrollTo(firstId, anchor: .top) }
+                    }
+                    .refreshable { await env.refreshDelta() }
                 }
-                .refreshable {
-                    await env.refreshDelta()
-                }
+            }
+            .task(id: filter) {
+                guard filter != .partner,
+                      !filteredMoments.contains(where: { $0.senderId == env.activeUserId }),
+                      env.hasMoreOwnMoments else { return }
+                await env.loadMoreOwnMoments()
             }
 
             // Floating Locket Capture Button over History Grid
@@ -1047,9 +1362,9 @@ public struct CaptureTabView: View {
         Button {
             UsTwoHaptics.medium()
             feedInteractionRevision &+= 1
+            showReactionPicker = false
             isReplyFocused = false
             UsTwoKeyboard.dismiss()
-            env.cameraReplyContext = nil
             showCameraSheet = true
         } label: {
             ZStack {
@@ -1080,6 +1395,8 @@ public struct CaptureTabView: View {
         }
         inlineReplyError = nil
         showReactionPicker = false
+        showBurstAnimation = false
+        burstEmoji = nil
     }
 
     private func restartSeenLoop() {
@@ -1139,7 +1456,15 @@ public struct CaptureTabView: View {
         return "\(dateFormatter.string(from: date)) · \(time)"
     }
 
+    private func videoDurationLabel(_ duration: Double) -> String {
+        let seconds = max(0, Int(duration.rounded(.up)))
+        return String(format: "%d:%02d", seconds / 60, seconds % 60)
+    }
+
     private func sendMomentReaction(_ emoji: String, for moment: MomentItem) async {
+        guard !reactingMomentIds.contains(moment.id) else { return }
+        reactingMomentIds.insert(moment.id)
+        defer { reactingMomentIds.remove(moment.id) }
         burstEmoji = emoji
         withAnimation(.spring(response: 0.32, dampingFraction: 0.58)) {
             showBurstAnimation = true
@@ -1194,14 +1519,31 @@ public struct CaptureTabView: View {
         switch outcome {
         case .confirmed:
             UsTwoHaptics.success()
-            env.draftRepliesByMomentId.removeValue(forKey: moment.id)
+            if env.draftRepliesByMomentId[moment.id] == rawDraft {
+                env.draftRepliesByMomentId.removeValue(forKey: moment.id)
+            }
             await env.refreshDelta()
-            if let replyTargetMsgId { env.focusedMessageId = replyTargetMsgId }
+            showReplyToast("Đã gửi trả lời khoảnh khắc.", clientId: outbox.clientId)
         case .queuedOffline:
-            env.draftRepliesByMomentId.removeValue(forKey: moment.id)
-            env.globalBannerMessage = "Đã lưu trả lời vào hàng đợi — sẽ tự gửi khi có mạng."
+            if env.draftRepliesByMomentId[moment.id] == rawDraft {
+                env.draftRepliesByMomentId.removeValue(forKey: moment.id)
+            }
+            showReplyToast("Đã lưu trả lời — sẽ gửi khi có mạng.", clientId: outbox.clientId)
         case .failed(let msg):
             inlineReplyError = "Chưa gửi được: \(msg)"
+        }
+    }
+
+    private func showReplyToast(_ text: String, clientId: String) {
+        replyToastText = text
+        replyToastClientId = clientId
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(5))
+            guard replyToastClientId == clientId else { return }
+            withAnimation(UsTwoTheme.quickAnimation) {
+                replyToastText = nil
+                replyToastClientId = nil
+            }
         }
     }
 }
@@ -1217,6 +1559,10 @@ private struct LocketCameraModalView: View {
     @State private var capturedVideoURL: URL?
     @State private var capturedVideoData: Data?
     @State private var capturedVideoDuration: Double = 0
+    @State private var importedVideoSourceURL: URL?
+    @State private var importedTrimStart = 0.0
+    @State private var importedTrimEnd = 0.0
+    @State private var showVideoTrimEditor = false
     @State private var isProcessingVideo = false
     @State private var captureMode: CaptureMediaMode = .photo
     @State private var selectedPhotoItem: PhotosPickerItem?
@@ -1225,6 +1571,8 @@ private struct LocketCameraModalView: View {
     @State private var captionColorHex: String = "#FFFFFF"
     @State private var selectedFilter: PhotoFilterPreset = .original
     @State private var filteredPreviewImage: UIImage?
+    @State private var latestLibraryThumbnail: UIImage?
+    @State private var screenFlashActive = false
     @State private var cropScale: CGFloat = 1.0
     @State private var cropBaseScale: CGFloat = 1.0
     @State private var cropOffset: CGSize = .zero
@@ -1232,13 +1580,14 @@ private struct LocketCameraModalView: View {
     @State private var cropViewportSide: CGFloat = 340
     @State private var isAdjustingCrop = false
     @State private var isPreviewVideoMuted = false
-    @State private var sendDestination: SendDestination = .moment
     @State private var allowWidget = true // Default ON for moments (user preference: always show on widget, no toggle clutter)
-    @State private var isOneTime = false
     @State private var timerSeconds = 0
     @State private var countdownRemaining = 0
     @State private var countdownTask: Task<Void, Never>?
-    @State private var showGridLines = true
+    @AppStorage("ustwo.capture.showThirdsGrid") private var showGridLines = false
+    @State private var quickVideoWasStarted = false
+    @State private var isQuickVideoCapture = false
+    @State private var didRecognizeLongPress = false
     @State private var pinchStartZoom: CGFloat? = nil
     @State private var focusIndicatorPoint: CGPoint? = nil
     @State private var showExposureSlider = false
@@ -1258,12 +1607,6 @@ private struct LocketCameraModalView: View {
         var labelVi: String { self == .photo ? "Ảnh" : "Video" }
     }
 
-    enum SendDestination: String, CaseIterable, Identifiable {
-        case moment
-        case chatOnly
-        var id: String { rawValue }
-    }
-
     public var body: some View {
         NavigationStack {
             Group {
@@ -1276,27 +1619,32 @@ private struct LocketCameraModalView: View {
                 }
             }
             .toolbar(.hidden, for: .navigationBar)
-            .usTwoKeyboardDismissToolbar(label: "Xong")
-            .onAppear {
-                if env.cameraReplyContext != nil {
-                    sendDestination = .chatOnly
-                    allowWidget = false
+            .usTwoKeyboardDismissToolbar(label: "Ẩn")
+            .navigationDestination(isPresented: $showVideoTrimEditor) {
+                if let sourceURL = importedVideoSourceURL {
+                    VideoTrimEditorView(
+                        sourceURL: sourceURL,
+                        initialStartTime: importedTrimEnd > importedTrimStart ? importedTrimStart : nil,
+                        initialEndTime: importedTrimEnd > importedTrimStart ? importedTrimEnd : nil,
+                        onComplete: { processed, selection in
+                            installTrimmedVideo(processed, selection: selection)
+                        }
+                    )
                 } else {
-                    sendDestination = .moment
-                    allowWidget = true
+                    EmptyView()
                 }
+            }
+            .onAppear {
+                allowWidget = true
+                loadLatestLibraryThumbnail()
                 if capturedData == nil && capturedVideoURL == nil {
                     Task { await camera.checkAndStart() }
                 }
             }
-            .onDisappear {
-                cancelCountdown()
-                camera.stop()
-            }
-            .onChange(of: env.cameraReplyContext?.id) { _, newId in
-                if newId != nil {
-                    sendDestination = .chatOnly
-                    allowWidget = false
+            .onChange(of: showVideoTrimEditor) { _, isShowing in
+                if !isShowing && capturedVideoURL == nil && capturedData == nil {
+                    releaseImportedVideoSource()
+                    Task { await camera.checkAndStart() }
                 }
             }
             .onChange(of: scenePhase) { _, phase in
@@ -1319,49 +1667,28 @@ private struct LocketCameraModalView: View {
                 Task {
                     let isVideoItem = item.supportedContentTypes.contains { $0.conforms(to: .movie) || $0.conforms(to: .video) }
                     if isVideoItem {
-                        isProcessingVideo = true
-                        sendError = nil
-                        camera.stop()
-                        if let picked = try? await item.loadTransferable(type: PickedVideoTransferable.self),
-                           let processed = await CameraMediaProcessor.processVideo(inputURL: picked.url, maxDurationSeconds: 15.0) {
-                            try? FileManager.default.removeItem(at: picked.url)
-                            let previewURL = FileManager.default.temporaryDirectory
-                                .appendingPathComponent("ustwo_prev_\(UUID().uuidString.lowercased()).mp4")
-                            try? processed.mp4Data.write(to: previewURL, options: .atomic)
-                            capturedVideoURL = previewURL
-                            capturedVideoData = processed.mp4Data
-                            capturedVideoDuration = processed.durationSeconds
-                            capturedData = nil
-                            pendingClientId = nil
-                            isQueuedOfflineNotice = false
-                        } else {
-                            sendError = "Không thể xử lý video (tối đa 15 giây, dưới 25 MB)."
-                            await camera.checkAndStart()
-                        }
-                        isProcessingVideo = false
-                    } else if let data = try? await item.loadTransferable(type: Data.self) {
-                        capturedData = data
-                        capturedVideoURL = nil
-                        capturedVideoData = nil
-                        selectedFilter = .original
-                        filteredPreviewImage = nil
-                        resetCropState()
-                        pendingClientId = nil
-                        sendError = nil
-                        isQueuedOfflineNotice = false
-                        camera.stop()
+                        await importLibraryVideo(item)
+                    } else {
+                        await importLibraryPhoto(item)
                     }
                     selectedPhotoItem = nil
                 }
             }
         }
+        .onDisappear {
+            cancelCountdown()
+            screenFlashActive = false
+            camera.stop()
+            if let capturedVideoURL { try? FileManager.default.removeItem(at: capturedVideoURL) }
+            releaseImportedVideoSource()
+        }
     }
 
-    // MARK: - V6 Pure Black Camera (03-Chup.png)
+    // MARK: - C10–C12 Light Camera
 
     private var cameraViewfinderView: some View {
         ZStack {
-            Color.black.ignoresSafeArea()
+            UsTwoTheme.background.ignoresSafeArea()
 
             VStack(spacing: 0) {
                 // Top camera bar: Close · Flash · Ảnh/Video Menu · Timer
@@ -1370,14 +1697,13 @@ private struct LocketCameraModalView: View {
                         UsTwoHaptics.light()
                         cancelCountdown()
                         camera.stop()
-                        env.cameraReplyContext = nil
                         onClose()
                     } label: {
                         Image(systemName: "xmark")
                             .font(.system(size: 18, weight: .semibold))
-                            .foregroundStyle(.white)
+                            .foregroundStyle(UsTwoTheme.textPrimary)
                             .frame(width: 40, height: 40)
-                            .background(Color.white.opacity(0.14))
+                            .background(UsTwoTheme.surfaceElevated)
                             .clipShape(Circle())
                     }
                     .disabled(camera.isRecordingVideo || isProcessingVideo)
@@ -1395,9 +1721,10 @@ private struct LocketCameraModalView: View {
                                     .font(.caption2.weight(.semibold))
                             }
                         }
-                        .foregroundStyle(camera.flashMode == .on ? .yellow : (camera.flashMode == .auto ? UsTwoTheme.cameraActiveTint : .white))
+                        .foregroundStyle(camera.flashMode == .on ? UsTwoTheme.accent : (camera.flashMode == .auto ? UsTwoTheme.accent : UsTwoTheme.textPrimary))
                         .frame(minWidth: 40, minHeight: UsTwoTheme.minTouchSize)
                     }
+                    .disabled(captureMode == .video || camera.isStartingVideo || camera.isRecordingVideo || camera.isCapturingPhoto || countdownRemaining > 0 || isProcessingVideo)
                     .accessibilityLabel(flashAccessibilityLabel)
 
                     Spacer()
@@ -1409,7 +1736,6 @@ private struct LocketCameraModalView: View {
                             Label(showGridLines ? "Ẩn lưới 1/3" : "Hiện lưới 1/3", systemImage: "grid")
                         }
                         Button {
-                            env.cameraReplyContext = nil
                             onClose()
                             env.navigateToUs(.duoPhoto)
                         } label: {
@@ -1422,7 +1748,7 @@ private struct LocketCameraModalView: View {
                             Image(systemName: "chevron.down")
                                 .font(.system(size: 11, weight: .semibold))
                         }
-                        .foregroundStyle(.white)
+                        .foregroundStyle(UsTwoTheme.textPrimary)
                         .frame(minHeight: UsTwoTheme.minTouchSize)
                     }
                     .accessibilityLabel("Chế độ chụp và lối tắt Ảnh đôi")
@@ -1448,10 +1774,11 @@ private struct LocketCameraModalView: View {
                                     .monospacedDigit()
                             }
                         }
-                        .foregroundStyle(timerSeconds > 0 ? UsTwoTheme.cameraActiveTint : .white)
+                        .foregroundStyle(timerSeconds > 0 ? UsTwoTheme.accent : UsTwoTheme.textPrimary)
                         .frame(minWidth: UsTwoTheme.minTouchSize, minHeight: UsTwoTheme.minTouchSize)
                     }
                     .accessibilityLabel(timerSeconds == 0 ? "Bật hẹn giờ chụp" : "Hẹn giờ \(timerSeconds) giây")
+                    .disabled(captureMode == .video || camera.isStartingVideo || camera.isRecordingVideo || camera.isCapturingPhoto)
                 }
                 .padding(.horizontal, 16)
                 #if USTWO_PREVIEW
@@ -1460,39 +1787,11 @@ private struct LocketCameraModalView: View {
                 .padding(.top, 6)
                 #endif
 
-                // Reply-Camera Banner when launched from Home's circular camera button (V6-08)
-                if let replyMoment = env.cameraReplyContext {
-                    HStack(spacing: 10) {
-                        MomentImageView(moment: replyMoment)
-                            .frame(width: 30, height: 30)
-                            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                        Text("Chụp đáp ảnh của \(env.partnerDisplayLabel)")
-                            .font(.caption.weight(.medium))
-                            .foregroundStyle(.white)
-                            .lineLimit(1)
-                        Spacer()
-                        Button("Hủy") {
-                            let targetId = replyMoment.id
-                            env.cameraReplyContext = nil
-                            env.selectedHomeMomentId = targetId
-                            onClose()
-                        }
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(UsTwoTheme.cameraActiveTint)
-                    }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 6)
-                    .background(Color.white.opacity(0.12))
-                    .clipShape(Capsule())
-                    .padding(.horizontal, 14)
-                    .padding(.bottom, 8)
-                }
-
                 Spacer(minLength: 8)
 
                 // Exact 1:1 square Locket-style viewfinder — what you frame inside this box is 100% what gets uploaded!
                 ZStack(alignment: .bottom) {
-                    if camera.isAuthorized && camera.isCameraHardwareAvailable {
+                    if camera.isCameraReady || camera.isSwitchingCamera {
                         CameraPreviewRepresentable(
                             session: camera.session,
                             onTapFocus: { devicePoint, viewPoint in
@@ -1501,6 +1800,12 @@ private struct LocketCameraModalView: View {
                                 showFocusReticle(at: viewPoint)
                             },
                             onDoubleTapFlip: {
+                                guard countdownRemaining == 0,
+                                      !camera.isSwitchingCamera,
+                                      !camera.isStartingVideo,
+                                      !camera.isRecordingVideo,
+                                      !camera.isCapturingPhoto,
+                                      !isProcessingVideo else { return }
                                 UsTwoHaptics.light()
                                 camera.flipCamera()
                             }
@@ -1578,7 +1883,7 @@ private struct LocketCameraModalView: View {
                     }
 
                     // Bottom viewfinder controls: Exposure slider (on tap focus) + Multi-lens Zoom pill bar (0.5× · 1× · 2× · 3×)
-                    if (camera.isAuthorized && camera.isCameraHardwareAvailable) || isPreviewSimulatorFallbackAllowed {
+                    if camera.isCameraReady || isPreviewSimulatorFallbackAllowed {
                         VStack(spacing: 10) {
                             if showExposureSlider {
                                 HStack(spacing: 8) {
@@ -1593,7 +1898,7 @@ private struct LocketCameraModalView: View {
                                                 scheduleFocusReticleHide()
                                             }
                                         ),
-                                        in: -2.0...2.0
+                                        in: Double(camera.minExposureBias)...Double(camera.maxExposureBias)
                                     )
                                     .tint(.yellow)
                                     .frame(width: 150)
@@ -1673,7 +1978,7 @@ private struct LocketCameraModalView: View {
                     ForEach(CaptureMediaMode.allCases) { mode in
                         let active = captureMode == mode
                         Button {
-                            guard !camera.isRecordingVideo else { return }
+                            guard !camera.isRecordingVideo, !camera.isStartingVideo, !camera.isSwitchingCamera else { return }
                             UsTwoHaptics.light()
                             withAnimation(.easeInOut(duration: 0.16)) {
                                 captureMode = mode
@@ -1681,40 +1986,68 @@ private struct LocketCameraModalView: View {
                         } label: {
                             Text(mode.labelVi)
                                 .font(.system(size: 13.5, weight: active ? .bold : .medium))
-                                .foregroundStyle(active ? .black : .white.opacity(0.8))
+                                .foregroundStyle(active ? UsTwoTheme.onAccent : UsTwoTheme.textPrimary.opacity(0.8))
                                 .padding(.horizontal, 16)
                                 .padding(.vertical, 6)
-                                .background(active ? Color.white : Color.clear)
+                                .background(active ? UsTwoTheme.accent : Color.clear)
                                 .clipShape(Capsule())
                         }
                         .buttonStyle(.plain)
                     }
                 }
                 .padding(3)
-                .background(Color.white.opacity(0.14))
+                .background(UsTwoTheme.surfaceElevated)
+                .overlay(Capsule().stroke(UsTwoTheme.divider, lineWidth: 1))
                 .clipShape(Capsule())
+                .contentShape(Capsule())
+                .gesture(
+                    DragGesture(minimumDistance: 24)
+                        .onEnded { value in
+                            guard abs(value.translation.width) > abs(value.translation.height),
+                                  !camera.isRecordingVideo,
+                                  !camera.isStartingVideo,
+                                  !isProcessingVideo,
+                                  countdownRemaining == 0 else { return }
+                            let nextMode: CaptureMediaMode = value.translation.width < 0 ? .video : .photo
+                            guard captureMode != nextMode else { return }
+                            UsTwoHaptics.light()
+                            withAnimation(.easeInOut(duration: 0.16)) { captureMode = nextMode }
+                        }
+                )
                 .padding(.bottom, 14)
 
                 // Bottom V6 Shutter Dock: Gallery (Photos + Videos) · 76pt Shutter (Photo / Record Video) · Flip Camera
                 HStack {
-                    PhotosPicker(selection: $selectedPhotoItem, matching: .any(of: [.images, .videos])) {
-                        lastPhotoThumb
-                            .frame(width: 50, height: 50)
-                            .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 11, style: .continuous)
-                                    .stroke(.white.opacity(0.32), lineWidth: 1)
-                            )
+                    if camera.isRecordingVideo {
+                        Color.clear.frame(width: 56, height: 56)
+                    } else {
+                        PhotosPicker(selection: $selectedPhotoItem, matching: .any(of: [.images, .videos])) {
+                            lastPhotoThumb
+                                .frame(width: 50, height: 50)
+                                .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 11, style: .continuous)
+                                        .stroke(UsTwoTheme.divider, lineWidth: 1)
+                                )
+                        }
+                        .disabled(isProcessingVideo)
+                        .frame(width: 56, height: 56)
+                        .accessibilityLabel("Chọn ảnh hoặc video từ thư viện")
                     }
-                    .disabled(camera.isRecordingVideo || isProcessingVideo)
-                    .frame(width: 56, height: 56)
-                    .accessibilityLabel("Chọn ảnh hoặc video từ thư viện")
 
                     Spacer()
 
                     Button {
                         UsTwoHaptics.medium()
-                        if captureMode == .video {
+                        if countdownRemaining > 0 {
+                            cancelCountdown()
+                        } else if quickVideoWasStarted {
+                            quickVideoWasStarted = false
+                            didRecognizeLongPress = false
+                            stopQuickVideoWhenReady()
+                        } else if didRecognizeLongPress {
+                            didRecognizeLongPress = false
+                        } else if captureMode == .video {
                             toggleVideoRecording()
                         } else {
                             triggerCaptureWithTimer()
@@ -1722,8 +2055,15 @@ private struct LocketCameraModalView: View {
                     } label: {
                         ZStack {
                             Circle()
-                                .stroke(captureMode == .video ? Color.red.opacity(0.95) : .white, lineWidth: 3.4)
+                                .stroke(captureMode == .video ? Color.gray.opacity(0.30) : UsTwoTheme.accent, lineWidth: 3.4)
                                 .frame(width: 76, height: 76)
+                            if camera.isRecordingVideo {
+                                Circle()
+                                    .trim(from: 0, to: min(camera.videoRecordingSeconds / camera.maxVideoDurationSeconds, 1))
+                                    .stroke(Color.red, style: StrokeStyle(lineWidth: 3.4, lineCap: .round))
+                                    .rotationEffect(.degrees(-90))
+                                    .frame(width: 76, height: 76)
+                            }
                             if captureMode == .video {
                                 if camera.isRecordingVideo {
                                     RoundedRectangle(cornerRadius: 8, style: .continuous)
@@ -1736,38 +2076,68 @@ private struct LocketCameraModalView: View {
                                 }
                             } else {
                                 Circle()
-                                    .fill(.white)
+                                    .fill(UsTwoTheme.accent)
                                     .frame(width: 62, height: 62)
                             }
                         }
                     }
                     .buttonStyle(UsTwoTactileButtonStyle())
-                    .disabled(isProcessingVideo || countdownRemaining > 0 || (!(camera.isAuthorized && camera.isCameraHardwareAvailable) && !isPreviewSimulatorFallbackAllowed))
-                    .opacity(((camera.isAuthorized && camera.isCameraHardwareAvailable) || isPreviewSimulatorFallbackAllowed) ? 1.0 : 0.4)
-                    .accessibilityLabel(captureMode == .video ? (camera.isRecordingVideo ? "Dừng quay video" : "Quay video") : "Chụp ảnh")
+                    .disabled(isProcessingVideo
+                        || (camera.isStartingVideo && !quickVideoWasStarted)
+                        || camera.isCapturingPhoto
+                        || (!camera.isCameraReady && !isPreviewSimulatorFallbackAllowed))
+                    .opacity((camera.isCameraReady || isPreviewSimulatorFallbackAllowed) ? 1.0 : 0.4)
+                    .accessibilityLabel(countdownRemaining > 0 ? "Hủy đếm ngược" : (captureMode == .video ? (camera.isRecordingVideo ? "Dừng quay video" : "Quay video") : "Chụp ảnh"))
+                    .accessibilityHint(countdownRemaining > 0 ? "Chạm để hủy hẹn giờ chụp" : "Chạm để chụp; nhấn giữ để quay video nhanh")
+                    .simultaneousGesture(
+                        LongPressGesture(minimumDuration: 0.35)
+                            .onEnded { _ in
+                                guard captureMode == .photo, countdownRemaining == 0 else { return }
+                                didRecognizeLongPress = true
+                                startQuickVideo()
+                            }
+                    )
 
                     Spacer()
 
-                    Button {
-                        UsTwoHaptics.light()
-                        camera.flipCamera()
-                    } label: {
-                        Image(systemName: "arrow.triangle.2.circlepath")
-                            .font(.system(size: 20, weight: .medium))
-                            .foregroundStyle(.white)
-                            .frame(width: 48, height: 48)
-                            .background(Color.white.opacity(0.14))
-                            .clipShape(Circle())
+                    if camera.isRecordingVideo {
+                        Color.clear.frame(width: 48, height: 48)
+                    } else {
+                        Button {
+                            UsTwoHaptics.light()
+                            camera.flipCamera()
+                        } label: {
+                            Image(systemName: "arrow.triangle.2.circlepath")
+                                .font(.system(size: 20, weight: .medium))
+                                .foregroundStyle(UsTwoTheme.textPrimary)
+                                .frame(width: 48, height: 48)
+                                .background(UsTwoTheme.surfaceElevated)
+                                .clipShape(Circle())
+                        }
+                        .disabled(!camera.isCameraReady || camera.isSwitchingCamera || camera.isStartingVideo || camera.isCapturingPhoto || countdownRemaining > 0 || isProcessingVideo)
+                        .opacity(camera.isCameraHardwareAvailable ? 1.0 : 0.45)
+                        .accessibilityLabel("Đổi camera trước sau")
                     }
-                    .disabled(!camera.isCameraHardwareAvailable || camera.isRecordingVideo)
-                    .opacity((camera.isCameraHardwareAvailable && !camera.isRecordingVideo) ? 1.0 : 0.45)
-                    .accessibilityLabel("Đổi camera trước sau")
                 }
                 .padding(.horizontal, 30)
                 .padding(.bottom, 18)
             }
+
+            if !camera.isCameraReady && !camera.isSwitchingCamera && !isPreviewSimulatorFallbackAllowed {
+                cameraPermissionScreen
+                    .zIndex(10)
+                    .transition(.opacity)
+            }
+
+            if screenFlashActive {
+                Color(red: 1.0, green: 0.97, blue: 0.91)
+                    .ignoresSafeArea()
+                    .transition(.opacity)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
         }
-        .preferredColorScheme(.dark)
+        .preferredColorScheme(.light)
     }
 
     private var isPreviewSimulatorFallbackAllowed: Bool {
@@ -1778,23 +2148,197 @@ private struct LocketCameraModalView: View {
         #endif
     }
 
-    private var lastPhotoThumb: some View {
-        Color.clear
-            .background(Color.white.opacity(0.14))
-            .overlay {
-                if let latest = env.partnerMoments.first ?? env.moments.first,
-                   let data = latest.localThumbnailData ?? env.mediaCache[latest.mediaId],
-                   let img = UIImage(data: data) {
-                    Image(uiImage: img)
-                        .resizable()
-                        .scaledToFill()
+    private var cameraPermissionScreen: some View {
+        let title: String
+        let detail: String
+        switch camera.availabilityState {
+        case .checking, .notDetermined:
+            title = "Đang kiểm tra quyền máy ảnh"
+            detail = "Bạn vẫn có thể chọn ảnh hoặc video từ thư viện để đăng vào Khoảnh khắc."
+        case .denied:
+            title = "Chưa bật quyền máy ảnh"
+            detail = "Bạn vẫn có thể chọn ảnh hoặc video từ thư viện để đăng vào Khoảnh khắc."
+        case .restricted:
+            title = "Máy ảnh đang bị giới hạn"
+            detail = "Thiết lập trên thiết bị đang giới hạn quyền dùng máy ảnh. Bạn vẫn có thể chọn từ thư viện."
+        case .unavailable:
+            title = "Máy ảnh không khả dụng"
+            detail = "Thiết bị hiện không có máy ảnh dùng được. Bạn vẫn có thể chọn từ thư viện."
+        case .interrupted:
+            title = "Máy ảnh đang tạm dừng"
+            detail = "Đóng ứng dụng đang dùng máy ảnh rồi thử mở lại."
+        case .configurationFailed:
+            title = "Không mở được máy ảnh"
+            detail = camera.captureError ?? "Hãy thử mở lại máy ảnh hoặc chọn nội dung từ thư viện."
+        case .authorized:
+            title = "Đang mở máy ảnh"
+            detail = camera.captureError ?? "Bạn vẫn có thể chọn nội dung từ thư viện."
+        }
+
+        return ZStack {
+            UsTwoTheme.background.ignoresSafeArea()
+            VStack(spacing: 0) {
+                HStack {
+                    Button {
+                        UsTwoHaptics.light()
+                        camera.stop()
+                        onClose()
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 18, weight: .semibold))
+                            .foregroundStyle(UsTwoTheme.accent)
+                            .frame(width: 44, height: 44)
+                    }
+                    .accessibilityLabel("Đóng máy ảnh")
+                    Spacer()
+                    Text("Máy ảnh")
+                        .font(.system(size: 19, weight: .semibold, design: .serif))
+                        .foregroundStyle(UsTwoTheme.accent)
+                    Spacer()
+                    Color.clear.frame(width: 44, height: 44)
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 6)
+
+                Spacer(minLength: 20)
+
+                ZStack(alignment: .bottomLeading) {
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .fill(UsTwoTheme.surfaceElevated)
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                .stroke(.white, lineWidth: 8)
+                                .padding(5)
+                        }
+                        .overlay {
+                            Image(systemName: "photo.on.rectangle.angled")
+                                .font(.system(size: 78, weight: .ultraLight))
+                                .foregroundStyle(UsTwoTheme.accent.opacity(0.7))
+                        }
+                        .frame(width: 226, height: 212)
+                        .rotationEffect(.degrees(6))
+                        .shadow(color: .black.opacity(0.12), radius: 18, y: 9)
+
+                    Image(systemName: "camera.fill")
+                        .font(.system(size: 52, weight: .regular))
+                        .foregroundStyle(UsTwoTheme.accent)
+                        .frame(width: 98, height: 84)
+                        .background(UsTwoTheme.background, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).stroke(UsTwoTheme.accent, lineWidth: 3))
+                        .rotationEffect(.degrees(-4))
+                        .offset(x: -34, y: 16)
+
+                    Image(systemName: "lock.fill")
+                        .font(.system(size: 22, weight: .semibold))
+                        .foregroundStyle(UsTwoTheme.onAccent)
+                        .frame(width: 48, height: 48)
+                        .background(UsTwoTheme.accent, in: Circle())
+                        .overlay(Circle().stroke(UsTwoTheme.background, lineWidth: 4))
+                        .offset(x: 58, y: 19)
+                }
+                .frame(height: 250)
+                .accessibilityHidden(true)
+
+                Text(title)
+                    .font(.system(size: 31, weight: .bold, design: .serif))
+                    .foregroundStyle(UsTwoTheme.accent)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 24)
+                    .padding(.top, 20)
+
+                Text(detail)
+                    .font(.system(size: 16, weight: .regular))
+                    .foregroundStyle(UsTwoTheme.textSecondary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 30)
+                    .padding(.top, 12)
+
+                Spacer(minLength: 22)
+
+                PhotosPicker(selection: $selectedPhotoItem, matching: .any(of: [.images, .videos])) {
+                    Label("Chọn từ thư viện", systemImage: "photo.on.rectangle")
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(UsTwoTheme.onAccent)
+                        .frame(maxWidth: .infinity, minHeight: 58)
+                        .background(UsTwoTheme.accent, in: Capsule())
+                }
+                .accessibilityHint("Chọn ảnh hoặc video để đăng vào Khoảnh khắc")
+                .padding(.horizontal, 22)
+
+                if camera.availabilityState == .denied || camera.availabilityState == .restricted {
+                    Button {
+                        guard let url = URL(string: UIApplication.openSettingsURLString) else { return }
+                        UIApplication.shared.open(url)
+                    } label: {
+                        Label("Mở Cài đặt", systemImage: "arrow.up.right")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(UsTwoTheme.accent)
+                            .frame(minHeight: 48)
+                    }
+                    .padding(.top, 8)
+                } else if camera.availabilityState == .interrupted || camera.availabilityState == .configurationFailed {
+                    Button("Thử mở lại") { Task { await camera.checkAndStart() } }
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(UsTwoTheme.accent)
+                        .frame(minHeight: 48)
+                        .padding(.top, 8)
                 } else {
-                    Image(systemName: "photo")
-                        .font(.body)
-                        .foregroundStyle(.white.opacity(0.85))
+                    Spacer().frame(height: 12)
                 }
             }
-            .clipped()
+            .padding(.bottom, 22)
+        }
+        .preferredColorScheme(.light)
+    }
+
+    private var lastPhotoThumb: some View {
+        RoundedRectangle(cornerRadius: 11, style: .continuous)
+            .fill(UsTwoTheme.surfaceElevated)
+            .overlay {
+                if let latestLibraryThumbnail {
+                    Image(uiImage: latestLibraryThumbnail)
+                        .resizable()
+                        .scaledToFill()
+                        .clipped()
+                } else {
+                    Image(systemName: "photo.on.rectangle")
+                        .font(.system(size: 19, weight: .regular))
+                        .foregroundStyle(UsTwoTheme.textSecondary)
+                }
+            }
+    }
+
+    private func loadLatestLibraryThumbnail() {
+        let status = PHPhotoLibrary.authorizationStatus(for: .readWrite)
+        guard status == .authorized || status == .limited else {
+            latestLibraryThumbnail = nil
+            return
+        }
+
+        let fetchOptions = PHFetchOptions()
+        fetchOptions.sortDescriptors = [NSSortDescriptor(key: "creationDate", ascending: false)]
+        fetchOptions.fetchLimit = 1
+        guard let asset = PHAsset.fetchAssets(with: .image, options: fetchOptions).firstObject else {
+            latestLibraryThumbnail = nil
+            return
+        }
+
+        let requestOptions = PHImageRequestOptions()
+        requestOptions.deliveryMode = .highQualityFormat
+        requestOptions.resizeMode = .fast
+        requestOptions.isNetworkAccessAllowed = false
+        PHImageManager.default().requestImage(
+            for: asset,
+            targetSize: CGSize(width: 128, height: 128),
+            contentMode: .aspectFill,
+            options: requestOptions
+        ) { image, info in
+            guard let image,
+                  info?[PHImageCancelledKey] as? Bool != true,
+                  info?[PHImageErrorKey] == nil else { return }
+            Task { @MainActor in latestLibraryThumbnail = image }
+        }
     }
 
     private var previewSimulatedViewfinder: some View {
@@ -1814,42 +2358,75 @@ private struct LocketCameraModalView: View {
     }
 
     private var cameraFallbackSurface: some View {
-        ZStack {
-            Color(white: 0.11)
-            VStack(spacing: 14) {
-                Image(systemName: "camera")
-                    .font(.system(size: 30, weight: .light))
-                    .foregroundStyle(.white.opacity(0.85))
-                Text("Chưa có quyền máy ảnh")
-                    .font(.headline)
-                    .foregroundStyle(.white)
-                Text("Bạn có thể chọn ảnh sẵn có từ thư viện hoặc bật quyền máy ảnh trong Cài đặt.")
-                    .font(.caption)
-                    .foregroundStyle(.white.opacity(0.72))
+        let title: String
+        let detail: String
+        switch camera.availabilityState {
+        case .checking, .notDetermined:
+            title = "Đang kiểm tra máy ảnh"
+            detail = "Bạn vẫn có thể chọn ảnh hoặc video trong thư viện."
+        case .denied:
+            title = "Chưa bật quyền máy ảnh"
+            detail = "Cho phép UsTwo dùng máy ảnh trong Cài đặt, hoặc chọn ảnh và video từ thư viện."
+        case .restricted:
+            title = "Máy ảnh bị giới hạn"
+            detail = "Thiết lập trên thiết bị đang giới hạn quyền dùng máy ảnh. Bạn vẫn có thể chọn từ thư viện."
+        case .unavailable:
+            title = "Máy ảnh không khả dụng"
+            detail = "Thiết bị hiện không có máy ảnh dùng được. Bạn vẫn có thể chọn từ thư viện."
+        case .interrupted:
+            title = "Máy ảnh đang tạm dừng"
+            detail = "Đóng ứng dụng đang dùng máy ảnh rồi thử mở lại."
+        case .configurationFailed:
+            title = "Không mở được máy ảnh"
+            detail = camera.captureError ?? "Hãy thử khởi động lại máy ảnh hoặc chọn nội dung từ thư viện."
+        case .authorized:
+            title = "Đang mở máy ảnh"
+            detail = camera.captureError ?? "Bạn vẫn có thể chọn ảnh hoặc video trong thư viện."
+        }
+
+        return ZStack {
+            UsTwoTheme.background
+            VStack(spacing: 12) {
+                Image(systemName: camera.availabilityState == .denied || camera.availabilityState == .restricted ? "camera.badge.ellipsis" : "camera")
+                    .font(.system(size: 34, weight: .regular))
+                    .foregroundStyle(UsTwoTheme.accent)
+                Text(title)
+                    .font(.system(size: 20, weight: .semibold, design: .serif))
+                    .foregroundStyle(UsTwoTheme.accent)
                     .multilineTextAlignment(.center)
-                    .padding(.horizontal, 28)
+                Text(detail)
+                    .font(.subheadline)
+                    .foregroundStyle(UsTwoTheme.textSecondary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 22)
 
                 PhotosPicker(selection: $selectedPhotoItem, matching: .any(of: [.images, .videos])) {
-                    Text("Chọn ảnh / video từ thư viện")
+                    Label("Chọn từ thư viện", systemImage: "photo.on.rectangle")
                         .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.black)
-                        .padding(.horizontal, 20)
-                        .frame(minHeight: UsTwoTheme.minTouchSize)
-                        .background(.white)
-                        .clipShape(Capsule())
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 18)
+                        .frame(minHeight: 48)
+                        .background(UsTwoTheme.accent, in: Capsule())
                 }
+                .accessibilityHint("Chọn ảnh hoặc video để gửi vào Khoảnh khắc")
 
-                Button {
-                    if let url = URL(string: UIApplication.openSettingsURLString) {
+                if camera.availabilityState == .denied || camera.availabilityState == .restricted {
+                    Button("Mở Cài đặt") {
+                        guard let url = URL(string: UIApplication.openSettingsURLString) else { return }
                         UIApplication.shared.open(url)
                     }
-                } label: {
-                    Text("Mở Cài đặt")
-                        .font(.subheadline)
-                        .foregroundStyle(.white.opacity(0.85))
-                        .frame(minHeight: UsTwoTheme.minTouchSize)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(UsTwoTheme.accent)
+                    .frame(minHeight: 44)
+                } else if camera.availabilityState == .interrupted || camera.availabilityState == .configurationFailed {
+                    Button("Thử mở lại") { Task { await camera.checkAndStart() } }
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(UsTwoTheme.accent)
+                        .frame(minHeight: 44)
                 }
             }
+            .padding(18)
         }
     }
 
@@ -1857,7 +2434,6 @@ private struct LocketCameraModalView: View {
 
     private func reviewAndSendView(image: UIImage, rawData: Data) -> some View {
         let partnerName = env.partnerDisplayLabel
-        let replyContext = env.cameraReplyContext
 
         return ZStack {
             UsTwoTheme.background.ignoresSafeArea()
@@ -1873,7 +2449,7 @@ private struct LocketCameraModalView: View {
                             .foregroundStyle(UsTwoTheme.textPrimary)
                             .frame(minHeight: UsTwoTheme.minTouchSize)
                     }
-                    .disabled(isSending)
+                    .disabled(isSending || pendingClientId != nil)
 
                     Spacer()
 
@@ -1909,34 +2485,6 @@ private struct LocketCameraModalView: View {
 
                 ScrollView(showsIndicators: false) {
                     VStack(alignment: .leading, spacing: 16) {
-                        // Quoted Home moment context when replying with a photo (V6-08)
-                        if let replyContext {
-                            HStack(spacing: 10) {
-                                Rectangle()
-                                    .fill(UsTwoTheme.accent)
-                                    .frame(width: 3, height: 36)
-                                    .clipShape(Capsule())
-                                MomentImageView(moment: replyContext)
-                                    .frame(width: 36, height: 36)
-                                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text("Đang đáp ảnh của \(partnerName)")
-                                        .font(.caption.weight(.semibold))
-                                        .foregroundStyle(UsTwoTheme.textPrimary)
-                                    if let cap = replyContext.caption, !cap.isEmpty {
-                                        Text(cap)
-                                            .font(.caption)
-                                            .foregroundStyle(UsTwoTheme.textSecondary)
-                                            .lineLimit(1)
-                                    }
-                                }
-                                Spacer()
-                            }
-                            .padding(10)
-                            .background(UsTwoTheme.quoteSurface)
-                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                        }
-
                         // Exact 1:1 square interactive cropper — drag & pinch to frame exactly how it appears on Home & Widget!
                         let previewUIImage = filteredPreviewImage ?? image
                         VStack(spacing: 8) {
@@ -2073,9 +2621,7 @@ private struct LocketCameraModalView: View {
                         // Font & Color picker for photo text
                         captionStylePicker
 
-                        Text(replyContext != nil
-                             ? "Ảnh đáp lại sẽ gửi riêng vào Chat cho \(partnerName)."
-                             : "Khoảnh khắc sẽ hiện trên Trang chủ, Album và Widget của \(partnerName).")
+                        Text("Có thể hiện trên Widget")
                             .font(.footnote)
                             .foregroundStyle(UsTwoTheme.textSecondary)
 
@@ -2156,8 +2702,22 @@ private struct LocketCameraModalView: View {
                 countdownRemaining = 0
             }
 
-            if camera.isAuthorized && camera.isCameraHardwareAvailable,
-               let data = await camera.capturePhoto(), !Task.isCancelled {
+            if camera.isCameraReady {
+                let shouldScreenFlash = camera.isUsingFrontCamera && camera.flashMode == .on
+                if shouldScreenFlash {
+                    withAnimation(.easeOut(duration: 0.08)) { screenFlashActive = true }
+                    try? await Task.sleep(for: .milliseconds(140))
+                }
+                let photoData = Task.isCancelled ? nil : await camera.capturePhoto()
+                if shouldScreenFlash {
+                    try? await Task.sleep(for: .milliseconds(80))
+                    withAnimation(.easeOut(duration: 0.12)) { screenFlashActive = false }
+                }
+                guard !Task.isCancelled else { return }
+                guard let data = photoData else {
+                    sendError = "Không thể chụp ảnh. Hãy thử lại."
+                    return
+                }
                 // Crop camera photo to exact 1:1 square matching what the user framed in the square viewfinder
                 capturedData = CameraMediaProcessor.cropToSquare(imageData: data) ?? data
                 selectedFilter = .original
@@ -2189,26 +2749,82 @@ private struct LocketCameraModalView: View {
         }
         Task {
             sendError = nil
-            guard let rawURL = await camera.startVideoRecording() else { return }
+            guard let rawURL = await camera.startVideoRecording() else {
+                if isQuickVideoCapture {
+                    quickVideoWasStarted = false
+                    isQuickVideoCapture = false
+                    captureMode = .photo
+                }
+                return
+            }
             isProcessingVideo = true
             camera.stop()
-            if let processed = await CameraMediaProcessor.processVideo(inputURL: rawURL, maxDurationSeconds: 15.0) {
+            guard let processed = await CameraMediaProcessor.processVideo(inputURL: rawURL, maxDurationSeconds: 15.0) else {
                 try? FileManager.default.removeItem(at: rawURL)
-                let previewURL = FileManager.default.temporaryDirectory
-                    .appendingPathComponent("ustwo_prev_\(UUID().uuidString.lowercased()).mp4")
-                try? processed.mp4Data.write(to: previewURL, options: .atomic)
+                sendError = "Không thể lưu video. Vui lòng thử quay lại."
+                await camera.checkAndStart()
+                isProcessingVideo = false
+                if isQuickVideoCapture {
+                    quickVideoWasStarted = false
+                    isQuickVideoCapture = false
+                    captureMode = .photo
+                }
+                return
+            }
+            try? FileManager.default.removeItem(at: rawURL)
+            let previewURL = FileManager.default.temporaryDirectory
+                .appendingPathComponent("ustwo_prev_\(UUID().uuidString.lowercased()).mp4")
+            do {
+                try processed.mp4Data.write(to: previewURL, options: .atomic)
                 capturedVideoURL = previewURL
                 capturedVideoData = processed.mp4Data
                 capturedVideoDuration = processed.durationSeconds
                 capturedData = nil
                 pendingClientId = nil
                 isQueuedOfflineNotice = false
-            } else {
-                try? FileManager.default.removeItem(at: rawURL)
-                sendError = "Không thể lưu video. Vui lòng thử quay lại."
+            } catch {
+                try? FileManager.default.removeItem(at: previewURL)
+                sendError = "Không thể lưu bản xem trước video. Hãy thử lại."
                 await camera.checkAndStart()
             }
             isProcessingVideo = false
+            if isQuickVideoCapture {
+                quickVideoWasStarted = false
+                isQuickVideoCapture = false
+                captureMode = .photo
+            }
+        }
+    }
+
+    private func startQuickVideo() {
+        guard captureMode == .photo,
+              !quickVideoWasStarted,
+              !isProcessingVideo,
+              countdownRemaining == 0,
+              camera.isAuthorized,
+              camera.isCameraHardwareAvailable else { return }
+        // If iOS still needs to show a microphone prompt, do not begin a recording
+        // after the user's finger has already lifted. Video-only recording remains available.
+        guard AVCaptureDevice.authorizationStatus(for: .audio) != .notDetermined else {
+            sendError = "Mở chế độ Video trước để cấp quyền micro, rồi thử quay nhanh lại."
+            return
+        }
+        quickVideoWasStarted = true
+        isQuickVideoCapture = true
+        captureMode = .video
+        toggleVideoRecording()
+    }
+
+    private func stopQuickVideoWhenReady() {
+        Task { @MainActor in
+            for _ in 0..<20 {
+                if camera.isRecordingVideo || camera.isStartingVideo {
+                    camera.stopVideoRecording()
+                    return
+                }
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+            if camera.isRecordingVideo { camera.stopVideoRecording() }
         }
     }
 
@@ -2237,7 +2853,6 @@ private struct LocketCameraModalView: View {
 
     private func reviewAndSendVideoView(videoURL: URL, mp4Data: Data) -> some View {
         let partnerName = env.partnerDisplayLabel
-        let replyContext = env.cameraReplyContext
 
         return ZStack {
             UsTwoTheme.background.ignoresSafeArea()
@@ -2253,7 +2868,7 @@ private struct LocketCameraModalView: View {
                             .foregroundStyle(UsTwoTheme.textPrimary)
                             .frame(minHeight: UsTwoTheme.minTouchSize)
                     }
-                    .disabled(isSending)
+                    .disabled(isSending || pendingClientId != nil)
 
                     Spacer()
 
@@ -2262,6 +2877,19 @@ private struct LocketCameraModalView: View {
                         .foregroundStyle(UsTwoTheme.textPrimary)
 
                     Spacer()
+
+                    if importedVideoSourceURL != nil {
+                        Button {
+                            showVideoTrimEditor = true
+                        } label: {
+                            Image(systemName: "scissors")
+                                .font(.body)
+                                .foregroundStyle(UsTwoTheme.accent)
+                                .frame(width: UsTwoTheme.minTouchSize, height: UsTwoTheme.minTouchSize)
+                        }
+                        .accessibilityLabel("Cắt lại video từ thư viện")
+                        .disabled(isSending || isQueuedOfflineNotice || pendingClientId != nil)
+                    }
 
                     Button {
                         UsTwoHaptics.light()
@@ -2280,7 +2908,11 @@ private struct LocketCameraModalView: View {
                 ScrollView(showsIndicators: false) {
                     VStack(alignment: .leading, spacing: 16) {
                         ZStack(alignment: .bottom) {
-                            SquareVideoLoopView(videoURL: videoURL, isMuted: isPreviewVideoMuted)
+                            SquareVideoLoopView(
+                                videoURL: videoURL,
+                                isMuted: isPreviewVideoMuted,
+                                isPlayingActive: !showVideoTrimEditor && scenePhase == .active
+                            )
                                 .aspectRatio(1, contentMode: .fit)
 
                             VStack {
@@ -2336,9 +2968,7 @@ private struct LocketCameraModalView: View {
                         // Font & Color picker for video text (identical to photo review)
                         captionStylePicker
 
-                        Text(replyContext != nil
-                             ? "Video đáp lại sẽ gửi riêng vào Chat cho \(partnerName)."
-                             : "Video sẽ hiện trên Trang chủ, Album và ảnh bìa trên Widget của \(partnerName).")
+                        Text("Có thể hiện trên Widget")
                             .font(.footnote)
                             .foregroundStyle(UsTwoTheme.textSecondary)
 
@@ -2446,6 +3076,121 @@ private struct LocketCameraModalView: View {
         }
     }
 
+    private func importLibraryVideo(_ item: PhotosPickerItem) async {
+        isProcessingVideo = true
+        sendError = nil
+        camera.stop()
+        var newlyCopiedSource: URL?
+        do {
+            guard let picked = try await item.loadTransferable(type: PickedVideoTransferable.self) else {
+                throw BackendError.serverError("Thư viện không trả về tệp video.")
+            }
+            newlyCopiedSource = picked.url
+            guard let duration = await CameraMediaProcessor.videoDurationSeconds(inputURL: picked.url) else {
+                throw BackendError.serverError("Không đọc được video. Hãy tải video về máy rồi thử lại.")
+            }
+
+            if let previousSource = importedVideoSourceURL, previousSource != picked.url {
+                try? FileManager.default.removeItem(at: previousSource)
+            }
+            importedVideoSourceURL = picked.url
+            newlyCopiedSource = nil
+            importedTrimStart = 0
+            importedTrimEnd = min(duration, 15)
+
+            if duration > 15.0 {
+                isProcessingVideo = false
+                showVideoTrimEditor = true
+                return
+            }
+
+            guard let processed = await CameraMediaProcessor.processVideo(inputURL: picked.url, maxDurationSeconds: 15) else {
+                throw BackendError.serverError("Không thể xử lý video. Hãy thử chọn tệp khác.")
+            }
+            let selection = CameraMediaProcessor.VideoTrimSelection(sourceDuration: duration, startTime: 0, endTime: duration)
+            installTrimmedVideo(processed, selection: selection)
+        } catch is CancellationError {
+            if let newlyCopiedSource { try? FileManager.default.removeItem(at: newlyCopiedSource) }
+            if importedVideoSourceURL == nil { Task { await camera.checkAndStart() } }
+        } catch {
+            if let newlyCopiedSource { try? FileManager.default.removeItem(at: newlyCopiedSource) }
+            sendError = error.localizedDescription
+            Task { await camera.checkAndStart() }
+        }
+        isProcessingVideo = false
+    }
+
+    private func importLibraryPhoto(_ item: PhotosPickerItem) async {
+        camera.stop()
+        do {
+            guard let data = try await item.loadTransferable(type: Data.self), !data.isEmpty else {
+                throw BackendError.serverError("Ảnh không có dữ liệu. Hãy chọn lại ảnh.")
+            }
+            guard UIImage(data: data) != nil else {
+                throw BackendError.serverError("Không đọc được ảnh. Hãy tải ảnh về máy rồi thử lại.")
+            }
+            capturedData = data
+            if let capturedVideoURL { try? FileManager.default.removeItem(at: capturedVideoURL) }
+            capturedVideoURL = nil
+            capturedVideoData = nil
+            capturedVideoDuration = 0
+            releaseImportedVideoSource()
+            selectedFilter = .original
+            filteredPreviewImage = nil
+            resetCropState()
+            pendingClientId = nil
+            sendError = nil
+            deliveryStatusText = nil
+            isQueuedOfflineNotice = false
+        } catch is CancellationError {
+            Task { await camera.checkAndStart() }
+        } catch {
+            sendError = error.localizedDescription
+            Task { await camera.checkAndStart() }
+        }
+    }
+
+    private func installTrimmedVideo(
+        _ processed: CameraMediaProcessor.ProcessedVideo,
+        selection: CameraMediaProcessor.VideoTrimSelection
+    ) {
+        let nextURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ustwo_prev_\(UUID().uuidString.lowercased()).mp4")
+        do {
+            try processed.mp4Data.write(to: nextURL, options: .atomic)
+            let previousPreview = capturedVideoURL
+            capturedVideoURL = nextURL
+            capturedVideoData = processed.mp4Data
+            capturedVideoDuration = processed.durationSeconds
+            capturedData = nil
+            importedTrimStart = selection.startTime
+            importedTrimEnd = selection.endTime
+            pendingClientId = nil
+            sendError = nil
+            deliveryStatusText = nil
+            isQueuedOfflineNotice = false
+            camera.stop()
+            UsTwoHaptics.success()
+            if let previousPreview, previousPreview != nextURL {
+                Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(650))
+                    try? FileManager.default.removeItem(at: previousPreview)
+                }
+            }
+        } catch {
+            try? FileManager.default.removeItem(at: nextURL)
+            sendError = "Không thể lưu bản xem trước video. Hãy thử lại."
+        }
+    }
+
+    private func releaseImportedVideoSource() {
+        guard let sourceURL = importedVideoSourceURL else { return }
+        importedVideoSourceURL = nil
+        importedTrimStart = 0
+        importedTrimEnd = 0
+        try? FileManager.default.removeItem(at: sourceURL)
+    }
+
     private func sendProcessedVideo(mp4Data: Data) async {
         guard let couple = env.couple, let uid = env.activeUserId else { return }
         isSending = true
@@ -2453,43 +3198,19 @@ private struct LocketCameraModalView: View {
         deliveryStatusText = "Đang tải video lên..."
         defer { isSending = false }
 
-        var resolvedReplyMsgId: UUID?
-        if let replyCtx = env.cameraReplyContext {
-            guard env.partnerMoments.contains(where: { $0.id == replyCtx.id && $0.recalledAt == nil }) else {
-                deliveryStatusText = nil
-                sendError = "Ảnh gốc đã bị thu hồi — bạn có thể gửi như khoảnh khắc mới."
-                return
-            }
-            resolvedReplyMsgId = await env.resolveLinkedMessageId(for: replyCtx)
-        }
-
         let encodedCaption = StyledCaption.encode(text: caption, fontStyle: captionFontStyle, colorHex: captionColorHex)
         let filename = "upload_\(UUID().uuidString.lowercased()).mp4"
 
         do {
             _ = try env.mediaStore.writeProtectedData(mp4Data, filename: filename)
-            let outbox: OutboxItem
-            if sendDestination == .moment {
-                outbox = env.syncEngine.enqueueMoment(
-                    coupleId: couple.id,
-                    senderId: uid,
-                    localMediaFilename: filename,
-                    caption: encodedCaption.isEmpty ? nil : encodedCaption,
-                    allowWidget: allowWidget,
-                    existingClientId: pendingClientId
-                )
-            } else {
-                outbox = env.syncEngine.enqueueMessage(
-                    coupleId: couple.id,
-                    senderId: uid,
-                    kind: "video",
-                    body: caption.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : caption.trimmingCharacters(in: .whitespacesAndNewlines),
-                    localMediaFilename: filename,
-                    replyTo: resolvedReplyMsgId,
-                    isOneTime: isOneTime,
-                    existingClientId: pendingClientId
-                )
-            }
+            let outbox = env.syncEngine.enqueueMoment(
+                coupleId: couple.id,
+                senderId: uid,
+                localMediaFilename: filename,
+                caption: encodedCaption.isEmpty ? nil : encodedCaption,
+                allowWidget: allowWidget,
+                existingClientId: pendingClientId
+            )
             pendingClientId = outbox.clientId
 
             let outcome = await env.syncEngine.flushItem(clientId: outbox.clientId, activeSenderId: uid)
@@ -2521,6 +3242,7 @@ private struct LocketCameraModalView: View {
         if let vidURL = capturedVideoURL {
             try? FileManager.default.removeItem(at: vidURL)
         }
+        releaseImportedVideoSource()
         capturedData = nil
         capturedVideoURL = nil
         capturedVideoData = nil
@@ -2530,7 +3252,6 @@ private struct LocketCameraModalView: View {
         resetCropState()
         caption = ""
         allowWidget = true
-        isOneTime = false
         pendingClientId = nil
         sendError = nil
         deliveryStatusText = nil
@@ -2604,17 +3325,6 @@ private struct LocketCameraModalView: View {
         deliveryStatusText = "Đang gửi..."
         defer { isSending = false }
 
-        // If replying to a moment, ensure source moment wasn't recalled mid-compose (V6-08)
-        var resolvedReplyMsgId: UUID?
-        if let replyCtx = env.cameraReplyContext {
-            guard env.partnerMoments.contains(where: { $0.id == replyCtx.id && $0.recalledAt == nil }) else {
-                deliveryStatusText = nil
-                sendError = "Ảnh gốc đã bị thu hồi — bạn có thể chụp lại hoặc đổi chế độ gửi mới."
-                return
-            }
-            resolvedReplyMsgId = await env.resolveLinkedMessageId(for: replyCtx)
-        }
-
         // Apply exact interactive 1:1 square crop as framed by the user before applying filter & compression
         let croppedBytes: Data
         if let baseImg = UIImage(data: rawData),
@@ -2640,28 +3350,14 @@ private struct LocketCameraModalView: View {
 
         do {
             _ = try env.mediaStore.writeProtectedData(processed.fullJpegData, filename: filename)
-            let outbox: OutboxItem
-            if sendDestination == .moment {
-                outbox = env.syncEngine.enqueueMoment(
-                    coupleId: couple.id,
-                    senderId: uid,
-                    localMediaFilename: filename,
-                    caption: encodedCaption.isEmpty ? nil : encodedCaption,
-                    allowWidget: allowWidget,
-                    existingClientId: pendingClientId
-                )
-            } else {
-                outbox = env.syncEngine.enqueueMessage(
-                    coupleId: couple.id,
-                    senderId: uid,
-                    kind: "photo",
-                    body: caption.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : caption.trimmingCharacters(in: .whitespacesAndNewlines),
-                    localMediaFilename: filename,
-                    replyTo: resolvedReplyMsgId,
-                    isOneTime: isOneTime,
-                    existingClientId: pendingClientId
-                )
-            }
+            let outbox = env.syncEngine.enqueueMoment(
+                coupleId: couple.id,
+                senderId: uid,
+                localMediaFilename: filename,
+                caption: encodedCaption.isEmpty ? nil : encodedCaption,
+                allowWidget: allowWidget,
+                existingClientId: pendingClientId
+            )
             pendingClientId = outbox.clientId
 
             let outcome = await env.syncEngine.flushItem(clientId: outbox.clientId, activeSenderId: uid)
@@ -2684,10 +3380,10 @@ private struct LocketCameraModalView: View {
     }
 
     private func finishAndNavigateAfterSend() {
-        let dest = sendDestination
         if let vidURL = capturedVideoURL {
             try? FileManager.default.removeItem(at: vidURL)
         }
+        releaseImportedVideoSource()
         capturedData = nil
         capturedVideoURL = nil
         capturedVideoData = nil
@@ -2697,20 +3393,12 @@ private struct LocketCameraModalView: View {
         resetCropState()
         caption = ""
         allowWidget = true
-        isOneTime = false
         pendingClientId = nil
         sendError = nil
         deliveryStatusText = nil
         isQueuedOfflineNotice = false
-        env.cameraReplyContext = nil
-        sendDestination = .moment
         onClose()
-        if dest == .chatOnly {
-            env.selectedTab = .chat
-        } else {
-            env.selectedHomeMomentId = env.moments.first?.id
-            env.selectedTab = .capture
-        }
+        env.selectedTab = .capture
     }
 
     private func rotateImage90Degrees(_ data: Data) -> Data? {
@@ -2814,39 +3502,141 @@ private struct CameraPreviewRepresentable: UIViewRepresentable {
 private struct PartnerProfileSheet: View {
     @Environment(AppEnvironment.self) private var env
     @Environment(\.dismiss) private var dismiss
+    @State private var summary: PartnerMomentSummary?
+    @State private var summaryFailed = false
+
+    let onShowAll: () -> Void
+    let onSelectMoment: (MomentItem) -> Void
+
+    private var recentMoments: [MomentItem] {
+        var unique: [UUID: MomentItem] = [:]
+        for moment in env.moments + env.partnerMoments where moment.senderId != env.activeUserId && moment.recalledAt == nil {
+            unique[moment.id] = moment
+        }
+        return unique.values.sorted { $0.createdAt > $1.createdAt }.prefix(3).map { $0 }
+    }
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: 16) {
-                AvatarBadgeView(
-                    initials: String(env.partnerDisplayLabel.prefix(1)),
-                    imageData: env.resolvedPartnerAvatarData,
-                    size: 76,
-                    accent: UsTwoTheme.sage,
-                    borderColor: UsTwoTheme.divider,
-                    borderWidth: 1.5
-                )
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    HStack(spacing: 14) {
+                        AvatarBadgeView(
+                            initials: String(env.partnerDisplayLabel.prefix(1)),
+                            imageData: env.resolvedPartnerAvatarData,
+                            size: 72,
+                            accent: UsTwoTheme.sage,
+                            borderColor: UsTwoTheme.divider,
+                            borderWidth: 1.5
+                        )
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(env.partnerDisplayLabel)
+                                .font(UsTwoTheme.editorialTitle(24))
+                                .foregroundStyle(UsTwoTheme.textPrimary)
+                            Text("Khoảnh khắc đã chia sẻ")
+                                .font(.subheadline)
+                                .foregroundStyle(UsTwoTheme.textSecondary)
+                        }
+                        Spacer(minLength: 0)
+                    }
 
-                Text(env.partnerDisplayLabel)
-                    .font(UsTwoTheme.editorialTitle(24))
-                    .foregroundStyle(UsTwoTheme.textPrimary)
+                    HStack(spacing: 0) {
+                        partnerStat(value: summary.map { "\($0.totalCount)" } ?? "—", label: "Tất cả")
+                        Divider().overlay(UsTwoTheme.divider).frame(height: 42)
+                        partnerStat(value: summary.map { "\($0.photoCount)" } ?? "—", label: "Ảnh")
+                        Divider().overlay(UsTwoTheme.divider).frame(height: 42)
+                        partnerStat(value: summary.map { "\($0.videoCount)" } ?? "—", label: "Video")
+                    }
+                    .padding(.vertical, 14)
+                    .background(UsTwoTheme.surfaceElevated, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(UsTwoTheme.divider, lineWidth: 1))
 
-                UsTwoPrimaryButton("Mở hồ sơ", systemImage: "person.text.rectangle") {
-                    dismiss()
-                    env.navigateToUs(.profileHub)
+                    if summaryFailed {
+                        Text("Chưa tải được thống kê. Kiểm tra kết nối rồi mở lại.")
+                            .font(.caption)
+                            .foregroundStyle(UsTwoTheme.textSecondary)
+                    }
+
+                    HStack {
+                        Text("Khoảnh khắc gần đây")
+                            .font(UsTwoTheme.editorialTitle(20))
+                            .foregroundStyle(UsTwoTheme.textPrimary)
+                        Spacer()
+                        Button("Xem tất cả") { onShowAll() }
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(UsTwoTheme.accent)
+                    }
+
+                    if recentMoments.isEmpty {
+                        Text("Chưa có khoảnh khắc nào.")
+                            .font(.subheadline)
+                            .foregroundStyle(UsTwoTheme.textSecondary)
+                            .frame(maxWidth: .infinity, minHeight: 80)
+                    } else {
+                        ForEach(recentMoments) { moment in
+                            Button {
+                                onSelectMoment(moment)
+                            } label: {
+                                HStack(spacing: 12) {
+                                    MomentImageView(moment: moment, contentMode: .fill, autoplayVideo: false)
+                                        .frame(width: 58, height: 58)
+                                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                    VStack(alignment: .leading, spacing: 4) {
+                                        Text(StyledCaption.parse(moment.caption)?.text ?? "Khoảnh khắc")
+                                            .font(.subheadline.weight(.semibold))
+                                            .foregroundStyle(UsTwoTheme.textPrimary)
+                                            .lineLimit(1)
+                                        Text(moment.createdAt.formatted(date: .abbreviated, time: .shortened))
+                                            .font(.caption)
+                                            .foregroundStyle(UsTwoTheme.textSecondary)
+                                    }
+                                    Spacer()
+                                    Image(systemName: "chevron.right")
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(UsTwoTheme.textSecondary)
+                                }
+                                .padding(.vertical, 6)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+
+                    UsTwoPrimaryButton("Mở hồ sơ", systemImage: "person.text.rectangle") {
+                        dismiss()
+                        env.navigateToUs(.profileHub)
+                    }
+                    .padding(.top, 4)
                 }
-                .padding(.top, 8)
+                .padding(22)
             }
-            .padding(24)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             .background(UsTwoTheme.background.ignoresSafeArea())
-            .navigationTitle("Hồ sơ")
+            .navigationTitle("Khoảnh khắc của \(env.partnerDisplayLabel)")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Đóng") { dismiss() }
                 }
             }
+            .task {
+                guard let coupleId = env.couple?.id else { return }
+                do {
+                    summary = try await env.gateway.fetchPartnerMomentSummary(coupleId: coupleId)
+                } catch {
+                    summaryFailed = true
+                }
+            }
         }
+    }
+
+    private func partnerStat(value: String, label: String) -> some View {
+        VStack(spacing: 4) {
+            Text(value)
+                .font(.title3.weight(.bold).monospacedDigit())
+                .foregroundStyle(UsTwoTheme.textPrimary)
+            Text(label)
+                .font(.caption)
+                .foregroundStyle(UsTwoTheme.textSecondary)
+        }
+        .frame(maxWidth: .infinity)
     }
 }

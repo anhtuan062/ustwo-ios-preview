@@ -239,7 +239,10 @@ private struct PreviewControlPanelSheet: View {
 
     private func switchRole(to role: PreviewRole) async {
         guard let gw = env.gateway as? PreviewBackendGateway else { return }
-        env.voiceHaptic.stopAllPlayback()
+        env.voiceHaptic.discardVoiceDraft()
+#if USTWO_PREVIEW
+        env.previewChatComposerState = nil
+#endif
         env.syncEngine.purgeAllPendingForUserSwitchOrRevoke()
         await gw.store.setActiveRole(role)
         env.activeUserId = role.userId
@@ -277,6 +280,51 @@ private struct PreviewControlPanelSheet: View {
         env.messages = []
         env.lastSeq = 0
         await env.verifyDeviceAndLoadCouple()
+        if sc.rawValue.hasPrefix("C21:") {
+            let isOffline = sc == .c21VideoOffline
+            await gw.store.setRoleOffline(currentRole, offline: isOffline)
+            env.syncEngine.setSimulatedOnline(!isOffline)
+        }
+#if USTWO_PREVIEW
+        switch sc {
+        case .t07StickerPicker:
+            env.voiceHaptic.discardVoiceDraft()
+            env.previewChatComposerState = "stickers"
+            env.selectedTab = .chat
+        case .t08Recording:
+            guard let fixture = Bundle.main.url(forResource: "T08PreviewAudio", withExtension: "wav") else {
+                statusNote = "Thiếu fixture âm thanh T08PreviewAudio.wav."
+                return
+            }
+            env.voiceHaptic.discardVoiceDraft()
+            env.voiceHaptic.configurePreviewRecording(fileURL: fixture)
+            env.previewChatComposerState = "recording"
+            env.selectedTab = .chat
+        case .t08Playback:
+            guard let fixture = Bundle.main.url(forResource: "T08PreviewAudio", withExtension: "wav") else {
+                statusNote = "Thiếu fixture âm thanh T08PreviewAudio.wav."
+                return
+            }
+            env.voiceHaptic.discardVoiceDraft()
+            env.voiceHaptic.configurePreviewDraft(fileURL: fixture, position: 5, isPlaying: true)
+            env.previewChatComposerState = "playback"
+            env.selectedTab = .chat
+        case .t09MediaPicker:
+            env.voiceHaptic.discardVoiceDraft()
+            env.previewChatComposerState = "picker"
+            env.selectedTab = .chat
+        case .t10PhotoComposer:
+            env.voiceHaptic.discardVoiceDraft()
+            env.previewChatComposerState = "photo"
+            env.selectedTab = .chat
+        case .t10VideoComposer:
+            env.voiceHaptic.discardVoiceDraft()
+            env.previewChatComposerState = "video"
+            env.selectedTab = .chat
+        default:
+            env.previewChatComposerState = nil
+        }
+#endif
         statusNote = "Đã áp dụng kịch bản: \(sc.rawValue)."
     }
 

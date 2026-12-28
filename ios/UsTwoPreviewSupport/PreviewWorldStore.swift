@@ -24,6 +24,19 @@ public enum PreviewScenario: String, CaseIterable, Identifiable, Sendable {
     case momentsLongCaption = "Khoảnh khắc: Chú thích dài"
     case moments45Unseen = "Khoảnh khắc: 45 chưa xem"
     case moments125Unseen = "Khoảnh khắc: 125 chưa xem"
+    case c21VideoPlaying = "C21: Video đang phát"
+    case c21VideoSilent = "C21: Video không có âm thanh"
+    case c21VideoLoading = "C21: Video tải chậm"
+    case c21VideoLoadFailure = "C21: Lỗi tải video"
+    case c21VideoOffline = "C21: Video ngoại tuyến"
+    case c21VideoLongCaption = "C21: Video chú thích dài"
+    case c21VideoRecalled = "C21: Video đã thu hồi"
+    case t07StickerPicker = "T07: Chọn nhãn dán"
+    case t08Recording = "T08: Đang ghi âm"
+    case t08Playback = "T08: Nghe lại tại giây 5"
+    case t09MediaPicker = "T09: Chọn ảnh & video"
+    case t10PhotoComposer = "T10A: Soạn ảnh một lần"
+    case t10VideoComposer = "T10B: Soạn video 12 giây"
     case firstTime = "Lần đầu đăng nhập"
     case pendingConfirm = "Chờ xác nhận ghép đôi"
     case emptyPhotos = "Chưa có ảnh"
@@ -88,6 +101,12 @@ public enum PreviewAssetFactory {
     public static func cameraViewfinderCatData() -> Data? {
         loadBundledJPEG(named: "preview_camera_cat", quality: 0.86)
     }
+
+    public static func c21VideoFixture(hasAudio: Bool) -> Data? {
+        let name = hasAudio ? "C21PreviewVideoWithAudio" : "C21PreviewVideoSilent"
+        guard let url = Bundle.main.url(forResource: name, withExtension: "mp4") else { return nil }
+        return try? Data(contentsOf: url, options: .mappedIfSafe)
+    }
 }
 
 /// Consistent local in-memory actor store for BOTH An (A) and Bình (B) in Preview mode (V6 Section 4 & 7).
@@ -125,6 +144,8 @@ public actor PreviewWorldStore {
     public var locationByRole: [PreviewRole: (lat: Double, lng: Double, acc: Double, place: String, measuredAt: Date, mode: LocationSharingMode, liveExp: Date?)] = [:]
 
     public var mediaBlobs: [UUID: Data] = [:]
+    public var mediaThumbnailBlobs: [UUID: Data] = [:]
+    public var unavailableFullMediaIds: Set<UUID> = []
     public var moments: [MomentItem] = []
     public var seenMomentIdsByRole: [PreviewRole: Set<UUID>] = [:]
     public var messages: [ChatMessageItem] = []
@@ -209,6 +230,8 @@ public actor PreviewWorldStore {
         clock.set(base)
         offlineRoles = []
         slowNetworkEnabled = false
+        mediaThumbnailBlobs = [:]
+        unavailableFullMediaIds = []
         failNextSendOnce = false
         simulatedPermissionsDenied = false
         staleLocationMode = false
@@ -532,6 +555,10 @@ public actor PreviewWorldStore {
     }
 
     public func applyScenario(_ scenario: PreviewScenario) {
+        if scenario.rawValue.hasPrefix("C21:") {
+            offlineRoles.remove(activeRole)
+            slowNetworkEnabled = false
+        }
         switch scenario {
         case .paired:
             coupleStatus = "active"
@@ -577,6 +604,27 @@ public actor PreviewWorldStore {
             seedMomentsForUnseenPreview(totalCount: 45, unseenCount: 45)
         case .moments125Unseen:
             seedMomentsForUnseenPreview(totalCount: 125, unseenCount: 125)
+        case .c21VideoPlaying:
+            seedC21Video(hasAudio: true)
+        case .c21VideoSilent:
+            seedC21Video(hasAudio: false)
+        case .c21VideoLoading:
+            seedC21Video(hasAudio: true)
+            slowNetworkEnabled = true
+        case .c21VideoLoadFailure:
+            seedC21Video(hasAudio: true, fullMediaUnavailable: true)
+        case .c21VideoOffline:
+            seedC21Video(hasAudio: true, fullMediaUnavailable: true)
+        case .c21VideoLongCaption:
+            seedC21Video(
+                hasAudio: true,
+                caption: String(repeating: "Bắt được nắng rồi, mình muốn giữ lại buổi chiều yên bình này bên Hồ Tây. ", count: 4)
+            )
+        case .c21VideoRecalled:
+            seedC21Video(hasAudio: true, recalled: true)
+        case .t07StickerPicker, .t08Recording, .t08Playback,
+             .t09MediaPicker, .t10PhotoComposer, .t10VideoComposer:
+            break
         case .firstTime:
             coupleStatus = "pending"
             confirmedRoles = []
@@ -620,6 +668,41 @@ public actor PreviewWorldStore {
         case .disconnected:
             coupleStatus = "disconnected"
             confirmedRoles = []
+        }
+    }
+
+    private func seedC21Video(
+        hasAudio: Bool,
+        fullMediaUnavailable: Bool = false,
+        caption: String = "Bắt được nắng rồi",
+        recalled: Bool = false
+    ) {
+        guard let videoData = PreviewAssetFactory.c21VideoFixture(hasAudio: hasAudio) else { return }
+        let targetIndex = moments.firstIndex { $0.senderId == activeRole.partner.userId && $0.recalledAt == nil }
+        let previous = targetIndex.map { moments[$0] }
+        let mediaId = UUID()
+        let poster = previous?.localThumbnailData ?? PreviewAssetFactory.cameraViewfinderCatData()
+        mediaBlobs[mediaId] = videoData
+        if let poster { mediaThumbnailBlobs[mediaId] = poster }
+        if fullMediaUnavailable { unavailableFullMediaIds.insert(mediaId) }
+        let item = MomentItem(
+            id: previous?.id ?? UUID(),
+            coupleId: coupleId,
+            senderId: activeRole.partner.userId,
+            mediaId: mediaId,
+            mediaKind: "video",
+            durationSeconds: 15,
+            caption: caption,
+            allowWidget: previous?.allowWidget ?? true,
+            recalledAt: recalled ? clock.now : nil,
+            createdAt: previous?.createdAt ?? clock.now.addingTimeInterval(-120),
+            localThumbnailData: poster,
+            isSeenByViewer: previous?.isSeenByViewer
+        )
+        if let targetIndex {
+            moments[targetIndex] = item
+        } else {
+            moments.insert(item, at: 0)
         }
     }
 

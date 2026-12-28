@@ -129,7 +129,7 @@ public struct LettersHubView: View {
             }
         }
         .navigationBarTitleDisplayMode(.inline)
-        .usTwoKeyboardDismissToolbar(label: "Xong")
+        .usTwoKeyboardDismissToolbar(label: "Ẩn")
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button {

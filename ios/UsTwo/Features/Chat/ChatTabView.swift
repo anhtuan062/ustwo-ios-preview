@@ -13,21 +13,484 @@ private struct ChatPickedVideoTransferable: Transferable {
         } importing: { received in
             let copyURL = FileManager.default.temporaryDirectory
                 .appendingPathComponent("ustwo_chat_pick_\(UUID().uuidString.lowercased()).mov")
-            try? FileManager.default.removeItem(at: copyURL)
             try FileManager.default.copyItem(at: received.file, to: copyURL)
+            do {
+                try FileManager.default.setAttributes([.protectionKey: FileProtectionType.complete], ofItemAtPath: copyURL.path)
+            } catch {
+                try? FileManager.default.removeItem(at: copyURL)
+                throw error
+            }
             return Self(url: copyURL)
         }
     }
 }
 
-private struct ChatStickerDescriptor: Identifiable {
-    let key: String
-    let title: String
-    let emoji: String
-    let symbolName: String
-    let tint: Color
+private struct ChatPickedPhotoTransferable: Transferable {
+    let url: URL
 
-    var id: String { key }
+    static var transferRepresentation: some TransferRepresentation {
+        FileRepresentation(contentType: .image) { photo in
+            SentTransferredFile(photo.url)
+        } importing: { received in
+            let ext = received.file.pathExtension.isEmpty ? "image" : received.file.pathExtension
+            let copyURL = FileManager.default.temporaryDirectory
+                .appendingPathComponent("ustwo_chat_photo_\(UUID().uuidString.lowercased()).\(ext)")
+            try FileManager.default.copyItem(at: received.file, to: copyURL)
+            do {
+                try FileManager.default.setAttributes([.protectionKey: FileProtectionType.complete], ofItemAtPath: copyURL.path)
+            } catch {
+                try? FileManager.default.removeItem(at: copyURL)
+                throw error
+            }
+            return Self(url: copyURL)
+        }
+    }
+}
+
+private struct ChatMediaVideoPreview: View {
+    let url: URL
+    let startTime: Double
+    let endTime: Double
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var player: AVPlayer?
+    @State private var timeObserver: Any?
+    @State private var aspectRatio: CGFloat = 16.0 / 9.0
+    @State private var sourceDuration = 0.0
+    @State private var rangeStart = 0.0
+    @State private var rangeEnd = 0.2
+    @State private var currentTime = 0.0
+    @State private var isMuted = true
+    @State private var isPlaying = false
+    @State private var isSeeking = false
+    @State private var resumesAfterSeek = false
+
+    var body: some View {
+        ZStack {
+            if let player {
+                ChatVideoPlayerLayer(player: player)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                UsTwoTheme.surfaceElevated
+                    .overlay { ProgressView().tint(UsTwoTheme.accent) }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+
+            VStack(spacing: 0) {
+                HStack {
+                    Spacer()
+                    Button {
+                        isMuted.toggle()
+                        player?.isMuted = isMuted
+                    } label: {
+                        Image(systemName: isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .frame(width: 38, height: 38)
+                            .background(.black.opacity(0.46), in: Circle())
+                    }
+                    .accessibilityLabel(isMuted ? "Bật tiếng xem trước" : "Tắt tiếng xem trước")
+                    .disabled(player == nil)
+                }
+                Spacer(minLength: 8)
+                HStack(spacing: 8) {
+                    Button(action: togglePreviewPlayback) {
+                        Image(systemName: isPlaying ? "pause.fill" : "play.fill")
+                            .font(.system(size: 14, weight: .bold))
+                            .foregroundStyle(.white)
+                            .frame(width: 34, height: 34)
+                    }
+                    .accessibilityLabel(isPlaying ? "Tạm dừng video xem trước" : "Phát video xem trước")
+                    .disabled(player == nil)
+
+                    Slider(value: $currentTime, in: sliderRange, onEditingChanged: seekEditingChanged)
+                        .tint(UsTwoTheme.accent)
+                        .accessibilityLabel("Vị trí phát video")
+                        .accessibilityValue("\(mediaTime(currentTime)) / \(mediaTime(rangeEnd - rangeStart))")
+                        .disabled(player == nil)
+
+                    Text(mediaTime(max(0, currentTime - rangeStart)) + " / " + mediaTime(rangeEnd - rangeStart))
+                        .font(.caption.monospacedDigit().weight(.medium))
+                        .foregroundStyle(.white)
+                        .fixedSize()
+                }
+                .padding(.horizontal, 8)
+                .background(.black.opacity(0.58), in: Capsule())
+            }
+            .padding(10)
+        }
+        .aspectRatio(aspectRatio, contentMode: .fit)
+        .frame(maxWidth: .infinity, maxHeight: 340)
+        .background(Color.black, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .task(id: url.path) {
+            if let player {
+                player.pause()
+                if let timeObserver { player.removeTimeObserver(timeObserver) }
+            }
+            timeObserver = nil
+            let asset = AVURLAsset(url: url)
+            let tracks = try? await asset.loadTracks(withMediaType: .video)
+            if let track = tracks?.first,
+               let size = try? await track.load(.naturalSize),
+               let transform = try? await track.load(.preferredTransform) {
+                let bounds = CGRect(origin: .zero, size: size).applying(transform).standardized
+                if bounds.width > 0, bounds.height > 0 { aspectRatio = bounds.width / bounds.height }
+            }
+            guard !Task.isCancelled else { return }
+            let item = AVPlayerItem(asset: asset)
+            let loadedDuration = (try? await asset.load(.duration))?.seconds ?? endTime
+            let assetDuration = loadedDuration.isFinite && loadedDuration > 0 ? loadedDuration : max(0.2, endTime)
+            let validStart = startTime.isFinite ? min(max(0, startTime), max(0, assetDuration - 0.05)) : 0
+            let validEnd = endTime.isFinite ? min(max(validStart + 0.05, endTime), assetDuration) : assetDuration
+            item.forwardPlaybackEndTime = CMTime(seconds: validEnd, preferredTimescale: 600)
+            let next = AVPlayer(playerItem: item)
+            next.isMuted = isMuted
+            next.pause()
+            await next.seek(to: CMTime(seconds: validStart, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+            let observer = next.addPeriodicTimeObserver(
+                forInterval: CMTime(seconds: 0.1, preferredTimescale: 600),
+                queue: .main
+            ) { time in
+                let seconds = time.seconds
+                if seconds.isFinite && seconds < validStart - 0.04 {
+                    next.seek(to: CMTime(seconds: validStart, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+                } else if seconds.isFinite && seconds >= validEnd {
+                    next.pause()
+                    next.seek(to: CMTime(seconds: validStart, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+                    Task { @MainActor in
+                        currentTime = validStart
+                        isPlaying = false
+                    }
+                } else if seconds.isFinite {
+                    let currentlyPlaying = next.rate > 0
+                    Task { @MainActor in
+                        if !isSeeking { currentTime = min(max(seconds, validStart), validEnd) }
+                        isPlaying = currentlyPlaying
+                    }
+                }
+            }
+            timeObserver = observer
+            rangeStart = validStart
+            rangeEnd = validEnd
+            sourceDuration = assetDuration
+            currentTime = validStart
+            isPlaying = false
+            player = next
+        }
+        .onChange(of: startTime) { _, _ in updatePlaybackRange() }
+        .onChange(of: endTime) { _, _ in updatePlaybackRange() }
+        .onChange(of: scenePhase) { _, phase in
+            guard phase == .active else {
+                player?.pause()
+                isPlaying = false
+                return
+            }
+        }
+        .onDisappear {
+            if let player {
+                player.pause()
+                if let timeObserver { player.removeTimeObserver(timeObserver) }
+            }
+            timeObserver = nil
+            player = nil
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Xem trước video trong đoạn đã chọn")
+    }
+
+    private var sliderRange: ClosedRange<Double> {
+        let start = max(0, rangeStart.isFinite ? rangeStart : 0)
+        return start...max(start + 0.05, rangeEnd.isFinite ? rangeEnd : start + 0.2)
+    }
+
+    private func togglePreviewPlayback() {
+        guard let player else { return }
+        if isPlaying {
+            player.pause()
+            isPlaying = false
+            return
+        }
+        if currentTime >= rangeEnd - 0.03 {
+            currentTime = rangeStart
+            player.seek(to: CMTime(seconds: rangeStart, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+        }
+        player.isMuted = isMuted
+        player.play()
+        isPlaying = true
+    }
+
+    private func updatePlaybackRange() {
+        guard sourceDuration.isFinite, sourceDuration > 0 else { return }
+        let validStart = startTime.isFinite ? min(max(0, startTime), max(0, sourceDuration - 0.05)) : 0
+        let validEnd = endTime.isFinite ? min(max(validStart + 0.05, endTime), sourceDuration) : sourceDuration
+        rangeStart = validStart
+        rangeEnd = validEnd
+        player?.currentItem?.forwardPlaybackEndTime = CMTime(seconds: validEnd, preferredTimescale: 600)
+        if currentTime < validStart || currentTime > validEnd {
+            currentTime = validStart
+            player?.pause()
+            player?.seek(to: CMTime(seconds: validStart, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+            isPlaying = false
+        }
+    }
+
+    private func seekEditingChanged(_ isEditing: Bool) {
+        guard let player else { return }
+        if isEditing {
+            isSeeking = true
+            resumesAfterSeek = isPlaying
+            player.pause()
+            isPlaying = false
+        } else {
+            let target = min(max(currentTime, rangeStart), rangeEnd)
+            Task {
+                await player.seek(to: CMTime(seconds: target, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+                currentTime = target
+                isSeeking = false
+                if resumesAfterSeek {
+                    player.isMuted = isMuted
+                    player.play()
+                    isPlaying = true
+                }
+                resumesAfterSeek = false
+            }
+        }
+    }
+
+    private func mediaTime(_ seconds: Double) -> String {
+        let value = seconds.isFinite ? max(0, Int(seconds.rounded(.down))) : 0
+        return String(format: "%d:%02d", value / 60, value % 60)
+    }
+}
+
+private struct ChatVideoPlayerLayer: UIViewRepresentable {
+    let player: AVPlayer
+
+    func makeUIView(context: Context) -> PlayerLayerView {
+        let view = PlayerLayerView()
+        view.playerLayer.player = player
+        view.playerLayer.videoGravity = .resizeAspect
+        return view
+    }
+
+    func updateUIView(_ uiView: PlayerLayerView, context: Context) {
+        uiView.playerLayer.player = player
+    }
+
+    static func dismantleUIView(_ uiView: PlayerLayerView, coordinator: ()) {
+        uiView.playerLayer.player = nil
+    }
+
+    final class PlayerLayerView: UIView {
+        override class var layerClass: AnyClass { AVPlayerLayer.self }
+        var playerLayer: AVPlayerLayer { layer as! AVPlayerLayer }
+    }
+}
+
+private enum ChatTimelineDragTarget {
+    case start
+    case end
+    case move
+}
+
+private struct ChatVideoTimelineControl: View {
+    let sourceURL: URL
+    let duration: Double
+    @Binding var startTime: Double
+    @Binding var endTime: Double
+    @Binding var wasEdited: Bool
+    let onSelectionChanged: () -> Void
+    @State private var thumbnails: [UIImage] = []
+    @State private var dragTarget: ChatTimelineDragTarget?
+    @State private var dragOriginTime = 0.0
+    @State private var originalStart = 0.0
+    @State private var originalEnd = 0.0
+
+    private let maximumSelection = 15.0
+
+    var body: some View {
+        VStack(spacing: 7) {
+            GeometryReader { geometry in
+                let width = max(geometry.size.width, 1)
+                let validDuration = max(duration, 0.2)
+                let left = CGFloat(min(max(startTime / validDuration, 0), 1)) * width
+                let right = CGFloat(min(max(endTime / validDuration, 0), 1)) * width
+                let selectionWidth = max(20, right - left)
+                let frameWidth = max(1, (width - CGFloat(max(0, thumbnails.count - 1) * 2)) / CGFloat(max(1, thumbnails.count)))
+
+                ZStack(alignment: .leading) {
+                    HStack(spacing: 2) {
+                        if thumbnails.isEmpty {
+                            UsTwoTheme.surfaceElevated
+                        } else {
+                            ForEach(Array(thumbnails.enumerated()), id: \.offset) { entry in
+                                Image(uiImage: entry.element)
+                                    .resizable()
+                                    .scaledToFill()
+                                    .frame(width: frameWidth, height: 62)
+                                    .clipped()
+                            }
+                        }
+                    }
+                    .frame(width: width, height: 62)
+                    .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+
+                    HStack(spacing: 0) {
+                        Rectangle().fill(Color.black.opacity(0.38)).frame(width: left)
+                        Color.clear.frame(width: selectionWidth)
+                        Rectangle().fill(Color.black.opacity(0.38))
+                    }
+                    .frame(width: width, height: 62)
+                    .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .stroke(UsTwoTheme.accent, lineWidth: 2)
+                        .frame(width: selectionWidth, height: 62)
+                        .offset(x: min(left, max(0, width - selectionWidth)))
+                        .allowsHitTesting(false)
+
+                    Capsule()
+                        .fill(UsTwoTheme.accent)
+                        .frame(width: 15, height: 62)
+                        .overlay(Capsule().stroke(UsTwoTheme.background, lineWidth: 1.5).padding(.horizontal, 4))
+                        .offset(x: min(max(0, left - 7.5), width - 15))
+                        .allowsHitTesting(false)
+                    Capsule()
+                        .fill(UsTwoTheme.accent)
+                        .frame(width: 15, height: 62)
+                        .overlay(Capsule().stroke(UsTwoTheme.background, lineWidth: 1.5).padding(.horizontal, 4))
+                        .offset(x: min(max(0, right - 7.5), width - 15))
+                        .allowsHitTesting(false)
+                }
+                .contentShape(Rectangle())
+                .gesture(DragGesture(minimumDistance: 0)
+                    .onChanged { value in
+                        guard duration.isFinite, duration >= 0.2 else { return }
+                        let point = min(max(Double(value.location.x / width) * duration, 0), duration)
+                        if dragTarget == nil {
+                            dragOriginTime = point
+                            originalStart = startTime
+                            originalEnd = endTime
+                            let handleTolerance = max(1.0, duration * 0.045)
+                            if abs(point - startTime) <= handleTolerance {
+                                dragTarget = .start
+                            } else if abs(point - endTime) <= handleTolerance {
+                                dragTarget = .end
+                            } else {
+                                dragTarget = .move
+                            }
+                        }
+                        switch dragTarget {
+                        case .start:
+                            startTime = min(max(0, point), max(0, endTime - 0.2))
+                            if endTime - startTime > maximumSelection { startTime = endTime - maximumSelection }
+                        case .end:
+                            endTime = min(max(startTime + 0.2, point), min(duration, startTime + maximumSelection))
+                        case .move:
+                            let length = originalEnd - originalStart
+                            let moved = min(max(0, originalStart + point - dragOriginTime), max(0, duration - length))
+                            startTime = moved
+                            endTime = moved + length
+                        case nil:
+                            break
+                        }
+                    }
+                    .onEnded { _ in
+                        let changed = abs(startTime - originalStart) > 0.02 || abs(endTime - originalEnd) > 0.02
+                        wasEdited = abs(startTime) > 0.02 || abs(endTime - min(duration, maximumSelection)) > 0.02
+                        dragTarget = nil
+                        if changed { onSelectionChanged() }
+                    })
+            }
+            .frame(height: 62)
+            .accessibilityElement()
+            .accessibilityLabel("Đoạn video được chọn")
+            .accessibilityValue("Từ \(timeString(startTime)) đến \(timeString(endTime)), \(timeString(endTime - startTime))")
+            .accessibilityHint("Vuốt lên hoặc xuống để di chuyển đoạn đã chọn. Dùng nút Chỉnh đoạn để thay riêng điểm đầu và cuối.")
+            .accessibilityAdjustableAction { direction in
+                let oldStart = startTime
+                let oldEnd = endTime
+                let step = max(1, duration / 100)
+                let length = min(maximumSelection, max(0.2, endTime - startTime))
+                switch direction {
+                case .increment:
+                    let next = min(max(0, startTime + step), max(0, duration - length))
+                    startTime = next
+                    endTime = next + length
+                case .decrement:
+                    let next = max(0, startTime - step)
+                    startTime = next
+                    endTime = next + length
+                @unknown default:
+                    break
+                }
+                wasEdited = abs(startTime) > 0.02 || abs(endTime - min(duration, maximumSelection)) > 0.02
+                if abs(startTime - oldStart) > 0.02 || abs(endTime - oldEnd) > 0.02 { onSelectionChanged() }
+            }
+
+            HStack {
+                Text("Đã chọn \(max(0, Int((endTime - startTime).rounded()))) giây")
+                Spacer()
+                Text("Tối đa 15 giây")
+            }
+            .font(.caption.weight(.medium))
+            .foregroundStyle(UsTwoTheme.textSecondary)
+            .monospacedDigit()
+        }
+        .task(id: sourceURL) {
+            let data = await CameraMediaProcessor.videoTimelineThumbnails(inputURL: sourceURL, count: 10, maximumDimension: 240)
+            guard !Task.isCancelled else { return }
+            thumbnails = data.compactMap { UIImage(data: $0) }
+        }
+    }
+
+    private func timeString(_ seconds: Double) -> String {
+        let safe = seconds.isFinite ? max(0, Int(seconds.rounded(.down))) : 0
+        return String(format: "%d:%02d", safe / 60, safe % 60)
+    }
+}
+
+private struct ChatCaptionEditor: UIViewRepresentable {
+    @Binding var text: String
+    @Binding var editor: UITextView?
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeUIView(context: Context) -> UITextView {
+        let view = UITextView()
+        view.backgroundColor = .clear
+        view.textColor = UIColor(red: 38 / 255, green: 27 / 255, blue: 25 / 255, alpha: 1)
+        view.font = .preferredFont(forTextStyle: .body)
+        view.adjustsFontForContentSizeCategory = true
+        view.textContainerInset = .zero
+        view.textContainer.lineFragmentPadding = 0
+        view.isScrollEnabled = true
+        view.accessibilityLabel = "Lời nhắn cho media"
+        view.delegate = context.coordinator
+        view.text = text
+        DispatchQueue.main.async { editor = view }
+        return view
+    }
+
+    func updateUIView(_ view: UITextView, context: Context) {
+        context.coordinator.parent = self
+        guard view.text != text else { return }
+        let previousSelection = view.selectedRange
+        view.text = text
+        let validLocation = min(previousSelection.location, (text as NSString).length)
+        let validLength = min(previousSelection.length, (text as NSString).length - validLocation)
+        view.selectedRange = NSRange(location: validLocation, length: validLength)
+    }
+
+    static func dismantleUIView(_ view: UITextView, coordinator: Coordinator) {
+        if coordinator.parent.editor === view { coordinator.parent.editor = nil }
+    }
+
+    final class Coordinator: NSObject, UITextViewDelegate {
+        var parent: ChatCaptionEditor
+        init(_ parent: ChatCaptionEditor) { self.parent = parent }
+        func textViewDidChange(_ textView: UITextView) { parent.text = textView.text }
+    }
 }
 
 private struct ChatStickerArtwork: View {
@@ -35,31 +498,111 @@ private struct ChatStickerArtwork: View {
     let size: CGFloat
 
     var body: some View {
-        ZStack {
-            Circle()
-                .fill(LinearGradient(
-                    colors: [sticker.tint.opacity(0.12), sticker.tint.opacity(0.28)],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                ))
-                .frame(width: size * 0.88, height: size * 0.88)
-            Circle()
-                .stroke(.white.opacity(0.9), lineWidth: max(2, size * 0.045))
-                .frame(width: size * 0.88, height: size * 0.88)
-            Text(sticker.emoji)
-                .font(.system(size: size * 0.54))
-                .shadow(color: .black.opacity(0.12), radius: 2, y: 2)
-            Image(systemName: sticker.symbolName)
-                .font(.system(size: size * 0.17, weight: .bold))
-                .foregroundStyle(sticker.tint)
-                .padding(size * 0.075)
-                .background(.white, in: Circle())
-                .overlay(Circle().stroke(sticker.tint.opacity(0.22), lineWidth: 1))
-                .offset(x: size * 0.31, y: -size * 0.29)
+        Group {
+            if UIImage(named: sticker.assetName) != nil {
+                Image(sticker.assetName)
+                    .renderingMode(.original)
+                    .resizable()
+                    .scaledToFit()
+            } else {
+                Text("Nhãn dán không khả dụng")
+                    .font(.system(size: 12, weight: .medium))
+                    .multilineTextAlignment(.center)
+                    .foregroundStyle(UsTwoTheme.textSecondary)
+                    .padding(6)
+            }
         }
         .frame(width: size, height: size)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(sticker.title)
+        .accessibilityLabel(UIImage(named: sticker.assetName) == nil ? "Nhãn dán không khả dụng" : sticker.title)
+    }
+}
+
+private struct ChatStickerGridCell: View {
+    let sticker: ChatStickerDescriptor
+    let column: Int
+    let onSend: () -> Void
+    let onPreview: () -> Void
+    let onPreviewEnded: () -> Void
+
+    @State private var longPressRecognized = false
+
+    var body: some View {
+        Button {
+            guard !longPressRecognized else {
+                longPressRecognized = false
+                return
+            }
+            onSend()
+        } label: {
+            VStack(spacing: 3) {
+                ChatStickerArtwork(sticker: sticker, size: 72)
+                Text(sticker.title)
+                    .font(.footnote.weight(.medium))
+                    .foregroundStyle(UsTwoTheme.textPrimary)
+                    .multilineTextAlignment(.center)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, minHeight: 92)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(ChatStickerPressStyle())
+        .frame(minHeight: 44)
+        .highPriorityGesture(
+            LongPressGesture(minimumDuration: 0.4, maximumDistance: 80)
+                .onEnded { _ in
+                    longPressRecognized = true
+                    onPreview()
+                }
+        )
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 0)
+                .onEnded { _ in
+                    onPreviewEnded()
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
+                        longPressRecognized = false
+                    }
+                }
+        )
+        .accessibilityLabel("Gửi nhãn dán \(sticker.title)")
+        .accessibilityAction(named: Text("Xem trước")) {
+            onPreview()
+        }
+        .accessibilityAction(named: Text("Đóng xem trước")) {
+            onPreviewEnded()
+        }
+        .accessibilityValue("Cột \(column + 1) trên 3")
+    }
+}
+
+private struct ChatStickerPressStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.96 : 1)
+            .animation(reduceMotion ? nil : .spring(response: 0.18, dampingFraction: 0.78), value: configuration.isPressed)
+    }
+}
+
+private enum ChatVoiceAlert: String, Identifiable {
+    case microphonePermission
+    case recorderFailure
+    var id: String { rawValue }
+}
+
+private enum ChatMediaSelectionError: LocalizedError {
+    case unavailable
+    case invalidPhoto
+    case invalidVideo
+
+    var errorDescription: String? {
+        switch self {
+        case .unavailable: return "Tệp media không còn khả dụng."
+        case .invalidPhoto: return "Không thể đọc ảnh đã chọn."
+        case .invalidVideo: return "Video không có track hình hợp lệ."
+        }
     }
 }
 
@@ -72,6 +615,7 @@ private struct ChatStickerArtwork: View {
 public struct ChatTabView: View {
     @Environment(AppEnvironment.self) private var env
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var draftText = ""
     @State private var searchText = ""
@@ -82,15 +626,33 @@ public struct ChatTabView: View {
     @State private var scrollTargetId: UUID?
     @State private var actionOverlayMessage: ChatMessageItem?
     @State private var showStickerBar = false
+    @State private var previewingSticker: ChatStickerDescriptor?
+    @State private var previewStickerColumn = 1
     @State private var showChatInfoSheet = false
     @State private var selectedPhoto: PhotosPickerItem?
+    @State private var pendingSelectedPhoto: PhotosPickerItem?
+#if USTWO_PREVIEW
+    @State private var showPreviewMediaPicker = false
+#endif
+    @State private var chatMediaPreparationError: String?
+    @State private var selectedChatMediaRequestId = UUID()
     @State private var pendingPhotoData: Data?
     @State private var pendingVideoURL: URL?
     @State private var pendingVideoData: Data?
+    @State private var chatVideoSourceURL: URL?
+    @State private var chatVideoSourceDuration = 0.0
+    @State private var chatVideoTrimStart = 0.0
+    @State private var chatVideoTrimEnd = 0.0
+    @State private var chatVideoDefaultTrimEnd = 0.0
+    @State private var chatVideoTrimWasEdited = false
+    @State private var showChatVideoTrim = false
     @State private var pendingPhotoCaption = ""
     @State private var isSendingPhoto = false
     @State private var isProcessingChatVideo = false
     @State private var isOneTimePhotoSend = false
+    @State private var showDiscardChatMediaConfirmation = false
+    @State private var showChatCaptionEmojiPicker = false
+    @State private var chatCaptionEditor: UITextView?
 
     @State private var expandedTimestampMessageId: UUID?
     @State private var showExpandedComposerActions = false
@@ -107,7 +669,11 @@ public struct ChatTabView: View {
     @State private var hasScrolledInitially = false
     @State private var scrollToBottomTrigger = 0
     @State private var isSendingVoice = false
+    @State private var activeVoiceRequestId: UUID?
     @State private var copyToastText: String?
+    @State private var voiceAlert: ChatVoiceAlert?
+    @State private var showDiscardVoiceConfirmation = false
+    @State private var showRerecordConfirmation = false
     @FocusState private var isComposerFocused: Bool
     @FocusState private var isSearchFocused: Bool
 
@@ -131,14 +697,7 @@ public struct ChatTabView: View {
         UsTwoKeyboard.dismiss()
     }
 
-    private let builtInStickers: [ChatStickerDescriptor] = [
-        .init(key: "hug_bear", title: "Ôm một cái", emoji: "🧸", symbolName: "heart.fill", tint: UsTwoTheme.accent),
-        .init(key: "miss_cloud", title: "Nhớ nhiều", emoji: "🥹", symbolName: "heart.fill", tint: Color(red: 0.72, green: 0.52, blue: 0.82)),
-        .init(key: "coffee_date", title: "Đi cà phê nha", emoji: "☕️", symbolName: "sparkles", tint: Color(red: 0.63, green: 0.39, blue: 0.24)),
-        .init(key: "sleep_moon", title: "Ngủ ngon nhé", emoji: "🌙", symbolName: "sparkles", tint: Color(red: 0.45, green: 0.53, blue: 0.78)),
-        .init(key: "cheer_star", title: "Cố lên", emoji: "⭐️", symbolName: "sparkle", tint: Color(red: 0.84, green: 0.58, blue: 0.16)),
-        .init(key: "sorry_flower", title: "Làm hòa nhé", emoji: "🌷", symbolName: "heart.fill", tint: Color(red: 0.82, green: 0.40, blue: 0.53))
-    ]
+    private let builtInStickers = ChatStickerCatalog.all
 
     private let quickReactionEmojis = ["❤️", "🥰", "😂", "😮", "😢", "👍"]
 
@@ -439,31 +998,60 @@ public struct ChatTabView: View {
             .usTwoKeyboardDismissToolbar(label: "Ẩn")
             .onChange(of: selectedPhoto) { _, item in
                 guard let item else { return }
-                Task { await prepareSelectedChatPhoto(item: item) }
+                let requestId = UUID()
+                selectedChatMediaRequestId = requestId
+                pendingSelectedPhoto = item
+                chatMediaPreparationError = nil
+                Task { await prepareSelectedChatPhoto(item: item, requestId: requestId) }
             }
             .sheet(isPresented: Binding(
-                get: { pendingPhotoData != nil || pendingVideoURL != nil },
+                get: {
+                    pendingPhotoData != nil || pendingVideoURL != nil || isProcessingChatVideo
+                        || chatMediaPreparationError != nil
+#if USTWO_PREVIEW
+                        || showPreviewMediaPicker
+#endif
+                },
                 set: {
                     if !$0 {
-                        if let u = pendingVideoURL { try? FileManager.default.removeItem(at: u) }
-                        pendingPhotoData = nil
-                        pendingVideoURL = nil
-                        pendingVideoData = nil
-                        pendingPhotoCaption = ""
+                        clearChatMediaDraft()
                     }
                 }
-            )) {
-                chatPhotoComposerSheet
-            }
+            )) { chatMediaComposerSheetContent }
+            .interactiveDismissDisabled(chatMediaIsDirty || isSendingPhoto || isProcessingChatVideo)
             .onChange(of: scenePhase) { _, phase in
-                if phase != .active {
+                if phase == .background {
+                    env.voiceHaptic.cancelPendingRecordingRequest()
+                    if env.voiceHaptic.hasRecordingSession {
+                        Task { _ = await env.voiceHaptic.finishRecording() }
+                    }
+                    env.voiceHaptic.stopAllPlayback()
+                } else if phase != .active {
                     env.voiceHaptic.stopAllPlayback()
                 } else {
                     Task { await markLatestPartnerMessageReadIfPermitted() }
                 }
             }
+            .onChange(of: env.selectedTab) { _, tab in
+                guard tab != .chat else { return }
+                showStickerBar = false
+                activeVoiceRequestId = nil
+                env.voiceHaptic.cancelPendingRecordingRequest()
+                if env.voiceHaptic.hasRecordingSession {
+                    Task { _ = await env.voiceHaptic.finishRecording() }
+                }
+                env.voiceHaptic.stopAllPlayback()
+            }
+            .onChange(of: showStickerBar) { _, isShowing in
+                if !isShowing { previewingSticker = nil }
+            }
             .onDisappear {
                 dismissChatKeyboard()
+                activeVoiceRequestId = nil
+                env.voiceHaptic.cancelPendingRecordingRequest()
+                if env.voiceHaptic.hasRecordingSession {
+                    Task { _ = await env.voiceHaptic.finishRecording() }
+                }
                 env.voiceHaptic.stopAllPlayback()
             }
             .sheet(isPresented: $showChatInfoSheet) {
@@ -512,6 +1100,26 @@ public struct ChatTabView: View {
             } message: {
                 Text("Ảnh sẽ không thể mở lại sau khi bạn đóng.")
             }
+            .confirmationDialog("Bỏ bản ghi này?", isPresented: $showDiscardVoiceConfirmation, titleVisibility: .visible) {
+                Button("Giữ lại", role: .cancel) {
+                    if env.voiceHaptic.hasRecordingSession {
+                        Task { _ = await env.voiceHaptic.finishRecording() }
+                    }
+                }
+                Button("Bỏ bản ghi", role: .destructive) { env.voiceHaptic.discardVoiceDraft() }
+            } message: {
+                Text("Bản ghi sẽ bị xóa khỏi thiết bị. Tin nhắn chữ và trả lời vẫn được giữ.")
+            }
+            .confirmationDialog("Ghi lại từ đầu?", isPresented: $showRerecordConfirmation, titleVisibility: .visible) {
+                Button("Giữ bản ghi hiện tại", role: .cancel) { }
+                Button("Ghi lại") { beginVoiceRecording() }
+            } message: {
+                Text("Bản hiện tại được giữ cho đến khi bản ghi mới hoàn tất hợp lệ.")
+            }
+#if USTWO_PREVIEW
+            .onAppear { applyPreviewComposerState(env.previewChatComposerState) }
+            .onChange(of: env.previewChatComposerState) { _, state in applyPreviewComposerState(state) }
+#endif
             .task {
                 await env.refreshDelta()
                 await markLatestPartnerMessageReadIfPermitted()
@@ -796,6 +1404,7 @@ public struct ChatTabView: View {
                     ZStack(alignment: isSelf ? .bottomLeading : .bottomTrailing) {
                         Group {
                             if let target = replyTarget {
+                                let isBorderlessSticker = msg.kind == "sticker" && msg.recalledAt == nil && !msg.isOneTime
                                 VStack(alignment: .leading, spacing: 0) {
                                     Button {
                                         onTapQuote(target.id)
@@ -804,23 +1413,27 @@ public struct ChatTabView: View {
                                     }
                                     .buttonStyle(.plain)
 
-                                    bubbleInnerContent(msg, isSelf: isSelf)
-                                        .padding(.horizontal, 14)
-                                        .padding(.vertical, 10)
-                                        .frame(maxWidth: .infinity, alignment: .leading)
-                                        .background(isSelf ? UsTwoTheme.accent : UsTwoTheme.bubbleIncoming)
-                                        .foregroundStyle(isSelf ? UsTwoTheme.onAccent : UsTwoTheme.textPrimary)
+                                    if isBorderlessSticker {
+                                        stickerContent(msg)
+                                    } else {
+                                        bubbleInnerContent(msg, isSelf: isSelf)
+                                            .padding(.horizontal, 14)
+                                            .padding(.vertical, 10)
+                                            .frame(maxWidth: .infinity, alignment: .leading)
+                                            .background(isSelf ? UsTwoTheme.accent : UsTwoTheme.bubbleIncoming)
+                                            .foregroundStyle(isSelf ? UsTwoTheme.onAccent : UsTwoTheme.textPrimary)
+                                            .clipShape(
+                                                UnevenRoundedRectangle(
+                                                    topLeadingRadius: 16,
+                                                    bottomLeadingRadius: isSelf ? 18 : (isLastInGroup ? 4 : 18),
+                                                    bottomTrailingRadius: isSelf ? (isLastInGroup ? 4 : 18) : 18,
+                                                    topTrailingRadius: 16,
+                                                    style: .continuous
+                                                )
+                                            )
+                                    }
                                 }
                                 .frame(maxWidth: 252, alignment: .leading)
-                                .clipShape(
-                                    UnevenRoundedRectangle(
-                                        topLeadingRadius: 16,
-                                        bottomLeadingRadius: isSelf ? 18 : (isLastInGroup ? 4 : 18),
-                                        bottomTrailingRadius: isSelf ? (isLastInGroup ? 4 : 18) : 18,
-                                        topTrailingRadius: 16,
-                                        style: .continuous
-                                    )
-                                )
                             } else {
                                 bubbleContainer(msg, isSelf: isSelf, isLastInGroup: isLastInGroup)
                             }
@@ -921,7 +1534,7 @@ public struct ChatTabView: View {
                                 if msg.deliveryState == .failed {
                                     Button("Chưa gửi · Thử lại") {
                                         Task {
-                                            await env.syncEngine.flushAllPending(activeSenderId: env.activeUserId)
+                                            await env.syncEngine.flushItem(clientId: msg.clientMessageId, activeSenderId: env.activeUserId)
                                             await env.refreshDelta()
                                         }
                                     }
@@ -1015,15 +1628,18 @@ public struct ChatTabView: View {
                                     if let target = replyTarget {
                                         VStack(alignment: .leading, spacing: 0) {
                                             attachedQuoteHeader(target: target)
-                                            bubbleInnerContent(msg, isSelf: isSelf)
-                                                .padding(.horizontal, 14)
-                                                .padding(.vertical, 10)
-                                                .frame(maxWidth: .infinity, alignment: .leading)
-                                                .background(isSelf ? UsTwoTheme.accent : UsTwoTheme.bubbleIncoming)
-                                                .foregroundStyle(isSelf ? UsTwoTheme.onAccent : UsTwoTheme.textPrimary)
+                                            if msg.kind == "sticker", msg.recalledAt == nil, !msg.isOneTime {
+                                                stickerContent(msg)
+                                            } else {
+                                                bubbleInnerContent(msg, isSelf: isSelf)
+                                                    .padding(.horizontal, 14)
+                                                    .padding(.vertical, 10)
+                                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                                    .background(isSelf ? UsTwoTheme.accent : UsTwoTheme.bubbleIncoming)
+                                                    .foregroundStyle(isSelf ? UsTwoTheme.onAccent : UsTwoTheme.textPrimary)
+                                            }
                                         }
                                         .frame(maxWidth: 268, alignment: .leading)
-                                        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
                                     } else {
                                         bubbleContainer(msg, isSelf: isSelf, isLastInGroup: true)
                                     }
@@ -1148,7 +1764,7 @@ public struct ChatTabView: View {
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 8)
-        .background(UsTwoTheme.quoteSurface)
+        .background(UsTwoTheme.quoteSurface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 
     @ViewBuilder
@@ -1156,7 +1772,9 @@ public struct ChatTabView: View {
         let isPhotoCard = (msg.kind == "photo" || msg.kind == "moment" || msg.kind == "video") && msg.recalledAt == nil && !msg.isOneTime
         let isPureEmojiText = msg.kind == "text" && msg.recalledAt == nil && !msg.isOneTime && isPureShortEmoji(msg.body)
 
-        if isPhotoCard, let mediaId = msg.mediaId {
+        if msg.kind == "sticker", msg.recalledAt == nil, !msg.isOneTime {
+            stickerContent(msg)
+        } else if isPhotoCard, let mediaId = msg.mediaId {
             // Photo/Video and caption separated cleanly so long-pressing or tapping text NEVER hijacks into lightbox!
             VStack(alignment: .leading, spacing: 0) {
                 ChatMediaThumbnailView(mediaId: mediaId, width: 256, height: 228) { data in
@@ -1235,15 +1853,8 @@ public struct ChatTabView: View {
             .disabled(consumed)
         } else if msg.kind == "voice" {
             voiceBubbleContent(msg, isSelf: isSelf)
-        } else if msg.kind == "sticker", let key = msg.stickerKey,
-                  let sticker = builtInStickers.first(where: { $0.key == key }) {
-            ChatStickerArtwork(sticker: sticker, size: 88)
-                .accessibilityLabel(sticker.title)
         } else if msg.kind == "sticker" {
-            Image(systemName: "face.smiling")
-                .font(.system(size: 44, weight: .medium))
-                .foregroundStyle(UsTwoTheme.accent)
-                .accessibilityLabel("Nhãn dán")
+            stickerContent(msg)
         } else {
             Text(msg.body ?? "")
                 .font(.system(size: 16))
@@ -1251,13 +1862,34 @@ public struct ChatTabView: View {
         }
     }
 
+    @ViewBuilder
+    private func stickerContent(_ msg: ChatMessageItem) -> some View {
+        if msg.recalledAt != nil {
+            Text("Tin nhắn đã được thu hồi")
+                .font(.subheadline)
+                .italic()
+                .foregroundStyle(UsTwoTheme.textSecondary)
+        } else if let sticker = ChatStickerCatalog.sticker(forKey: msg.stickerKey) {
+            ChatStickerArtwork(sticker: sticker, size: 116)
+                .accessibilityLabel(sticker.title)
+                .frame(maxWidth: 124, minHeight: 112, alignment: .center)
+        } else {
+            Text("Nhãn dán không khả dụng")
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(UsTwoTheme.textSecondary)
+                .frame(maxWidth: 124, minHeight: 72)
+                .accessibilityLabel("Nhãn dán không khả dụng")
+        }
+    }
+
     /// Meta Messenger / Instagram DM voice message bubble with crisp play circle, dynamic waveform & countdown
     private func voiceBubbleContent(_ msg: ChatMessageItem, isSelf: Bool) -> some View {
-        let isThisPlaying = env.voiceHaptic.isPlaying && env.voiceHaptic.playingMessageId == msg.id
-        let progress = isThisPlaying ? env.voiceHaptic.playbackProgress : 0.0
+        let isThisMessageActive = env.voiceHaptic.playingMessageId == msg.id
+        let isThisPlaying = isThisMessageActive && env.voiceHaptic.isPlaying
+        let progress = isThisMessageActive ? env.voiceHaptic.playbackProgress : 0.0
         let barHeights: [CGFloat] = [5, 9, 15, 10, 19, 23, 14, 20, 11, 17, 24, 18, 12, 9, 16, 22, 13, 18, 11, 15, 9, 6]
         let durationLabel: String = {
-            if isThisPlaying {
+            if isThisMessageActive {
                 let remaining = max(0, env.voiceHaptic.playbackDuration * (1.0 - progress))
                 return formatDuration(remaining)
             }
@@ -1290,6 +1922,7 @@ public struct ChatTabView: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel(isThisPlaying ? "Tạm dừng tin thoại" : "Phát tin thoại")
+            .disabled(env.voiceHaptic.hasRecordingSession)
 
             HStack(spacing: 2.5) {
                 ForEach(Array(barHeights.enumerated()), id: \.offset) { idx, h in
@@ -1351,39 +1984,68 @@ public struct ChatTabView: View {
             }
 
             if showStickerBar {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ForEach(builtInStickers) { sticker in
-                            Button {
-                                UsTwoHaptics.light()
-                                showStickerBar = false
-                                Task { await sendSticker(key: sticker.key) }
-                            } label: {
-                                VStack(spacing: 4) {
-                                    ChatStickerArtwork(sticker: sticker, size: 54)
-                                    Text(sticker.title)
-                                        .font(.caption2.weight(.medium))
-                                        .foregroundStyle(UsTwoTheme.textPrimary)
-                                        .lineLimit(1)
-                                        .minimumScaleFactor(0.8)
+                GeometryReader { geometry in
+                    let cellWidth = max(1, (geometry.size.width - 24 - 16) / 3)
+                    let previewX = min(
+                        max(90, 12 + CGFloat(previewStickerColumn) * (cellWidth + 8) + cellWidth / 2),
+                        max(90, geometry.size.width - 90)
+                    )
+                    ZStack {
+                        ScrollView(.vertical, showsIndicators: false) {
+                            LazyVGrid(
+                                columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3),
+                                alignment: .center,
+                                spacing: 8
+                            ) {
+                                ForEach(Array(builtInStickers.enumerated()), id: \.element.id) { index, sticker in
+                                    ChatStickerGridCell(
+                                        sticker: sticker,
+                                        column: index % 3,
+                                        onSend: {
+                                            Task { await sendSticker(key: sticker.key) }
+                                        },
+                                        onPreview: {
+                                            previewStickerColumn = index % 3
+                                            withAnimation(reduceMotion ? nil : .spring(response: 0.18, dampingFraction: 0.84)) {
+                                                previewingSticker = sticker
+                                            }
+                                        },
+                                        onPreviewEnded: {
+                                            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.12)) { previewingSticker = nil }
+                                        }
+                                    )
                                 }
-                                .frame(width: 76, height: 76)
-                                .padding(.vertical, 5)
-                                .background(UsTwoTheme.surface)
-                                .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
-                                .overlay(RoundedRectangle(cornerRadius: 15, style: .continuous).stroke(UsTwoTheme.divider, lineWidth: 1))
                             }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel("Gửi nhãn dán: \(sticker.title)")
+                            .padding(.horizontal, 12)
+                        }
+
+                        if let previewingSticker {
+                            VStack(spacing: 3) {
+                                ChatStickerArtwork(sticker: previewingSticker, size: 154)
+                                Text(previewingSticker.title)
+                                    .font(.footnote.weight(.semibold))
+                                    .foregroundStyle(UsTwoTheme.textPrimary)
+                                    .multilineTextAlignment(.center)
+                                    .lineLimit(2)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            .padding(8)
+                            .background(UsTwoTheme.background, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                            .shadow(color: .black.opacity(0.16), radius: 16, y: 6)
+                            .frame(width: 176, height: 190)
+                            .position(x: previewX, y: geometry.size.height / 2)
+                            .allowsHitTesting(false)
+                            .accessibilityElement(children: .combine)
+                            .accessibilityLabel("Xem trước nhãn dán \(previewingSticker.title)")
                         }
                     }
-                    .padding(.horizontal, 16)
                 }
-                .padding(.top, 4)
+                .frame(height: 222)
+                .padding(.top, 2)
             }
 
             // Meta Messenger / Instagram DM Voice Recording & Preview Dock (replaces text input cleanly)
-            if env.voiceHaptic.isRecording || env.voiceHaptic.recordedFileURL != nil {
+            if env.voiceHaptic.hasRecordingSession || env.voiceHaptic.recordedFileURL != nil {
                 metaVoiceRecordingDock
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             } else {
@@ -1392,7 +2054,17 @@ public struct ChatTabView: View {
             let collapseTools = (isTyping || isComposerFocused) && !showExpandedComposerActions
 
             HStack(alignment: .bottom, spacing: 8) {
-                if collapseTools {
+                if showStickerBar {
+                    Button {
+                        withAnimation(.easeOut(duration: 0.18)) { showStickerBar = false }
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 17, weight: .semibold))
+                            .foregroundStyle(UsTwoTheme.accent)
+                            .frame(width: 34, height: UsTwoTheme.minTouchSize)
+                    }
+                    .accessibilityLabel("Đóng khay nhãn dán")
+                } else if collapseTools {
                     Button {
                         UsTwoHaptics.light()
                         withAnimation(UsTwoTheme.quickAnimation) {
@@ -1409,7 +2081,6 @@ public struct ChatTabView: View {
                     Button {
                         UsTwoHaptics.light()
                         dismissChatKeyboard()
-                        env.cameraReplyContext = nil
                         env.pendingOpenCameraSheet = true
                         env.selectedTab = .capture
                     } label: {
@@ -1418,7 +2089,7 @@ public struct ChatTabView: View {
                             .foregroundStyle(UsTwoTheme.accent)
                             .frame(width: 32, height: UsTwoTheme.minTouchSize)
                     }
-                    .accessibilityLabel("Mở máy ảnh")
+                    .accessibilityLabel("Mở máy ảnh Khoảnh khắc")
 
                     PhotosPicker(selection: $selectedPhoto, matching: .any(of: [.images, .videos])) {
                         if isProcessingChatVideo {
@@ -1437,7 +2108,7 @@ public struct ChatTabView: View {
                 }
 
                 HStack(alignment: .center, spacing: 4) {
-                    TextField("Nhắn tin", text: $draftText, axis: .vertical)
+                    TextField("Tin nhắn…", text: $draftText, axis: .vertical)
                         .font(.system(size: 16))
                         .foregroundStyle(UsTwoTheme.textPrimary)
                         .lineLimit(1...4)
@@ -1448,7 +2119,8 @@ public struct ChatTabView: View {
                         Button {
                             UsTwoHaptics.medium()
                             dismissChatKeyboard()
-                            Task { _ = await env.voiceHaptic.startRecording() }
+                            showStickerBar = false
+                            beginVoiceRecording()
                         } label: {
                             Image(systemName: "mic")
                                 .font(.system(size: 18, weight: .medium))
@@ -1468,8 +2140,9 @@ public struct ChatTabView: View {
                     } label: {
                         Image(systemName: "face.smiling")
                             .font(.system(size: 19, weight: .regular))
-                            .foregroundStyle(showStickerBar ? UsTwoTheme.accent : UsTwoTheme.textPrimary.opacity(0.72))
+                            .foregroundStyle(showStickerBar ? UsTwoTheme.onAccent : UsTwoTheme.textPrimary.opacity(0.72))
                             .frame(width: 32, height: 36)
+                            .background(showStickerBar ? UsTwoTheme.accent : Color.clear, in: Circle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("Chọn nhãn dán")
@@ -1515,128 +2188,192 @@ public struct ChatTabView: View {
             .background(UsTwoTheme.background)
             }
         }
+        .alert(item: $voiceAlert) { alert in
+            switch alert {
+            case .microphonePermission:
+                return Alert(
+                    title: Text("UsTwo cần quyền micro để ghi tin nhắn thoại."),
+                    primaryButton: .default(Text("Mở Cài đặt")) {
+                        guard let url = URL(string: UIApplication.openSettingsURLString) else { return }
+                        UIApplication.shared.open(url)
+                    },
+                    secondaryButton: .cancel(Text("Để sau"))
+                )
+            case .recorderFailure:
+                return Alert(
+                    title: Text("Không thể bắt đầu hoặc hoàn tất ghi âm"),
+                    message: Text("Bản ghi chưa được gửi. Bạn có thể thử lại hoặc đóng thông báo."),
+                    primaryButton: .default(Text("Thử lại")) { beginVoiceRecording() },
+                    secondaryButton: .cancel(Text("Đóng"))
+                )
+            }
+        }
     }
 
-    /// Meta Messenger / Instagram DM Voice Recording & Preview Bar (Trash + Live Waveform Pill + 1-Tap Send)
+    /// T08 recording and replay dock. Recording/replay state lives in VoiceAndHapticService.
     private var metaVoiceRecordingDock: some View {
-        let isRec = env.voiceHaptic.isRecording
-        let isPaused = env.voiceHaptic.isRecordingPaused
-        let isPreviewPlaying = env.voiceHaptic.isPlaying && env.voiceHaptic.playingMessageId == nil
-        let samples = env.voiceHaptic.waveformSamples
-        let barCount = 26
-        let displayBars: [CGFloat] = {
-            if samples.isEmpty {
-                return Array(repeating: CGFloat(0.22), count: barCount)
-            }
-            let slice = Array(samples.suffix(barCount))
-            if slice.count < barCount {
-                return Array(repeating: CGFloat(0.18), count: barCount - slice.count) + slice
-            }
-            return slice
-        }()
+        let voice = env.voiceHaptic
+        let isRec = voice.hasRecordingSession
+        let isPaused = voice.isRecordingPaused
+        let isPreview = voice.recordedFileURL != nil && !voice.hasRecordingSession
+        let barCount = 48
+        let bars = VoiceWaveformAnalyzer.resample(voice.waveformSamples, count: barCount)
+        let position = voice.previewPlaybackPosition
+        let duration = max(voice.previewDuration, 0.001)
 
-        return HStack(spacing: 10) {
-            // Left: Circular Trash button to cancel immediately
-            Button {
-                UsTwoHaptics.light()
-                withAnimation(.easeOut(duration: 0.18)) {
-                    env.voiceHaptic.cancelRecording()
-                }
-            } label: {
-                Image(systemName: "trash.fill")
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(UsTwoTheme.statusDanger)
-                    .frame(width: 40, height: 40)
-                    .background(UsTwoTheme.statusDanger.opacity(0.12))
-                    .clipShape(Circle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Hủy ghi âm")
-
-            // Center: Meta-style Solid Pill (Recording) or Preview Capsule (Stopped)
-            HStack(spacing: 10) {
+        return VStack(alignment: .leading, spacing: 9) {
+            HStack(spacing: 8) {
                 if isRec {
-                    // Stop button (switches to preview)
-                    Button {
-                        UsTwoHaptics.light()
-                        env.voiceHaptic.stopRecording()
-                    } label: {
-                        Image(systemName: "stop.fill")
-                            .font(.system(size: 11, weight: .bold))
-                            .foregroundStyle(UsTwoTheme.accent)
-                            .frame(width: 30, height: 30)
-                            .background(Color.white)
-                            .clipShape(Circle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Dừng ghi âm để nghe lại")
+                    Circle()
+                        .fill(UsTwoTheme.accent)
+                        .frame(width: 8, height: 8)
+                        .opacity(isPaused ? 0.45 : 1)
+                    Text(voice.isRequestingPermission ? "Đang xin quyền micro" : (isPaused ? "Đã tạm dừng" : "Đang ghi âm"))
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(UsTwoTheme.accent)
                 } else {
-                    // Play / Pause preview button
-                    Button {
-                        UsTwoHaptics.light()
-                        env.voiceHaptic.togglePreviewPlayback()
+                    Text("Nghe lại bản ghi")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(UsTwoTheme.textPrimary)
+                }
+                Spacer(minLength: 4)
+                Text(isPreview ? "\(formatDuration(position)) / \(formatDuration(duration))" : "\(formatDuration(voice.recordedDuration)) / 3:00")
+                    .font(.system(size: 14, weight: .medium, design: .monospaced))
+                    .foregroundStyle(UsTwoTheme.textPrimary)
+                    .monospacedDigit()
+                    .accessibilityLabel(isPreview ? "\(formatDuration(position)) trên \(formatDuration(duration))" : "\(formatDuration(voice.recordedDuration)) trên 3 phút")
+            }
+
+            GeometryReader { geometry in
+                ZStack {
+                    RoundedRectangle(cornerRadius: 17, style: .continuous)
+                        .fill(UsTwoTheme.accentSoft.opacity(0.72))
+                    HStack(alignment: .center, spacing: max(1, (geometry.size.width - CGFloat(barCount) * 3) / CGFloat(barCount - 1))) {
+                        ForEach(Array(bars.enumerated()), id: \.offset) { index, level in
+                            let fraction = Double(index) / Double(max(1, barCount - 1))
+                            Capsule()
+                                .fill(isPreview && fraction > voice.playbackProgress ? UsTwoTheme.textSecondary.opacity(0.38) : UsTwoTheme.accent)
+                                .frame(width: 3, height: max(5, min(48, level * 48)))
+                        }
+                    }
+                    .padding(.horizontal, 12)
+
+                    if isPreview {
+                        let x = min(max(12, geometry.size.width * voice.playbackProgress), geometry.size.width - 12)
+                        Rectangle()
+                            .fill(UsTwoTheme.accent)
+                            .frame(width: 2, height: 48)
+                            .overlay(Circle().fill(UsTwoTheme.accent).frame(width: 9, height: 9).offset(y: -24), alignment: .top)
+                            .position(x: x, y: geometry.size.height / 2)
+                    }
+                }
+                .contentShape(RoundedRectangle(cornerRadius: 17, style: .continuous))
+                .gesture(DragGesture(minimumDistance: 0)
+                    .onChanged { value in
+                        guard isPreview else { return }
+                        if !voice.isPreviewScrubbing { voice.beginPreviewScrubbing() }
+                        voice.seekPreview(progress: value.location.x / max(1, geometry.size.width))
+                    }
+                    .onEnded { value in
+                        guard isPreview else { return }
+                        voice.seekPreview(progress: value.location.x / max(1, geometry.size.width))
+                        voice.endPreviewScrubbing()
+                    })
+                .allowsHitTesting(!isSendingVoice)
+                .accessibilityElement()
+                .accessibilityLabel(isPreview ? "Dải sóng của bản ghi, có thể tua" : "Mức âm thanh đang ghi")
+                .accessibilityValue(isPreview ? "\(formatDuration(position)) trên \(formatDuration(duration))" : formatDuration(voice.recordedDuration))
+                .accessibilityAdjustableAction { direction in
+                    guard isPreview else { return }
+                    let offset = direction == .increment ? 5.0 : -5.0
+                    voice.seekPreview(progress: (voice.previewPlaybackPosition + offset) / duration)
+                }
+            }
+            .frame(height: 62)
+
+            if isRec {
+                HStack(spacing: 4) {
+                    voiceDockAction(icon: "trash", title: "Hủy", color: UsTwoTheme.statusDanger) {
+                        requestVoiceDiscard()
+                    }
+                    voiceDockAction(icon: isPaused ? "record.circle" : "pause.fill", title: isPaused ? "Tiếp tục" : "Tạm dừng") {
+                        if !isPaused && voice.recordedDuration >= VoiceRecordingPolicy.maximumDuration {
+                            Task { _ = await voice.finishRecording() }
+                        } else {
+                            voice.togglePauseRecording()
+                        }
+                    }
+                    voiceDockAction(icon: "stop.fill", title: "Dừng") {
+                        Task {
+                            guard await voice.finishRecording() else { voiceAlert = .recorderFailure; return }
+                        }
+                    }
+                    voiceDockSendAction
+                }
+            } else {
+                HStack(spacing: 4) {
+                    voiceDockAction(icon: "trash", title: "Xóa", color: UsTwoTheme.statusDanger) {
+                        requestVoiceDiscard()
+                    }
+                    voiceDockAction(icon: voice.isPreviewPlaying ? "pause.fill" : "play.fill", title: voice.isPreviewPlaying ? "Tạm dừng" : (voice.previewPlaybackPosition >= voice.previewDuration ? "Phát lại" : "Phát")) {
+                        voice.togglePreviewPlayback()
+                    }
+                    voiceDockSendAction
+                    Menu {
+                        Button("Ghi lại", systemImage: "arrow.clockwise") { showRerecordConfirmation = true }
                     } label: {
-                        Image(systemName: isPreviewPlaying ? "pause.fill" : "play.fill")
-                            .font(.system(size: 12, weight: .bold))
-                            .foregroundStyle(UsTwoTheme.onAccent)
-                            .frame(width: 30, height: 30)
-                            .background(UsTwoTheme.accent)
-                            .clipShape(Circle())
+                        voiceDockActionLabel(icon: "ellipsis", title: "Khác")
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel(isPreviewPlaying ? "Tạm dừng nghe lại" : "Nghe lại bản ghi")
+                    .disabled(isSendingVoice)
+                    .accessibilityLabel("Tùy chọn bản ghi, Ghi lại")
                 }
-
-                // Live Animated Waveform Bars
-                HStack(spacing: 2.5) {
-                    ForEach(Array(displayBars.enumerated()), id: \.offset) { idx, level in
-                        let frac = Double(idx + 1) / Double(barCount)
-                        let played = !isRec && isPreviewPlaying ? (frac <= env.voiceHaptic.playbackProgress) : true
-                        Capsule()
-                            .fill(
-                                isRec
-                                    ? Color.white.opacity(isPaused ? 0.45 : 0.92)
-                                    : UsTwoTheme.accent.opacity(played ? 0.9 : 0.28)
-                            )
-                            .frame(width: 2.6, height: max(4, level * 22))
-                    }
-                }
-                .frame(maxWidth: .infinity)
-                .frame(height: 24)
-                .animation(.easeOut(duration: 0.08), value: samples.count)
-
-                // Crisp Monospaced Duration Pill
-                Text(formatDuration(env.voiceHaptic.recordedDuration))
-                    .font(.system(size: 12.5, weight: .bold))
-                    .monospacedDigit()
-                    .foregroundStyle(isRec ? UsTwoTheme.accent : UsTwoTheme.textPrimary)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-                    .background(isRec ? Color.white : UsTwoTheme.surface)
-                    .clipShape(Capsule())
             }
-            .padding(.horizontal, 8)
-            .frame(height: 44)
-            .background(isRec ? UsTwoTheme.accent : UsTwoTheme.accentSoft)
-            .clipShape(Capsule())
-            .overlay(
-                Capsule().stroke(isRec ? Color.clear : UsTwoTheme.accent.opacity(0.28), lineWidth: 1)
-            )
+        }
+        .padding(.horizontal, 15)
+        .padding(.top, 10)
+        .padding(.bottom, 7)
+        .background(UsTwoTheme.background)
+        .overlay(alignment: .top) { Rectangle().fill(UsTwoTheme.divider).frame(height: 1) }
+    }
 
-            // Right: 1-Tap Send Button (auto-stops if still recording & sends immediately like Messenger!)
-            Button {
-                guard !isSendingVoice else { return }
-                UsTwoHaptics.medium()
-                isSendingVoice = true
-                Task {
-                    if env.voiceHaptic.isRecording {
-                        env.voiceHaptic.stopRecording()
-                        try? await Task.sleep(for: .milliseconds(80))
-                    }
-                    await sendVoiceNote()
-                    isSendingVoice = false
-                }
-            } label: {
+    private func voiceDockAction(icon: String, title: String, color: Color = UsTwoTheme.accent, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            voiceDockActionLabel(icon: icon, title: title, color: color)
+        }
+        .buttonStyle(.plain)
+        .disabled(isSendingVoice || env.voiceHaptic.isRequestingPermission || env.voiceHaptic.isFinalizingRecording)
+        .frame(maxWidth: .infinity, minHeight: 48)
+    }
+
+    private func voiceDockActionLabel(icon: String, title: String, color: Color = UsTwoTheme.accent) -> some View {
+        VStack(spacing: 3) {
+            Image(systemName: icon)
+                .font(.system(size: 19, weight: .semibold))
+                .foregroundStyle(color)
+                .frame(width: 44, height: 38)
+                .background(icon == "stop.fill" ? UsTwoTheme.accentSoft : Color.clear, in: Circle())
+            Text(title)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(UsTwoTheme.textPrimary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.82)
+        }
+        .frame(maxWidth: .infinity, minHeight: 48)
+        .contentShape(Rectangle())
+    }
+
+    private var voiceDockSendAction: some View {
+        Button {
+            guard !isSendingVoice else { return }
+            UsTwoHaptics.medium()
+            isSendingVoice = true
+            Task {
+                await sendVoiceNote()
+                isSendingVoice = false
+            }
+        } label: {
+            VStack(spacing: 3) {
                 Group {
                     if isSendingVoice {
                         ProgressView().tint(UsTwoTheme.onAccent).controlSize(.small)
@@ -1646,18 +2383,51 @@ public struct ChatTabView: View {
                             .foregroundStyle(UsTwoTheme.onAccent)
                     }
                 }
-                .frame(width: 40, height: 40)
-                .background(UsTwoTheme.accent)
-                .clipShape(Circle())
+                .frame(width: 44, height: 38)
+                .background(UsTwoTheme.accent, in: Circle())
+                Text("Gửi")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(UsTwoTheme.textPrimary)
             }
-            .buttonStyle(UsTwoTactileButtonStyle())
-            .disabled(isSendingVoice)
-            .accessibilityLabel("Gửi tin nhắn thoại")
+            .frame(maxWidth: .infinity, minHeight: 48)
+            .contentShape(Rectangle())
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .background(UsTwoTheme.background)
+        .buttonStyle(.plain)
+        .disabled(isSendingVoice || env.voiceHaptic.isRequestingPermission || env.voiceHaptic.isFinalizingRecording)
+        .accessibilityLabel(isSendingVoice ? "Đang lưu bản ghi" : "Gửi tin nhắn thoại")
     }
+
+    private func requestVoiceDiscard() {
+        if env.voiceHaptic.hasRecordingSession && env.voiceHaptic.recordedDuration < 0.15 {
+            env.voiceHaptic.cancelRecording()
+        } else {
+            showDiscardVoiceConfirmation = true
+        }
+    }
+
+#if USTWO_PREVIEW
+    private func applyPreviewComposerState(_ state: String?) {
+        withAnimation(.easeOut(duration: 0.18)) {
+            showStickerBar = state == "stickers"
+        }
+        switch state {
+        case "picker":
+            clearChatMediaDraft()
+            showPreviewMediaPicker = true
+        case "photo":
+            loadPreviewPhoto(referenceScene: true)
+        case "video":
+            loadPreviewVideo(referenceScene: true)
+        case "media":
+            showPreviewMediaPicker = false
+        default:
+            showPreviewMediaPicker = false
+            if pendingPhotoData != nil || pendingVideoURL != nil || chatVideoSourceURL != nil {
+                clearChatMediaDraft()
+            }
+        }
+    }
+#endif
 
     // MARK: - Sheets & Lightbox
 
@@ -1957,175 +2727,989 @@ public struct ChatTabView: View {
     }
 
     private func sendSticker(key: String) async {
-        guard let couple = env.couple, let uid = env.activeUserId else { return }
+        guard let couple = env.couple, let uid = env.activeUserId,
+              let sticker = ChatStickerCatalog.sticker(forKey: key) else { return }
         oneTimeError = nil
-        let outbox = env.syncEngine.enqueueMessage(coupleId: couple.id, senderId: uid, kind: "sticker", body: nil, stickerKey: key)
+        let reply = env.replyingToMessage
+        let target = resolveReplyTarget(reply)
+        guard target.error == nil else {
+            oneTimeError = target.error
+            return
+        }
+
+        let outbox: OutboxItem
+        do {
+            outbox = try env.syncEngine.enqueueMessageDurably(
+                coupleId: couple.id,
+                senderId: uid,
+                kind: "sticker",
+                body: nil,
+                replyTo: target.id,
+                stickerKey: sticker.key
+            )
+        } catch {
+            oneTimeError = "Chưa lưu được nhãn dán. Thử lại nhé."
+            return
+        }
+
+        let optimistic = ChatMessageItem(
+            id: UUID(), seq: env.lastSeq + 1, clientMessageId: outbox.clientId, coupleId: couple.id,
+            senderId: uid, kind: "sticker", body: nil, mediaId: nil, momentId: nil,
+            replyToMessageId: target.id, stickerKey: sticker.key, isPinned: false, isFavorite: false,
+            isOneTime: false, disappearAfterSeconds: nil, expiresAt: nil,
+            scheduledFor: nil, editedAt: nil, recalledAt: nil, reactions: [:],
+            deliveryState: .pending, createdAt: env.clock.now
+        )
+        env.mergeMessages([optimistic])
+        if let reply, env.replyingToMessage?.clientMessageId == reply.clientMessageId {
+            env.replyingToMessage = nil
+        }
+        showStickerBar = false
+        UsTwoHaptics.light()
+
         let outcome = await env.syncEngine.flushItem(clientId: outbox.clientId, activeSenderId: uid)
         if case .failed(let reason) = outcome {
+            var updated = optimistic
+            updated.deliveryState = .failed
+            env.mergeMessages([updated])
             oneTimeError = "Chưa gửi được nhãn dán: \(reason)"
         } else {
             await env.refreshDelta()
         }
     }
 
-    private var chatPhotoComposerSheet: some View {
-        let isVideo = pendingVideoURL != nil
-        return NavigationStack {
-            ZStack {
-                UsTwoTheme.background.ignoresSafeArea()
-                ScrollView(showsIndicators: false) {
-                    VStack(spacing: 16) {
-                        if let vidURL = pendingVideoURL {
-                            SquareVideoLoopView(videoURL: vidURL, isMuted: false)
-                                .aspectRatio(1, contentMode: .fit)
-                                .frame(maxHeight: 340)
-                                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                        } else if let data = pendingPhotoData, let img = UIImage(data: data) {
-                            Image(uiImage: img)
-                                .resizable()
-                                .scaledToFit()
-                                .frame(maxHeight: 340)
-                                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                        }
+    private func resolveReplyTarget(_ reply: ChatMessageItem?) -> (id: UUID?, error: String?) {
+        guard let reply else { return (nil, nil) }
+        guard !reply.clientMessageId.hasPrefix("moment-ref:") else {
+            return (nil, "Hãy bỏ liên kết Khoảnh khắc trước khi gửi nhãn dán hoặc tin thoại.")
+        }
+        guard let current = env.messages.first(where: { $0.id == reply.id }),
+              current.clientMessageId == reply.clientMessageId,
+              current.recalledAt == nil,
+              current.deliveryState == .sent || current.deliveryState == .delivered || current.deliveryState == .read else {
+            return (nil, "Tin đang trả lời không còn khả dụng. Bỏ liên kết rồi thử lại nhé.")
+        }
+        return (reply.id, nil)
+    }
 
-                        VStack(spacing: 6) {
-                            TextField(isVideo ? "Thêm lời nhắn kèm video (tùy chọn)…" : "Thêm lời nhắn kèm ảnh (tùy chọn)…", text: $pendingPhotoCaption, axis: .vertical)
-                                .lineLimit(1...4)
-                                .font(.body)
-                                .padding(.vertical, 8)
-                            Divider().overlay(UsTwoTheme.divider)
-                        }
-
-                        if !isVideo {
-                            Toggle("Chỉ xem 1 lần", isOn: $isOneTimePhotoSend)
-                                .tint(UsTwoTheme.accent)
-                        }
-
-                        UsTwoPrimaryButton(isVideo ? "Gửi video" : "Gửi ảnh", isLoading: isSendingPhoto) {
-                            Task { await sendPendingChatPhoto() }
-                        }
-                    }
-                    .padding(18)
-                }
-                .scrollDismissesKeyboard(.interactively)
+    private func beginVoiceRecording() {
+        showStickerBar = false
+        dismissChatKeyboard()
+        let requestId = UUID()
+        activeVoiceRequestId = requestId
+        Task {
+            let started = await env.voiceHaptic.startRecording()
+            guard activeVoiceRequestId == requestId, env.selectedTab == .chat else {
+                if env.voiceHaptic.hasRecordingSession { _ = await env.voiceHaptic.finishRecording() }
+                return
             }
-            .navigationTitle(isVideo ? "Gửi video trong Chat" : "Gửi ảnh trong Chat")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Hủy") {
-                        if let u = pendingVideoURL { try? FileManager.default.removeItem(at: u) }
-                        pendingPhotoData = nil
-                        pendingVideoURL = nil
-                        pendingVideoData = nil
-                        pendingPhotoCaption = ""
-                        isOneTimePhotoSend = false
-                    }
-                }
+            activeVoiceRequestId = nil
+            if !started {
+                voiceAlert = env.voiceHaptic.micDenied ? .microphonePermission : .recorderFailure
             }
-            .usTwoKeyboardDismissToolbar(label: "Xong")
-            .onDisappear { isOneTimePhotoSend = false }
         }
     }
 
-    private func prepareSelectedChatPhoto(item: PhotosPickerItem) async {
-        defer { selectedPhoto = nil }
+    @ViewBuilder
+    private var chatMediaComposerSheetContent: some View {
+#if USTWO_PREVIEW
+        if showPreviewMediaPicker {
+            previewChatMediaPickerSheet
+        } else {
+            activeChatMediaComposer
+        }
+#else
+        activeChatMediaComposer
+#endif
+    }
+
+    @ViewBuilder
+    private var activeChatMediaComposer: some View {
+        if isProcessingChatVideo && pendingPhotoData == nil && pendingVideoURL == nil {
+            chatMediaPreparationSheet
+        } else if pendingPhotoData == nil && pendingVideoURL == nil, let chatMediaPreparationError {
+            chatMediaFailureSheet(chatMediaPreparationError)
+        } else if showChatVideoTrim, let sourceURL = chatVideoSourceURL {
+            VideoTrimEditorView(
+                sourceURL: sourceURL,
+                initialStartTime: chatVideoTrimStart,
+                initialEndTime: chatVideoTrimEnd,
+                preserveAspectRatio: true,
+                initiallyMuted: true,
+                dismissOnComplete: false,
+                onCancel: { showChatVideoTrim = false },
+                dismissOnCancel: false
+            ) { processed, selection in
+                let outputURL = FileManager.default.temporaryDirectory
+                    .appendingPathComponent("ustwo_chat_trim_\(UUID().uuidString.lowercased()).mp4")
+                do {
+                    try processed.mp4Data.write(to: outputURL, options: [.atomic, .completeFileProtection])
+                    if let oldURL = pendingVideoURL, oldURL != chatVideoSourceURL { try? FileManager.default.removeItem(at: oldURL) }
+                    pendingVideoData = processed.mp4Data
+                    pendingVideoURL = outputURL
+                    chatVideoTrimStart = selection.startTime
+                    chatVideoTrimEnd = selection.endTime
+                    chatVideoTrimWasEdited = abs(selection.startTime) > 0.02 || abs(selection.endTime - chatVideoDefaultTrimEnd) > 0.02
+                    showChatVideoTrim = false
+                    oneTimeError = nil
+                } catch {
+                    try? FileManager.default.removeItem(at: outputURL)
+                    oneTimeError = "Chưa lưu được đoạn video. Hãy thử lại."
+                    showChatVideoTrim = false
+                }
+            }
+        } else {
+            chatPhotoComposerSheet
+        }
+    }
+
+#if USTWO_PREVIEW
+    private var previewChatMediaPickerSheet: some View {
+        NavigationStack {
+            ScrollView {
+                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 10) {
+                    Button { loadPreviewPhoto(referenceScene: false) } label: {
+                        previewMediaTile(resource: "T10PreviewPhotoCat", kind: "Ảnh", duration: nil)
+                    }
+                    .accessibilityLabel("Chọn ảnh mèo mẫu")
+
+                    Button { loadPreviewVideo(referenceScene: false) } label: {
+                        previewMediaTile(resource: "T10PreviewVideoCoffee", kind: "Video", duration: "0:12")
+                    }
+                    .accessibilityLabel("Chọn video cà phê mẫu, 12 giây")
+                }
+                .padding(12)
+            }
+            .background(UsTwoTheme.background.ignoresSafeArea())
+            .navigationTitle("Chọn ảnh hoặc video")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Hủy") { clearChatMediaDraft() }
+                }
+            }
+            .usTwoKeyboardDismissToolbar(label: "Ẩn")
+        }
+        .preferredColorScheme(.light)
+    }
+
+    private func previewMediaTile(resource: String, kind: String, duration: String?) -> some View {
+        let thumbnailName = duration == nil ? resource : "T10PreviewVideoCoffee"
+        let image = Bundle.main.url(forResource: thumbnailName, withExtension: "jpg")
+            .flatMap { UIImage(contentsOfFile: $0.path) }
+
+        return ZStack(alignment: .bottomLeading) {
+            Group {
+                if let image {
+                    Image(uiImage: image)
+                        .resizable()
+                        .scaledToFill()
+                } else {
+                    UsTwoTheme.surfaceElevated
+                }
+            }
+            .frame(height: 176)
+            .frame(maxWidth: .infinity)
+            .clipped()
+
+            HStack(spacing: 5) {
+                if duration != nil { Image(systemName: "play.fill") }
+                Text(duration ?? kind)
+                    .font(.caption.weight(.semibold))
+            }
+            .foregroundStyle(.white)
+            .padding(.horizontal, 9)
+            .padding(.vertical, 6)
+            .background(.black.opacity(0.55), in: Capsule())
+            .padding(9)
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
+
+    private func loadPreviewPhoto(referenceScene: Bool) {
+        clearChatMediaDraft()
+        guard let url = Bundle.main.url(forResource: "T10PreviewPhotoCat", withExtension: "jpg"),
+              let data = try? Data(contentsOf: url), !data.isEmpty else {
+            chatMediaPreparationError = "Chưa tải được ảnh mẫu. Hãy thử lại."
+            env.previewChatComposerState = "media"
+            return
+        }
+        selectedChatMediaRequestId = UUID()
+        pendingPhotoData = data
+        pendingPhotoCaption = referenceScene ? "Bé ngủ quên rồi nè" : ""
+        isOneTimePhotoSend = referenceScene
+        showPreviewMediaPicker = false
+        env.previewChatComposerState = "media"
+    }
+
+    private func loadPreviewVideo(referenceScene: Bool) {
+        clearChatMediaDraft()
+        guard let source = Bundle.main.url(forResource: "T10PreviewVideoCoffee", withExtension: "mp4") else {
+            chatMediaPreparationError = "Chưa tải được video mẫu. Hãy thử lại."
+            env.previewChatComposerState = "media"
+            return
+        }
+        let requestId = UUID()
+        selectedChatMediaRequestId = requestId
+        isProcessingChatVideo = true
+        showPreviewMediaPicker = false
+        env.previewChatComposerState = "media"
+
+        let copiedURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ustwo_preview_chat_\(requestId.uuidString.lowercased()).mp4")
+        do {
+            try FileManager.default.copyItem(at: source, to: copiedURL)
+            try FileManager.default.setAttributes([.protectionKey: FileProtectionType.complete], ofItemAtPath: copiedURL.path)
+            let asset = AVURLAsset(url: copiedURL)
+            Task {
+                do {
+                    let durationTime = try await asset.load(.duration)
+                    let duration = durationTime.seconds
+                    guard selectedChatMediaRequestId == requestId,
+                          duration.isFinite, duration >= 0.2 else {
+                        try? FileManager.default.removeItem(at: copiedURL)
+                        if selectedChatMediaRequestId == requestId {
+                            isProcessingChatVideo = false
+                            chatMediaPreparationError = "Video mẫu không hợp lệ. Hãy chọn lại."
+                        }
+                        return
+                    }
+                    chatVideoSourceURL = copiedURL
+                    pendingVideoURL = copiedURL
+                    chatVideoSourceDuration = duration
+                    chatVideoTrimStart = 0
+                    chatVideoTrimEnd = min(duration, 12)
+                    chatVideoDefaultTrimEnd = min(duration, 12)
+                    chatVideoTrimWasEdited = false
+                    pendingPhotoCaption = referenceScene ? "Hẹn cà phê chiều mai nhé" : ""
+                    isOneTimePhotoSend = false
+                    isProcessingChatVideo = false
+                } catch {
+                    try? FileManager.default.removeItem(at: copiedURL)
+                    guard selectedChatMediaRequestId == requestId else { return }
+                    isProcessingChatVideo = false
+                    chatMediaPreparationError = "Chưa tải được video mẫu. Hãy thử lại."
+                }
+            }
+        } catch {
+            try? FileManager.default.removeItem(at: copiedURL)
+            guard selectedChatMediaRequestId == requestId else { return }
+            isProcessingChatVideo = false
+            chatMediaPreparationError = "Chưa sao chép được video mẫu. Hãy thử lại."
+            env.previewChatComposerState = "media"
+        }
+    }
+#endif
+
+    private var chatPhotoComposerSheet: some View {
+        let isVideo = pendingVideoURL != nil || chatVideoSourceURL != nil
+        return NavigationStack {
+            ScrollView(showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 14) {
+                    if isProcessingChatVideo {
+                        HStack(spacing: 10) {
+                            ProgressView().tint(UsTwoTheme.accent)
+                            Text("Đang chuẩn bị media…")
+                                .font(.footnote.weight(.medium))
+                                .foregroundStyle(UsTwoTheme.textSecondary)
+                            Spacer()
+                            Button("Hủy") { cancelChatMediaPreparation() }
+                                .font(.footnote.weight(.semibold))
+                                .foregroundStyle(UsTwoTheme.accent)
+                                .frame(minWidth: 44, minHeight: 44)
+                        }
+                        .padding(.horizontal, 12)
+                        .background(UsTwoTheme.quoteSurface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    }
+                    if let chatMediaPreparationError {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text(chatMediaPreparationError)
+                                .font(.footnote)
+                                .foregroundStyle(UsTwoTheme.statusDanger)
+                                .fixedSize(horizontal: false, vertical: true)
+                            HStack(spacing: 14) {
+                                Button("Thử lại") { retryChatMediaPreparation() }
+                                    .font(.footnote.weight(.semibold))
+                                    .foregroundStyle(UsTwoTheme.accent)
+                                    .frame(minHeight: 40)
+                                PhotosPicker(selection: $selectedPhoto, matching: .any(of: [.images, .videos])) {
+                                    Text("Chọn lại")
+                                        .font(.footnote.weight(.semibold))
+                                        .foregroundStyle(UsTwoTheme.accent)
+                                        .frame(minHeight: 40)
+                                }
+                            }
+                        }
+                    }
+                    if let oneTimeError, chatMediaPreparationError == nil {
+                        Text(oneTimeError)
+                            .font(.footnote)
+                            .foregroundStyle(UsTwoTheme.statusDanger)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    HStack(spacing: 10) {
+                        AvatarBadgeView(
+                            initials: String(env.partnerDisplayLabel.prefix(1)),
+                            imageData: env.resolvedPartnerAvatarData,
+                            size: 44,
+                            accent: UsTwoTheme.accent,
+                            borderColor: UsTwoTheme.divider,
+                            borderWidth: 1
+                        )
+                        Text(env.partnerDisplayLabel)
+                            .font(UsTwoTheme.editorialTitle(20))
+                            .foregroundStyle(UsTwoTheme.textPrimary)
+                        Spacer()
+                    }
+                    .padding(.bottom, 8)
+                    .overlay(alignment: .bottom) { Rectangle().fill(UsTwoTheme.divider).frame(height: 1) }
+
+                    if let reply = env.replyingToMessage {
+                        HStack(spacing: 8) {
+                            Image(systemName: "arrowshape.turn.up.left")
+                                .foregroundStyle(UsTwoTheme.accent)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Đang trả lời \(reply.senderId == env.activeUserId ? env.selfDisplayLabel : env.partnerDisplayLabel)")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(UsTwoTheme.accent)
+                                Text(reply.recalledAt != nil
+                                     ? "Tin nhắn đã được thu hồi"
+                                     : (reply.isOneTime
+                                        ? "Ảnh xem một lần"
+                                        : (reply.body ?? (reply.kind == "photo" ? "Ảnh" : (reply.kind == "voice" ? "Tin nhắn thoại" : "Tin nhắn")))))
+                                    .font(.caption)
+                                    .foregroundStyle(UsTwoTheme.textSecondary)
+                                    .lineLimit(1)
+                            }
+                            Spacer(minLength: 4)
+                            Button { env.replyingToMessage = nil } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .foregroundStyle(UsTwoTheme.textSecondary)
+                                    .frame(width: 44, height: 44)
+                            }
+                            .accessibilityLabel("Bỏ liên kết trả lời")
+                        }
+                        .padding(.horizontal, 10)
+                        .background(UsTwoTheme.quoteSurface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    }
+
+                    if let videoURL = pendingVideoURL ?? chatVideoSourceURL {
+                        let isTrimmedOutput = pendingVideoURL != nil && pendingVideoURL != chatVideoSourceURL
+                        let previewStart = isTrimmedOutput ? 0 : chatVideoTrimStart
+                        let previewEnd = isTrimmedOutput
+                            ? max(0.2, chatVideoTrimEnd - chatVideoTrimStart)
+                            : chatVideoTrimEnd
+                        ChatMediaVideoPreview(url: videoURL, startTime: previewStart, endTime: previewEnd)
+                    } else if let data = pendingPhotoData, let image = UIImage(data: data) {
+                        Image(uiImage: image)
+                            .resizable()
+                            .scaledToFit()
+                            .frame(maxWidth: .infinity, maxHeight: 340)
+                            .background(UsTwoTheme.surfaceElevated, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                            .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                            .onTapGesture { fullScreenImageData = data }
+                            .accessibilityHint("Chạm để xem ảnh lớn")
+                    }
+
+                    HStack(alignment: .top, spacing: 8) {
+                        ZStack(alignment: .topLeading) {
+                            if pendingPhotoCaption.isEmpty {
+                                Text("Thêm lời nhắn…")
+                                    .font(.body)
+                                    .foregroundStyle(UsTwoTheme.textSecondary)
+                                    .padding(.top, 14)
+                                    .padding(.leading, 2)
+                                    .allowsHitTesting(false)
+                            }
+                            ChatCaptionEditor(text: $pendingPhotoCaption, editor: $chatCaptionEditor)
+                                .frame(minHeight: 48, maxHeight: 104)
+                        }
+                        .frame(maxWidth: .infinity)
+                        Button {
+                            showChatCaptionEmojiPicker.toggle()
+                        } label: {
+                            Image(systemName: "face.smiling")
+                                .font(.system(size: 21))
+                                .foregroundStyle(UsTwoTheme.accent)
+                                .frame(width: 44, height: 48)
+                        }
+                        .accessibilityLabel(showChatCaptionEmojiPicker ? "Đóng bộ chọn emoji" : "Chèn emoji vào lời nhắn")
+                    }
+                        .padding(.horizontal, 14)
+                        .background(UsTwoTheme.surfaceElevated, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+
+                    if showChatCaptionEmojiPicker {
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 10) {
+                                ForEach(["❤️", "🥰", "😂", "😊", "😍", "🥹", "😘", "✨", "☕️", "🐱"], id: \.self) { emoji in
+                                    Button(emoji) { insertChatCaptionEmoji(emoji) }
+                                        .font(.system(size: 25))
+                                        .frame(width: 40, height: 44)
+                                        .accessibilityLabel("Chèn emoji \(emoji)")
+                                }
+                            }
+                            .padding(.horizontal, 4)
+                        }
+                        .transition(.opacity.combined(with: .move(edge: .top)))
+                    }
+
+                    if isVideo {
+                        if let sourceURL = chatVideoSourceURL {
+                            ChatVideoTimelineControl(
+                                sourceURL: sourceURL,
+                                duration: chatVideoSourceDuration,
+                                startTime: $chatVideoTrimStart,
+                                endTime: $chatVideoTrimEnd,
+                                wasEdited: $chatVideoTrimWasEdited,
+                                onSelectionChanged: invalidateChatVideoExportForNewRange
+                            )
+                        }
+                        Button {
+                            showChatVideoTrim = true
+                        } label: {
+                            Label("Xem thử và chỉnh đoạn", systemImage: "scissors")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(UsTwoTheme.accent)
+                                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        }
+                        .buttonStyle(.plain)
+                    } else {
+                        HStack(spacing: 10) {
+                            Image(systemName: "1.circle")
+                                .font(.system(size: 22, weight: .medium))
+                                .foregroundStyle(isOneTimePhotoSend ? UsTwoTheme.accent : UsTwoTheme.textSecondary)
+                            Toggle("Chỉ xem 1 lần", isOn: $isOneTimePhotoSend)
+                                .tint(UsTwoTheme.accent)
+                        }
+                        .padding(.horizontal, 12)
+                        .frame(minHeight: 50)
+                        Text(isOneTimePhotoSend ? "\(env.partnerDisplayLabel) chỉ mở được ảnh này một lần." : "\(env.partnerDisplayLabel) có thể xem lại ảnh này.")
+                            .font(.caption)
+                            .foregroundStyle(UsTwoTheme.textSecondary)
+                            .padding(.leading, 42)
+                    }
+
+                }
+                .padding(.horizontal, 18)
+                .padding(.top, 14)
+                .padding(.bottom, 14)
+            }
+            .background(UsTwoTheme.background.ignoresSafeArea())
+            .scrollDismissesKeyboard(.interactively)
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                UsTwoPrimaryButton(isVideo ? "Gửi video" : "Gửi ảnh", isLoading: isSendingPhoto || isProcessingChatVideo) {
+                    Task { await sendPendingChatPhoto() }
+                }
+                .disabled(isProcessingChatVideo || (pendingPhotoData == nil && chatVideoSourceURL == nil))
+                .padding(.horizontal, 18)
+                .padding(.top, 8)
+                .padding(.bottom, 8)
+                .background(UsTwoTheme.background)
+            }
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Hủy") {
+                        if chatMediaIsDirty { showDiscardChatMediaConfirmation = true }
+                        else { clearChatMediaDraft() }
+                    }
+                    .disabled(isSendingPhoto)
+                }
+                ToolbarItem(placement: .principal) {
+                    Text(isVideo ? "Gửi video" : "Gửi ảnh")
+                        .font(UsTwoTheme.editorialTitle(21))
+                        .foregroundStyle(UsTwoTheme.accent)
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    PhotosPicker(selection: $selectedPhoto, matching: .any(of: [.images, .videos])) {
+                        Text("Chọn lại")
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(UsTwoTheme.accent)
+                            .frame(minWidth: 44, minHeight: 44)
+                    }
+                    .disabled(isSendingPhoto || isProcessingChatVideo)
+                }
+            }
+            .usTwoKeyboardDismissToolbar(label: "Ẩn")
+            .interactiveDismissDisabled(chatMediaIsDirty || isSendingPhoto || isProcessingChatVideo)
+            .confirmationDialog("Bỏ thay đổi?", isPresented: $showDiscardChatMediaConfirmation, titleVisibility: .visible) {
+                Button("Tiếp tục chỉnh sửa", role: .cancel) { }
+                Button("Bỏ thay đổi", role: .destructive) { clearChatMediaDraft() }
+            } message: {
+                Text("Lời nhắn, đoạn video và chế độ riêng tư sẽ bị bỏ. Bản nháp tin nhắn trong Chat vẫn được giữ.")
+            }
+        }
+    }
+
+    private func insertChatCaptionEmoji(_ emoji: String) {
+        if let editor = chatCaptionEditor {
+            editor.insertText(emoji)
+            editor.becomeFirstResponder()
+        } else {
+            pendingPhotoCaption.append(emoji)
+        }
+    }
+
+    private func invalidateChatVideoExportForNewRange() {
+        if let outputURL = pendingVideoURL, outputURL != chatVideoSourceURL {
+            try? FileManager.default.removeItem(at: outputURL)
+        }
+        pendingVideoURL = chatVideoSourceURL
+        pendingVideoData = nil
+    }
+
+    private var chatMediaPreparationSheet: some View {
+        VStack(spacing: 18) {
+            ProgressView().controlSize(.large).tint(UsTwoTheme.accent)
+            Text("Đang tải media…")
+                .font(UsTwoTheme.editorialTitle(22))
+                .foregroundStyle(UsTwoTheme.textPrimary)
+            Text("Ảnh hoặc video sẽ được chuẩn bị an toàn trước khi mở màn hình gửi.")
+                .font(.body)
+                .foregroundStyle(UsTwoTheme.textSecondary)
+                .multilineTextAlignment(.center)
+            Button("Hủy") { cancelChatMediaPreparation() }
+                .font(.body.weight(.semibold))
+                .foregroundStyle(UsTwoTheme.accent)
+                .frame(minWidth: 100, minHeight: 48)
+        }
+        .padding(28)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(UsTwoTheme.background.ignoresSafeArea())
+        .interactiveDismissDisabled()
+        .presentationDetents([.medium, .large])
+        .preferredColorScheme(.light)
+    }
+
+    private func chatMediaFailureSheet(_ message: String) -> some View {
+        VStack(spacing: 16) {
+            Image(systemName: "exclamationmark.triangle")
+                .font(.system(size: 34, weight: .regular))
+                .foregroundStyle(UsTwoTheme.accent)
+            Text(message)
+                .font(UsTwoTheme.editorialTitle(21))
+                .foregroundStyle(UsTwoTheme.textPrimary)
+                .multilineTextAlignment(.center)
+            HStack(spacing: 12) {
+                Button("Hủy") { clearChatMediaDraft() }
+                    .font(.body.weight(.medium))
+                    .foregroundStyle(UsTwoTheme.textSecondary)
+                    .frame(maxWidth: .infinity, minHeight: 48)
+                Button("Thử lại") { retryChatMediaPreparation() }
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(UsTwoTheme.accent)
+                    .frame(maxWidth: .infinity, minHeight: 48)
+            }
+            PhotosPicker(selection: $selectedPhoto, matching: .any(of: [.images, .videos])) {
+                Text("Chọn media khác")
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity, minHeight: 48)
+                    .background(UsTwoTheme.accent, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            }
+        }
+        .padding(24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(UsTwoTheme.background.ignoresSafeArea())
+        .interactiveDismissDisabled()
+        .presentationDetents([.medium, .large])
+        .preferredColorScheme(.light)
+    }
+
+    private func cancelChatMediaPreparation() {
+        selectedChatMediaRequestId = UUID()
+        isProcessingChatVideo = false
+        pendingSelectedPhoto = nil
+        selectedPhoto = nil
+        chatMediaPreparationError = nil
+    }
+
+    private func retryChatMediaPreparation() {
+        guard let item = pendingSelectedPhoto else { return }
+        let requestId = UUID()
+        selectedChatMediaRequestId = requestId
+        chatMediaPreparationError = nil
+        isProcessingChatVideo = true
+        Task { await prepareSelectedChatPhoto(item: item, requestId: requestId) }
+    }
+
+    private var chatMediaIsDirty: Bool {
+        ChatMediaDraftPolicy.isDirty(
+            caption: pendingPhotoCaption,
+            oneTime: isOneTimePhotoSend,
+            videoRangeChanged: chatVideoTrimWasEdited
+        )
+    }
+
+    private func prepareSelectedChatPhoto(item: PhotosPickerItem, requestId: UUID) async {
+        defer {
+            if selectedChatMediaRequestId == requestId { selectedPhoto = nil }
+        }
+        guard selectedChatMediaRequestId == requestId else { return }
+        isProcessingChatVideo = true
+        oneTimeError = nil
+        defer { if selectedChatMediaRequestId == requestId { isProcessingChatVideo = false } }
+
         let isVideoItem = item.supportedContentTypes.contains { $0.conforms(to: .movie) || $0.conforms(to: .video) }
+        let hadExistingDraft = pendingPhotoData != nil || pendingVideoURL != nil
         if isVideoItem {
-            isProcessingChatVideo = true
-            oneTimeError = nil
-            defer { isProcessingChatVideo = false }
-            if let picked = try? await item.loadTransferable(type: ChatPickedVideoTransferable.self),
-               let processed = await CameraMediaProcessor.processVideo(inputURL: picked.url, maxDurationSeconds: 15.0) {
-                try? FileManager.default.removeItem(at: picked.url)
-                let previewURL = FileManager.default.temporaryDirectory
-                    .appendingPathComponent("ustwo_chat_prev_\(UUID().uuidString.lowercased()).mp4")
-                try? processed.mp4Data.write(to: previewURL, options: .atomic)
-                pendingPhotoCaption = draftText.trimmingCharacters(in: .whitespacesAndNewlines)
-                pendingVideoURL = previewURL
-                pendingVideoData = processed.mp4Data
+            var pickedURL: URL?
+            do {
+                guard let picked = try await item.loadTransferable(type: ChatPickedVideoTransferable.self) else {
+                    throw ChatMediaSelectionError.unavailable
+                }
+                pickedURL = picked.url
+                guard selectedChatMediaRequestId == requestId else {
+                    try? FileManager.default.removeItem(at: picked.url)
+                    return
+                }
+                let asset = AVURLAsset(url: picked.url)
+                guard let durationCM = try? await asset.load(.duration),
+                      durationCM.seconds.isFinite, durationCM.seconds >= 0.2,
+                      let videoTracks = try? await asset.loadTracks(withMediaType: .video),
+                      !videoTracks.isEmpty else {
+                    throw ChatMediaSelectionError.invalidVideo
+                }
+                let duration = durationCM.seconds
+                let attributes = try FileManager.default.attributesOfItem(atPath: picked.url.path)
+                let byteCount = (attributes[.size] as? NSNumber)?.intValue ?? 0
+                guard FileManager.default.fileExists(atPath: picked.url.path), byteCount > 0 else {
+                    throw ChatMediaSelectionError.unavailable
+                }
+                guard selectedChatMediaRequestId == requestId else {
+                    try? FileManager.default.removeItem(at: picked.url)
+                    return
+                }
+
+                discardCurrentChatMediaFiles()
                 pendingPhotoData = nil
-            } else {
-                oneTimeError = "Không thể xử lý video (tối đa 15 giây, dưới 25 MB)."
+                pendingVideoURL = picked.url
+                pendingVideoData = nil
+                chatVideoSourceURL = picked.url
+                chatVideoSourceDuration = duration
+                chatVideoTrimStart = 0
+                chatVideoTrimEnd = min(duration, 15)
+                chatVideoDefaultTrimEnd = min(duration, 15)
+                chatVideoTrimWasEdited = false
+                if !hadExistingDraft { pendingPhotoCaption = "" }
+                if isOneTimePhotoSend {
+                    isOneTimePhotoSend = false
+                    oneTimeError = "Video không hỗ trợ chế độ xem một lần. Đã tắt chế độ này cho video."
+                } else {
+                    isOneTimePhotoSend = false
+                }
+                chatMediaPreparationError = nil
+                pendingSelectedPhoto = nil
+                pickedURL = nil
+            } catch {
+                if let pickedURL { try? FileManager.default.removeItem(at: pickedURL) }
+                if selectedChatMediaRequestId == requestId {
+                    chatMediaPreparationError = "Không thể tải video này. Hãy thử lại hoặc chọn video khác."
+                    oneTimeError = chatMediaPreparationError
+                }
             }
             return
         }
-        guard let data = try? await item.loadTransferable(type: Data.self) else { return }
-        pendingPhotoCaption = draftText.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        var pickedURL: URL?
+        do {
+            guard let picked = try await item.loadTransferable(type: ChatPickedPhotoTransferable.self) else {
+                throw ChatMediaSelectionError.unavailable
+            }
+            pickedURL = picked.url
+            guard selectedChatMediaRequestId == requestId else {
+                try? FileManager.default.removeItem(at: picked.url)
+                return
+            }
+            let sourceURL = picked.url
+            let processed = try await Task.detached(priority: .userInitiated) {
+                let source = try Data(contentsOf: sourceURL, options: [.mappedIfSafe])
+                guard let result = CameraMediaProcessor.sanitizeAndCompress(imageData: source, maxDimension: 2048, quality: 0.86) else {
+                    throw ChatMediaSelectionError.invalidPhoto
+                }
+                return result
+            }.value
+            guard selectedChatMediaRequestId == requestId else {
+                try? FileManager.default.removeItem(at: picked.url)
+                return
+            }
+            discardCurrentChatMediaFiles()
+            pendingPhotoData = processed.fullJpegData
+            pendingVideoURL = nil
+            pendingVideoData = nil
+            chatVideoSourceURL = nil
+            chatVideoSourceDuration = 0
+            chatVideoTrimStart = 0
+            chatVideoTrimEnd = 0
+            chatVideoDefaultTrimEnd = 0
+            chatVideoTrimWasEdited = false
+            if !hadExistingDraft { pendingPhotoCaption = "" }
+                isOneTimePhotoSend = ChatMediaDraftPolicy.keepsOneTimePrivacy(
+                    isVideo: false,
+                    replacingExistingMedia: hadExistingDraft,
+                    previousValue: isOneTimePhotoSend
+                )
+            chatMediaPreparationError = nil
+            pendingSelectedPhoto = nil
+            if let pickedURL { try? FileManager.default.removeItem(at: pickedURL) }
+        } catch {
+            if let pickedURL { try? FileManager.default.removeItem(at: pickedURL) }
+            if selectedChatMediaRequestId == requestId {
+                chatMediaPreparationError = "Chưa tải được ảnh. Hãy thử lại hoặc chọn ảnh khác."
+                oneTimeError = chatMediaPreparationError
+            }
+        }
+    }
+
+    private func discardCurrentChatMediaFiles() {
+        if let previewURL = pendingVideoURL, previewURL != chatVideoSourceURL {
+            try? FileManager.default.removeItem(at: previewURL)
+        }
+        if let sourceURL = chatVideoSourceURL {
+            try? FileManager.default.removeItem(at: sourceURL)
+        } else if let videoURL = pendingVideoURL {
+            try? FileManager.default.removeItem(at: videoURL)
+        }
+    }
+
+    private func clearChatMediaDraft() {
+        selectedChatMediaRequestId = UUID()
+#if USTWO_PREVIEW
+        showPreviewMediaPicker = false
+#endif
+        chatCaptionEditor?.resignFirstResponder()
+        chatCaptionEditor = nil
+        showChatCaptionEmojiPicker = false
+        isProcessingChatVideo = false
+        showChatVideoTrim = false
+        discardCurrentChatMediaFiles()
+        pendingPhotoData = nil
         pendingVideoURL = nil
         pendingVideoData = nil
-        pendingPhotoData = data
+        chatVideoSourceURL = nil
+        chatVideoSourceDuration = 0
+        chatVideoTrimStart = 0
+        chatVideoTrimEnd = 0
+        chatVideoDefaultTrimEnd = 0
+        chatVideoTrimWasEdited = false
+        pendingPhotoCaption = ""
+        isOneTimePhotoSend = false
+        pendingSelectedPhoto = nil
+        selectedPhoto = nil
+        chatMediaPreparationError = nil
+        oneTimeError = nil
     }
 
     private func sendPendingChatPhoto() async {
         guard let couple = env.couple, let uid = env.activeUserId else { return }
+        guard !isSendingPhoto, !isProcessingChatVideo else { return }
         isSendingPhoto = true
         oneTimeError = nil
         defer { isSendingPhoto = false }
 
         let trimmed = pendingPhotoCaption.trimmingCharacters(in: .whitespacesAndNewlines)
-        let replyMsg = env.replyingToMessage
-        let replyId: UUID? = (replyMsg?.clientMessageId.hasPrefix("moment-ref:") == true) ? nil : replyMsg?.id
-
-        let outbox: OutboxItem
-        if let mp4Data = pendingVideoData {
-            let name = "chat_\(UUID().uuidString.lowercased()).mp4"
-            _ = try? env.mediaStore.writeProtectedData(mp4Data, filename: name)
-            outbox = env.syncEngine.enqueueMessage(
-                coupleId: couple.id,
-                senderId: uid,
-                kind: "video",
-                body: trimmed.isEmpty ? nil : trimmed,
-                localMediaFilename: name,
-                replyTo: replyId,
-                isOneTime: false
-            )
-        } else if let rawData = pendingPhotoData,
-                  let processed = CameraMediaProcessor.sanitizeAndCompress(imageData: rawData) {
-            let name = "chat_\(UUID().uuidString.lowercased()).jpg"
-            _ = try? env.mediaStore.writeProtectedData(processed.fullJpegData, filename: name)
-            outbox = env.syncEngine.enqueueMessage(
-                coupleId: couple.id,
-                senderId: uid,
-                kind: "photo",
-                body: trimmed.isEmpty ? nil : trimmed,
-                localMediaFilename: name,
-                replyTo: replyId,
-                isOneTime: isOneTimePhotoSend
-            )
-        } else {
+        guard ChatMediaDraftPolicy.isCaptionWithinLimit(trimmed) else {
+            oneTimeError = "Lời nhắn không được vượt quá 4.000 ký tự. Nội dung vẫn được giữ lại."
             return
         }
 
-        if let u = pendingVideoURL { try? FileManager.default.removeItem(at: u) }
-        pendingPhotoData = nil
-        pendingVideoURL = nil
-        pendingVideoData = nil
-        pendingPhotoCaption = ""
-        isOneTimePhotoSend = false
-        draftText = ""
-        env.replyingToMessage = nil
+        let isVideo = chatVideoSourceURL != nil
+        let kind = isVideo ? "video" : "photo"
+        guard isVideo ? (chatVideoSourceURL != nil) : (pendingPhotoData != nil) else { return }
+        let reply = env.replyingToMessage
+        let target = resolveReplyTarget(reply)
+        guard target.error == nil else {
+            oneTimeError = target.error
+            return
+        }
+        let requestId = selectedChatMediaRequestId
+        let oneTime = !isVideo && isOneTimePhotoSend
+
+        var mediaData: Data?
+        if isVideo {
+            if let pendingVideoData {
+                mediaData = pendingVideoData
+            } else if let sourceURL = chatVideoSourceURL {
+                let start = max(0, chatVideoTrimStart)
+                let end = min(chatVideoSourceDuration, chatVideoTrimEnd)
+                guard start.isFinite, end.isFinite, end > start, end - start <= 15.001 else {
+                    oneTimeError = "Đoạn video không hợp lệ. Hãy chọn lại đoạn muốn gửi."
+                    return
+                }
+                let range = CMTimeRange(
+                    start: CMTime(seconds: start, preferredTimescale: 600),
+                    duration: CMTime(seconds: end - start, preferredTimescale: 600)
+                )
+                guard let processed = await CameraMediaProcessor.processVideo(
+                    inputURL: sourceURL,
+                    selectedTimeRange: range,
+                    maxDurationSeconds: 15,
+                    preserveAspectRatio: true
+                ), CameraMediaProcessor.isMP4VideoData(processed.mp4Data),
+                   processed.durationSeconds.isFinite, processed.durationSeconds > 0,
+                   processed.durationSeconds <= 15.001 else {
+                    oneTimeError = "Chưa thể xuất đoạn video đã chọn. Hãy thử lại hoặc chọn đoạn ngắn hơn."
+                    return
+                }
+                mediaData = processed.mp4Data
+            }
+        } else {
+            mediaData = pendingPhotoData
+        }
+        guard let mediaData, !mediaData.isEmpty,
+              ChatMediaDraftPolicy.mayCommit(
+                  requestId: requestId,
+                  currentRequestId: selectedChatMediaRequestId,
+                  coupleId: couple.id,
+                  currentCoupleId: env.couple?.id,
+                  senderId: uid,
+                  currentSenderId: env.activeUserId
+              ) else {
+            oneTimeError = "Phiên Chat đã thay đổi. Hãy mở lại media trước khi gửi."
+            return
+        }
+        if isVideo && !CameraMediaProcessor.isMP4VideoData(mediaData) {
+            oneTimeError = "Tệp video không hợp lệ. Hãy chọn lại video."
+            return
+        }
+
+        let filename = "chat_\(UUID().uuidString.lowercased()).\(isVideo ? "mp4" : "jpg")"
+        let outbox: OutboxItem
+        do {
+            let mediaStore = env.mediaStore
+            try await Task.detached(priority: .utility) {
+                try mediaStore.writeProtectedData(mediaData, filename: filename)
+            }.value
+            guard ChatMediaDraftPolicy.mayCommit(
+                requestId: requestId,
+                currentRequestId: selectedChatMediaRequestId,
+                coupleId: couple.id,
+                currentCoupleId: env.couple?.id,
+                senderId: uid,
+                currentSenderId: env.activeUserId
+            ) else {
+                env.mediaStore.remove(filename: filename)
+                oneTimeError = "Phiên Chat đã thay đổi. Hãy mở lại media trước khi gửi."
+                return
+            }
+            outbox = try env.syncEngine.enqueueMessageDurably(
+                coupleId: couple.id,
+                senderId: uid,
+                kind: kind,
+                body: trimmed.isEmpty ? nil : trimmed,
+                localMediaFilename: filename,
+                replyTo: target.id,
+                isOneTime: oneTime
+            )
+        } catch {
+            env.mediaStore.remove(filename: filename)
+            oneTimeError = "Chưa lưu được media. Hãy thử lại; nội dung và trả lời vẫn được giữ."
+            return
+        }
+
+        var optimistic = ChatMessageItem(
+            id: UUID(), seq: env.lastSeq + 1, clientMessageId: outbox.clientId, coupleId: couple.id,
+            senderId: uid, kind: kind, body: trimmed.isEmpty ? nil : trimmed,
+            mediaId: nil, momentId: nil, replyToMessageId: target.id, stickerKey: nil,
+            isPinned: false, isFavorite: false, isOneTime: oneTime, disappearAfterSeconds: nil,
+            expiresAt: nil, scheduledFor: nil, editedAt: nil, recalledAt: nil, reactions: [:],
+            deliveryState: .pending, createdAt: env.clock.now
+        )
+        env.mergeMessages([optimistic])
+        if let reply, env.replyingToMessage?.clientMessageId == reply.clientMessageId {
+            env.replyingToMessage = nil
+        }
+        clearChatMediaDraft()
+
+        // If the account or pair switched while the user was confirming the send,
+        // leave the durable item queued for its original owner and do not dispatch it
+        // with the now-current Supabase session.
+        guard env.couple?.id == couple.id, env.activeUserId == uid else { return }
+
         let outcome = await env.syncEngine.flushItem(clientId: outbox.clientId, activeSenderId: uid)
         if case .failed(let reason) = outcome {
+            optimistic.deliveryState = .failed
+            env.mergeMessages([optimistic])
             oneTimeError = "Chưa gửi được media: \(reason)"
         } else {
-            await env.refreshDelta()
+            if env.couple?.id == couple.id && env.activeUserId == uid {
+                await env.refreshDelta()
+            }
         }
     }
 
     private func sendVoiceNote() async {
-        guard let couple = env.couple, let uid = env.activeUserId,
-              let url = env.voiceHaptic.recordedFileURL,
-              let data = try? Data(contentsOf: url) else { return }
+        guard let couple = env.couple, let uid = env.activeUserId else { return }
         oneTimeError = nil
-        let actualSeconds = VoiceAndHapticService.audioDuration(for: data) ?? env.voiceHaptic.recordedDuration
-        let durationBody = formatDuration(max(1, actualSeconds.rounded()))
+        let voice = env.voiceHaptic
+        if voice.hasRecordingSession, !(await voice.finishRecording()) {
+            voiceAlert = .recorderFailure
+            return
+        }
+        guard let url = voice.recordedFileURL else { return }
+
+        let data: Data
+        do {
+            data = try await Task.detached(priority: .utility) { try Data(contentsOf: url) }.value
+        } catch {
+            oneTimeError = "Chưa lưu được bản ghi. Hãy thử lại."
+            return
+        }
+        guard !data.isEmpty,
+              let actualSeconds = await VoiceAndHapticService.audioDuration(for: url),
+              VoiceRecordingPolicy.isValidDuration(actualSeconds) else {
+            oneTimeError = "Bản ghi không hợp lệ. Hãy ghi lại rồi thử gửi."
+            return
+        }
+
+        let reply = env.replyingToMessage
+        let target = resolveReplyTarget(reply)
+        guard target.error == nil else {
+            oneTimeError = target.error
+            return
+        }
+
         let name = "voice_\(UUID().uuidString.lowercased()).m4a"
-        _ = try? env.mediaStore.writeProtectedData(data, filename: name)
-        env.voiceHaptic.cancelRecording()
-        let outbox = env.syncEngine.enqueueMessage(coupleId: couple.id, senderId: uid, kind: "voice", body: durationBody, localMediaFilename: name)
+        let outbox: OutboxItem
+        do {
+            let mediaStore = env.mediaStore
+            try await Task.detached(priority: .utility) {
+                try mediaStore.writeProtectedData(data, filename: name)
+            }.value
+            outbox = try env.syncEngine.enqueueMessageDurably(
+                coupleId: couple.id,
+                senderId: uid,
+                kind: "voice",
+                body: formatDuration(max(1, actualSeconds.rounded())),
+                localMediaFilename: name,
+                replyTo: target.id
+            )
+        } catch {
+            env.mediaStore.remove(filename: name)
+            oneTimeError = "Chưa lưu được bản ghi. Hãy thử lại."
+            return
+        }
+
+        let optimistic = ChatMessageItem(
+            id: UUID(), seq: env.lastSeq + 1, clientMessageId: outbox.clientId, coupleId: couple.id,
+            senderId: uid, kind: "voice", body: formatDuration(max(1, actualSeconds.rounded())),
+            mediaId: nil, momentId: nil, replyToMessageId: target.id, stickerKey: nil,
+            isPinned: false, isFavorite: false, isOneTime: false, disappearAfterSeconds: nil,
+            expiresAt: nil, scheduledFor: nil, editedAt: nil, recalledAt: nil, reactions: [:],
+            deliveryState: .pending, createdAt: env.clock.now
+        )
+        env.mergeMessages([optimistic])
+        if let reply, env.replyingToMessage?.clientMessageId == reply.clientMessageId {
+            env.replyingToMessage = nil
+        }
+        voice.releaseDraftAfterEnqueue()
+
         let outcome = await env.syncEngine.flushItem(clientId: outbox.clientId, activeSenderId: uid)
         if case .failed(let reason) = outcome {
+            var updated = optimistic
+            updated.deliveryState = .failed
+            env.mergeMessages([updated])
             oneTimeError = "Chưa gửi được tin nhắn thoại: \(reason)"
         } else {
             await env.refreshDelta()

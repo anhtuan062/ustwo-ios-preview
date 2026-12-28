@@ -47,11 +47,82 @@ public enum CameraMediaProcessor {
         public let durationSeconds: Double
     }
 
+    /// Source-time selection for C14B. The range remains anchored in the imported
+    /// original so a second trim never trims an already-exported preview.
+    public struct VideoTrimSelection: Equatable, Sendable {
+        public let sourceDuration: Double
+        public let maximumDuration: Double
+        public private(set) var startTime: Double
+        public private(set) var endTime: Double
+
+        public var selectedDuration: Double { max(0, endTime - startTime) }
+
+        public init(sourceDuration: Double, startTime: Double = 0, endTime: Double? = nil, maximumDuration: Double = 15) {
+            self.sourceDuration = sourceDuration.isFinite ? max(0, sourceDuration) : 0
+            self.maximumDuration = maximumDuration.isFinite ? max(0.2, maximumDuration) : 15
+            let maxEnd = min(self.sourceDuration, self.maximumDuration)
+            let initialStart = startTime.isFinite ? min(max(0, startTime), max(0, self.sourceDuration - 0.2)) : 0
+            let requestedEnd = endTime?.isFinite == true ? endTime! : maxEnd
+            let initialEnd = min(
+                max(initialStart + min(0.2, self.sourceDuration), requestedEnd),
+                min(self.sourceDuration, initialStart + self.maximumDuration)
+            )
+            self.startTime = initialStart
+            self.endTime = max(initialStart, initialEnd)
+        }
+
+        public mutating func setStart(_ value: Double) {
+            guard sourceDuration > 0.2, value.isFinite else { return }
+            let earliestValidStart = max(0, endTime - maximumDuration)
+            startTime = min(max(earliestValidStart, value), endTime - 0.2)
+        }
+
+        public mutating func setEnd(_ value: Double) {
+            guard sourceDuration > 0.2, value.isFinite else { return }
+            endTime = min(max(startTime + 0.2, value), sourceDuration, startTime + maximumDuration)
+        }
+
+        public mutating func move(by delta: Double) {
+            guard delta.isFinite, selectedDuration > 0 else { return }
+            let nextStart = min(max(0, startTime + delta), max(0, sourceDuration - selectedDuration))
+            startTime = nextStart
+            endTime = nextStart + selectedDuration
+        }
+    }
+
     /// Detects MP4/QuickTime video bytes by inspecting the ISO Base Media `ftyp` box header (bytes 4..7).
     public static func isMP4VideoData(_ data: Data) -> Bool {
         guard data.count >= 12 else { return false }
         let bytes = Array(data.prefix(12))
         return bytes[4] == 0x66 && bytes[5] == 0x74 && bytes[6] == 0x79 && bytes[7] == 0x70
+    }
+
+    public static func videoDurationSeconds(inputURL: URL) async -> Double? {
+        let asset = AVURLAsset(url: inputURL)
+        guard let duration = try? await asset.load(.duration),
+              let track = (try? await asset.loadTracks(withMediaType: .video))?.first else { return nil }
+        let seconds = duration.seconds
+        return seconds.isFinite && seconds > 0 && (try? await track.load(.timeRange)) != nil ? seconds : nil
+    }
+
+    /// Generates distinct, low-resolution timeline frames from the imported source.
+    public static func videoTimelineThumbnails(inputURL: URL, count: Int = 10, maximumDimension: CGFloat = 280) async -> [Data] {
+        guard count > 0, let duration = await videoDurationSeconds(inputURL: inputURL) else { return [] }
+        let generator = AVAssetImageGenerator(asset: AVURLAsset(url: inputURL))
+        generator.appliesPreferredTrackTransform = true
+        generator.maximumSize = CGSize(width: maximumDimension, height: maximumDimension)
+        generator.requestedTimeToleranceBefore = CMTime(value: 1, timescale: 15)
+        generator.requestedTimeToleranceAfter = CMTime(value: 1, timescale: 15)
+        var thumbnails: [Data] = []
+        thumbnails.reserveCapacity(count)
+        for index in 0..<count {
+            let seconds = min(duration - 0.02, duration * (Double(index) + 0.5) / Double(count))
+            guard seconds >= 0,
+                  let result = try? await generator.image(at: CMTime(seconds: seconds, preferredTimescale: 600)),
+                  let jpeg = UIImage(cgImage: result.image).jpegData(compressionQuality: 0.72) else { continue }
+            thumbnails.append(jpeg)
+        }
+        return thumbnails
     }
 
     /// Center-crops raw photo bytes to an exact 1:1 square matching the Locket-style square camera viewfinder.
@@ -114,14 +185,30 @@ public enum CameraMediaProcessor {
         let asset = AVURLAsset(url: fileURL)
         let generator = AVAssetImageGenerator(asset: asset)
         generator.appliesPreferredTrackTransform = true
-        generator.requestedTimeToleranceBefore = .zero
-        generator.requestedTimeToleranceAfter = .zero
+        generator.requestedTimeToleranceBefore = CMTime(value: 1, timescale: 30)
+        generator.requestedTimeToleranceAfter = CMTime(value: 1, timescale: 30)
         generator.maximumSize = CGSize(width: maxDimension, height: maxDimension)
-        let time = CMTime(seconds: 0.1, preferredTimescale: 600)
-        guard let cgImage = try? generator.copyCGImage(at: time, actualTime: nil) else { return nil }
-        let ui = UIImage(cgImage: cgImage)
-        guard let raw = ui.jpegData(compressionQuality: 0.92) else { return nil }
-        return cropToSquare(imageData: raw, maxDimension: maxDimension) ?? raw
+        let duration = CMTimeGetSeconds(asset.duration)
+        let candidateSeconds: [Double]
+        if duration.isFinite, duration > 0 {
+            candidateSeconds = [
+                min(max(duration * 0.12, 0.08), 0.5),
+                min(duration * 0.35, max(duration - 0.01, 0)),
+                min(duration * 0.7, max(duration - 0.01, 0)),
+                0
+            ]
+        } else {
+            candidateSeconds = [0.1, 0.35, 0]
+        }
+
+        for seconds in candidateSeconds where seconds.isFinite && seconds >= 0 {
+            let time = CMTime(seconds: seconds, preferredTimescale: 600)
+            guard let cgImage = try? generator.copyCGImage(at: time, actualTime: nil) else { continue }
+            let image = UIImage(cgImage: cgImage)
+            guard let jpeg = image.jpegData(compressionQuality: 0.92) else { continue }
+            return cropToSquare(imageData: jpeg, maxDimension: maxDimension) ?? jpeg
+        }
+        return nil
     }
 
     /// Extracts a thumbnail from in-memory MP4 bytes by writing a temporary file.
@@ -138,15 +225,77 @@ public enum CameraMediaProcessor {
 
     /// Remuxes or transcodes a recorded/library video to maximum-sharpness MP4 (max 15s, <= 24.5 MB) + crisp 1080px JPEG poster.
     /// Order: Zero-loss Passthrough (preserves native 4K/1080p HEVC) -> 4K HEVC -> 1080p HEVC -> HighestQuality -> 1080p H.264 -> 720p fallback.
-    public static func processVideo(inputURL: URL, maxDurationSeconds: Double = 15.0) async -> ProcessedVideo? {
+    public static func processVideo(
+        inputURL: URL,
+        maxDurationSeconds: Double = 15.0,
+        preserveAspectRatio: Bool = false
+    ) async -> ProcessedVideo? {
+        await processVideo(
+            inputURL: inputURL,
+            selectedTimeRange: nil,
+            maxDurationSeconds: maxDurationSeconds,
+            preserveAspectRatio: preserveAspectRatio
+        )
+    }
+
+    /// Exports an exact source-time range while preserving the source asset for later C14B trims.
+    public static func processVideo(
+        inputURL: URL,
+        selectedTimeRange: CMTimeRange?,
+        maxDurationSeconds: Double = 15.0,
+        preserveAspectRatio: Bool = false
+    ) async -> ProcessedVideo? {
         let asset = AVURLAsset(url: inputURL)
         guard let durationCM = try? await asset.load(.duration) else { return nil }
-        let rawSeconds = max(0.2, CMTimeGetSeconds(durationCM))
-        let clampedSeconds = min(rawSeconds, maxDurationSeconds)
+        guard let videoTrack = (try? await asset.loadTracks(withMediaType: .video))?.first,
+              let naturalSize = try? await videoTrack.load(.naturalSize),
+              let preferredTransform = try? await videoTrack.load(.preferredTransform) else { return nil }
+        let rawSeconds = CMTimeGetSeconds(durationCM)
+        guard rawSeconds.isFinite, rawSeconds >= 0.2,
+              maxDurationSeconds.isFinite, maxDurationSeconds >= 0.2 else { return nil }
+        let sourceStart = selectedTimeRange.map { CMTimeGetSeconds($0.start) } ?? 0
+        let requestedDuration = selectedTimeRange.map { CMTimeGetSeconds($0.duration) } ?? min(rawSeconds, maxDurationSeconds)
+        guard sourceStart.isFinite, requestedDuration.isFinite,
+              sourceStart >= 0, requestedDuration >= 0.2,
+              requestedDuration <= maxDurationSeconds + 0.001,
+              sourceStart + requestedDuration <= rawSeconds + 0.05 else { return nil }
+        let exportStart = min(sourceStart, max(0, rawSeconds - 0.2))
+        let clampedSeconds = min(requestedDuration, rawSeconds - exportStart, maxDurationSeconds)
+        guard clampedSeconds >= 0.2 else { return nil }
+        let exportRange = CMTimeRange(
+            start: CMTime(seconds: exportStart, preferredTimescale: 600),
+            duration: CMTime(seconds: clampedSeconds, preferredTimescale: 600)
+        )
+
+        // The camera keeps its square crop. Chat media can instead retain the source ratio.
+        let orientedBounds = CGRect(origin: .zero, size: naturalSize)
+            .applying(preferredTransform)
+            .standardized
+        guard orientedBounds.width > 0, orientedBounds.height > 0 else { return nil }
+        let renderSide: CGFloat = 1080
+        let scale = renderSide / min(orientedBounds.width, orientedBounds.height)
+        let offsetX = (renderSide - orientedBounds.width * scale) / 2
+        let offsetY = (renderSide - orientedBounds.height * scale) / 2
+        let squareTransform = CGAffineTransform(
+            a: preferredTransform.a * scale,
+            b: preferredTransform.b * scale,
+            c: preferredTransform.c * scale,
+            d: preferredTransform.d * scale,
+            tx: (preferredTransform.tx - orientedBounds.minX) * scale + offsetX,
+            ty: (preferredTransform.ty - orientedBounds.minY) * scale + offsetY
+        )
+        let layerInstruction = AVMutableVideoCompositionLayerInstruction(assetTrack: videoTrack)
+        layerInstruction.setTransform(squareTransform, at: .zero)
+        let instruction = AVMutableVideoCompositionInstruction()
+        instruction.timeRange = exportRange
+        instruction.layerInstructions = [layerInstruction]
+        let squareComposition = AVMutableVideoComposition()
+        squareComposition.renderSize = CGSize(width: renderSide, height: renderSide)
+        squareComposition.frameDuration = CMTime(value: 1, timescale: 30)
+        squareComposition.instructions = [instruction]
 
         let compatible = AVAssetExportSession.exportPresets(compatibleWith: asset)
         let candidatePresets: [String] = [
-            AVAssetExportPresetPassthrough,
             AVAssetExportPresetHEVC3840x2160,
             AVAssetExportPresetHEVC1920x1080,
             AVAssetExportPresetHighestQuality,
@@ -164,12 +313,8 @@ public enum CameraMediaProcessor {
             exporter.outputURL = outURL
             exporter.outputFileType = .mp4
             exporter.shouldOptimizeForNetworkUse = true
-            if rawSeconds > maxDurationSeconds {
-                exporter.timeRange = CMTimeRange(
-                    start: .zero,
-                    duration: CMTime(seconds: maxDurationSeconds, preferredTimescale: 600)
-                )
-            }
+            exporter.videoComposition = preserveAspectRatio ? nil : squareComposition
+            exporter.timeRange = exportRange
 
             await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
                 exporter.exportAsynchronously {
@@ -182,8 +327,11 @@ public enum CameraMediaProcessor {
                !mp4Data.isEmpty,
                mp4Data.count <= maxBytes {
                 let thumbData = extractVideoThumbnailData(from: outURL, maxDimension: 1080) ?? Data()
+                let actualDuration = await videoDurationSeconds(inputURL: outURL) ?? clampedSeconds
                 try? FileManager.default.removeItem(at: outURL)
-                return ProcessedVideo(mp4Data: mp4Data, thumbnailJpegData: thumbData, durationSeconds: clampedSeconds)
+                guard actualDuration.isFinite, actualDuration > 0,
+                      actualDuration <= maxDurationSeconds + 0.05 else { continue }
+                return ProcessedVideo(mp4Data: mp4Data, thumbnailJpegData: thumbData, durationSeconds: actualDuration)
             }
             try? FileManager.default.removeItem(at: outURL)
         }
@@ -253,13 +401,30 @@ public enum CameraMediaProcessor {
 
     /// Normalizes orientation, resizes max edge to `maxDimension`, and writes clean JPEG WITHOUT GPS/EXIF dictionaries.
     public static func sanitizeAndCompress(imageData: Data, maxDimension: CGFloat = 1600, quality: CGFloat = 0.82) -> ProcessedPhoto? {
-        guard let uiImage = UIImage(data: imageData) else { return nil }
-        let normalized = normalizeOrientation(uiImage, maxDimension: maxDimension)
-        guard let cgImage = normalized.cgImage else { return nil }
+        guard !imageData.isEmpty,
+              maxDimension.isFinite, maxDimension >= 1,
+              let source = CGImageSourceCreateWithData(imageData as CFData, nil) else { return nil }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: max(1, Int(maxDimension.rounded(.down))),
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceShouldCache: false
+        ]
+        // ImageIO downsamples before decoding the full-resolution bitmap, which keeps
+        // large library photos from briefly consuming hundreds of MB on older iPhones.
+        guard let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else { return nil }
 
         guard let cleanFull = encodeCleanJPEG(cgImage: cgImage, quality: quality) else { return nil }
-        let thumbImg = normalizeOrientation(normalized, maxDimension: 420)
-        let cleanThumb = thumbImg.cgImage.flatMap { encodeCleanJPEG(cgImage: $0, quality: 0.72) } ?? cleanFull
+        let thumbOptions: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: 420,
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceShouldCache: false
+        ]
+        let cleanThumb = CGImageSourceCreateThumbnailAtIndex(source, 0, thumbOptions as CFDictionary)
+            .flatMap { encodeCleanJPEG(cgImage: $0, quality: 0.72) } ?? cleanFull
 
         return ProcessedPhoto(
             fullJpegData: cleanFull,
@@ -335,11 +500,23 @@ public enum CameraMediaProcessor {
 
 /// Manages live AVCaptureSession with multi-lens hardware zoom (0.5x/1x/2x/3x + smooth pinch up to 6x),
 /// tap-to-focus, exposure bias slider, 3-mode flash (off/auto/on), mirrored front selfies, and automatic stop on tab leave.
+public enum CameraAvailabilityState: Equatable {
+    case checking
+    case notDetermined
+    case authorized
+    case denied
+    case restricted
+    case unavailable
+    case interrupted
+    case configurationFailed
+}
+
 @MainActor
 public final class LiveCameraController: NSObject, ObservableObject {
     public let session = AVCaptureSession()
     @Published public var isAuthorized = false
     @Published public var isCameraHardwareAvailable = false
+    @Published public var availabilityState: CameraAvailabilityState = .checking
     @Published public var isUsingFrontCamera = false
     @Published public var flashMode: AVCaptureDevice.FlashMode = .auto
     @Published public var hasUltraWideLens = false
@@ -347,8 +524,13 @@ public final class LiveCameraController: NSObject, ObservableObject {
     @Published public var minDisplayZoom: CGFloat = 1.0
     @Published public var maxDisplayZoom: CGFloat = 6.0
     @Published public var exposureBias: Float = 0.0
+    @Published public var minExposureBias: Float = -2.0
+    @Published public var maxExposureBias: Float = 2.0
     @Published public var captureError: String?
     @Published public var isRecordingVideo = false
+    @Published public var isStartingVideo = false
+    @Published public var isCapturingPhoto = false
+    @Published public var isSwitchingCamera = false
     @Published public var videoRecordingSeconds: Double = 0
 
     private let photoOutput = AVCapturePhotoOutput()
@@ -358,22 +540,72 @@ public final class LiveCameraController: NSObject, ObservableObject {
     private var videoContinuation: CheckedContinuation<URL?, Never>?
     private var videoTimer: Timer?
     private var videoRecordingStart: Date?
+    private var videoStopRequested = false
+    private var sessionObservers: [NSObjectProtocol] = []
     public let maxVideoDurationSeconds: Double = 15.0
 
+    public override init() {
+        super.init()
+        isUsingFrontCamera = UserDefaults.standard.bool(forKey: "ustwo.camera.useFrontCamera")
+        sessionObservers.append(NotificationCenter.default.addObserver(
+            forName: AVCaptureSession.runtimeErrorNotification,
+            object: session,
+            queue: .main
+        ) { [weak self] notification in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.captureError = (notification.userInfo?[AVCaptureSessionErrorKey] as? Error)?.localizedDescription
+                    ?? "Máy ảnh vừa gặp lỗi. Hãy thử mở lại máy ảnh."
+                self.availabilityState = .configurationFailed
+            }
+        })
+        sessionObservers.append(NotificationCenter.default.addObserver(
+            forName: AVCaptureSession.wasInterruptedNotification,
+            object: session,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.availabilityState = .interrupted
+            }
+        })
+        sessionObservers.append(NotificationCenter.default.addObserver(
+            forName: AVCaptureSession.interruptionEndedNotification,
+            object: session,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                self.captureError = nil
+                self.availabilityState = .authorized
+                if !self.session.isRunning { self.configureAndRun() }
+            }
+        })
+    }
+
+    public var isCameraReady: Bool {
+        isAuthorized && isCameraHardwareAvailable && availabilityState == .authorized && captureError == nil && session.isRunning
+    }
+
+    deinit {
+        sessionObservers.forEach { NotificationCenter.default.removeObserver($0) }
+    }
+
     public var quickZoomPresets: [CGFloat] {
-        if isUsingFrontCamera {
-            return [1.0, 2.0]
-        }
-        if hasUltraWideLens {
-            return [0.5, 1.0, 2.0, 3.0]
-        }
-        return [1.0, 2.0, 3.0]
+        var presets: [CGFloat] = []
+        if minDisplayZoom <= 0.55 { presets.append(0.5) }
+        if minDisplayZoom <= 1.0 && maxDisplayZoom >= 1.0 { presets.append(1.0) }
+        if maxDisplayZoom >= 2.0 { presets.append(2.0) }
+        if maxDisplayZoom >= 3.0 { presets.append(3.0) }
+        return presets.isEmpty ? [1.0] : presets
     }
 
     public func checkAndStart() async {
+        availabilityState = .checking
+        captureError = nil
         #if targetEnvironment(simulator)
         isCameraHardwareAvailable = false
         isAuthorized = false
+        availabilityState = .unavailable
         return
         #else
         let hasHardware = Self.selectBestCameraDevice(front: false) != nil
@@ -381,20 +613,41 @@ public final class LiveCameraController: NSObject, ObservableObject {
         isCameraHardwareAvailable = hasHardware
         guard hasHardware else {
             isAuthorized = false
+            availabilityState = .unavailable
             return
+        }
+        if Self.selectBestCameraDevice(front: isUsingFrontCamera) == nil {
+            isUsingFrontCamera = Self.selectBestCameraDevice(front: false) == nil
+            UserDefaults.standard.set(isUsingFrontCamera, forKey: "ustwo.camera.useFrontCamera")
         }
 
         let status = AVCaptureDevice.authorizationStatus(for: .video)
         switch status {
         case .authorized:
             isAuthorized = true
+            availabilityState = .authorized
+            if isUsingFrontCamera && flashMode == .auto { flashMode = .off }
             configureAndRun()
         case .notDetermined:
+            availabilityState = .notDetermined
             let granted = await AVCaptureDevice.requestAccess(for: .video)
             isAuthorized = granted
-            if granted { configureAndRun() }
-        default:
+            if granted {
+                availabilityState = .authorized
+                if isUsingFrontCamera && flashMode == .auto { flashMode = .off }
+                configureAndRun()
+            } else {
+                availabilityState = .denied
+            }
+        case .denied:
             isAuthorized = false
+            availabilityState = .denied
+        case .restricted:
+            isAuthorized = false
+            availabilityState = .restricted
+        @unknown default:
+            isAuthorized = false
+            availabilityState = .unavailable
         }
         #endif
     }
@@ -402,8 +655,7 @@ public final class LiveCameraController: NSObject, ObservableObject {
     public func stop() {
         videoTimer?.invalidate()
         videoTimer = nil
-        isRecordingVideo = false
-        videoRecordingSeconds = 0
+        if isStartingVideo || isRecordingVideo { videoStopRequested = true }
         sessionQueue.async { [session, movieOutput] in
             if movieOutput.isRecording {
                 movieOutput.stopRecording()
@@ -415,6 +667,10 @@ public final class LiveCameraController: NSObject, ObservableObject {
     }
 
     public func cycleFlashMode() {
+        if isUsingFrontCamera {
+            flashMode = flashMode == .on ? .off : .on
+            return
+        }
         switch flashMode {
         case .off: flashMode = .auto
         case .auto: flashMode = .on
@@ -424,8 +680,18 @@ public final class LiveCameraController: NSObject, ObservableObject {
     }
 
     public func flipCamera() {
-        guard isCameraHardwareAvailable else { return }
-        isUsingFrontCamera.toggle()
+        guard isCameraHardwareAvailable,
+              !isSwitchingCamera,
+              !isStartingVideo,
+              !isRecordingVideo,
+              !isCapturingPhoto,
+              captureContinuation == nil else { return }
+        let nextFront = !isUsingFrontCamera
+        guard let nextDevice = Self.selectBestCameraDevice(front: nextFront),
+              (try? AVCaptureDeviceInput(device: nextDevice)) != nil else { return }
+        isUsingFrontCamera = nextFront
+        if nextFront && flashMode == .auto { flashMode = .off }
+        UserDefaults.standard.set(nextFront, forKey: "ustwo.camera.useFrontCamera")
         currentDisplayZoom = 1.0
         exposureBias = 0.0
         configureAndRun()
@@ -438,7 +704,7 @@ public final class LiveCameraController: NSObject, ObservableObject {
         guard isCameraHardwareAvailable else { return }
 
         sessionQueue.async { [session] in
-            guard let input = session.inputs.first as? AVCaptureDeviceInput else { return }
+            guard let input = Self.activeVideoInput(in: session) else { return }
             let device = input.device
             let baseWide = Self.wideBaseZoomFactor(for: device)
             let desiredHardware = clampedDisplay * baseWide
@@ -470,7 +736,7 @@ public final class LiveCameraController: NSObject, ObservableObject {
         guard isCameraHardwareAvailable else { return }
         exposureBias = 0.0
         sessionQueue.async { [session] in
-            guard let input = session.inputs.first as? AVCaptureDeviceInput else { return }
+            guard let input = Self.activeVideoInput(in: session) else { return }
             let device = input.device
             do {
                 try device.lockForConfiguration()
@@ -493,11 +759,11 @@ public final class LiveCameraController: NSObject, ObservableObject {
 
     /// Adjusts exposure brightness smoothly (-2.0 ... +2.0 EV) around the current focus point.
     public func setExposureBias(_ bias: Float) {
-        let clamped = min(max(-2.0, bias), 2.0)
+        let clamped = min(max(minExposureBias, bias), maxExposureBias)
         exposureBias = clamped
         guard isCameraHardwareAvailable else { return }
         sessionQueue.async { [session] in
-            guard let input = session.inputs.first as? AVCaptureDeviceInput else { return }
+            guard let input = Self.activeVideoInput(in: session) else { return }
             let device = input.device
             let hwBias = min(max(device.minExposureTargetBias, clamped), device.maxExposureTargetBias)
             do {
@@ -514,12 +780,15 @@ public final class LiveCameraController: NSObject, ObservableObject {
         guard isAuthorized,
               isCameraHardwareAvailable,
               session.isRunning,
+              !isCapturingPhoto,
+              captureContinuation == nil,
               let connection = photoOutput.connection(with: .video) else {
             return nil
         }
         if connection.isVideoMirroringSupported {
             connection.isVideoMirrored = isUsingFrontCamera
         }
+        isCapturingPhoto = true
         return await withCheckedContinuation { cont in
             self.captureContinuation = cont
             let settings = AVCapturePhotoSettings()
@@ -531,13 +800,20 @@ public final class LiveCameraController: NSObject, ObservableObject {
     }
 
     public func startVideoRecording() async -> URL? {
-        guard isAuthorized, isCameraHardwareAvailable, session.isRunning, !isRecordingVideo else {
+        guard isAuthorized, isCameraHardwareAvailable, session.isRunning,
+              !isRecordingVideo, !isStartingVideo, videoContinuation == nil else {
             return nil
         }
+        videoStopRequested = false
+        isStartingVideo = true
         // Request microphone permission gracefully if undetermined (falls back to video-only if denied)
         let micStatus = AVCaptureDevice.authorizationStatus(for: .audio)
         if micStatus == .notDetermined {
             _ = await AVCaptureDevice.requestAccess(for: .audio)
+        }
+        guard isStartingVideo, !videoStopRequested else {
+            isStartingVideo = false
+            return nil
         }
         let hasAudioPermission = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
 
@@ -545,21 +821,10 @@ public final class LiveCameraController: NSObject, ObservableObject {
             .appendingPathComponent("ustwo_rec_\(UUID().uuidString.lowercased()).mov")
         try? FileManager.default.removeItem(at: tempURL)
 
-        isRecordingVideo = true
+        isRecordingVideo = false
         videoRecordingSeconds = 0
-        videoRecordingStart = Date()
-
         videoTimer?.invalidate()
-        videoTimer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                guard let self, self.isRecordingVideo, let start = self.videoRecordingStart else { return }
-                let elapsed = Date().timeIntervalSince(start)
-                self.videoRecordingSeconds = min(elapsed, self.maxVideoDurationSeconds)
-                if elapsed >= self.maxVideoDurationSeconds {
-                    self.stopVideoRecording()
-                }
-            }
-        }
+        videoTimer = nil
 
         let wantFront = isUsingFrontCamera
         let maxSec = maxVideoDurationSeconds
@@ -597,6 +862,7 @@ public final class LiveCameraController: NSObject, ObservableObject {
     }
 
     public func stopVideoRecording() {
+        videoStopRequested = true
         videoTimer?.invalidate()
         videoTimer = nil
         sessionQueue.async { [movieOutput] in
@@ -606,8 +872,32 @@ public final class LiveCameraController: NSObject, ObservableObject {
         }
     }
 
+    private func recordingDidStart() {
+        guard !videoStopRequested else {
+            sessionQueue.async { [movieOutput] in
+                if movieOutput.isRecording { movieOutput.stopRecording() }
+            }
+            return
+        }
+        isStartingVideo = false
+        isRecordingVideo = true
+        videoRecordingSeconds = 0
+        videoRecordingStart = Date()
+        videoTimer?.invalidate()
+        videoTimer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, self.isRecordingVideo, let start = self.videoRecordingStart else { return }
+                let elapsed = Date().timeIntervalSince(start)
+                self.videoRecordingSeconds = min(elapsed, self.maxVideoDurationSeconds)
+                if elapsed >= self.maxVideoDurationSeconds { self.stopVideoRecording() }
+            }
+        }
+    }
+
     private func configureAndRun() {
         let wantFront = isUsingFrontCamera
+        isSwitchingCamera = true
+        captureError = nil
         sessionQueue.async { [weak self, session, photoOutput, movieOutput] in
             session.beginConfiguration()
             if session.canSetSessionPreset(.hd1920x1080) {
@@ -617,37 +907,47 @@ public final class LiveCameraController: NSObject, ObservableObject {
             }
             session.inputs.forEach { session.removeInput($0) }
 
-            let device = Self.selectBestCameraDevice(front: wantFront)
+            guard let device = Self.selectBestCameraDevice(front: wantFront),
+                  let input = try? AVCaptureDeviceInput(device: device),
+                  session.canAddInput(input) else {
+                session.commitConfiguration()
+                Task { @MainActor [weak self] in
+                    self?.isCameraHardwareAvailable = false
+                    self?.availabilityState = .configurationFailed
+                    self?.captureError = "Không thể khởi động máy ảnh trên thiết bị này."
+                    self?.isSwitchingCamera = false
+                }
+                return
+            }
+            session.addInput(input)
             var ultraWide = false
             var maxDisplay: CGFloat = wantFront ? 3.0 : 6.0
+            var minExposure: Float = -2.0
+            var maxExposure: Float = 2.0
 
-            if let device,
-               let input = try? AVCaptureDeviceInput(device: device),
-               session.canAddInput(input) {
-                session.addInput(input)
+            let baseWide = Self.wideBaseZoomFactor(for: device)
+            ultraWide = (!wantFront && baseWide > 1.05)
+            let hwMaxDisplay = device.activeFormat.videoMaxZoomFactor / baseWide
+            maxDisplay = min(wantFront ? 3.0 : 6.0, max(1.0, hwMaxDisplay))
+            minExposure = device.minExposureTargetBias
+            maxExposure = device.maxExposureTargetBias
 
-                let baseWide = Self.wideBaseZoomFactor(for: device)
-                ultraWide = (!wantFront && baseWide > 1.05)
-                let hwMaxDisplay = device.activeFormat.videoMaxZoomFactor / baseWide
-                maxDisplay = min(wantFront ? 3.0 : 6.0, max(2.0, hwMaxDisplay))
-
-                do {
-                    try device.lockForConfiguration()
-                    // Start cleanly at 1.0x standard wide framing instead of 0.5x ultra-wide
-                    device.videoZoomFactor = min(max(device.minAvailableVideoZoomFactor, baseWide), device.activeFormat.videoMaxZoomFactor)
-                    if device.isFocusModeSupported(.continuousAutoFocus) {
-                        device.focusMode = .continuousAutoFocus
-                    }
-                    if device.isExposureModeSupported(.continuousAutoExposure) {
-                        device.exposureMode = .continuousAutoExposure
-                    }
-                    if device.isLowLightBoostSupported {
-                        device.automaticallyEnablesLowLightBoostWhenAvailable = true
-                    }
-                    device.unlockForConfiguration()
-                } catch {
-                    // Ignore initial zoom lock failure
+            do {
+                try device.lockForConfiguration()
+                // Start cleanly at 1.0x standard wide framing instead of 0.5x ultra-wide
+                device.videoZoomFactor = min(max(device.minAvailableVideoZoomFactor, baseWide), device.activeFormat.videoMaxZoomFactor)
+                if device.isFocusModeSupported(.continuousAutoFocus) {
+                    device.focusMode = .continuousAutoFocus
                 }
+                if device.isExposureModeSupported(.continuousAutoExposure) {
+                    device.exposureMode = .continuousAutoExposure
+                }
+                if device.isLowLightBoostSupported {
+                    device.automaticallyEnablesLowLightBoostWhenAvailable = true
+                }
+                device.unlockForConfiguration()
+            } catch {
+                // Initial zoom or focus setup is best-effort; the session can still show video.
             }
             if !session.outputs.contains(photoOutput), session.canAddOutput(photoOutput) {
                 session.addOutput(photoOutput)
@@ -659,14 +959,25 @@ public final class LiveCameraController: NSObject, ObservableObject {
             if !session.isRunning {
                 session.startRunning()
             }
+            let didStart = session.isRunning
 
             let minDisplay: CGFloat = ultraWide ? 0.5 : 1.0
             Task { @MainActor [weak self] in
+                guard didStart else {
+                    self?.availabilityState = .configurationFailed
+                    self?.captureError = "Máy ảnh không thể khởi động. Hãy thử lại hoặc chọn từ thư viện."
+                    self?.isSwitchingCamera = false
+                    return
+                }
                 self?.hasUltraWideLens = ultraWide
                 self?.minDisplayZoom = minDisplay
                 self?.maxDisplayZoom = maxDisplay
                 self?.currentDisplayZoom = 1.0
                 self?.exposureBias = 0.0
+                self?.minExposureBias = minExposure
+                self?.maxExposureBias = maxExposure
+                self?.availabilityState = .authorized
+                self?.isSwitchingCamera = false
             }
         }
     }
@@ -694,6 +1005,12 @@ public final class LiveCameraController: NSObject, ObservableObject {
         return AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back)
     }
 
+    nonisolated private static func activeVideoInput(in session: AVCaptureSession) -> AVCaptureDeviceInput? {
+        session.inputs
+            .compactMap { $0 as? AVCaptureDeviceInput }
+            .first { $0.device.hasMediaType(.video) }
+    }
+
     nonisolated private static func wideBaseZoomFactor(for device: AVCaptureDevice) -> CGFloat {
         guard device.deviceType == .builtInTripleCamera || device.deviceType == .builtInDualWideCamera else {
             return 1.0
@@ -711,11 +1028,16 @@ extension LiveCameraController: AVCapturePhotoCaptureDelegate {
         Task { @MainActor in
             self.captureContinuation?.resume(returning: data)
             self.captureContinuation = nil
+            self.isCapturingPhoto = false
         }
     }
 }
 
 extension LiveCameraController: AVCaptureFileOutputRecordingDelegate {
+    nonisolated public func fileOutput(_ output: AVCaptureFileOutput, didStartRecordingTo fileURL: URL, from connections: [AVCaptureConnection]) {
+        Task { @MainActor in self.recordingDidStart() }
+    }
+
     nonisolated public func fileOutput(_ output: AVCaptureFileOutput, didFinishRecordingTo outputFileURL: URL, from connections: [AVCaptureConnection], error: Error?) {
         let hasFile = FileManager.default.fileExists(atPath: outputFileURL.path)
         // Note: hitting maxRecordedDuration reports AVErrorMaximumDurationReached even though the file is valid
@@ -724,8 +1046,11 @@ extension LiveCameraController: AVCaptureFileOutputRecordingDelegate {
         Task { @MainActor in
             self.videoTimer?.invalidate()
             self.videoTimer = nil
+            self.isStartingVideo = false
             self.isRecordingVideo = false
             self.videoRecordingSeconds = 0
+            self.videoRecordingStart = nil
+            self.videoStopRequested = false
             self.videoContinuation?.resume(returning: validURL)
             self.videoContinuation = nil
         }

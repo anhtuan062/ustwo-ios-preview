@@ -58,7 +58,7 @@ public struct ConfigurationMissingView: View {
             }
             .scrollDismissesKeyboard(.interactively)
         }
-        .usTwoKeyboardDismissToolbar(label: "Xong")
+        .usTwoKeyboardDismissToolbar(label: "Ẩn")
         .onAppear {
             if urlInput.isEmpty, let existing = env.config.supabaseURL?.absoluteString, !existing.contains("127.0.0.1") {
                 urlInput = existing
@@ -375,7 +375,7 @@ public struct LoginView: View {
             }
             .scrollDismissesKeyboard(.interactively)
         }
-        .usTwoKeyboardDismissToolbar(label: "Xong")
+        .usTwoKeyboardDismissToolbar(label: "Ẩn")
         .sheet(isPresented: $showServerSheet) {
             ServerConnectionSheet()
         }

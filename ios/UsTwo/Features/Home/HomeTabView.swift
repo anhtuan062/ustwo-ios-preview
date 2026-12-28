@@ -2,6 +2,7 @@ import AVFoundation
 import AVKit
 import CoreFoundation
 import CoreLocation
+import CryptoKit
 import ImageIO
 import Photos
 import PhotosUI
@@ -118,6 +119,8 @@ public struct HomeTabView: View {
                         homeUpcomingActivitiesSection
 
                         homeCalendarActivitiesCard
+                        homeMiniCalendarWeekStrip
+                        homeSelectedDayDetails(holidayTint: Color(red: 0.72, green: 0.43, blue: 0.08))
 
                         latestMomentShortcutCard
                     }
@@ -182,12 +185,10 @@ public struct HomeTabView: View {
                 )
             }
             .sheet(item: $selectedCalendarSpecial) { special in
-                HomeCalendarSpecialDetailSheet(
+                HomeCalendarEventDetailSheet(
                     title: special.title,
                     subtitle: special.subtitle,
-                    symbolName: special.symbolName,
                     date: special.date,
-                    isAnniversary: special.id == "anniv",
                     timeZone: env.couple?.timezone ?? "Asia/Ho_Chi_Minh"
                 )
             }
@@ -659,7 +660,7 @@ public struct HomeTabView: View {
                     title: CoupleCalendarMath.anniversaryTitle(for: env.couple?.dayCounterLabel),
                     subtitle: "Ngày đặc biệt của hai bạn",
                     symbolName: "heart.fill",
-                    date: day
+                    date: start
                 ))
             }
         }
@@ -670,8 +671,8 @@ public struct HomeTabView: View {
                     id: "partner-bday",
                     title: "Sinh nhật \(env.partnerDisplayLabel)",
                     subtitle: "Tự động từ Hồ sơ",
-                    symbolName: "birthday.cake.fill",
-                    date: day
+                    symbolName: "heart.fill",
+                    date: pb
                 ))
             }
         }
@@ -682,8 +683,8 @@ public struct HomeTabView: View {
                     id: "self-bday",
                     title: "Sinh nhật của bạn",
                     subtitle: "Tự động từ Hồ sơ",
-                    symbolName: "gift.fill",
-                    date: day
+                    symbolName: "heart.fill",
+                    date: sb
                 ))
             }
         }
@@ -1024,90 +1025,78 @@ public struct HomeTabView: View {
     }
 
     private var homeCalendarActivitiesCard: some View {
-        let cal = homeGregorianCal
-        let week = homeWeekDays(containing: selectedCalendarDate)
-        let weekdays = ["T2", "T3", "T4", "T5", "T6", "T7", "CN"]
-        let holidayTint = Color(red: 0.72, green: 0.43, blue: 0.08)
-
-        return VStack(alignment: .leading, spacing: 12) {
+        Button {
+            UsTwoHaptics.light()
+            env.navigateToUs(.calendarAndLists)
+        } label: {
             HStack(alignment: .firstTextBaseline) {
                 Text("Lịch hai đứa")
                     .font(UsTwoTheme.editorialTitle(calendarTitleFontSize))
                     .foregroundStyle(UsTwoTheme.textPrimary)
                 Spacer(minLength: 8)
+                HStack(spacing: 7) {
+                    Text(homeMonthTitle(selectedCalendarDate))
+                        .font(.system(size: 14, weight: .semibold))
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 11, weight: .bold))
+                }
+                .foregroundStyle(UsTwoTheme.accent)
+                .frame(minHeight: 44)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Lịch hai đứa, \(homeMonthTitle(selectedCalendarDate)). Mở lịch chung.")
+    }
+
+    private var homeMiniCalendarWeekStrip: some View {
+        let cal = homeGregorianCal
+        let weekdayLabels = ["CN", "T2", "T3", "T4", "T5", "T6", "T7"]
+        let holidayTint = Color(red: 0.72, green: 0.43, blue: 0.08)
+
+        return HStack(spacing: 2) {
+            ForEach(homeWeekDays(containing: selectedCalendarDate), id: \.self) { date in
+                let isSelected = cal.isDate(date, inSameDayAs: selectedCalendarDate)
+                let isToday = cal.isDate(date, inSameDayAs: env.clock.now)
+                let dayEvents = calendarEvents(on: date)
+                let hasAnniversary = !specialMarkers(on: date).isEmpty || dayEvents.contains { $0.eventKind == "anniversary" }
+                let hasRegularEvent = dayEvents.contains { $0.eventKind != "anniversary" }
+                let hasHoliday = !holidays(on: date).isEmpty
+                let weekdayIndex = cal.component(.weekday, from: date) - 1
+
                 Button {
-                    UsTwoHaptics.light()
-                    monthJumpDate = selectedCalendarDate
-                    showHomeMonthPicker = true
+                    selectHomeCalendarDate(date)
                 } label: {
-                    HStack(spacing: 5) {
-                        Text(homeMonthTitle(displayedMonth))
-                            .font(.system(size: 13, weight: .semibold))
-                        Image(systemName: "chevron.down")
-                            .font(.system(size: 10, weight: .bold))
+                    VStack(spacing: 3) {
+                        Text(weekdayLabels[weekdayIndex])
+                            .font(.system(size: calendarWeekdayFontSize, weight: .medium))
+                            .foregroundStyle(isSelected ? UsTwoTheme.onAccent : UsTwoTheme.textSecondary)
+                        Text("\(cal.component(.day, from: date))")
+                            .font(.system(size: calendarDayFontSize, weight: .semibold))
+                            .monospacedDigit()
+                            .foregroundStyle(isSelected ? UsTwoTheme.onAccent : (isToday ? UsTwoTheme.accent : UsTwoTheme.textPrimary))
+                        HStack(spacing: 2) {
+                            if hasAnniversary { homeCalendarMarkerIcon("heart.fill", tint: UsTwoTheme.accent, isSelected: isSelected) }
+                            if hasRegularEvent { homeCalendarMarkerIcon("calendar", tint: UsTwoTheme.sage, isSelected: isSelected) }
+                            if hasHoliday { homeCalendarMarkerIcon("sparkles", tint: holidayTint, isSelected: isSelected) }
+                        }
+                        .frame(height: 9)
                     }
-                    .foregroundStyle(UsTwoTheme.accent)
-                    .frame(minHeight: 44)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 58)
+                    .background(isSelected ? UsTwoTheme.accent : Color.clear, in: RoundedRectangle(cornerRadius: 23, style: .continuous))
+                    .overlay {
+                        if isToday && !isSelected {
+                            RoundedRectangle(cornerRadius: 23, style: .continuous)
+                                .stroke(UsTwoTheme.accent.opacity(0.72), lineWidth: 1)
+                        }
+                    }
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Chọn ngày trong tháng \(homeMonthTitle(displayedMonth))")
+                .accessibilityLabel(homeCalendarDayAccessibilityLabel(date, isToday: isToday, isSelected: isSelected))
+                .accessibilityHint("Hiện thông tin lịch của ngày này")
             }
-
-            HStack(spacing: 5) {
-                ForEach(Array(week.enumerated()), id: \.offset) { index, date in
-                    let isSelected = cal.isDate(date, inSameDayAs: selectedCalendarDate)
-                    let isToday = cal.isDate(date, inSameDayAs: env.clock.now)
-                    let dayEvents = calendarEvents(on: date)
-                    let dateSpecials = specialMarkers(on: date)
-                    let hasAnniversary = dateSpecials.contains { $0.id == "anniv" }
-                        || dayEvents.contains { $0.eventKind == "anniversary" }
-                    let hasBirthday = dateSpecials.contains { $0.id == "self-bday" || $0.id == "partner-bday" }
-                    let hasRegularEvent = dayEvents.contains { $0.eventKind != "anniversary" }
-                    let hasHoliday = !holidays(on: date).isEmpty
-
-                    Button {
-                        selectHomeCalendarDate(date)
-                    } label: {
-                        VStack(spacing: 2) {
-                            Text(weekdays[index])
-                                .font(.system(size: calendarWeekdayFontSize, weight: .medium))
-                                .foregroundStyle(isSelected ? UsTwoTheme.onAccent : UsTwoTheme.textSecondary)
-                            Text("\(cal.component(.day, from: date))")
-                                .font(.system(size: calendarDayFontSize, weight: .semibold))
-                                .monospacedDigit()
-                                .foregroundStyle(isSelected ? UsTwoTheme.onAccent : (isToday ? UsTwoTheme.accent : UsTwoTheme.textPrimary))
-                            HStack(spacing: 2) {
-                                if hasAnniversary { homeCalendarMarkerIcon("heart.fill", tint: UsTwoTheme.accent, isSelected: isSelected) }
-                                if hasBirthday { homeCalendarMarkerIcon("gift.fill", tint: Color(red: 0.70, green: 0.49, blue: 0.32), isSelected: isSelected) }
-                                if hasRegularEvent { homeCalendarMarkerIcon("calendar", tint: UsTwoTheme.sage, isSelected: isSelected) }
-                                if hasHoliday { homeCalendarMarkerIcon("sparkles", tint: holidayTint, isSelected: isSelected) }
-                            }
-                            .frame(height: 9)
-                        }
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 58 * calendarWeekScale)
-                        .background(isSelected ? UsTwoTheme.accent : Color.clear)
-                        .clipShape(RoundedRectangle(cornerRadius: 23, style: .continuous))
-                        .overlay {
-                            if isToday && !isSelected {
-                                RoundedRectangle(cornerRadius: 23, style: .continuous)
-                                    .stroke(UsTwoTheme.accent.opacity(0.70), lineWidth: 1)
-                            }
-                        }
-                        .contentShape(RoundedRectangle(cornerRadius: 23, style: .continuous))
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(homeCalendarDayAccessibilityLabel(date, isToday: isToday, isSelected: isSelected))
-                    .accessibilityHint("Chọn ngày này để xem dấu mốc, ngày lễ và sự kiện bên dưới")
-                    .frame(maxWidth: .infinity, minHeight: 58 * calendarWeekScale)
-                }
-            }
-            .accessibilityElement(children: .contain)
-            .accessibilityLabel("Bảy ngày trong tuần")
-
-
-            homeSelectedDayDetails(holidayTint: holidayTint)
         }
         .padding(.top, 2)
     }
@@ -1135,20 +1124,6 @@ public struct HomeTabView: View {
                         .font(.caption2)
                         .foregroundStyle(UsTwoTheme.textSecondary)
                 }
-                Spacer(minLength: 4)
-                Button {
-                    UsTwoHaptics.light()
-                    presentQuickAddCalendarEvent()
-                } label: {
-                    Label("Thêm", systemImage: "plus")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(UsTwoTheme.accent)
-                        .padding(.horizontal, 10)
-                        .frame(minHeight: 36)
-                        .background(UsTwoTheme.accentSoft, in: Capsule())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Thêm hoạt động cho \(homeSelectedDateTitle(selectedCalendarDate))")
             }
 
             if isEmpty {
@@ -1209,19 +1184,6 @@ public struct HomeTabView: View {
                                 .foregroundStyle(UsTwoTheme.textSecondary)
                         }
                         Spacer(minLength: 4)
-                        Button {
-                            UsTwoHaptics.light()
-                            presentQuickAddCalendarEvent()
-                        } label: {
-                            Text("Thêm")
-                                .font(.caption2.weight(.semibold))
-                                .foregroundStyle(holidayTint)
-                                .padding(.horizontal, 9)
-                                .frame(minHeight: 32)
-                                .background(Color(red: 0.96, green: 0.78, blue: 0.34).opacity(0.20), in: Capsule())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Thêm sự kiện cho ngày \(homeSelectedDateTitle(selectedCalendarDate))")
                     }
                     .padding(.vertical, 3)
                 }
@@ -1393,8 +1355,7 @@ public struct HomeTabView: View {
                             let isToday = cal.isDate(date, inSameDayAs: env.clock.now)
                             let dayEvents = calendarEvents(on: date)
                             let dateSpecials = specialMarkers(on: date)
-                            let hasAnniversary = dateSpecials.contains { $0.id == "anniv" } || dayEvents.contains { $0.eventKind == "anniversary" }
-                            let hasBirthday = dateSpecials.contains { $0.id == "self-bday" || $0.id == "partner-bday" }
+                            let hasAnniversary = !dateSpecials.isEmpty || dayEvents.contains { $0.eventKind == "anniversary" }
                             let hasRegular = dayEvents.contains { $0.eventKind != "anniversary" }
                             let hasHoliday = !holidays(on: date).isEmpty
 
@@ -1412,7 +1373,6 @@ public struct HomeTabView: View {
                                         .foregroundStyle(isSelected ? UsTwoTheme.onAccent : (isToday ? UsTwoTheme.accent : UsTwoTheme.textPrimary))
                                     HStack(spacing: 2) {
                                         if hasAnniversary { homeCalendarMarkerIcon("heart.fill", tint: UsTwoTheme.accent, isSelected: isSelected) }
-                                        if hasBirthday { homeCalendarMarkerIcon("gift.fill", tint: Color(red: 0.70, green: 0.49, blue: 0.32), isSelected: isSelected) }
                                         if hasRegular { homeCalendarMarkerIcon("calendar", tint: UsTwoTheme.sage, isSelected: isSelected) }
                                         if hasHoliday { homeCalendarMarkerIcon("sparkles", tint: holidayTint, isSelected: isSelected) }
                                     }
@@ -1441,7 +1401,6 @@ public struct HomeTabView: View {
 
                 HStack(spacing: 10) {
                     monthPickerLegendIcon(symbol: "heart.fill", color: UsTwoTheme.accent, title: "Kỷ niệm")
-                    monthPickerLegendIcon(symbol: "gift.fill", color: Color(red: 0.70, green: 0.49, blue: 0.32), title: "Sinh nhật")
                     monthPickerLegendIcon(symbol: "calendar", color: UsTwoTheme.sage, title: "Sự kiện")
                     monthPickerLegendIcon(symbol: "sparkles", color: holidayTint, title: "Lễ")
                 }
@@ -1974,6 +1933,7 @@ public struct MomentImageView: View {
     private var activeData: Data? {
         if loadedMediaId == moment.mediaId, let loadedData { return loadedData }
         if let thumb = moment.localThumbnailData { return thumb }
+        if let thumb = env.mediaThumbnailCache[moment.mediaId] { return thumb }
         return env.mediaCache[moment.mediaId]
     }
 
@@ -2035,13 +1995,23 @@ public struct MomentImageView: View {
                                         .scaledToFill()
                                         .frame(width: geo.size.width, height: geo.size.height)
                                         .clipped()
+                                } else if isMediaLoading {
+                                    UsTwoTheme.surfaceElevated
+                                        .overlay { ProgressView().tint(UsTwoTheme.accent) }
                                 } else {
-                                    Color.black.opacity(0.85)
+                                    UsTwoTheme.surfaceElevated
+                                        .overlay {
+                                            Label("Video", systemImage: "video.fill")
+                                                .font(.caption.weight(.semibold))
+                                                .foregroundStyle(UsTwoTheme.textSecondary)
+                                        }
                                 }
-                                Image(systemName: "play.circle.fill")
-                                    .font(.system(size: min(36, geo.size.width * 0.34)))
-                                    .foregroundStyle(.white.opacity(0.92))
-                                    .shadow(color: .black.opacity(0.45), radius: 4, y: 2)
+                                if videoPosterImage != nil {
+                                    Image(systemName: "play.circle.fill")
+                                        .font(.system(size: min(36, geo.size.width * 0.34)))
+                                        .foregroundStyle(.white.opacity(0.92))
+                                        .shadow(color: .black.opacity(0.45), radius: 4, y: 2)
+                                }
                             }
                         }
                     } else if let uiImage = UIImage(data: data) {
@@ -2151,21 +2121,27 @@ public struct MomentImageView: View {
             let resolved: Data?
             if requiresFullResolutionForLoad {
                 resolved = await env.loadFullResolutionMomentMediaData(mediaId: expectedId)
-            } else if let existing = moment.localThumbnailData ?? env.mediaCache[expectedId] {
+            } else if let existing = moment.localThumbnailData ?? env.mediaThumbnailCache[expectedId] ?? env.mediaCache[expectedId] {
                 resolved = existing
             } else {
-                resolved = await env.loadMediaData(mediaId: expectedId)
+                resolved = await env.loadMediaThumbnailData(mediaId: expectedId)
             }
             guard !Task.isCancelled, expectedId == moment.mediaId else { return }
-            isMediaLoading = false
             loadedMediaId = expectedId
             loadedData = resolved
             if let data = resolved, CameraMediaProcessor.isMP4VideoData(data) {
                 cachedVideoURL = ensureTempVideoURL(for: data)
-                if !autoplayVideo, let thumbBytes = CameraMediaProcessor.extractVideoThumbnailData(fromMP4Data: data, maxDimension: 320) {
-                    videoPosterImage = UIImage(data: thumbBytes)
+                if !autoplayVideo {
+                    let posterData = await Task.detached(priority: .utility) {
+                        CameraMediaProcessor.extractVideoThumbnailData(fromMP4Data: data, maxDimension: 420)
+                    }.value
+                    guard !Task.isCancelled, expectedId == moment.mediaId else { return }
+                    if let posterData {
+                        videoPosterImage = UIImage(data: posterData)
+                    }
                 }
             }
+            isMediaLoading = false
             let hasRenderableMedia: Bool = {
                 guard let data = resolved else { return false }
                 if CameraMediaProcessor.isMP4VideoData(data) {
@@ -2189,183 +2165,540 @@ public struct MomentImageView: View {
 public struct MomentFullScreenView: View {
     @Environment(AppEnvironment.self) private var env
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
+    @ObservedObject private var videoSession: MomentVideoPlaybackSession
     let moment: MomentItem
+    let navigationMoments: [MomentItem]
+    let onMomentChange: ((MomentItem) -> Void)?
+    @State private var activeMomentId: UUID?
     @State private var savedToJournal = false
+    @State private var isSavingToJournal = false
     @State private var savedToPhotos = false
     @State private var isSavingToPhotos = false
-    @State private var savePhotosNotice: String?
+    @State private var actionNotice: String?
     @State private var zoomScale: CGFloat = 1.0
-    @State private var fullScreenPlayer: AVPlayer?
+    @State private var zoomOffset: CGSize = .zero
+    @State private var pinchBaseScale: CGFloat = 1.0
+    @State private var fullResolutionData: Data?
+    @State private var mediaLoadFailed = false
+    @State private var retryRevision = 0
+    @State private var displayedFrameMomentId: UUID?
+    @State private var isVideoScrubbing = false
+    @State private var videoScrubValue: Double = 0
     @State private var showDeleteConfirm = false
     @State private var isDeleting = false
     @State private var deleteError: String?
+    @State private var isChromeVisible = true
 
-    public init(moment: MomentItem) {
+    public init(
+        moment: MomentItem,
+        navigationMoments: [MomentItem] = [],
+        onMomentChange: ((MomentItem) -> Void)? = nil,
+        videoSession: MomentVideoPlaybackSession = MomentVideoPlaybackSession()
+    ) {
         self.moment = moment
+        self.navigationMoments = navigationMoments
+        self.onMomentChange = onMomentChange
+        self.videoSession = videoSession
     }
 
+    private var videoOwner: String { "viewer:\(moment.id.uuidString)" }
+    private var displayedFrameToken: String { displayedFrameMomentId?.uuidString ?? String() }
+
     public var body: some View {
-        NavigationStack {
+        ZStack {
+            UsTwoTheme.background.ignoresSafeArea()
+
             VStack(spacing: 0) {
-                Spacer()
-                if let player = fullScreenPlayer {
-                    VideoPlayer(player: player)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .onAppear {
-                            let session = AVAudioSession.sharedInstance()
-                            try? session.setCategory(.playback, mode: .moviePlayback)
-                            try? session.setActive(true)
-                            player.play()
+                if isChromeVisible {
+                HStack(spacing: 10) {
+                    let isMine = moment.senderId == env.activeUserId
+                    AvatarBadgeView(
+                        initials: String((isMine ? env.selfDisplayLabel : env.partnerDisplayLabel).prefix(1)),
+                        imageData: isMine ? env.resolvedSelfAvatarData : env.resolvedPartnerAvatarData,
+                        size: 40,
+                        accent: UsTwoTheme.sage,
+                        borderColor: UsTwoTheme.divider,
+                        borderWidth: 1
+                    )
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(isMine ? env.selfDisplayLabel : env.partnerDisplayLabel)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(UsTwoTheme.textPrimary)
+                        Text(moment.createdAt.formatted(date: .abbreviated, time: .shortened))
+                            .font(.caption)
+                            .foregroundStyle(UsTwoTheme.textSecondary)
+                    }
+                    Spacer()
+                    if isMine {
+                        Button {
+                            showDeleteConfirm = true
+                        } label: {
+                            Image(systemName: "trash")
+                                .font(.body.weight(.semibold))
+                                .foregroundStyle(UsTwoTheme.accent)
+                                .frame(width: 44, height: 44)
                         }
-                        .onDisappear { player.pause() }
-                } else {
-                    MomentImageView(moment: moment, contentMode: .fit)
-                        .scaleEffect(zoomScale)
-                        .gesture(
-                            MagnificationGesture()
-                                .onChanged { val in zoomScale = min(max(1.0, val), 3.0) }
-                                .onEnded { _ in withAnimation { if zoomScale < 1.15 { zoomScale = 1.0 } } }
-                        )
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .disabled(isDeleting)
+                        .accessibilityLabel("Thu hồi khoảnh khắc")
+                    }
+                    Button {
+                        videoSession.setSurfaceActive(false, owner: videoOwner)
+                        dismiss()
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.body.weight(.semibold))
+                            .foregroundStyle(UsTwoTheme.textPrimary)
+                            .frame(width: 44, height: 44)
+                    }
+                    .accessibilityLabel("Đóng khoảnh khắc")
                 }
-                Spacer()
-                VStack(alignment: .leading, spacing: 10) {
-                    let sender = moment.senderId == env.activeUserId ? env.selfDisplayLabel : env.partnerDisplayLabel
-                    Text("\(sender) · \(moment.createdAt.formatted(date: .abbreviated, time: .shortened))")
-                        .font(.caption)
-                        .foregroundStyle(.white.opacity(0.78))
+                .padding(.horizontal, 14)
+                .padding(.top, 8)
+                .transition(.opacity)
+                }
+
+                Spacer(minLength: 8)
+                ZStack {
+                    if moment.mediaKind?.lowercased() == "video",
+                       videoSession.momentId == moment.id,
+                       let player = videoSession.player,
+                       videoSession.loadState != .failed {
+                        GeometryReader { proxy in
+                            ZStack(alignment: .bottom) {
+                                MomentPlayerLayerView(player: player, gravity: .aspectFit) {
+                                    displayedFrameMomentId = moment.id
+                                }
+                                .frame(width: proxy.size.width, height: proxy.size.height)
+                                .contentShape(Rectangle())
+                                .simultaneousGesture(
+                                    SpatialTapGesture(count: 1)
+                                        .onEnded { _ in
+                                            withAnimation(UsTwoTheme.quickAnimation) { isChromeVisible.toggle() }
+                                        }
+                                )
+                                .simultaneousGesture(
+                                    DragGesture(minimumDistance: 45)
+                                        .onEnded { value in
+                                            guard !isVideoScrubbing else { return }
+                                            if abs(value.translation.width) > abs(value.translation.height) * 1.25 {
+                                                stepMoment(direction: value.translation.width < 0 ? 1 : -1)
+                                            } else if value.translation.height > 110 {
+                                                dismiss()
+                                            }
+                                        }
+                                )
+
+                                if videoSession.isBuffering {
+                                    ProgressView()
+                                        .tint(.white)
+                                        .padding(8)
+                                        .background(Color.black.opacity(0.4), in: Circle())
+                                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                        .allowsHitTesting(false)
+                                }
+
+                                HStack(spacing: 10) {
+                                    Button {
+                                        videoSession.togglePlayback()
+                                    } label: {
+                                        Image(systemName: videoSession.wantsPlayback ? "pause.fill" : "play.fill")
+                                            .font(.system(size: 18, weight: .semibold))
+                                            .frame(width: 42, height: 42)
+                                    }
+                                    .accessibilityLabel(videoSession.wantsPlayback ? "Tạm dừng video" : "Phát video")
+
+                                    Text("\(viewerVideoTime(videoSession.currentTime)) / \(viewerVideoTime(videoSession.duration))")
+                                        .font(.caption.monospacedDigit().weight(.medium))
+                                        .fixedSize()
+
+                                    Slider(
+                                        value: $videoScrubValue,
+                                        in: 0...max(videoSession.duration, 0.1),
+                                        onEditingChanged: { editing in
+                                            isVideoScrubbing = editing
+                                            if editing { videoSession.beginScrubbing() }
+                                            else { videoSession.endScrubbing(at: videoScrubValue) }
+                                        }
+                                    )
+                                    .tint(.white)
+                                    .disabled(videoSession.duration <= 0)
+                                    .accessibilityLabel("Tua video")
+                                    .accessibilityValue("\(Int(videoScrubValue.rounded())) trên \(Int(max(videoSession.duration, 0).rounded())) giây")
+                                    .accessibilityAdjustableAction { direction in
+                                        let step: Double = direction == .increment ? 1 : -1
+                                        videoSession.seek(
+                                            to: min(max(videoSession.currentTime + step, 0), max(videoSession.duration, 0)),
+                                            resumePlayback: videoSession.wantsPlayback
+                                        )
+                                    }
+
+                                    Button {
+                                        videoSession.setMuted(!videoSession.isMuted)
+                                    } label: {
+                                        Image(systemName: videoSession.isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                                            .font(.system(size: 17, weight: .semibold))
+                                            .frame(width: 42, height: 42)
+                                    }
+                                    .disabled(!videoSession.hasAudioTrack)
+                                    .accessibilityLabel(videoSession.isMuted ? "Bật tiếng" : "Tắt tiếng")
+                                }
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 8)
+                                .background(.black.opacity(0.58), in: Capsule())
+                                .padding(12)
+                                .onChange(of: videoScrubValue) { _, value in
+                                    if isVideoScrubbing { videoSession.updateScrubbing(to: value) }
+                                }
+                                .onChange(of: videoSession.currentTime) { _, value in
+                                    if !isVideoScrubbing { videoScrubValue = value }
+                                }
+                            }
+                            .frame(width: proxy.size.width, height: proxy.size.height)
+                        }
+                        .accessibilityElement(children: .contain)
+                    } else if moment.mediaKind?.lowercased() == "video",
+                              mediaLoadFailed || (videoSession.momentId == moment.id && videoSession.loadState == .failed) {
+                        ZStack {
+                            MomentImageView(moment: moment, contentMode: .fit, autoplayVideo: false)
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                .blur(radius: 9)
+                                .overlay(Color.black.opacity(0.44))
+                            VStack(spacing: 12) {
+                                Image(systemName: "video.slash")
+                                    .font(.system(size: 42))
+                                Text(env.syncEngine.isOnline ? "Chưa tải được video" : "Bạn đang ngoại tuyến")
+                                    .font(.headline.weight(.semibold))
+                                Button {
+                                    mediaLoadFailed = false
+                                    videoSession.invalidate(momentId: moment.id)
+                                    retryRevision &+= 1
+                                } label: {
+                                    Label("Thử lại", systemImage: "arrow.clockwise")
+                                        .font(.subheadline.weight(.semibold))
+                                        .padding(.horizontal, 18)
+                                        .frame(minHeight: 44)
+                                        .background(UsTwoTheme.surfaceElevated, in: Capsule())
+                                        .foregroundStyle(UsTwoTheme.accent)
+                                }
+                            }
+                            .foregroundStyle(.white)
+                        }
+                    } else if let data = fullResolutionData, let image = UIImage(data: data) {
+                        GeometryReader { proxy in
+                            Image(uiImage: image)
+                                .resizable()
+                                .scaledToFit()
+                                .onAppear { displayedFrameMomentId = moment.id }
+                                .scaleEffect(zoomScale)
+                                .offset(zoomOffset)
+                                .frame(width: proxy.size.width, height: proxy.size.height)
+                                .contentShape(Rectangle())
+                                .gesture(
+                                    MagnificationGesture()
+                                        .onChanged { value in zoomScale = min(max(1, pinchBaseScale * value), 3) }
+                                        .onEnded { _ in
+                                            pinchBaseScale = zoomScale
+                                            if zoomScale <= 1.05 { zoomScale = 1; pinchBaseScale = 1; zoomOffset = .zero }
+                                        }
+                                )
+                                .simultaneousGesture(
+                                    DragGesture(minimumDistance: 20)
+                                        .onEnded { value in
+                                            if zoomScale > 1.05 {
+                                                let limitX = max(0, proxy.size.width * (zoomScale - 1) / 2)
+                                                let limitY = max(0, proxy.size.height * (zoomScale - 1) / 2)
+                                                zoomOffset = CGSize(
+                                                    width: min(max(zoomOffset.width + value.translation.width, -limitX), limitX),
+                                                    height: min(max(zoomOffset.height + value.translation.height, -limitY), limitY)
+                                                )
+                                            } else if abs(value.translation.width) > abs(value.translation.height) * 1.25 {
+                                                stepMoment(direction: value.translation.width < 0 ? 1 : -1)
+                                            } else if value.translation.height > 110 {
+                                                dismiss()
+                                            }
+                                        }
+                                )
+                                .gesture(
+                                    TapGesture(count: 2)
+                                        .exclusively(before: TapGesture(count: 1))
+                                        .onEnded { result in
+                                            switch result {
+                                            case .first(_):
+                                                withAnimation(UsTwoTheme.quickAnimation) {
+                                                    if zoomScale > 1.05 {
+                                                        zoomScale = 1
+                                                        pinchBaseScale = 1
+                                                        zoomOffset = .zero
+                                                    } else {
+                                                        zoomScale = 2
+                                                        pinchBaseScale = 2
+                                                    }
+                                                }
+                                            case .second(_):
+                                                withAnimation(UsTwoTheme.quickAnimation) { isChromeVisible.toggle() }
+                                            }
+                                        }
+                                )
+                        }
+                    } else if !mediaLoadFailed && actionNotice == nil {
+                        ZStack {
+                            MomentImageView(moment: moment, contentMode: .fit, autoplayVideo: false)
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                .opacity(0.72)
+                                .allowsHitTesting(false)
+                            ProgressView("Đang tải ảnh gốc…")
+                                .tint(UsTwoTheme.accent)
+                                .foregroundStyle(UsTwoTheme.textSecondary)
+                                .padding(12)
+                                .background(UsTwoTheme.surfaceElevated.opacity(0.94), in: Capsule())
+                        }
+                    } else {
+                        Text(actionNotice ?? "Không tải được khoảnh khắc.")
+                            .font(.subheadline)
+                            .foregroundStyle(UsTwoTheme.textSecondary)
+                            .multilineTextAlignment(.center)
+                            .padding(24)
+                    }
+                }
+                .simultaneousGesture(
+                    DragGesture(minimumDistance: 45)
+                        .onEnded { value in
+                            guard moment.mediaKind?.lowercased() != "video", !isVideoScrubbing else { return }
+                            if abs(value.translation.width) > abs(value.translation.height) * 1.25 {
+                                stepMoment(direction: value.translation.width < 0 ? 1 : -1)
+                            } else if value.translation.height > 110 {
+                                dismiss()
+                            }
+                        }
+                )
+                .padding(.horizontal, 10)
+
+                Spacer(minLength: 8)
+                if isChromeVisible {
+                VStack(alignment: .leading, spacing: 12) {
                     if let styled = StyledCaption.parse(moment.caption) {
                         Text(styled.text)
-                            .font(styled.fontStyle.swiftUIFont(size: 19))
+                            .font(styled.fontStyle.swiftUIFont(size: 20))
                             .foregroundStyle(styled.color)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
-                    if let savePhotosNotice {
-                        Text(savePhotosNotice)
+                    if let actionNotice {
+                        Text(actionNotice)
                             .font(.caption.weight(.medium))
-                            .foregroundStyle(savedToPhotos ? Color(red: 0.72, green: 0.94, blue: 0.78) : UsTwoTheme.statusDanger)
+                            .foregroundStyle(UsTwoTheme.textSecondary)
                     }
                     if let deleteError {
                         Text(deleteError)
                             .font(.caption)
                             .foregroundStyle(UsTwoTheme.statusDanger)
                     }
-                    HStack(spacing: 10) {
-                        Button {
-                            dismiss()
-                            env.replyToMoment(moment)
-                        } label: {
-                            Label("Trả lời", systemImage: "arrowshape.turn.up.left")
-                                .font(.footnote.weight(.semibold))
-                                .frame(maxWidth: .infinity, minHeight: UsTwoTheme.minTouchSize)
-                                .background(UsTwoTheme.accent)
-                                .foregroundStyle(UsTwoTheme.onAccent)
-                                .clipShape(RoundedRectangle(cornerRadius: UsTwoTheme.cornerSM))
-                        }
-
-                        Button {
-                            Task { await saveAsJournal() }
-                        } label: {
-                            Label(savedToJournal ? "Đã lưu" : "Nhật ký", systemImage: savedToJournal ? "checkmark" : "book")
-                                .font(.footnote.weight(.semibold))
-                                .frame(maxWidth: .infinity, minHeight: UsTwoTheme.minTouchSize)
-                                .background(.white.opacity(0.16))
-                                .foregroundStyle(.white)
-                                .clipShape(RoundedRectangle(cornerRadius: UsTwoTheme.cornerSM))
-                        }
-                        .disabled(savedToJournal)
-
-                        Button {
-                            Task { await saveToPhotoLibrary() }
-                        } label: {
-                            Group {
-                                if isSavingToPhotos {
-                                    ProgressView().tint(.white).controlSize(.small)
-                                } else {
-                                    Label(savedToPhotos ? "Đã lưu" : "Lưu máy", systemImage: savedToPhotos ? "checkmark" : "arrow.down.to.line")
-                                        .font(.footnote.weight(.semibold))
+                    HStack(spacing: 8) {
+                        viewerAction("Trả lời", icon: "arrowshape.turn.up.left") {
+                            Task {
+                                guard let messageId = await env.resolveLinkedMessageId(for: moment) else {
+                                    actionNotice = "Không tìm thấy tin nhắn liên kết để trả lời."
+                                    return
                                 }
+                                let cleanCaption = StyledCaption.parse(moment.caption)?.text
+                                env.replyingToMessage = env.messages.first(where: { $0.id == messageId })
+                                    ?? ChatMessageItem(
+                                        id: messageId,
+                                        seq: 0,
+                                        clientMessageId: "moment-linked:\(moment.id.uuidString.lowercased())",
+                                        coupleId: moment.coupleId,
+                                        senderId: moment.senderId,
+                                        kind: "moment",
+                                        body: cleanCaption?.isEmpty == false ? cleanCaption : "Khoảnh khắc",
+                                        mediaId: moment.mediaId,
+                                        momentId: moment.id,
+                                        replyToMessageId: nil,
+                                        stickerKey: nil,
+                                        isPinned: false,
+                                        isFavorite: false,
+                                        isOneTime: false,
+                                        disappearAfterSeconds: nil,
+                                        expiresAt: nil,
+                                        scheduledFor: nil,
+                                        editedAt: nil,
+                                        recalledAt: nil,
+                                        reactions: [:],
+                                        deliveryState: .sent,
+                                        createdAt: moment.createdAt
+                                    )
+                                env.focusedMessageId = messageId
+                                env.selectedTab = .chat
+                                dismiss()
                             }
-                            .frame(maxWidth: .infinity, minHeight: UsTwoTheme.minTouchSize)
-                            .background(.white.opacity(0.16))
-                            .foregroundStyle(.white)
-                            .clipShape(RoundedRectangle(cornerRadius: UsTwoTheme.cornerSM))
+                        }
+                        viewerAction(isSavingToJournal ? "Đang lưu" : (savedToJournal ? "Đã lưu" : "Nhật ký"), icon: savedToJournal ? "checkmark" : "book") {
+                            Task { await saveAsJournal() }
+                        }
+                        .disabled(savedToJournal || isSavingToJournal)
+                        viewerAction(isSavingToPhotos ? "Đang lưu" : (savedToPhotos ? "Đã lưu" : "Lưu máy"), icon: savedToPhotos ? "checkmark" : "arrow.down.to.line") {
+                            Task { await saveToPhotoLibrary() }
                         }
                         .disabled(isSavingToPhotos || savedToPhotos)
                     }
                 }
                 .padding(16)
-            }
-            .background(Color.black.ignoresSafeArea())
-            .toolbar {
-                if moment.senderId == env.activeUserId {
-                    ToolbarItem(placement: .topBarLeading) {
-                        Button {
-                            UsTwoHaptics.light()
-                            showDeleteConfirm = true
-                        } label: {
-                            Image(systemName: "trash")
-                                .foregroundStyle(.red)
-                        }
-                        .disabled(isDeleting)
-                        .accessibilityLabel("Xóa khoảnh khắc")
-                    }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(UsTwoTheme.surfaceElevated, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                .padding(.horizontal, 12)
+                .padding(.bottom, 12)
+                .transition(.opacity)
                 }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Đóng") {
-                        fullScreenPlayer?.pause()
-                        dismiss()
-                    }
-                    .foregroundStyle(.white)
-                }
-            }
-            .confirmationDialog("Xóa khoảnh khắc này?", isPresented: $showDeleteConfirm, titleVisibility: .visible) {
-                Button("Xóa vĩnh viễn", role: .destructive) {
-                    Task { await deleteOwnMoment() }
-                }
-                Button("Hủy", role: .cancel) {}
-            } message: {
-                Text("Ảnh hoặc video này sẽ biến mất khỏi Khoảnh khắc, Album và Widget của cả hai.")
-            }
-            .task(id: moment.mediaId) {
-                var data = moment.localThumbnailData ?? env.mediaCache[moment.mediaId]
-                if data == nil {
-                    data = await env.loadMediaData(mediaId: moment.mediaId)
-                }
-                if let data, CameraMediaProcessor.isMP4VideoData(data) {
-                    let url = FileManager.default.temporaryDirectory
-                        .appendingPathComponent("ustwo_media_\(moment.mediaId.uuidString.lowercased()).mp4")
-                    if !FileManager.default.fileExists(atPath: url.path) {
-                        try? data.write(to: url, options: .atomic)
-                    }
-                    if FileManager.default.fileExists(atPath: url.path) {
-                        fullScreenPlayer = AVPlayer(url: url)
-                    }
-                }
-            }
-            .onDisappear {
-                fullScreenPlayer?.pause()
-                fullScreenPlayer = nil
             }
         }
+        .task(id: "\(moment.mediaId.uuidString)-\(retryRevision)") {
+            videoSession.setSurfaceActive(false, owner: videoOwner)
+            activeMomentId = moment.id
+            fullResolutionData = nil
+            mediaLoadFailed = false
+            displayedFrameMomentId = nil
+            zoomScale = 1
+            pinchBaseScale = 1
+            zoomOffset = .zero
+            savedToJournal = false
+            isSavingToJournal = false
+            savedToPhotos = false
+            isSavingToPhotos = false
+            showDeleteConfirm = false
+            isDeleting = false
+            deleteError = nil
+            actionNotice = nil
+            let data = await env.loadFullResolutionMomentMediaData(mediaId: moment.mediaId)
+            guard !Task.isCancelled else { return }
+            fullResolutionData = data
+            if moment.mediaKind?.lowercased() == "video" {
+                guard let data, CameraMediaProcessor.isMP4VideoData(data) else {
+                    if data != nil { env.purgeMomentMediaCache(mediaId: moment.mediaId) }
+                    mediaLoadFailed = true
+                    return
+                }
+                do {
+                    try await videoSession.prepare(momentId: moment.id, mediaId: moment.mediaId, videoData: data, durationSeconds: moment.durationSeconds)
+                    guard !Task.isCancelled, videoSession.momentId == moment.id else { return }
+                    videoScrubValue = videoSession.currentTime
+                    videoSession.setSurfaceActive(scenePhase == .active && env.appLock.isUnlocked, owner: videoOwner)
+                } catch {
+                    if !Task.isCancelled { mediaLoadFailed = true }
+                }
+            } else if data == nil || (data.flatMap(UIImage.init(data:)) == nil) {
+                actionNotice = "Không tải được khoảnh khắc. Hãy thử lại khi có mạng."
+            }
+        }
+        .task(id: "viewer-\(moment.id.uuidString)-\(videoSession.loadState)-\(displayedFrameToken)") {
+            guard moment.mediaKind?.lowercased() == "video",
+                  videoSession.momentId == moment.id,
+                  videoSession.loadState == .ready,
+                  displayedFrameMomentId != moment.id else { return }
+            try? await Task.sleep(for: .seconds(5))
+            guard !Task.isCancelled,
+                  videoSession.momentId == moment.id,
+                  videoSession.loadState == .ready,
+                  displayedFrameMomentId != moment.id else { return }
+            mediaLoadFailed = true
+            videoSession.setSurfaceActive(false, owner: videoOwner)
+        }
+        .task(id: "seen-\(moment.id.uuidString)-\(displayedFrameToken)-\(scenePhase == .active)-\(env.appLock.isUnlocked)-\(isSavingToPhotos)-\(showDeleteConfirm)-\(isDeleting)") {
+            guard displayedFrameMomentId == moment.id,
+                  activeMomentId == moment.id,
+                  moment.senderId != env.activeUserId,
+                  scenePhase == .active,
+                  env.appLock.isUnlocked,
+                  !isSavingToPhotos,
+                  !showDeleteConfirm,
+                  !isDeleting else { return }
+            try? await Task.sleep(for: .seconds(1))
+            guard !Task.isCancelled,
+                  displayedFrameMomentId == moment.id,
+                  activeMomentId == moment.id,
+                  scenePhase == .active,
+                  env.appLock.isUnlocked,
+                  !isSavingToPhotos,
+                  !showDeleteConfirm,
+                  !isDeleting else { return }
+            await env.commitMomentSeen(moment.id)
+        }
+        .onDisappear {
+            videoSession.setSurfaceActive(false, owner: videoOwner)
+        }
+        .onChange(of: scenePhase) { _, phase in
+            videoSession.setSurfaceActive(phase == .active && env.appLock.isUnlocked, owner: videoOwner)
+        }
+        .onChange(of: env.appLock.isUnlocked) { _, unlocked in
+            videoSession.setSurfaceActive(unlocked && scenePhase == .active, owner: videoOwner)
+        }
+        .confirmationDialog("Thu hồi khoảnh khắc?", isPresented: $showDeleteConfirm, titleVisibility: .visible) {
+            Button("Thu hồi", role: .destructive) { Task { await deleteOwnMoment() } }
+            Button("Hủy", role: .cancel) {}
+        } message: {
+            Text(moment.mediaKind == "video"
+                ? "Video này sẽ không còn xuất hiện trong Khoảnh khắc và Album của hai bạn."
+                : "Ảnh này sẽ không còn xuất hiện trong Khoảnh khắc và Album của hai bạn.")
+        }
+        .preferredColorScheme(.light)
+    }
+
+    private func viewerAction(_ title: String, icon: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 5) {
+                Image(systemName: icon)
+                    .font(.system(size: 18, weight: .medium))
+                Text(title)
+                    .font(.caption.weight(.medium))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            }
+            .foregroundStyle(UsTwoTheme.accent)
+            .frame(maxWidth: .infinity, minHeight: 54)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func stepMoment(direction: Int) {
+        guard !showDeleteConfirm, !isDeleting, !isSavingToJournal, !isSavingToPhotos,
+              !navigationMoments.isEmpty,
+              let index = navigationMoments.firstIndex(where: { $0.id == moment.id }) else { return }
+        let next = index + direction
+        guard navigationMoments.indices.contains(next) else { return }
+        UsTwoHaptics.light()
+        videoSession.setSurfaceActive(false, owner: videoOwner)
+        onMomentChange?(navigationMoments[next])
+    }
+
+    private func viewerVideoTime(_ seconds: Double) -> String {
+        guard seconds.isFinite, seconds >= 0 else { return "0:00" }
+        return String(format: "%d:%02d", Int(seconds) / 60, Int(seconds) % 60)
     }
 
     private func saveToPhotoLibrary() async {
+        let targetId = moment.id
+        let targetMediaId = moment.mediaId
         isSavingToPhotos = true
-        savePhotosNotice = nil
-        defer { isSavingToPhotos = false }
+        actionNotice = nil
+        defer {
+            if activeMomentId == targetId { isSavingToPhotos = false }
+        }
 
         let status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
+        guard activeMomentId == targetId, !Task.isCancelled else { return }
         guard status == .authorized || status == .limited else {
-            savePhotosNotice = "Hãy cấp quyền Thêm vào Thư viện ảnh trong Cài đặt iPhone."
+            setActionNotice("Hãy cấp quyền Thêm vào Thư viện ảnh trong Cài đặt iPhone.", for: targetId)
             return
         }
 
-        var data = moment.localThumbnailData ?? env.mediaCache[moment.mediaId]
-        if data == nil {
-            data = await env.loadMediaData(mediaId: moment.mediaId)
+        let data: Data?
+        if let fullResolutionData {
+            data = fullResolutionData
+        } else {
+            data = await env.loadFullResolutionMomentMediaData(mediaId: targetMediaId)
         }
+        guard activeMomentId == targetId, !Task.isCancelled else { return }
         guard let mediaBytes = data, !mediaBytes.isEmpty else {
-            savePhotosNotice = "Chưa tải được dữ liệu để lưu."
+            setActionNotice("Chưa tải được dữ liệu gốc để lưu.", for: targetId)
             return
         }
 
@@ -2384,62 +2717,130 @@ public struct MomentFullScreenView: View {
                     PHAssetChangeRequest.creationRequestForAsset(from: img)
                 }
             } else {
-                savePhotosNotice = "Định dạng ảnh không hợp lệ."
+                setActionNotice("Định dạng ảnh không hợp lệ.", for: targetId)
                 return
             }
-            savedToPhotos = true
-            savePhotosNotice = isVideo ? "Đã lưu video vào Thư viện ảnh." : "Đã lưu ảnh vào Thư viện ảnh."
-            UsTwoHaptics.success()
+            if activeMomentId == targetId {
+                savedToPhotos = true
+                actionNotice = isVideo ? "Đã lưu video vào Thư viện ảnh." : "Đã lưu ảnh vào Thư viện ảnh."
+                UsTwoHaptics.success()
+            }
         } catch {
-            savePhotosNotice = "Không lưu được vào Thư viện ảnh: \(error.localizedDescription)"
+            setActionNotice("Không lưu được vào Thư viện ảnh: \(error.localizedDescription)", for: targetId)
         }
     }
 
     private func saveAsJournal() async {
-        guard let cid = env.couple?.id, let uid = env.activeUserId else { return }
+        guard !savedToJournal, !isSavingToJournal,
+              let cid = env.couple?.id, let uid = env.activeUserId else { return }
+        let targetId = moment.id
+        isSavingToJournal = true
+        defer {
+            if activeMomentId == targetId { isSavingToJournal = false }
+        }
         let cleanCaption = StyledCaption.parse(moment.caption)?.text ?? ""
         let entry = JournalEntryItem(
-            id: UUID(), authorId: uid,
+            id: journalReferenceId(coupleId: cid, authorId: uid, momentId: moment.id), authorId: uid,
             title: cleanCaption.isEmpty ? "Khoảnh khắc đáng nhớ" : cleanCaption,
             entryDate: moment.createdAt, body: cleanCaption,
             mediaId: moment.mediaId, placeName: nil, isReference: true
         )
-        try? await env.gateway.saveJournalEntry(coupleId: cid, entry: entry)
-        savedToJournal = true
+        do {
+            try await env.gateway.saveJournalEntry(coupleId: cid, entry: entry)
+            if activeMomentId == targetId {
+                savedToJournal = true
+                actionNotice = "Đã lưu vào Nhật ký."
+            }
+        } catch {
+            setActionNotice("Chưa lưu được vào Nhật ký: \(error.localizedDescription)", for: targetId)
+        }
+    }
+
+    private func setActionNotice(_ message: String, for targetId: UUID) {
+        guard activeMomentId == targetId else { return }
+        actionNotice = message
+    }
+
+    private func journalReferenceId(coupleId: UUID, authorId: UUID, momentId: UUID) -> UUID {
+        var bytes = Array(SHA256.hash(data: Data("\(coupleId.uuidString)|\(authorId.uuidString)|\(momentId.uuidString)".utf8)).prefix(16))
+        bytes[6] = (bytes[6] & 0x0F) | 0x50
+        bytes[8] = (bytes[8] & 0x3F) | 0x80
+        return UUID(uuid: (
+            bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
+            bytes[8], bytes[9], bytes[10], bytes[11], bytes[12], bytes[13], bytes[14], bytes[15]
+        ))
     }
 
     private func deleteOwnMoment() async {
+        let targetId = moment.id
         isDeleting = true
         deleteError = nil
-        defer { isDeleting = false }
+        defer { if activeMomentId == targetId { isDeleting = false } }
         do {
             try await env.deleteMoment(moment)
-            fullScreenPlayer?.pause()
+            videoSession.setSurfaceActive(false, owner: videoOwner)
             UsTwoHaptics.success()
-            dismiss()
+            if activeMomentId == targetId { dismiss() }
         } catch {
-            deleteError = "Chưa xóa được khoảnh khắc: \(error.localizedDescription)"
+            if activeMomentId == targetId {
+                deleteError = "Chưa thu hồi được khoảnh khắc: \(error.localizedDescription)"
+            }
         }
     }
 }
 
-/// Authorized Partner Quick Detail Sheet (opened when tapping partner avatar on Home or Moments).
+/// Unified shared-calendar detail sheet for scheduled events and recurring anniversaries.
 struct HomeCalendarEventDetailSheet: View {
     @Environment(\.dismiss) private var dismiss
 
-    let event: CalendarEventItem
+    let title: String
+    let subtitle: String?
+    let startsAt: Date
+    let endsAt: Date?
+    let placeName: String?
+    let notes: String?
+    let isAnniversary: Bool
     let timeZone: String
-    let onEdit: () -> Void
-    let onDelete: () -> Void
+    let onEdit: (() -> Void)?
+    let onDelete: (() -> Void)?
 
-    private var isAnniversary: Bool { event.eventKind == "anniversary" }
+    init(
+        event: CalendarEventItem,
+        timeZone: String,
+        onEdit: @escaping () -> Void,
+        onDelete: @escaping () -> Void
+    ) {
+        title = event.title
+        subtitle = nil
+        startsAt = event.startsAt
+        endsAt = event.endsAt
+        placeName = event.placeName
+        notes = event.notes
+        isAnniversary = event.eventKind == "anniversary"
+        self.timeZone = timeZone
+        self.onEdit = onEdit
+        self.onDelete = onDelete
+    }
+
+    init(title: String, subtitle: String, date: Date, timeZone: String) {
+        self.title = title
+        self.subtitle = subtitle
+        startsAt = date
+        endsAt = nil
+        placeName = nil
+        notes = nil
+        isAnniversary = true
+        self.timeZone = timeZone
+        onEdit = nil
+        onDelete = nil
+    }
 
     private var dateText: String {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "vi_VN")
         formatter.timeZone = TimeZone(identifier: timeZone) ?? .current
         formatter.dateFormat = "EEEE, d MMMM yyyy"
-        return formatter.string(from: event.startsAt)
+        return formatter.string(from: startsAt)
     }
 
     private var timeText: String {
@@ -2447,24 +2848,16 @@ struct HomeCalendarEventDetailSheet: View {
         formatter.locale = Locale(identifier: "vi_VN")
         formatter.timeZone = TimeZone(identifier: timeZone) ?? .current
         formatter.dateFormat = "HH:mm"
-        let start = formatter.string(from: event.startsAt)
-        guard !isAnniversary, event.endsAt > event.startsAt else { return isAnniversary ? "Lặp lại hằng năm" : start }
-        return "\(start) – \(formatter.string(from: event.endsAt))"
+        let start = formatter.string(from: startsAt)
+        guard let endsAt, endsAt > startsAt else { return start }
+        return "\(start) – \(formatter.string(from: endsAt))"
     }
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
-                    HStack(spacing: 8) {
-                        Image(systemName: isAnniversary ? "heart.fill" : "calendar")
-                            .foregroundStyle(UsTwoTheme.accent)
-                        Text(isAnniversary ? "Ngày kỷ niệm" : "Sự kiện")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(UsTwoTheme.accent)
-                    }
-
-                    Text(event.title)
+                    Text(title)
                         .font(UsTwoTheme.editorialTitle(28))
                         .foregroundStyle(UsTwoTheme.textPrimary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -2472,8 +2865,12 @@ struct HomeCalendarEventDetailSheet: View {
 
                     VStack(alignment: .leading, spacing: 12) {
                         Label(dateText, systemImage: "calendar")
-                        Label(timeText, systemImage: "clock")
-                        if let place = event.placeName?.trimmingCharacters(in: .whitespacesAndNewlines), !place.isEmpty {
+                        if isAnniversary {
+                            Label("Lặp lại hằng năm", systemImage: "repeat")
+                        } else {
+                            Label(timeText, systemImage: "clock")
+                        }
+                        if let place = placeName?.trimmingCharacters(in: .whitespacesAndNewlines), !place.isEmpty {
                             Label(place, systemImage: "mappin.and.ellipse")
                                 .fixedSize(horizontal: false, vertical: true)
                         }
@@ -2484,7 +2881,13 @@ struct HomeCalendarEventDetailSheet: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(UsTwoTheme.surfaceElevated, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
 
-                    if let notes = event.notes?.trimmingCharacters(in: .whitespacesAndNewlines), !notes.isEmpty {
+                    if let subtitle, !subtitle.isEmpty {
+                        Text(subtitle)
+                            .font(.subheadline)
+                            .foregroundStyle(UsTwoTheme.textSecondary)
+                    }
+
+                    if let notes = notes?.trimmingCharacters(in: .whitespacesAndNewlines), !notes.isEmpty {
                         VStack(alignment: .leading, spacing: 7) {
                             Text("Ghi chú")
                                 .font(.caption.weight(.semibold))
@@ -2501,7 +2904,7 @@ struct HomeCalendarEventDetailSheet: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .background(UsTwoTheme.background)
-            .navigationTitle("Chi tiết sự kiện")
+            .navigationTitle(isAnniversary ? "Chi tiết kỷ niệm" : "Chi tiết sự kiện")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
@@ -2510,105 +2913,30 @@ struct HomeCalendarEventDetailSheet: View {
                 }
             }
             .safeAreaInset(edge: .bottom) {
-                HStack(spacing: 12) {
-                    Button(role: .destructive, action: onDelete) {
-                        Label("Xóa", systemImage: "trash")
-                            .font(.subheadline.weight(.semibold))
-                            .frame(minHeight: 48)
-                            .frame(maxWidth: .infinity)
+                if let onEdit, let onDelete {
+                    HStack(spacing: 12) {
+                        Button(role: .destructive, action: onDelete) {
+                            Label("Xóa", systemImage: "trash")
+                                .font(.subheadline.weight(.semibold))
+                                .frame(minHeight: 48)
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.bordered)
+                        .tint(UsTwoTheme.statusDanger)
+
+                        Button(action: onEdit) {
+                            Label("Chỉnh sửa", systemImage: "pencil")
+                                .font(.subheadline.weight(.semibold))
+                                .frame(minHeight: 48)
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(UsTwoTheme.accent)
                     }
-                    .buttonStyle(.bordered)
-                    .tint(UsTwoTheme.statusDanger)
-
-                    Button(action: onEdit) {
-                        Label("Chỉnh sửa", systemImage: "pencil")
-                            .font(.subheadline.weight(.semibold))
-                            .frame(minHeight: 48)
-                            .frame(maxWidth: .infinity)
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .tint(UsTwoTheme.accent)
-                }
-                .padding(.horizontal, 20)
-                .padding(.top, 10)
-                .padding(.bottom, 8)
-                .background(.regularMaterial)
-            }
-        }
-        .presentationDetents([.medium, .large])
-        .presentationDragIndicator(.visible)
-    }
-}
-
-private struct HomeCalendarSpecialDetailSheet: View {
-    @Environment(\.dismiss) private var dismiss
-
-    let title: String
-    let subtitle: String
-    let symbolName: String
-    let date: Date
-    let isAnniversary: Bool
-    let timeZone: String
-
-    private var dateText: String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "vi_VN")
-        formatter.timeZone = TimeZone(identifier: timeZone) ?? .current
-        formatter.dateFormat = "EEEE, d MMMM yyyy"
-        return formatter.string(from: date)
-    }
-
-    var body: some View {
-        NavigationStack {
-            VStack(alignment: .leading, spacing: 18) {
-                HStack(spacing: 12) {
-                    Image(systemName: symbolName)
-                        .font(.system(size: 24, weight: .semibold))
-                        .foregroundStyle(UsTwoTheme.accent)
-                        .frame(width: 54, height: 54)
-                        .background(UsTwoTheme.accentSoft, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(isAnniversary ? "Ngày kỷ niệm" : "Ngày đặc biệt")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(UsTwoTheme.accent)
-                        Text(title)
-                            .font(UsTwoTheme.editorialTitle(25))
-                            .foregroundStyle(UsTwoTheme.textPrimary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-
-                VStack(alignment: .leading, spacing: 12) {
-                    Label(dateText, systemImage: "calendar")
-                    if isAnniversary {
-                        Label("Lặp lại hằng năm", systemImage: "repeat")
-                    }
-                    Label(subtitle, systemImage: isAnniversary ? "heart" : "person.crop.circle")
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .font(.body)
-                .foregroundStyle(UsTwoTheme.textPrimary)
-                .padding(16)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(UsTwoTheme.surfaceElevated, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-
-                if isAnniversary {
-                    Text("Ngày kỷ niệm được lấy từ ngày bắt đầu trong thông tin hai bạn.")
-                        .font(.footnote)
-                        .foregroundStyle(UsTwoTheme.textSecondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                Spacer(minLength: 0)
-            }
-            .padding(20)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(UsTwoTheme.background)
-            .navigationTitle("Chi tiết")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button("Đóng") { dismiss() }
-                        .fontWeight(.semibold)
+                    .padding(.horizontal, 20)
+                    .padding(.top, 10)
+                    .padding(.bottom, 8)
+                    .background(.regularMaterial)
                 }
             }
         }
@@ -2720,6 +3048,7 @@ private struct CoupleHeroEditSheet: View {
                 }
             }
         }
+        .usTwoKeyboardDismissToolbar(label: "Ẩn")
         .presentationDetents([.large])
         .presentationDragIndicator(.visible)
     }

@@ -50,7 +50,10 @@ targets:
       - path: UsTwo
         excludes:
           - Resources/RealityKit
+          - Resources/UsTwoStickers.xcassets
       - path: UsTwo/Resources/RealityKit
+        buildPhase: resources
+      - path: UsTwo/Resources/UsTwoStickers.xcassets
         buildPhase: resources
       - path: Shared
     settings:
@@ -73,7 +76,10 @@ targets:
       - path: UsTwo
         excludes:
           - Resources/RealityKit
+          - Resources/UsTwoStickers.xcassets
       - path: UsTwo/Resources/RealityKit
+        buildPhase: resources
+      - path: UsTwo/Resources/UsTwoStickers.xcassets
         buildPhase: resources
       - path: Shared
     settings:
@@ -114,10 +120,33 @@ targets:
       - path: UsTwo
         excludes:
           - Resources/RealityKit
+          - Resources/UsTwoStickers.xcassets
       - path: UsTwo/Resources/RealityKit
+        buildPhase: resources
+      - path: UsTwo/Resources/UsTwoStickers.xcassets
         buildPhase: resources
       - path: Shared
       - path: UsTwoPreviewSupport
+        excludes:
+          - C21PreviewVideoSilent.mp4
+          - C21PreviewVideoWithAudio.mp4
+          - T08PreviewAudio.wav
+          - T10PreviewPhotoCat.jpg
+          - T10PreviewVideoCoffee.jpg
+          - T10PreviewVideoCoffee.mp4
+          - T10Trim45s.mp4
+      - path: UsTwoPreviewSupport/C21PreviewVideoSilent.mp4
+        buildPhase: resources
+      - path: UsTwoPreviewSupport/C21PreviewVideoWithAudio.mp4
+        buildPhase: resources
+      - path: UsTwoPreviewSupport/T08PreviewAudio.wav
+        buildPhase: resources
+      - path: UsTwoPreviewSupport/T10PreviewPhotoCat.jpg
+        buildPhase: resources
+      - path: UsTwoPreviewSupport/T10PreviewVideoCoffee.jpg
+        buildPhase: resources
+      - path: UsTwoPreviewSupport/T10PreviewVideoCoffee.mp4
+        buildPhase: resources
     settings:
       base:
         PRODUCT_NAME: UsTwoPreview
@@ -136,6 +165,10 @@ targets:
     deploymentTarget: "18.0"
     sources:
       - path: UsTwoTests
+      - path: UsTwoPreviewSupport/T08PreviewAudio.wav
+        buildPhase: resources
+      - path: UsTwoPreviewSupport/T10Trim45s.mp4
+        buildPhase: resources
     settings:
       base:
         PRODUCT_NAME: UsTwoTests

@@ -275,7 +275,7 @@ public struct JournalView: View {
             .scrollDismissesKeyboard(.interactively)
             .navigationTitle(editingEntry == nil ? "Viết nhật ký" : "Sửa nhật ký")
             .navigationBarTitleDisplayMode(.inline)
-            .usTwoKeyboardDismissToolbar(label: "Xong")
+            .usTwoKeyboardDismissToolbar(label: "Ẩn")
             .onChange(of: draftTitle) { _, _ in if editingEntry == nil { saveDraftLocally() } }
             .onChange(of: draftBody) { _, _ in if editingEntry == nil { saveDraftLocally() } }
             .onChange(of: draftPlace) { _, _ in if editingEntry == nil { saveDraftLocally() } }

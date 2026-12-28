@@ -253,7 +253,7 @@ struct CalendarEventEditorSheet: View {
         .toolbar {
             ToolbarItemGroup(placement: .keyboard) {
                 Spacer()
-                Button("Xong") { focusedField = nil }
+                Button("Ẩn") { focusedField = nil }
                     .foregroundStyle(CalendarDesignTokens.primary)
             }
         }

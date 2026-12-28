@@ -1274,7 +1274,7 @@ private struct DrawAndGuessGameView: View {
         }
         .navigationTitle("Vẽ và đoán")
         .navigationBarTitleDisplayMode(.inline)
-        .usTwoKeyboardDismissToolbar(label: "Xong")
+        .usTwoKeyboardDismissToolbar(label: "Ẩn")
         .task {
             await syncFromServer(isInitial: true)
             if let pinged = await GameLiveSyncHelper.sendPresencePing(env: env, session: session) {
@@ -1557,7 +1557,7 @@ private struct KnowEachOtherGameView: View {
         }
         .navigationTitle("Ai hiểu ai hơn")
         .navigationBarTitleDisplayMode(.inline)
-        .usTwoKeyboardDismissToolbar(label: "Xong")
+        .usTwoKeyboardDismissToolbar(label: "Ẩn")
         .task {
             await loadSession()
             if let pinged = await GameLiveSyncHelper.sendPresencePing(env: env, session: session) {
@@ -1915,7 +1915,7 @@ private struct AnniversaryQuizView: View {
         }
         .navigationTitle("Đố vui kỷ niệm")
         .navigationBarTitleDisplayMode(.inline)
-        .usTwoKeyboardDismissToolbar(label: "Xong")
+        .usTwoKeyboardDismissToolbar(label: "Ẩn")
         .task {
             await loadFromServer()
             while !Task.isCancelled {

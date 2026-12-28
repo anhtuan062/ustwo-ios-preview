@@ -109,6 +109,95 @@ final class UsTwoJourneyUITests: XCTestCase {
     }
 
     @MainActor
+    func testT09PickerFixturesAndT10MediaPreviewControls() throws {
+        let app = XCUIApplication()
+        app.launch()
+        XCTAssertTrue(app.buttons["preview_control_pill"].waitForExistence(timeout: 12))
+
+        app.buttons["preview_control_pill"].tap()
+        let pickerScenario = app.buttons["T09: Chọn ảnh & video"]
+        revealPreviewScenario(pickerScenario, in: app)
+        pickerScenario.tap()
+        XCTAssertTrue(app.staticTexts["Đã áp dụng kịch bản: T09: Chọn ảnh & video."].waitForExistence(timeout: 8))
+        app.buttons["Đóng"].tap()
+
+        let photoChoice = app.buttons["Chọn ảnh mèo mẫu"]
+        XCTAssertTrue(photoChoice.waitForExistence(timeout: 5))
+        photoChoice.tap()
+        XCTAssertTrue(app.staticTexts["Gửi ảnh"].waitForExistence(timeout: 5))
+        let oneTimeToggle = app.switches["Chỉ xem 1 lần"]
+        XCTAssertTrue(oneTimeToggle.exists)
+        XCTAssertEqual(oneTimeToggle.value as? String, "0", "A new photo draft must start with one-time viewing disabled.")
+        app.buttons["Hủy"].tap()
+
+        app.buttons["preview_control_pill"].tap()
+        let videoScenario = app.buttons["T10B: Soạn video 12 giây"]
+        revealPreviewScenario(videoScenario, in: app)
+        videoScenario.tap()
+        XCTAssertTrue(app.staticTexts["Đã áp dụng kịch bản: T10B: Soạn video 12 giây."].waitForExistence(timeout: 8))
+        app.buttons["Đóng"].tap()
+
+        XCTAssertTrue(app.staticTexts["Gửi video"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["Bật tiếng xem trước"].exists)
+        XCTAssertTrue(app.buttons["Phát video xem trước"].exists)
+        XCTAssertTrue(app.sliders["Vị trí phát video"].exists)
+        XCTAssertTrue(app.staticTexts["Đã chọn 12 giây"].exists)
+    }
+
+    @MainActor
+    func testT07StickerGridAndT08VoiceRecordingPlaybackStates() throws {
+        let app = XCUIApplication()
+        app.launch()
+        XCTAssertTrue(app.buttons["preview_control_pill"].waitForExistence(timeout: 12))
+
+        app.buttons["preview_control_pill"].tap()
+        let stickerScenario = app.buttons["T07: Chọn nhãn dán"]
+        revealPreviewScenario(stickerScenario, in: app)
+        stickerScenario.tap()
+        XCTAssertTrue(app.staticTexts["Đã áp dụng kịch bản: T07: Chọn nhãn dán."].waitForExistence(timeout: 8))
+        app.buttons["Đóng"].tap()
+
+        for label in [
+            "Gửi nhãn dán Ôm một cái", "Gửi nhãn dán Nhớ nhiều", "Gửi nhãn dán Đi cà phê nha",
+            "Gửi nhãn dán Ngủ ngon nhé", "Gửi nhãn dán Cố lên", "Gửi nhãn dán Làm hòa nhé"
+        ] {
+            XCTAssertTrue(app.buttons[label].waitForExistence(timeout: 4), "T07 sticker should be reachable: \(label)")
+        }
+
+        app.buttons["preview_control_pill"].tap()
+        let recordingScenario = app.buttons["T08: Đang ghi âm"]
+        revealPreviewScenario(recordingScenario, in: app)
+        recordingScenario.tap()
+        XCTAssertTrue(app.staticTexts["Đã áp dụng kịch bản: T08: Đang ghi âm."].waitForExistence(timeout: 8))
+        app.buttons["Đóng"].tap()
+
+        XCTAssertTrue(app.staticTexts["Đang ghi âm"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["Tạm dừng"].exists)
+        XCTAssertTrue(app.buttons["Dừng"].exists)
+        XCTAssertTrue(app.buttons["Gửi tin nhắn thoại"].exists)
+
+        app.buttons["preview_control_pill"].tap()
+        let playbackScenario = app.buttons["T08: Nghe lại tại giây 5"]
+        revealPreviewScenario(playbackScenario, in: app)
+        playbackScenario.tap()
+        XCTAssertTrue(app.staticTexts["Đã áp dụng kịch bản: T08: Nghe lại tại giây 5."].waitForExistence(timeout: 8))
+        app.buttons["Đóng"].tap()
+
+        XCTAssertTrue(app.staticTexts["Nghe lại bản ghi"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["0:05 / 0:12"].exists)
+        XCTAssertTrue(app.buttons["Tạm dừng"].exists)
+        XCTAssertTrue(app.buttons["Gửi tin nhắn thoại"].exists)
+    }
+
+    @MainActor
+    private func revealPreviewScenario(_ scenario: XCUIElement, in app: XCUIApplication) {
+        for _ in 0..<18 where !scenario.isHittable {
+            app.swipeUp()
+        }
+        XCTAssertTrue(scenario.isHittable, "Preview scenario should be reachable in the control panel.")
+    }
+
+    @MainActor
     func testM05UsTabFiveRowsAndSubScreens() throws {
         let app = XCUIApplication()
         app.launchArguments += ["--clean-screenshots"]

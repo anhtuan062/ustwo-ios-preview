@@ -71,7 +71,7 @@ public struct DateAndSleepView: View {
         }
         .navigationTitle(selectedMode == .date ? "Buổi hẹn" : "Chế độ ngủ")
         .navigationBarTitleDisplayMode(.large)
-        .usTwoKeyboardDismissToolbar(label: "Xong")
+        .usTwoKeyboardDismissToolbar(label: "Ẩn")
     }
 
     // MARK: - U40 Mutual Date Mode

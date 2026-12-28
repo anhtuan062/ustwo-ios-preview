@@ -69,7 +69,7 @@ public struct DailyQuestionView: View {
         }
         .navigationTitle("Câu hỏi hôm nay")
         .navigationBarTitleDisplayMode(.inline)
-        .usTwoKeyboardDismissToolbar(label: "Xong")
+        .usTwoKeyboardDismissToolbar(label: "Ẩn")
         .task { await loadToday() }
     }
 

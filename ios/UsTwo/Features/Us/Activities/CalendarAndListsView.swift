@@ -84,6 +84,7 @@ public struct CalendarAndListsView: View {
     @State private var errorBanner: String?
     @State private var pendingDeleteEvent: CalendarEventItem?
     @State private var selectedCalendarEvent: CalendarEventItem?
+    @State private var selectedCalendarSpecial: SpecialCalendarMarker?
     @State private var pendingCalendarEventEdit: CalendarEventItem?
     @State private var pendingCalendarEventDelete: CalendarEventItem?
     @State private var pendingDeleteListItem: SharedListItem?
@@ -152,7 +153,7 @@ public struct CalendarAndListsView: View {
         }
         .navigationTitle("Lịch chung")
         .navigationBarTitleDisplayMode(.large)
-        .usTwoKeyboardDismissToolbar(label: "Xong")
+        .usTwoKeyboardDismissToolbar(label: "Ẩn")
         .toolbarBackground(CalendarDesignTokens.background, for: .navigationBar)
         .toolbarBackground(.visible, for: .navigationBar)
         .toolbarColorScheme(.light, for: .navigationBar)
@@ -223,6 +224,14 @@ public struct CalendarAndListsView: View {
                     pendingCalendarEventDelete = event
                     selectedCalendarEvent = nil
                 }
+            )
+        }
+        .sheet(item: $selectedCalendarSpecial) { special in
+            HomeCalendarEventDetailSheet(
+                title: special.title,
+                subtitle: special.subtitle,
+                date: special.date,
+                timeZone: env.couple?.timezone ?? "Asia/Ho_Chi_Minh"
             )
         }
         .sheet(item: $editingListItem) { item in
@@ -355,8 +364,7 @@ public struct CalendarAndListsView: View {
         let id: String
         let title: String
         let subtitle: String
-        let icon: String
-        let tint: Color
+        let date: Date
     }
 
     private var gregorianCal: Calendar {
@@ -386,8 +394,7 @@ public struct CalendarAndListsView: View {
                     id: "anniversary",
                     title: CoupleCalendarMath.anniversaryTitle(for: env.couple?.dayCounterLabel),
                     subtitle: "Ngày bắt đầu của hai bạn",
-                    icon: "heart.fill",
-                    tint: UsTwoTheme.accent
+                    date: start
                 ))
             }
         }
@@ -398,8 +405,7 @@ public struct CalendarAndListsView: View {
                     id: "self_bday",
                     title: "Sinh nhật \(env.selfDisplayLabel)",
                     subtitle: "Tự động từ Hồ sơ",
-                    icon: "birthday.cake.fill",
-                    tint: UsTwoTheme.sage
+                    date: selfBday
                 ))
             }
         }
@@ -410,8 +416,7 @@ public struct CalendarAndListsView: View {
                     id: "partner_bday",
                     title: "Sinh nhật \(env.partnerDisplayLabel)",
                     subtitle: "Tự động từ Hồ sơ",
-                    icon: "birthday.cake.fill",
-                    tint: UsTwoTheme.accent
+                    date: partnerBday
                 ))
             }
         }
@@ -630,13 +635,12 @@ public struct CalendarAndListsView: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 12) {
                     calendarMarkerLegend(symbol: "heart.fill", color: CalendarDesignTokens.primary, title: "Kỷ niệm")
-                    calendarMarkerLegend(symbol: "gift.fill", color: Color(red: 0.70, green: 0.49, blue: 0.32), title: "Sinh nhật")
                     calendarMarkerLegend(symbol: "calendar", color: CalendarDesignTokens.success, title: "Sự kiện")
                     calendarMarkerLegend(symbol: "sparkles", color: Color(red: 0.72, green: 0.43, blue: 0.08), title: "Lễ")
                 }
             }
             .padding(.top, 1)
-            .accessibilityLabel("Ký hiệu lịch: kỷ niệm, sinh nhật, sự kiện và ngày lễ")
+            .accessibilityLabel("Ký hiệu lịch: kỷ niệm, sự kiện và ngày lễ")
         }
         .simultaneousGesture(
             DragGesture(minimumDistance: 36)
@@ -668,19 +672,28 @@ public struct CalendarAndListsView: View {
                 .padding(.bottom, 12)
 
             ForEach(daySpecials) { special in
-                HStack(spacing: 12) {
-                    Image(systemName: special.icon)
-                        .font(.system(size: 20))
-                        .foregroundStyle(CalendarDesignTokens.primary)
-                        .frame(width: 24)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(special.title).font(.body.weight(.medium)).foregroundStyle(CalendarDesignTokens.textPrimary)
-                        Text(special.subtitle).font(.subheadline).foregroundStyle(CalendarDesignTokens.textSecondary)
+                Button {
+                    selectedCalendarSpecial = special
+                } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: "heart.fill")
+                            .font(.system(size: 18, weight: .semibold))
+                            .foregroundStyle(CalendarDesignTokens.primary)
+                            .frame(width: 24)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(special.title).font(.body.weight(.medium)).foregroundStyle(CalendarDesignTokens.textPrimary)
+                            Text(special.subtitle).font(.subheadline).foregroundStyle(CalendarDesignTokens.textSecondary)
+                        }
+                        Spacer(minLength: 8)
+                        Image(systemName: "chevron.right")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(CalendarDesignTokens.textSecondary)
                     }
-                    Spacer(minLength: 0)
+                    .frame(minHeight: 48)
+                    .contentShape(Rectangle())
                 }
-                .frame(minHeight: 48)
-                .accessibilityElement(children: .combine)
+                .buttonStyle(.plain)
+                .accessibilityLabel("Kỷ niệm: \(special.title), \(special.subtitle). Mở chi tiết kỷ niệm.")
             }
 
             ForEach(dayHolidays) { holiday in
@@ -827,11 +840,8 @@ public struct CalendarAndListsView: View {
         let dayEvents = events(on: day)
         let dayHolidays = holidays(on: day)
         var markers: [CalendarDayMarker] = []
-        if specials.contains(where: { $0.id == "anniversary" }) || dayEvents.contains(where: { $0.eventKind == "anniversary" }) {
+        if !specials.isEmpty || dayEvents.contains(where: { $0.eventKind == "anniversary" }) {
             markers.append(CalendarDayMarker(id: "anniversary", symbol: "heart.fill", color: CalendarDesignTokens.primary))
-        }
-        if specials.contains(where: { $0.id == "self_bday" || $0.id == "partner_bday" }) {
-            markers.append(CalendarDayMarker(id: "birthday", symbol: "gift.fill", color: Color(red: 0.70, green: 0.49, blue: 0.32)))
         }
         if dayEvents.contains(where: { $0.eventKind != "anniversary" }) {
             markers.append(CalendarDayMarker(id: "event", symbol: "calendar", color: CalendarDesignTokens.success))
@@ -854,7 +864,7 @@ public struct CalendarAndListsView: View {
         let dayHolidays = holidays(on: day)
         let dayEvents = events(on: day)
         let names = specials.map { marker in
-            "\(marker.id == "anniversary" ? "Kỷ niệm" : "Sinh nhật"): \(marker.title)"
+            "Kỷ niệm: \(marker.title)"
         } + dayHolidays.map { "Ngày lễ: \($0.title)" } + dayEvents.map {
             "\($0.eventKind == "anniversary" ? "Kỷ niệm" : "Sự kiện"): \($0.title)"
         }
