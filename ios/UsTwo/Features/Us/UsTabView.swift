@@ -270,10 +270,8 @@ public struct FunHubView: View {
 public struct SettingsHubView: View {
     @Environment(AppEnvironment.self) private var env
     @State private var showServerSheet = false
-    @State private var showMapsKeySheet = false
     @State private var showSignOutConfirm = false
     @State private var showDisconnectConfirm = false
-    @State private var mapsKeyInput = ""
 
     public var body: some View {
         ZStack {
@@ -329,17 +327,11 @@ public struct SettingsHubView: View {
                     // Group 2: Map & Server
                     #if !USTWO_PREVIEW
                     settingsGroup("Kết nối & Bản đồ") {
-                        Button {
-                            mapsKeyInput = env.googleMapsApiKey
-                            showMapsKeySheet = true
-                        } label: {
-                            UsTwoHairlineRow(
-                                title: "Bản đồ Google Maps",
-                                subtitle: env.googleMapsApiKey.isEmpty ? "Đang dùng bản đồ Việt Nam miễn phí" : "Đã gắn Google Maps API Key",
-                                systemImage: "map"
-                            )
-                        }
-                        .buttonStyle(.plain)
+                        UsTwoHairlineRow(
+                            title: "Bản đồ trong ứng dụng",
+                            subtitle: "OpenStreetMap · nhãn Hoàng Sa, Trường Sa của UsTwo",
+                            systemImage: "map"
+                        )
                         Divider().overlay(UsTwoTheme.divider)
 
                         Button {
@@ -416,43 +408,6 @@ public struct SettingsHubView: View {
         .navigationBarTitleDisplayMode(.large)
         .sheet(isPresented: $showServerSheet) {
             ServerConnectionSheet()
-        }
-        .sheet(isPresented: $showMapsKeySheet) {
-            NavigationStack {
-                Form {
-                    Section(
-                        header: Text("Google Maps JavaScript API Key (tùy chọn)"),
-                        footer: Text("Nếu bỏ trống, tab Bản đồ vẫn chạy miễn phí bằng bản đồ đường phố Việt Nam (OSM) có sẵn Quần đảo Hoàng Sa & Trường Sa và nút Chỉ đường mở Google Maps.")
-                    ) {
-                        TextField("AIzaSy...", text: $mapsKeyInput)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                            .font(.footnote.monospaced())
-                    }
-                    Section {
-                        Button("Lưu") {
-                            env.googleMapsApiKey = mapsKeyInput
-                            showMapsKeySheet = false
-                        }
-                        .foregroundStyle(UsTwoTheme.accent)
-                        if !env.googleMapsApiKey.isEmpty {
-                            Button("Xóa khóa (dùng bản đồ miễn phí)", role: .destructive) {
-                                env.googleMapsApiKey = ""
-                                mapsKeyInput = ""
-                                showMapsKeySheet = false
-                            }
-                        }
-                    }
-                }
-                .navigationTitle("Bản đồ Google Maps")
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button("Đóng") { showMapsKeySheet = false }
-                    }
-                }
-            }
-            .presentationDetents([.medium])
         }
         .confirmationDialog("Đăng xuất tài khoản?", isPresented: $showSignOutConfirm, titleVisibility: .visible) {
             Button("Đăng xuất", role: .destructive) {

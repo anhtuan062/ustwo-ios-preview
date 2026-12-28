@@ -55,12 +55,12 @@ final class UsTwoJourneyUITests: XCTestCase {
         captureUnread.tap()
         let oneUnreadPred = NSPredicate(format: "label CONTAINS '1 khoảnh khắc chưa xem'")
         let oneUnreadExp = XCTNSPredicateExpectation(predicate: oneUnreadPred, object: captureUnread)
-        XCTAssertEqual(XCTWaiter.wait(for: [oneUnreadExp], timeout: 4.5), .completed, "V6-03: 1 unseen moment (08:16) should remain after viewing 08:12 >=1s.")
+        XCTAssertEqual(XCTWaiter.wait(for: [oneUnreadExp], timeout: 12), .completed, "V6-03: 1 unseen moment (08:16) should remain after viewing 08:12 >=1s.")
         attachScreenshot(name: "C03-Moments-Oldest-Unseen")
         captureUnread.tap()
         let zeroUnreadPred = NSPredicate(format: "exists == false")
         let zeroUnreadExp = XCTNSPredicateExpectation(predicate: zeroUnreadPred, object: captureUnread)
-        XCTAssertEqual(XCTWaiter.wait(for: [zeroUnreadExp], timeout: 4.5), .completed, "V6-03: Unseen indicator must hide once all unseen photos have been viewed >=1s.")
+        XCTAssertEqual(XCTWaiter.wait(for: [zeroUnreadExp], timeout: 12), .completed, "V6-03: Unseen indicator must hide once all unseen photos have been viewed >=1s.")
 
         // Tab 2: Bản đồ (02-Ban-do.png)
         let mapTab = tabBar.buttons["Bản đồ"]

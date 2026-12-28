@@ -3,8 +3,8 @@ import SwiftUI
 import UIKit
 import WebKit
 
-/// Interactive map prioritizing Google Maps JS API (when key configured) with free OpenStreetMap/Esri Vietnam fallback,
-/// always displaying Vietnamese sovereignty labels for Quần đảo Hoàng Sa & Quần đảo Trường Sa.
+/// Interactive OpenStreetMap/Esri map with app-rendered Vietnamese labels for
+/// Quần đảo Hoàng Sa and Quần đảo Trường Sa.
 public struct VietnamWebMapView: UIViewRepresentable {
     public enum FocusTarget: String, Equatable {
         case both
@@ -735,7 +735,7 @@ public struct VietnamWebMapView: UIViewRepresentable {
               "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
               {
                 maxZoom: 19,
-                attribution: "© OpenStreetMap · Việt Nam"
+                attribution: "© OpenStreetMap · Nhãn Hoàng Sa, Trường Sa: UsTwo"
               }
             );
             const satLayer = L.tileLayer(
@@ -982,7 +982,7 @@ public struct VietnamWebMapView: UIViewRepresentable {
 }
 
 /// Unified Vietnam / Google Maps Memory Pins viewer for Album > Địa điểm.
-/// Uses the exact same Google Maps JS API / OpenStreetMap Vietnam + Quần đảo Hoàng Sa & Trường Sa engine,
+/// Uses the same OpenStreetMap/Esri renderer with app-rendered Vietnamese island labels,
 /// rendering circular couple photo pins directly on the map with tap-to-open detail callbacks.
 public struct VietnamMemoryPinsWebMapView: UIViewRepresentable {
     public struct MemoryPinPayload: Equatable {
@@ -1201,7 +1201,7 @@ public struct VietnamMemoryPinsWebMapView: UIViewRepresentable {
             const map = L.map('map', { zoomControl: false, attributionControl: true }).setView([14.0583, 108.2772], 6);
             L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
               maxZoom: 19,
-              attribution: '© OpenStreetMap · Việt Nam'
+              attribution: '© OpenStreetMap · Nhãn Hoàng Sa, Trường Sa: UsTwo'
             }).addTo(map);
 
             [

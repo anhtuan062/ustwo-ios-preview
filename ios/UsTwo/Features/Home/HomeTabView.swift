@@ -53,10 +53,13 @@ public struct HomeTabView: View {
     // Home calendar and sheet state
     @State private var displayedMonth: Date = Date()
     @State private var selectedCalendarDate: Date = Date()
+    @State private var monthJumpDate: Date = Date()
     @State private var showHomeMonthPicker = false
+    @State private var showDateJumpPicker = false
     @State private var editingCalendarEvent: CalendarEventItem?
     @State private var pendingDeleteCalendarEvent: CalendarEventItem?
     @State private var selectedCalendarEvent: CalendarEventItem?
+    @State private var selectedCalendarSpecial: HomeCalendarSpecial?
     @State private var pendingCalendarEventEdit: CalendarEventItem?
     @State private var pendingCalendarEventDelete: CalendarEventItem?
 
@@ -176,6 +179,16 @@ public struct HomeTabView: View {
                         pendingCalendarEventDelete = event
                         selectedCalendarEvent = nil
                     }
+                )
+            }
+            .sheet(item: $selectedCalendarSpecial) { special in
+                HomeCalendarSpecialDetailSheet(
+                    title: special.title,
+                    subtitle: special.subtitle,
+                    symbolName: special.symbolName,
+                    date: special.date,
+                    isAnniversary: special.id == "anniv",
+                    timeZone: env.couple?.timezone ?? "Asia/Ho_Chi_Minh"
                 )
             }
             .confirmationDialog(
@@ -522,15 +535,20 @@ public struct HomeTabView: View {
                 HStack(spacing: 5) {
                     Image(systemName: weather.symbolName)
                         .font(.system(size: 13, weight: .semibold))
+                        .contentTransition(.symbolEffect(.replace))
+                        .animation(.easeInOut(duration: 0.35), value: weather.symbolName)
                     Text("\(weather.temperatureC)°C")
                         .font(.subheadline.weight(.bold))
                         .monospacedDigit()
+                        .contentTransition(.numericText())
                 }
                 .foregroundStyle(UsTwoTheme.textPrimary)
                 Text(weather.descriptionVi)
                     .font(.caption2.weight(.medium))
                     .foregroundStyle(UsTwoTheme.textPrimary)
                     .lineLimit(1)
+                    .contentTransition(.opacity)
+                    .animation(.easeInOut(duration: 0.35), value: weather.descriptionVi)
                 if let place = weather.placeName?.trimmingCharacters(in: .whitespacesAndNewlines), !place.isEmpty {
                     HStack(spacing: 3) {
                         Image(systemName: "mappin.and.ellipse")
@@ -611,6 +629,7 @@ public struct HomeTabView: View {
         let title: String
         let subtitle: String
         let symbolName: String
+        let date: Date
     }
 
     private var homeGregorianCal: Calendar {
@@ -639,7 +658,8 @@ public struct HomeTabView: View {
                     id: "anniv",
                     title: CoupleCalendarMath.anniversaryTitle(for: env.couple?.dayCounterLabel),
                     subtitle: "Ngày đặc biệt của hai bạn",
-                    symbolName: "heart.fill"
+                    symbolName: "heart.fill",
+                    date: day
                 ))
             }
         }
@@ -650,7 +670,8 @@ public struct HomeTabView: View {
                     id: "partner-bday",
                     title: "Sinh nhật \(env.partnerDisplayLabel)",
                     subtitle: "Tự động từ Hồ sơ",
-                    symbolName: "birthday.cake.fill"
+                    symbolName: "birthday.cake.fill",
+                    date: day
                 ))
             }
         }
@@ -661,7 +682,8 @@ public struct HomeTabView: View {
                     id: "self-bday",
                     title: "Sinh nhật của bạn",
                     subtitle: "Tự động từ Hồ sơ",
-                    symbolName: "gift.fill"
+                    symbolName: "gift.fill",
+                    date: day
                 ))
             }
         }
@@ -997,6 +1019,7 @@ public struct HomeTabView: View {
         withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) {
             selectedCalendarDate = date
             displayedMonth = date
+            monthJumpDate = date
         }
     }
 
@@ -1014,6 +1037,7 @@ public struct HomeTabView: View {
                 Spacer(minLength: 8)
                 Button {
                     UsTwoHaptics.light()
+                    monthJumpDate = selectedCalendarDate
                     showHomeMonthPicker = true
                 } label: {
                     HStack(spacing: 5) {
@@ -1116,7 +1140,7 @@ public struct HomeTabView: View {
                     UsTwoHaptics.light()
                     presentQuickAddCalendarEvent()
                 } label: {
-                    Label("Ghi chú", systemImage: "plus")
+                    Label("Thêm", systemImage: "plus")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(UsTwoTheme.accent)
                         .padding(.horizontal, 10)
@@ -1124,7 +1148,7 @@ public struct HomeTabView: View {
                         .background(UsTwoTheme.accentSoft, in: Capsule())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Thêm ghi chú cho \(homeSelectedDateTitle(selectedCalendarDate))")
+                .accessibilityLabel("Thêm hoạt động cho \(homeSelectedDateTitle(selectedCalendarDate))")
             }
 
             if isEmpty {
@@ -1139,23 +1163,34 @@ public struct HomeTabView: View {
                 .padding(.vertical, 3)
             } else {
                 ForEach(daySpecials) { special in
-                    HStack(spacing: 9) {
-                        Image(systemName: special.symbolName)
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(UsTwoTheme.accent)
-                            .frame(width: 29, height: 29)
-                            .background(UsTwoTheme.accentSoft, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(special.title)
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(UsTwoTheme.textPrimary)
-                            Text(special.subtitle)
-                                .font(.caption2)
-                                .foregroundStyle(UsTwoTheme.textSecondary)
+                    Button {
+                        UsTwoHaptics.light()
+                        selectedCalendarSpecial = special
+                    } label: {
+                        HStack(spacing: 9) {
+                            Image(systemName: special.symbolName)
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(UsTwoTheme.accent)
+                                .frame(width: 29, height: 29)
+                                .background(UsTwoTheme.accentSoft, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(special.title)
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(UsTwoTheme.textPrimary)
+                                Text(special.subtitle)
+                                    .font(.caption2)
+                                    .foregroundStyle(UsTwoTheme.textSecondary)
+                            }
+                            Spacer(minLength: 0)
+                            Image(systemName: "chevron.right")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(UsTwoTheme.textSecondary.opacity(0.75))
                         }
-                        Spacer(minLength: 0)
+                        .padding(.vertical, 3)
+                        .contentShape(Rectangle())
                     }
-                    .padding(.vertical, 3)
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("\(special.title), \(special.subtitle). Mở chi tiết.")
                 }
 
                 ForEach(dayHolidays) { holiday in
@@ -1280,7 +1315,10 @@ public struct HomeTabView: View {
                     Button {
                         UsTwoHaptics.light()
                         if let previous = cal.date(byAdding: .month, value: -1, to: displayedMonth) {
-                            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) { displayedMonth = previous }
+                            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) {
+                                displayedMonth = previous
+                                monthJumpDate = previous
+                            }
                         }
                     } label: {
                         Image(systemName: "chevron.left")
@@ -1298,7 +1336,10 @@ public struct HomeTabView: View {
                     Button {
                         UsTwoHaptics.light()
                         if let next = cal.date(byAdding: .month, value: 1, to: displayedMonth) {
-                            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) { displayedMonth = next }
+                            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) {
+                                displayedMonth = next
+                                monthJumpDate = next
+                            }
                         }
                     } label: {
                         Image(systemName: "chevron.right")
@@ -1308,6 +1349,35 @@ public struct HomeTabView: View {
                     .accessibilityLabel("Tháng sau")
                 }
                 .foregroundStyle(UsTwoTheme.accent)
+
+                HStack(spacing: 8) {
+                    Image(systemName: "calendar.badge.clock")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(UsTwoTheme.accent)
+                    Text("Đi tới ngày")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(UsTwoTheme.textSecondary)
+                    Spacer(minLength: 4)
+                    Button {
+                        showDateJumpPicker = true
+                    } label: {
+                        HStack(spacing: 6) {
+                            Text(monthJumpDate.formatted(.dateTime.day().month(.abbreviated).year()))
+                                .font(.caption.weight(.semibold))
+                                .monospacedDigit()
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 10, weight: .bold))
+                        }
+                        .foregroundStyle(UsTwoTheme.accent)
+                        .frame(minHeight: 40)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Chọn ngày bất kỳ, hiện tại \(monthJumpDate.formatted(date: .long, time: .omitted))")
+                }
+                .padding(.horizontal, 12)
+                .frame(minHeight: 44)
+                .background(UsTwoTheme.surfaceElevated, in: RoundedRectangle(cornerRadius: 13, style: .continuous))
 
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 2), count: 7), spacing: 5) {
                     ForEach(weekdays.indices, id: \.self) { index in
@@ -1332,6 +1402,7 @@ public struct HomeTabView: View {
                                 UsTwoHaptics.light()
                                 selectedCalendarDate = date
                                 displayedMonth = date
+                                monthJumpDate = date
                                 showHomeMonthPicker = false
                             } label: {
                                 VStack(spacing: 2) {
@@ -1389,6 +1460,36 @@ public struct HomeTabView: View {
                         .fontWeight(.semibold)
                 }
             }
+        }
+        .sheet(isPresented: $showDateJumpPicker) {
+            NavigationStack {
+                VStack(spacing: 12) {
+                    DatePicker("Ngày cần mở", selection: $monthJumpDate, displayedComponents: .date)
+                        .datePickerStyle(.wheel)
+                        .labelsHidden()
+                        .tint(UsTwoTheme.accent)
+                        .onChange(of: monthJumpDate) { _, date in
+                            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) {
+                                selectedCalendarDate = date
+                                displayedMonth = date
+                            }
+                        }
+                    Text("Chọn nhanh ngày, tháng và năm")
+                        .font(.caption)
+                        .foregroundStyle(UsTwoTheme.textSecondary)
+                }
+                .padding(.horizontal, 16)
+                .navigationTitle("Đi tới ngày")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button("Xong") { showDateJumpPicker = false }
+                            .fontWeight(.semibold)
+                    }
+                }
+            }
+            .presentationDetents([.height(360)])
+            .presentationDragIndicator(.visible)
         }
         .presentationDetents([.large])
         .presentationDragIndicator(.visible)
@@ -2358,7 +2459,7 @@ struct HomeCalendarEventDetailSheet: View {
                     HStack(spacing: 8) {
                         Image(systemName: isAnniversary ? "heart.fill" : "calendar")
                             .foregroundStyle(UsTwoTheme.accent)
-                        Text(isAnniversary ? "Ngày kỷ niệm" : "Lịch hai đứa")
+                        Text(isAnniversary ? "Ngày kỷ niệm" : "Sự kiện")
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(UsTwoTheme.accent)
                     }
@@ -2432,6 +2533,83 @@ struct HomeCalendarEventDetailSheet: View {
                 .padding(.top, 10)
                 .padding(.bottom, 8)
                 .background(.regularMaterial)
+            }
+        }
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
+    }
+}
+
+private struct HomeCalendarSpecialDetailSheet: View {
+    @Environment(\.dismiss) private var dismiss
+
+    let title: String
+    let subtitle: String
+    let symbolName: String
+    let date: Date
+    let isAnniversary: Bool
+    let timeZone: String
+
+    private var dateText: String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "vi_VN")
+        formatter.timeZone = TimeZone(identifier: timeZone) ?? .current
+        formatter.dateFormat = "EEEE, d MMMM yyyy"
+        return formatter.string(from: date)
+    }
+
+    var body: some View {
+        NavigationStack {
+            VStack(alignment: .leading, spacing: 18) {
+                HStack(spacing: 12) {
+                    Image(systemName: symbolName)
+                        .font(.system(size: 24, weight: .semibold))
+                        .foregroundStyle(UsTwoTheme.accent)
+                        .frame(width: 54, height: 54)
+                        .background(UsTwoTheme.accentSoft, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(isAnniversary ? "Ngày kỷ niệm" : "Ngày đặc biệt")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(UsTwoTheme.accent)
+                        Text(title)
+                            .font(UsTwoTheme.editorialTitle(25))
+                            .foregroundStyle(UsTwoTheme.textPrimary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+
+                VStack(alignment: .leading, spacing: 12) {
+                    Label(dateText, systemImage: "calendar")
+                    if isAnniversary {
+                        Label("Lặp lại hằng năm", systemImage: "repeat")
+                    }
+                    Label(subtitle, systemImage: isAnniversary ? "heart" : "person.crop.circle")
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .font(.body)
+                .foregroundStyle(UsTwoTheme.textPrimary)
+                .padding(16)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(UsTwoTheme.surfaceElevated, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+
+                if isAnniversary {
+                    Text("Ngày kỷ niệm được lấy từ ngày bắt đầu trong thông tin hai bạn.")
+                        .font(.footnote)
+                        .foregroundStyle(UsTwoTheme.textSecondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(20)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(UsTwoTheme.background)
+            .navigationTitle("Chi tiết")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Đóng") { dismiss() }
+                        .fontWeight(.semibold)
+                }
             }
         }
         .presentationDetents([.medium, .large])

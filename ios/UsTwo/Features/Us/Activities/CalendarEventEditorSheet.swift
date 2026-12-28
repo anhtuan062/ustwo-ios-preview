@@ -1,3 +1,4 @@
+import MapKit
 import SwiftUI
 import UIKit
 
@@ -20,6 +21,7 @@ private enum CalendarEditorField: Hashable {
 }
 
 struct CalendarEventEditorSheet: View {
+    @Environment(AppEnvironment.self) private var env
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var focusedField: CalendarEditorField?
@@ -35,6 +37,11 @@ struct CalendarEventEditorSheet: View {
     @State private var saveError: String?
     @State private var activePicker: CalendarEditorPicker?
     @State private var showDiscardConfirmation = false
+    @State private var placeSearchResults: [MKMapItem] = []
+    @State private var isSearchingPlace = false
+    @State private var placeSearchTask: Task<Void, Never>?
+    @State private var placeSearchRequestID = UUID()
+    @State private var selectedPlaceText: String?
 
     private let eventID: UUID
     private let initialDate: Date
@@ -278,6 +285,7 @@ struct CalendarEventEditorSheet: View {
             .opacity(0)
             .allowsHitTesting(false)
         }
+        .onDisappear { placeSearchTask?.cancel() }
         .presentationDetents([.large])
         .presentationDragIndicator(.visible)
         .presentationCornerRadius(26)
@@ -448,12 +456,76 @@ struct CalendarEventEditorSheet: View {
                     .focused($focusedField, equals: .place)
                     .submitLabel(.done)
                     .onSubmit { focusedField = nil }
-                    .onChange(of: placeName) { _, _ in saveError = nil }
+                    .onChange(of: placeName) { _, newValue in
+                        saveError = nil
+                        if selectedPlaceText == newValue {
+                            placeSearchResults = []
+                            placeSearchTask?.cancel()
+                        } else {
+                            selectedPlaceText = nil
+                            queuePlaceSearch()
+                        }
+                    }
             }
             .padding(.horizontal, 14)
             .frame(minHeight: 56)
             .background(CalendarDesignTokens.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(CalendarDesignTokens.inputBorder, lineWidth: 1))
+
+            if isSearchingPlace {
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small).tint(CalendarDesignTokens.primary)
+                    Text("Đang tìm địa điểm…")
+                        .font(.caption)
+                        .foregroundStyle(CalendarDesignTokens.textSecondary)
+                }
+                .padding(.horizontal, 3)
+            } else if !placeSearchResults.isEmpty {
+                ScrollView(.vertical) {
+                    VStack(spacing: 0) {
+                        ForEach(Array(placeSearchResults.enumerated()), id: \.offset) { _, item in
+                            Button { choosePlaceSearchResult(item) } label: {
+                                HStack(alignment: .top, spacing: 10) {
+                                    Image(systemName: "mappin.and.ellipse")
+                                        .font(.system(size: 15, weight: .medium))
+                                        .foregroundStyle(CalendarDesignTokens.primary)
+                                        .frame(width: 20)
+                                        .padding(.top, 2)
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text(item.name ?? item.placemark.name ?? "Địa điểm")
+                                            .font(.subheadline.weight(.medium))
+                                            .foregroundStyle(CalendarDesignTokens.textPrimary)
+                                            .lineLimit(1)
+                                        Text(item.placemark.title ?? "Địa chỉ")
+                                            .font(.caption)
+                                            .foregroundStyle(CalendarDesignTokens.textSecondary)
+                                            .lineLimit(2)
+                                    }
+                                    Spacer(minLength: 0)
+                                }
+                                .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
+                                .contentShape(Rectangle())
+                                .overlay(alignment: .bottom) {
+                                    Rectangle().fill(CalendarDesignTokens.inputBorder.opacity(0.65)).frame(height: 0.6)
+                                }
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityElement(children: .combine)
+                            .accessibilityHint("Chọn địa điểm này")
+                        }
+                    }
+                }
+                .frame(maxHeight: 260)
+                .padding(.horizontal, 12)
+                .background(CalendarDesignTokens.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(CalendarDesignTokens.inputBorder, lineWidth: 1))
+            } else if placeName.trimmingCharacters(in: .whitespacesAndNewlines).count >= 2,
+                      selectedPlaceText != placeName.trimmingCharacters(in: .whitespacesAndNewlines) {
+                Text("Không có gợi ý phù hợp. Bạn vẫn có thể lưu tên địa điểm này.")
+                    .font(.caption)
+                    .foregroundStyle(CalendarDesignTokens.textSecondary)
+                    .padding(.horizontal, 3)
+            }
 
             if placeName.count > 120 {
                 Text("Địa điểm không được dài quá 120 ký tự.")
@@ -461,6 +533,55 @@ struct CalendarEventEditorSheet: View {
                     .foregroundStyle(CalendarDesignTokens.danger)
             }
         }
+    }
+
+    private func queuePlaceSearch() {
+        placeSearchTask?.cancel()
+        let query = placeName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let requestID = UUID()
+        placeSearchRequestID = requestID
+        placeSearchResults = []
+        guard query.count >= 2 else {
+            isSearchingPlace = false
+            return
+        }
+        isSearchingPlace = true
+        placeSearchTask = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(300))
+            guard !Task.isCancelled, placeSearchRequestID == requestID else { return }
+            let request = MKLocalSearch.Request()
+            request.naturalLanguageQuery = query
+            request.resultTypes = [.address, .pointOfInterest]
+            let center = env.locationService.lastOwnFix?.coordinate
+                ?? CLLocationCoordinate2D(latitude: 16.0, longitude: 106.0)
+            request.region = MKCoordinateRegion(center: center, span: MKCoordinateSpan(latitudeDelta: 0.18, longitudeDelta: 0.18))
+            do {
+                let response = try await MKLocalSearch(request: request).start()
+                guard !Task.isCancelled,
+                      placeSearchRequestID == requestID,
+                      query == placeName.trimmingCharacters(in: .whitespacesAndNewlines) else { return }
+                placeSearchResults = Array(response.mapItems.prefix(8))
+            } catch {
+                guard !Task.isCancelled, placeSearchRequestID == requestID else { return }
+                placeSearchResults = []
+            }
+            if placeSearchRequestID == requestID { isSearchingPlace = false }
+        }
+    }
+
+    private func choosePlaceSearchResult(_ item: MKMapItem) {
+        let display = (item.placemark.title ?? item.name ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !display.isEmpty else { return }
+        placeSearchTask?.cancel()
+        placeSearchRequestID = UUID()
+        let selectedText = String(display.prefix(120))
+        selectedPlaceText = selectedText
+        placeName = selectedText
+        placeSearchResults = []
+        isSearchingPlace = false
+        focusedField = nil
+        UsTwoHaptics.light()
     }
 
     private var notesField: some View {

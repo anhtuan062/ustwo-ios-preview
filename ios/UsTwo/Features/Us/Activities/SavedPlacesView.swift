@@ -137,7 +137,7 @@ public struct SavedPlacesView: View {
         SavedPlacesOverviewMap(
             places: places,
             selectedPlaceID: selectedPlaceID,
-            googleMapsApiKey: env.googleMapsApiKey,
+            googleMapsApiKey: "",
             isSatellite: mapStylePreference == "satellite"
         ) { id in
             selectPlace(id, scrollProxy: scrollProxy)
@@ -626,6 +626,7 @@ private struct SavedPlaceEditorSheet: View {
     @State private var isSearching = false
     @State private var searchError: String?
     @State private var searchRequestID = UUID()
+    @State private var searchTask: Task<Void, Never>?
     @State private var isLocating = false
     @State private var locationError: String?
     @State private var saveError: String?
@@ -738,7 +739,7 @@ private struct SavedPlaceEditorSheet: View {
                     coordinate: coordinate,
                     title: trimmedName.isEmpty ? "Địa điểm" : trimmedName,
                     radius: radius,
-                    googleMapsApiKey: env.googleMapsApiKey,
+                    googleMapsApiKey: "",
                     isSatellite: mapStylePreference == "satellite"
                 ) { selectedCoordinate in
                     coordinate = selectedCoordinate
@@ -862,12 +863,8 @@ private struct SavedPlaceEditorSheet: View {
         .onChange(of: coordinateKey) { _, _ in
             saveError = nil
         }
-        .onChange(of: searchQuery) { _, _ in
-            searchRequestID = UUID()
-            searchResults = []
-            searchError = nil
-            isSearching = false
-        }
+        .onChange(of: searchQuery) { _, _ in queueLiveSearch() }
+        .onDisappear { searchTask?.cancel() }
         .preferredColorScheme(.light)
         .onAppear {
             if let coordinate { resolveSelectedAddress(for: coordinate) }
@@ -917,6 +914,13 @@ private struct SavedPlaceEditorSheet: View {
                     .frame(height: 50)
                     .onSubmit { runSearch() }
                     .accessibilityLabel("Tìm địa chỉ")
+                if isSearching {
+                    ProgressView()
+                        .controlSize(.small)
+                        .tint(MapDesignTokens.primary)
+                        .padding(.horizontal, 8)
+                        .accessibilityLabel("Đang tìm địa điểm")
+                }
                 if !searchQuery.isEmpty {
                     Button { searchQuery = "" } label: {
                         Image(systemName: "xmark.circle.fill")
@@ -925,17 +929,6 @@ private struct SavedPlaceEditorSheet: View {
                     }
                     .accessibilityLabel("Xóa nội dung tìm kiếm")
                 }
-                Rectangle().fill(MapDesignTokens.divider).frame(width: 1, height: 28)
-                Button { runSearch() } label: {
-                    Group {
-                        if isSearching { ProgressView().tint(MapDesignTokens.primary) }
-                        else { Text("Tìm").font(.system(size: 16, weight: .semibold)) }
-                    }
-                    .foregroundStyle(MapDesignTokens.primary)
-                    .frame(minWidth: 58, minHeight: 50)
-                }
-                .disabled(searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isSearching)
-                .accessibilityLabel("Tìm địa chỉ")
             }
             .background(MapDesignTokens.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(MapDesignTokens.divider, lineWidth: 1))
@@ -953,36 +946,45 @@ private struct SavedPlaceEditorSheet: View {
             .disabled(isLocating)
 
             if let searchError { validationText(searchError) }
+            if searchResults.isEmpty && searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).count >= 2 && !isSearching && searchError == nil {
+                Text("Chưa có kết quả phù hợp.")
+                    .font(.caption)
+                    .foregroundStyle(MapDesignTokens.secondary)
+                    .padding(.horizontal, 2)
+            }
             if !searchResults.isEmpty {
-                VStack(spacing: 0) {
-                    ForEach(Array(searchResults.enumerated()), id: \.offset) { _, item in
-                        Button { chooseSearchResult(item) } label: {
-                            HStack(alignment: .top, spacing: 11) {
-                                Image(systemName: "mappin")
-                                    .font(.system(size: 16))
-                                    .foregroundStyle(MapDesignTokens.primary)
-                                    .frame(width: 18)
-                                    .padding(.top, 2)
-                                VStack(alignment: .leading, spacing: 3) {
-                                    Text(item.name ?? item.placemark.name ?? "Địa điểm")
-                                        .font(.system(size: 15.5, weight: .medium))
-                                        .foregroundStyle(MapDesignTokens.text)
-                                        .lineLimit(1)
-                                    Text(item.placemark.title ?? "Địa chỉ không khả dụng")
-                                        .font(.system(size: 13.5))
-                                        .foregroundStyle(MapDesignTokens.secondary)
-                                        .lineLimit(2)
+                ScrollView(.vertical) {
+                    VStack(spacing: 0) {
+                        ForEach(Array(searchResults.enumerated()), id: \.offset) { _, item in
+                            Button { chooseSearchResult(item) } label: {
+                                HStack(alignment: .top, spacing: 11) {
+                                    Image(systemName: "mappin")
+                                        .font(.system(size: 16))
+                                        .foregroundStyle(MapDesignTokens.primary)
+                                        .frame(width: 18)
+                                        .padding(.top, 2)
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text(item.name ?? item.placemark.name ?? "Địa điểm")
+                                            .font(.system(size: 15.5, weight: .medium))
+                                            .foregroundStyle(MapDesignTokens.text)
+                                            .lineLimit(1)
+                                        Text(item.placemark.title ?? "Địa chỉ không khả dụng")
+                                            .font(.system(size: 13.5))
+                                            .foregroundStyle(MapDesignTokens.secondary)
+                                            .lineLimit(2)
+                                    }
+                                    Spacer(minLength: 0)
                                 }
-                                Spacer(minLength: 0)
+                                .frame(maxWidth: .infinity, minHeight: 54, alignment: .leading)
+                                .contentShape(Rectangle())
+                                .overlay(alignment: .bottom) { Rectangle().fill(MapDesignTokens.divider).frame(height: 0.7) }
                             }
-                            .frame(maxWidth: .infinity, minHeight: 54, alignment: .leading)
-                            .contentShape(Rectangle())
-                            .overlay(alignment: .bottom) { Rectangle().fill(MapDesignTokens.divider).frame(height: 0.7) }
+                            .buttonStyle(UsTwoTactileButtonStyle())
+                            .accessibilityElement(children: .combine)
                         }
-                        .buttonStyle(UsTwoTactileButtonStyle())
-                        .accessibilityElement(children: .combine)
                     }
                 }
+                .frame(maxHeight: 300)
                 .padding(.horizontal, 12)
                 .background(MapDesignTokens.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(MapDesignTokens.divider, lineWidth: 1))
@@ -1059,36 +1061,61 @@ private struct SavedPlaceEditorSheet: View {
         UsTwoHaptics.light()
     }
 
-    private func runSearch() {
+    private func queueLiveSearch() {
+        searchTask?.cancel()
         let query = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !query.isEmpty else {
+        let requestID = UUID()
+        searchRequestID = requestID
+        searchError = nil
+        searchResults = []
+        guard query.count >= 2 else {
+            isSearching = false
+            return
+        }
+        isSearching = true
+        searchTask = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(300))
+            guard !Task.isCancelled, searchRequestID == requestID else { return }
+            await performSearch(query, requestID: requestID)
+        }
+    }
+
+    private func runSearch() {
+        searchTask?.cancel()
+        let query = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard query.count >= 2 else {
             searchResults = []
-            searchError = nil
+            searchError = query.isEmpty ? nil : "Nhập ít nhất 2 ký tự để tìm địa điểm."
+            isSearching = false
             return
         }
         let requestID = UUID()
         searchRequestID = requestID
         isSearching = true
         searchError = nil
-        Task { @MainActor in
-            let request = MKLocalSearch.Request()
-            request.naturalLanguageQuery = query
-            if let coordinate {
-                let region = MKCoordinateRegion(center: coordinate, span: MKCoordinateSpan(latitudeDelta: 0.18, longitudeDelta: 0.18))
-                request.region = region
-            }
-            do {
-                let response = try await MKLocalSearch(request: request).start()
-                guard searchRequestID == requestID, query == searchQuery.trimmingCharacters(in: .whitespacesAndNewlines) else { return }
-                searchResults = Array(response.mapItems.prefix(5))
-                if searchResults.isEmpty { searchError = "Không tìm thấy địa chỉ phù hợp." }
-            } catch {
-                guard searchRequestID == requestID else { return }
-                searchResults = []
-                searchError = "Chưa thể tìm địa chỉ. Kiểm tra kết nối rồi thử lại."
-            }
-            if searchRequestID == requestID { isSearching = false }
+        searchTask = Task { @MainActor in await performSearch(query, requestID: requestID) }
+    }
+
+    private func performSearch(_ query: String, requestID: UUID) async {
+        let request = MKLocalSearch.Request()
+        request.naturalLanguageQuery = query
+        request.resultTypes = [.address, .pointOfInterest]
+        let center = coordinate ?? env.locationService.lastOwnFix?.coordinate
+            ?? CLLocationCoordinate2D(latitude: 16.0, longitude: 106.0)
+        request.region = MKCoordinateRegion(center: center, span: MKCoordinateSpan(latitudeDelta: 0.18, longitudeDelta: 0.18))
+        do {
+            let response = try await MKLocalSearch(request: request).start()
+            guard !Task.isCancelled,
+                  searchRequestID == requestID,
+                  query == searchQuery.trimmingCharacters(in: .whitespacesAndNewlines) else { return }
+            searchResults = Array(response.mapItems.prefix(8))
+            if searchResults.isEmpty { searchError = "Không tìm thấy địa điểm phù hợp." }
+        } catch {
+            guard !Task.isCancelled, searchRequestID == requestID else { return }
+            searchResults = []
+            searchError = "Chưa thể tìm địa chỉ. Kiểm tra kết nối rồi thử lại."
         }
+        if searchRequestID == requestID { isSearching = false }
     }
 
     private func chooseSearchResult(_ item: MKMapItem) {

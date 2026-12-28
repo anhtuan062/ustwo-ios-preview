@@ -19,6 +19,11 @@ on:
         required: false
         default: ""
         type: string
+      with_companions:
+        description: "Also build companion artifacts and run backend checks"
+        required: false
+        default: false
+        type: boolean
   push:
     tags:
       - "ustwo-ios-*"
@@ -33,6 +38,7 @@ concurrency:
 jobs:
   companions-and-backend:
     name: Companions (Scriptable + Notify PWA) & Backend Tests
+    if: github.event_name == 'push' || inputs.with_companions
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:

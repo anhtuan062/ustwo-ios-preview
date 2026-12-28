@@ -475,7 +475,7 @@ public struct AlbumAndMemoryMapView: View {
                 )
             }
             VietnamMemoryPinsWebMapView(
-                googleMapsApiKey: env.googleMapsApiKey,
+                googleMapsApiKey: "",
                 pins: payloads
             ) { tappedId in
                 if let found = pins.first(where: { $0.id == tappedId }) {

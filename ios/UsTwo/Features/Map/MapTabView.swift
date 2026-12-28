@@ -222,7 +222,7 @@ public struct MapTabView: View {
         #endif
     }
 
-    // MARK: - Map Canvas (Google Maps / OSM Vietnam with Quần đảo Hoàng Sa & Trường Sa)
+    // MARK: - Map Canvas (OpenStreetMap/Esri with app-rendered Vietnamese island labels)
 
     @ViewBuilder
     private var mapCanvas: some View {
@@ -268,7 +268,9 @@ public struct MapTabView: View {
         }
 
         VietnamWebMapView(
-            googleMapsApiKey: env.googleMapsApiKey,
+            // Keep the Vietnam map provider (OSM tiles with the app's Vietnamese island labels)
+            // consistent even when a Google key has been configured for external directions.
+            googleMapsApiKey: "",
             ownPin: ownPin,
             partnerPin: partnerPin,
             savedPlaces: placePayloads,
