@@ -753,6 +753,8 @@ private struct MemoryPinSelectPhotosSheet: View {
     @State private var nextCursorMoment: MomentItem?
     @State private var checkpointPhotos: [PinDraftPhoto]
     @State private var previewLoadTask: Task<Void, Never>?
+    @State private var showConfirmPreview = false
+    @State private var confirmPreviewSelectedID: UUID?
     private let originalPhotoIDs: Set<UUID>
     private let columns = Array(repeating: GridItem(.flexible(), spacing: 5), count: 3)
 
@@ -774,7 +776,14 @@ private struct MemoryPinSelectPhotosSheet: View {
     private var pendingReselectCount: Int {
         draft.photos.filter { $0.state == .failed && $0.pickerItem == nil && $0.localIdentifier != nil }.count
     }
-    private var newlySelectedCount: Int { draft.photos.filter { $0.mediaId == nil || !originalPhotoIDs.contains($0.mediaId!) }.count }
+    private var newlySelectedPhotos: [PinDraftPhoto] {
+        let checkpointIDs = Set(checkpointPhotos.map(\.id))
+        let checkpointFailedIDs = Set(checkpointPhotos.filter { $0.state == .failed }.map(\.id))
+        return draft.photos.filter { photo in
+            !checkpointIDs.contains(photo.id) || (checkpointFailedIDs.contains(photo.id) && photo.state == .waiting)
+        }
+    }
+    private var newlySelectedCount: Int { newlySelectedPhotos.count }
 
     var body: some View {
         NavigationStack {
@@ -839,18 +848,28 @@ private struct MemoryPinSelectPhotosSheet: View {
                     }.padding(18)
                 }
 
-                HStack(spacing: 8) {
+                HStack(spacing: 12) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Đã chọn \(newlySelectedCount) mục").font(.subheadline.weight(.semibold))
+                        Text("Đã chọn \(newlySelectedCount) mục").font(.subheadline.weight(.semibold)).foregroundStyle(UsTwoPaperPalette.ink)
                         Text("\(draft.photos.count)/10 mục").font(.caption).foregroundStyle(UsTwoPaperPalette.secondary)
                     }
                     Spacer()
-                    Button("Thêm \(newlySelectedCount) mục") { onDone() }
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(newlySelectedCount > 0 ? UsTwoPaperPalette.wine : UsTwoPaperPalette.secondary)
-                        .disabled(newlySelectedCount == 0)
+                    Button {
+                        confirmPreviewSelectedID = newlySelectedPhotos.first?.id
+                        showConfirmPreview = true
+                    } label: {
+                        Text("Xem trước (\(newlySelectedCount))")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(UsTwoTheme.onAccent)
+                            .padding(.horizontal, 16)
+                            .frame(minHeight: 44)
+                            .background(UsTwoPaperPalette.wine, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .opacity(newlySelectedCount > 0 ? 1.0 : 0.45)
+                    }
+                    .buttonStyle(UsTwoTactileButtonStyle())
+                    .disabled(newlySelectedCount == 0)
                 }
-                .padding(.horizontal, 16).padding(.vertical, 12)
+                .padding(.horizontal, 16).padding(.vertical, 10)
                 .background(UsTwoPaperPalette.background)
                 .overlay(alignment: .top) { Divider().overlay(UsTwoPaperPalette.divider) }
             }
@@ -862,6 +881,18 @@ private struct MemoryPinSelectPhotosSheet: View {
                 }
             }
             .usTwoModalChrome()
+            .sheet(isPresented: $showConfirmPreview) {
+                MemoryPinConfirmPreviewSheet(
+                    draft: $draft,
+                    checkpointPhotoIDs: Set(checkpointPhotos.map(\.id)),
+                    initialPhotoID: confirmPreviewSelectedID,
+                    onBackToPicker: { showConfirmPreview = false },
+                    onConfirmUpload: {
+                        showConfirmPreview = false
+                        onDone()
+                    }
+                )
+            }
             .onChange(of: systemSelection) { _, selected in
                 guard !selected.isEmpty else { return }
                 var seenIdentifiers = Set(draft.photos.compactMap(\.localIdentifier))
@@ -895,7 +926,13 @@ private struct MemoryPinSelectPhotosSheet: View {
                         guard !Task.isCancelled else { break }
                         await loadPreview(for: item, photoId: photoId)
                     }
-                    if !Task.isCancelled { previewLoadTask = nil }
+                    if !Task.isCancelled {
+                        previewLoadTask = nil
+                        if !newlySelectedPhotos.isEmpty {
+                            confirmPreviewSelectedID = newlySelectedPhotos.first?.id
+                            showConfirmPreview = true
+                        }
+                    }
                 }
             }
             .onDisappear {
@@ -946,13 +983,21 @@ private struct MemoryPinSelectPhotosSheet: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
                         ForEach(Array(draft.photos.enumerated()), id: \.element.id) { index, photo in
-                            VStack(spacing: 4) {
-                                PinPhotoThumbnail(photo: photo, size: 76)
-                                    .overlay(RoundedRectangle(cornerRadius: 10).stroke(index == 0 ? UsTwoPaperPalette.wine : UsTwoPaperPalette.divider, lineWidth: 1.5))
-                                Text(photo.state == .failed ? "Cần chọn lại" : "\(index + 1)")
-                                    .font(.caption2.weight(.medium))
-                                    .foregroundStyle(photo.state == .failed ? UsTwoTheme.statusDanger : UsTwoPaperPalette.secondary)
+                            Button {
+                                confirmPreviewSelectedID = photo.id
+                                if newlySelectedPhotos.contains(where: { $0.id == photo.id }) {
+                                    showConfirmPreview = true
+                                }
+                            } label: {
+                                VStack(spacing: 4) {
+                                    PinPhotoThumbnail(photo: photo, size: 76)
+                                        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(index == 0 ? UsTwoPaperPalette.wine : UsTwoPaperPalette.divider, lineWidth: 1.5))
+                                    Text(photo.state == .failed ? "Cần chọn lại" : "\(index + 1)")
+                                        .font(.caption2.weight(.medium))
+                                        .foregroundStyle(photo.state == .failed ? UsTwoTheme.statusDanger : UsTwoPaperPalette.secondary)
+                                }
                             }
+                            .buttonStyle(.plain)
                             .accessibilityElement(children: .combine)
                             .accessibilityLabel("Mục \(index + 1), \(photo.mediaKind == "video" ? "video" : "ảnh")")
                         }
@@ -1017,6 +1062,260 @@ private struct MemoryPinSelectPhotosSheet: View {
             loadError = "Chưa tải thêm được Album. Lựa chọn hiện tại vẫn được giữ."
             hasMore = false
         }
+    }
+}
+
+private struct MemoryPinConfirmPreviewSheet: View {
+    @Environment(AppEnvironment.self) private var env
+    @Binding var draft: PinEditDraft
+    let checkpointPhotoIDs: Set<UUID>
+    let initialPhotoID: UUID?
+    let onBackToPicker: () -> Void
+    let onConfirmUpload: () -> Void
+
+    @State private var activeID: UUID?
+    @State private var fullImage: UIImage?
+    @State private var videoPlayer: AVPlayer?
+    @State private var tempVideoURL: URL?
+    @State private var isLoadingMedia = false
+    @State private var isMuted = false
+
+    private var pendingItems: [PinDraftPhoto] {
+        draft.photos.filter { !checkpointPhotoIDs.contains($0.id) }
+    }
+
+    private var currentItem: PinDraftPhoto? {
+        if let activeID, let found = pendingItems.first(where: { $0.id == activeID }) {
+            return found
+        }
+        return pendingItems.first
+    }
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 14) {
+                if let item = currentItem {
+                    mainPreviewStage(for: item)
+                        .padding(.horizontal, 16)
+                        .padding(.top, 10)
+
+                    if pendingItems.count > 1 {
+                        thumbnailStrip
+                    }
+
+                    Text(item.mediaKind == "video"
+                         ? "Video sẽ được cắt tối đa 15 giây đầu khi lưu vào địa điểm."
+                         : "Kiểm tra ảnh trước khi thêm vào địa điểm kỷ niệm.")
+                        .font(.footnote)
+                        .foregroundStyle(UsTwoPaperPalette.secondary)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 24)
+                } else {
+                    UsTwoEmptyStateView(
+                        icon: "photo.on.rectangle.angled",
+                        title: "Chưa có mục nào được chọn",
+                        subtitle: "Quay lại để chọn ảnh hoặc video muốn thêm vào địa điểm."
+                    )
+                }
+                Spacer(minLength: 0)
+            }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                HStack(spacing: 10) {
+                    UsTwoSecondaryButton("Chọn lại", minHeight: 50, action: onBackToPicker)
+                    UsTwoPrimaryButton(
+                        pendingItems.count > 1 ? "Xác nhận (\(pendingItems.count) mục)" : "Xác nhận thêm",
+                        systemImage: "checkmark",
+                        action: onConfirmUpload
+                    )
+                    .disabled(pendingItems.isEmpty)
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 10)
+                .padding(.bottom, 10)
+                .background(UsTwoPaperPalette.background)
+                .overlay(alignment: .top) { Divider().overlay(UsTwoPaperPalette.divider) }
+            }
+            .navigationTitle("Xem trước (\(pendingItems.count))")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Chọn lại", action: onBackToPicker)
+                        .foregroundStyle(UsTwoPaperPalette.wine)
+                }
+            }
+            .usTwoModalChrome()
+            .onAppear {
+                if activeID == nil {
+                    activeID = initialPhotoID ?? pendingItems.first?.id
+                }
+            }
+            .task(id: currentItem?.id) {
+                await loadFullPreview(for: currentItem)
+            }
+            .onDisappear { cleanPlayer() }
+        }
+        .presentationDetents([.large])
+        .presentationDragIndicator(.visible)
+    }
+
+    @ViewBuilder
+    private func mainPreviewStage(for item: PinDraftPhoto) -> some View {
+        ZStack(alignment: .bottomTrailing) {
+            if item.mediaKind == "video", let videoPlayer {
+                VideoPlayer(player: videoPlayer)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 340)
+                    .background(Color.black)
+
+                Button {
+                    isMuted.toggle()
+                    videoPlayer.isMuted = isMuted
+                } label: {
+                    Image(systemName: isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 40, height: 40)
+                        .background(.black.opacity(0.55), in: Circle())
+                }
+                .padding(12)
+                .accessibilityLabel(isMuted ? "Bật tiếng video" : "Tắt tiếng video")
+            } else if let fullImage {
+                Image(uiImage: fullImage)
+                    .resizable()
+                    .interpolation(.high)
+                    .scaledToFit()
+                    .frame(maxWidth: .infinity, maxHeight: 360)
+                    .background(UsTwoPaperPalette.controlSurface)
+            } else if let data = item.previewData, let thumb = UIImage(data: data) {
+                Image(uiImage: thumb)
+                    .resizable()
+                    .interpolation(.high)
+                    .scaledToFit()
+                    .frame(maxWidth: .infinity, maxHeight: 360)
+                    .background(UsTwoPaperPalette.controlSurface)
+                    .overlay {
+                        if isLoadingMedia {
+                            ProgressView()
+                                .tint(.white)
+                                .padding(12)
+                                .background(.black.opacity(0.45), in: Circle())
+                        }
+                    }
+            } else {
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .fill(UsTwoPaperPalette.controlSurface)
+                    .frame(maxWidth: .infinity, minHeight: 280)
+                    .overlay { ProgressView().tint(UsTwoPaperPalette.wine) }
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .stroke(UsTwoPaperPalette.divider, lineWidth: 1)
+        }
+    }
+
+    private var thumbnailStrip: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 10) {
+                ForEach(pendingItems) { item in
+                    let isSelected = item.id == currentItem?.id
+                    ZStack(alignment: .topTrailing) {
+                        Button {
+                            UsTwoHaptics.light()
+                            activeID = item.id
+                        } label: {
+                            PinPhotoThumbnail(photo: item, size: 68)
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                        .stroke(isSelected ? UsTwoPaperPalette.wine : UsTwoPaperPalette.divider, lineWidth: isSelected ? 2 : 1)
+                                )
+                        }
+                        .buttonStyle(.plain)
+
+                        Button {
+                            UsTwoHaptics.light()
+                            draft.photos.removeAll { $0.id == item.id }
+                            if activeID == item.id {
+                                activeID = pendingItems.first?.id
+                            }
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.system(size: 18, weight: .semibold))
+                                .foregroundStyle(.white, UsTwoTheme.statusDanger)
+                        }
+                        .offset(x: 6, y: -6)
+                        .accessibilityLabel("Bỏ mục này")
+                    }
+                    .padding(.top, 6)
+                }
+            }
+            .padding(.horizontal, 16)
+        }
+    }
+
+    @MainActor
+    private func loadFullPreview(for item: PinDraftPhoto?) async {
+        cleanPlayer()
+        fullImage = nil
+        guard let item else { return }
+        isLoadingMedia = true
+        defer { isLoadingMedia = false }
+
+        if item.mediaKind == "video" {
+            if let pickerItem = item.pickerItem {
+                if let picked = try? await pickerItem.loadTransferable(type: PinPickedVideoTransferable.self), !Task.isCancelled {
+                    tempVideoURL = picked.url
+                    let avPlayer = AVPlayer(url: picked.url)
+                    avPlayer.isMuted = isMuted
+                    videoPlayer = avPlayer
+                    avPlayer.play()
+                    return
+                }
+            } else if let mediaId = item.mediaId {
+                if let data = try? await env.gateway.fetchMediaData(mediaId: mediaId), !Task.isCancelled {
+                    let url = FileManager.default.temporaryDirectory
+                        .appendingPathComponent("ustwo_pin_confirm_\(mediaId.uuidString).mp4")
+                    if (try? data.write(to: url, options: .atomic)) != nil {
+                        tempVideoURL = url
+                        let avPlayer = AVPlayer(url: url)
+                        avPlayer.isMuted = isMuted
+                        videoPlayer = avPlayer
+                        avPlayer.play()
+                        return
+                    }
+                }
+            }
+        } else {
+            if let pickerItem = item.pickerItem {
+                if let raw = try? await pickerItem.loadTransferable(type: Data.self), !Task.isCancelled {
+                    let img = await Task.detached(priority: .utility) {
+                        CameraMediaProcessor.sanitizeAndCompress(imageData: raw).flatMap { UIImage(data: $0.fullJpegData) }
+                    }.value
+                    if !Task.isCancelled { fullImage = img }
+                    return
+                }
+            } else if let mediaId = item.mediaId {
+                if let cached = env.mediaCache[mediaId], let img = UIImage(data: cached) {
+                    fullImage = img
+                    return
+                }
+                if let data = try? await env.gateway.fetchMediaData(mediaId: mediaId), !Task.isCancelled, let img = UIImage(data: data) {
+                    env.mediaCache[mediaId] = data
+                    fullImage = img
+                    return
+                }
+            }
+        }
+    }
+
+    private func cleanPlayer() {
+        videoPlayer?.pause()
+        videoPlayer = nil
+        if let tempVideoURL {
+            try? FileManager.default.removeItem(at: tempVideoURL)
+        }
+        tempVideoURL = nil
     }
 }
 
@@ -1582,7 +1881,12 @@ struct MemoryPinDetailSheet: View {
                 } else {
                     detailFields
                 }
-                if let deleteError { Text(deleteError).font(.caption).foregroundStyle(UsTwoTheme.statusDanger) }
+                if let deleteError {
+                    Text(deleteError)
+                        .font(.caption)
+                        .foregroundStyle(UsTwoTheme.statusDanger)
+                        .padding(.horizontal, 16)
+                }
                 if !isEditing {
                     UsTwoPrimaryButton("Chỉ đường") { openInMaps() }
                         .padding(.horizontal, 16)
@@ -1598,14 +1902,14 @@ struct MemoryPinDetailSheet: View {
     private var detailPhotoStrip: some View {
         if !draft.photos.isEmpty {
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 7) {
+                HStack(spacing: 8) {
                     ForEach(Array(draft.photos.enumerated()), id: \.element.id) { index, photo in
                         Button {
                             selectedPhotoId = photo.id
                             Task { await loadPhoto(photo) }
                         } label: {
                             PinPhotoThumbnail(photo: photo, size: 64)
-                                .overlay(RoundedRectangle(cornerRadius: 10).stroke(photo.id == draft.photos.first?.id ? UsTwoPaperPalette.wine : .clear, lineWidth: 2))
+                                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(photo.id == currentPhoto?.id ? UsTwoPaperPalette.wine : .clear, lineWidth: 2))
                                 .overlay(alignment: .bottomTrailing) {
                                     if draft.photos.count > 1 {
                                         Text("\(index + 1)/\(draft.photos.count)")
@@ -1625,10 +1929,11 @@ struct MemoryPinDetailSheet: View {
                             .font(.title3.weight(.semibold))
                             .foregroundStyle(UsTwoPaperPalette.wine)
                             .frame(width: 64, height: 64)
-                            .overlay(RoundedRectangle(cornerRadius: 10).stroke(UsTwoPaperPalette.divider, style: StrokeStyle(lineWidth: 1, dash: [4])))
+                            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(UsTwoPaperPalette.divider, style: StrokeStyle(lineWidth: 1, dash: [4])))
                     }
                     .disabled(draft.photos.count >= 10)
                 }
+                .padding(.horizontal, 16)
             }
         }
     }
@@ -1741,8 +2046,14 @@ struct MemoryPinDetailSheet: View {
                 }
             }
             .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .stroke(UsTwoPaperPalette.divider, lineWidth: 1)
+            }
         }
         .buttonStyle(.plain)
+        .padding(.horizontal, 16)
+        .padding(.top, 8)
     }
 
     private var detailFields: some View {
@@ -1842,7 +2153,7 @@ struct MemoryPinDetailSheet: View {
                         .foregroundStyle(UsTwoPaperPalette.secondary)
                     }
                 }
-                .padding(12).background(UsTwoPaperPalette.controlSurface, in: RoundedRectangle(cornerRadius: 12))
+                .usTwoInputField()
                 ForEach(locationResults, id: \.self) { item in
                     Button {
                         locationGeneration = UUID()

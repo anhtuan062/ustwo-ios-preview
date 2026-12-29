@@ -27,6 +27,16 @@ private struct PendingAnniversaryUpload {
     let thumbnailData: Data
 }
 
+private struct AnniversaryMediaPreviewDraft: Identifiable {
+    let id = UUID()
+    let mediaKind: String
+    let mimeType: String
+    let mediaData: Data
+    let thumbnailData: Data
+    let videoPreviewURL: URL?
+    let durationSeconds: Double?
+}
+
 struct AnniversaryMediaGallerySheet: View {
     @Environment(AppEnvironment.self) private var env
     @Environment(\.dismiss) private var dismiss
@@ -41,7 +51,9 @@ struct AnniversaryMediaGallerySheet: View {
     @State private var removing: AnniversaryMediaAttachmentItem?
     @State private var isLoading = false
     @State private var needsReload = false
+    @State private var isPreparingPreview = false
     @State private var isAdding = false
+    @State private var previewDraft: AnniversaryMediaPreviewDraft?
     @State private var pendingUpload: PendingAnniversaryUpload?
     @State private var errorMessage: String?
 
@@ -64,48 +76,57 @@ struct AnniversaryMediaGallerySheet: View {
                     )
                     .frame(maxHeight: .infinity)
                 } else if !attachments.isEmpty {
-                    ScrollView {
-                        LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
+                    ScrollView(showsIndicators: false) {
+                        LazyVGrid(
+                            columns: [
+                                GridItem(.flexible(), spacing: 10),
+                                GridItem(.flexible(), spacing: 10)
+                            ],
+                            spacing: 10
+                        ) {
                             ForEach(attachments) { attachment in
                                 Button { selected = attachment } label: {
                                     AnniversaryMediaTile(attachment: attachment)
-                                        .aspectRatio(1, contentMode: .fit)
-                                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                                        .overlay(alignment: .topTrailing) {
-                                            Menu {
-                                                Button("Gỡ khỏi ngày kỷ niệm", systemImage: "trash", role: .destructive) { removing = attachment }
-                                            } label: {
-                                                Image(systemName: "ellipsis").font(.subheadline.weight(.bold)).foregroundStyle(.white)
-                                                    .frame(width: 36, height: 36).background(.black.opacity(0.45), in: Circle())
-                                                    .frame(width: 44, height: 44)
-                                                    .contentShape(Rectangle())
-                                            }
-                                            .accessibilityLabel("Tùy chọn media kỷ niệm")
-                                            .padding(4)
-                                        }
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(UsTwoTactileButtonStyle())
+                                .overlay(alignment: .topTrailing) {
+                                    Menu {
+                                        Button("Gỡ khỏi ngày kỷ niệm", systemImage: "trash", role: .destructive) { removing = attachment }
+                                    } label: {
+                                        Image(systemName: "ellipsis")
+                                            .font(.subheadline.weight(.bold))
+                                            .foregroundStyle(.white)
+                                            .frame(width: 34, height: 34)
+                                            .background(.black.opacity(0.48), in: Circle())
+                                            .frame(width: 44, height: 44)
+                                            .contentShape(Rectangle())
+                                    }
+                                    .accessibilityLabel("Tùy chọn media kỷ niệm")
+                                    .padding(2)
+                                }
                                 .accessibilityLabel(attachment.mediaKind == "video" ? "Mở video kỷ niệm" : "Mở ảnh kỷ niệm")
                             }
                         }
                         .padding(16)
                     }
+                } else {
+                    Spacer(minLength: 0)
                 }
 
                 VStack(spacing: 8) {
                     PhotosPicker(selection: $pickerItem, matching: .any(of: [.images, .videos]), preferredItemEncoding: .current) {
                         HStack(spacing: 8) {
-                            if isAdding { ProgressView().tint(UsTwoTheme.onAccent) }
+                            if isPreparingPreview || isAdding { ProgressView().tint(UsTwoTheme.onAccent) }
                             else { Image(systemName: "plus").font(.body.weight(.semibold)) }
-                            Text(isAdding ? "Đang tải lên…" : "Thêm ảnh hoặc video")
+                            Text(isPreparingPreview ? "Đang chuẩn bị xem trước…" : (isAdding ? "Đang tải lên…" : "Thêm ảnh hoặc video"))
                                 .font(.body.weight(.semibold))
                         }
                         .foregroundStyle(UsTwoTheme.onAccent)
                         .frame(maxWidth: .infinity, minHeight: 50)
                         .background(UsTwoTheme.accent, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                        .opacity((isAdding || attachments.count >= 20) ? 0.55 : 1.0)
+                        .opacity((isPreparingPreview || isAdding || attachments.count >= 20) ? 0.55 : 1.0)
                     }
-                    .disabled(isAdding || attachments.count >= 20)
+                    .disabled(isPreparingPreview || isAdding || attachments.count >= 20)
 
                     Text("Tối đa 20 mục · video dài hơn 15 giây được cắt còn 15 giây đầu")
                         .font(.caption).foregroundStyle(UsTwoTheme.textSecondary)
@@ -139,18 +160,21 @@ struct AnniversaryMediaGallerySheet: View {
             .task(id: env.realtime.refreshSequence) { await loadAttachments() }
             .onChange(of: pickerItem) { _, item in
                 guard let item else { return }
-                Task { await add(item) }
+                Task { await preparePreview(item) }
             }
             .onChange(of: env.couple?.id) { _, _ in
                 attachments = []
+                cleanupPreviewDraft()
                 pendingUpload = nil
                 dismiss()
             }
             .onChange(of: env.activeUserId) { _, _ in
                 attachments = []
+                cleanupPreviewDraft()
                 pendingUpload = nil
                 dismiss()
             }
+            .onDisappear { cleanupPreviewDraft() }
             .confirmationDialog("Gỡ media khỏi ngày kỷ niệm?", isPresented: Binding(
                 get: { removing != nil }, set: { if !$0 { removing = nil } }
             ), titleVisibility: .visible) {
@@ -161,6 +185,18 @@ struct AnniversaryMediaGallerySheet: View {
                 Button("Hủy", role: .cancel) { removing = nil }
             } message: {
                 Text("Media gốc trong Album vẫn được giữ lại.")
+            }
+            .sheet(item: $previewDraft) { draft in
+                AnniversaryMediaConfirmSheet(
+                    draft: draft,
+                    isUploading: isAdding,
+                    onCancel: {
+                        cleanupPreviewDraft()
+                    },
+                    onConfirm: {
+                        Task { await confirmAndUpload(draft) }
+                    }
+                )
             }
             .sheet(item: $selected) { attachment in
                 AnniversaryMediaViewer(attachment: attachment)
@@ -195,23 +231,23 @@ struct AnniversaryMediaGallerySheet: View {
     }
 
     @MainActor
-    private func add(_ item: PhotosPickerItem) async {
-        guard !isAdding, let coupleId = env.couple?.id, let userId = env.activeUserId else { return }
+    private func preparePreview(_ item: PhotosPickerItem) async {
+        guard !isPreparingPreview, !isAdding, let coupleId = env.couple?.id, let userId = env.activeUserId else { return }
         guard pendingUpload == nil else {
             errorMessage = "Hãy thử tải lên và gắn media đang chờ trước khi chọn mục khác."
             pickerItem = nil
             return
         }
-        isAdding = true
+        isPreparingPreview = true
         errorMessage = nil
-        defer { isAdding = false; pickerItem = nil }
+        defer { isPreparingPreview = false; pickerItem = nil }
         do {
             let isVideo = item.supportedContentTypes.contains(where: { $0.conforms(to: .movie) })
-            let mediaId: UUID
             let mediaData: Data
             let thumbnailData: Data
             let mimeType: String
             let durationSeconds: Double?
+            var previewURL: URL? = nil
             if isVideo {
                 guard let picked = try await item.loadTransferable(type: AnniversaryPickedVideo.self) else {
                     throw BackendError.forbidden("Không đọc được video đã chọn.")
@@ -224,6 +260,10 @@ struct AnniversaryMediaGallerySheet: View {
                 thumbnailData = processed.thumbnailJpegData
                 mimeType = "video/mp4"
                 durationSeconds = processed.durationSeconds
+                let tempURL = FileManager.default.temporaryDirectory
+                    .appendingPathComponent("ustwo_anniv_preview_\(UUID().uuidString).mp4")
+                try mediaData.write(to: tempURL, options: .atomic)
+                previewURL = tempURL
             } else {
                 guard let raw = try await item.loadTransferable(type: Data.self) else {
                     throw BackendError.forbidden("Không đọc hoặc xử lý được ảnh đã chọn.")
@@ -237,20 +277,54 @@ struct AnniversaryMediaGallerySheet: View {
                 mimeType = "image/jpeg"
                 durationSeconds = nil
             }
-            mediaId = try await env.gateway.reserveMemoryPinMedia(
-                coupleId: coupleId, mediaKind: isVideo ? "video" : "photo", mimeType: mimeType,
-                byteCount: Int64(mediaData.count), durationSeconds: durationSeconds
+            guard isCurrentContext(userId: userId, coupleId: coupleId) else {
+                if let previewURL { try? FileManager.default.removeItem(at: previewURL) }
+                return
+            }
+            cleanupPreviewDraft()
+            previewDraft = AnniversaryMediaPreviewDraft(
+                mediaKind: isVideo ? "video" : "photo",
+                mimeType: mimeType,
+                mediaData: mediaData,
+                thumbnailData: thumbnailData,
+                videoPreviewURL: previewURL,
+                durationSeconds: durationSeconds
+            )
+        } catch {
+            errorMessage = "Chưa đọc được ảnh hoặc video để xem trước: \(error.localizedDescription)"
+        }
+    }
+
+    @MainActor
+    private func confirmAndUpload(_ draft: AnniversaryMediaPreviewDraft) async {
+        guard !isAdding, let coupleId = env.couple?.id, let userId = env.activeUserId else { return }
+        isAdding = true
+        errorMessage = nil
+        defer { isAdding = false }
+        do {
+            let mediaId = try await env.gateway.reserveMemoryPinMedia(
+                coupleId: coupleId, mediaKind: draft.mediaKind, mimeType: draft.mimeType,
+                byteCount: Int64(draft.mediaData.count), durationSeconds: draft.durationSeconds
             )
             guard isCurrentContext(userId: userId, coupleId: coupleId) else { return }
             let pending = PendingAnniversaryUpload(
-                mediaId: mediaId, mediaKind: isVideo ? "video" : "photo", mimeType: mimeType,
-                mediaData: mediaData, thumbnailData: thumbnailData
+                mediaId: mediaId, mediaKind: draft.mediaKind, mimeType: draft.mimeType,
+                mediaData: draft.mediaData, thumbnailData: draft.thumbnailData
             )
             pendingUpload = pending
+            cleanupPreviewDraft()
             await uploadAndAttach(pending, expectedUserId: userId, expectedCoupleId: coupleId, alreadyWorking: true)
         } catch {
+            cleanupPreviewDraft()
             errorMessage = "Chưa thêm được ảnh hoặc video: \(error.localizedDescription)"
         }
+    }
+
+    private func cleanupPreviewDraft() {
+        if let url = previewDraft?.videoPreviewURL {
+            try? FileManager.default.removeItem(at: url)
+        }
+        previewDraft = nil
     }
 
     @MainActor
@@ -307,28 +381,35 @@ struct AnniversaryMediaGallerySheet: View {
 
     private func pendingUploadPreview(_ pending: PendingAnniversaryUpload) -> some View {
         HStack(spacing: 12) {
-            ZStack(alignment: .bottomTrailing) {
-                if let image = UIImage(data: pending.thumbnailData) {
-                    Image(uiImage: image)
-                        .resizable()
-                        .scaledToFill()
-                        .frame(width: 72, height: 72)
-                        .clipped()
-                } else {
-                    UsTwoTheme.surfaceElevated
-                        .frame(width: 72, height: 72)
-                        .overlay { ProgressView().tint(UsTwoTheme.accent) }
+            Color.clear
+                .frame(width: 72, height: 72)
+                .background(UsTwoTheme.surfaceElevated)
+                .overlay {
+                    if let image = UIImage(data: pending.thumbnailData) {
+                        Image(uiImage: image)
+                            .resizable()
+                            .interpolation(.high)
+                            .scaledToFill()
+                    } else {
+                        ProgressView().tint(UsTwoTheme.accent)
+                    }
                 }
-                if pending.mediaKind == "video" {
-                    Image(systemName: "play.fill")
-                        .font(.caption.weight(.bold))
-                        .foregroundStyle(.white)
-                        .padding(7)
-                        .background(.black.opacity(0.55), in: Circle())
-                        .padding(4)
+                .clipped()
+                .overlay(alignment: .bottomTrailing) {
+                    if pending.mediaKind == "video" {
+                        Image(systemName: "play.fill")
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(.white)
+                            .padding(6)
+                            .background(.black.opacity(0.55), in: Circle())
+                            .padding(4)
+                    }
                 }
-            }
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .stroke(UsTwoTheme.divider, lineWidth: 1)
+                }
 
             VStack(alignment: .leading, spacing: 4) {
                 Text(isAdding
@@ -357,33 +438,188 @@ private struct AnniversaryMediaTile: View {
     @State private var loadFailed = false
 
     var body: some View {
-        ZStack {
-            UsTwoTheme.surfaceElevated
-            if let imageData, let image = UIImage(data: imageData) {
-                Image(uiImage: image).resizable().scaledToFill()
-            } else if loadFailed {
-                Image(systemName: "photo.badge.exclamationmark").font(.title2).foregroundStyle(UsTwoTheme.textSecondary)
-            } else {
-                ProgressView().tint(UsTwoTheme.accent)
+        Color.clear
+            .aspectRatio(1, contentMode: .fit)
+            .background(UsTwoTheme.surfaceElevated)
+            .overlay {
+                if let imageData, let image = UIImage(data: imageData) {
+                    Image(uiImage: image)
+                        .resizable()
+                        .interpolation(.high)
+                        .scaledToFill()
+                } else if loadFailed {
+                    Image(systemName: "photo.badge.exclamationmark")
+                        .font(.title2)
+                        .foregroundStyle(UsTwoTheme.textSecondary)
+                } else {
+                    ProgressView().tint(UsTwoTheme.accent)
+                }
             }
-            if attachment.mediaKind == "video" {
-                Image(systemName: "play.fill").font(.title3.weight(.bold)).foregroundStyle(.white)
-                    .padding(13).background(.black.opacity(0.48), in: Circle())
+            .clipped()
+            .overlay {
+                if attachment.mediaKind == "video" {
+                    Image(systemName: "play.fill")
+                        .font(.title3.weight(.bold))
+                        .foregroundStyle(.white)
+                        .padding(12)
+                        .background(.black.opacity(0.50), in: Circle())
+                }
+            }
+            .overlay(alignment: .bottomLeading) {
+                if attachment.mediaKind == "video" {
+                    Label("Video", systemImage: "video.fill")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(.black.opacity(0.55), in: Capsule())
+                        .padding(8)
+                }
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .stroke(UsTwoTheme.divider, lineWidth: 1)
+            }
+            .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .task(id: attachment.mediaId) {
+                loadFailed = false
+                if let cached = env.mediaThumbnailCache[attachment.mediaId] {
+                    imageData = cached
+                    return
+                }
+                do {
+                    let data = try await env.gateway.fetchMediaThumbnailData(mediaId: attachment.mediaId)
+                    imageData = data
+                    env.mediaThumbnailCache[attachment.mediaId] = data
+                } catch { imageData = nil; loadFailed = true }
+            }
+    }
+}
+
+private struct AnniversaryMediaConfirmSheet: View {
+    let draft: AnniversaryMediaPreviewDraft
+    let isUploading: Bool
+    let onCancel: () -> Void
+    let onConfirm: () -> Void
+
+    @State private var player: AVPlayer?
+    @State private var isMuted = false
+
+    private var durationLabel: String? {
+        guard let seconds = draft.durationSeconds, seconds.isFinite, seconds > 0 else { return nil }
+        let total = max(1, Int(seconds.rounded()))
+        return String(format: "%d:%02d", total / 60, total % 60)
+    }
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 16) {
+                Spacer(minLength: 4)
+
+                Group {
+                    if draft.mediaKind == "video", let player {
+                        ZStack(alignment: .bottomTrailing) {
+                            VideoPlayer(player: player)
+                                .frame(maxWidth: .infinity)
+                                .frame(height: 360)
+
+                            HStack(spacing: 8) {
+                                if let durationLabel {
+                                    Text(durationLabel)
+                                        .font(.caption.weight(.semibold))
+                                        .monospacedDigit()
+                                        .foregroundStyle(.white)
+                                        .padding(.horizontal, 10)
+                                        .padding(.vertical, 6)
+                                        .background(.black.opacity(0.55), in: Capsule())
+                                }
+                                Button {
+                                    isMuted.toggle()
+                                    player.isMuted = isMuted
+                                } label: {
+                                    Image(systemName: isMuted ? "speaker.slash.fill" : "speaker.wave.2.fill")
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(.white)
+                                        .frame(width: 40, height: 40)
+                                        .background(.black.opacity(0.55), in: Circle())
+                                }
+                                .accessibilityLabel(isMuted ? "Bật tiếng video" : "Tắt tiếng video")
+                            }
+                            .padding(12)
+                        }
+                        .background(Color.black)
+                    } else if let image = UIImage(data: draft.mediaData) ?? UIImage(data: draft.thumbnailData) {
+                        Image(uiImage: image)
+                            .resizable()
+                            .interpolation(.high)
+                            .scaledToFit()
+                            .frame(maxWidth: .infinity, maxHeight: 400)
+                            .background(UsTwoTheme.surfaceElevated)
+                    } else {
+                        ProgressView()
+                            .tint(UsTwoTheme.accent)
+                            .frame(maxWidth: .infinity, minHeight: 240)
+                    }
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 16, style: .continuous)
+                        .stroke(UsTwoTheme.divider, lineWidth: 1)
+                }
+                .padding(.horizontal, 16)
+
+                Text(draft.mediaKind == "video"
+                     ? "Xem trước đoạn video (tối đa 15 giây đầu) trước khi lưu vào ngày kỷ niệm."
+                     : "Kiểm tra ảnh trước khi thêm vào ngày kỷ niệm này.")
+                    .font(.footnote)
+                    .foregroundStyle(UsTwoTheme.textSecondary)
+                    .multilineTextAlignment(.center)
+                    .padding(.horizontal, 24)
+
+                Spacer(minLength: 4)
+            }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                HStack(spacing: 10) {
+                    UsTwoSecondaryButton("Hủy", minHeight: 50, action: onCancel)
+                        .disabled(isUploading)
+                    UsTwoPrimaryButton("Tải lên kỷ niệm", systemImage: "arrow.up.circle.fill", isLoading: isUploading, action: onConfirm)
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 10)
+                .padding(.bottom, 10)
+                .background(UsTwoTheme.background)
+                .overlay(alignment: .top) { Divider().overlay(UsTwoTheme.divider) }
+            }
+            .navigationTitle(draft.mediaKind == "video" ? "Xem trước video" : "Xem trước ảnh")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Hủy", action: onCancel)
+                        .foregroundStyle(UsTwoTheme.accent)
+                        .disabled(isUploading)
+                }
+            }
+            .usTwoModalChrome()
+            .interactiveDismissDisabled(isUploading)
+            .onAppear {
+                if draft.mediaKind == "video", let url = draft.videoPreviewURL {
+                    let avPlayer = AVPlayer(url: url)
+                    avPlayer.isMuted = isMuted
+                    player = avPlayer
+                    avPlayer.play()
+                }
+            }
+            .onDisappear {
+                player?.pause()
+                player = nil
+                if let url = draft.videoPreviewURL {
+                    try? FileManager.default.removeItem(at: url)
+                }
             }
         }
-        .clipped()
-        .task(id: attachment.mediaId) {
-            loadFailed = false
-            if let cached = env.mediaThumbnailCache[attachment.mediaId] {
-                imageData = cached
-                return
-            }
-            do {
-                let data = try await env.gateway.fetchMediaThumbnailData(mediaId: attachment.mediaId)
-                imageData = data
-                env.mediaThumbnailCache[attachment.mediaId] = data
-            } catch { imageData = nil; loadFailed = true }
-        }
+        .presentationDetents([.large])
+        .presentationDragIndicator(.visible)
     }
 }
 

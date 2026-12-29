@@ -1075,19 +1075,29 @@ public struct HomeTabView: View {
             UsTwoHaptics.light()
             env.navigateToUs(.calendarAndLists)
         } label: {
-            HStack(spacing: 7) {
-                Text(homeMonthYearShortText(selectedCalendarDate))
-                    .font(.system(size: 14, weight: .semibold))
-                    .monospacedDigit()
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 10, weight: .bold))
+            HStack(alignment: .center, spacing: 8) {
+                Text("Lịch hai đứa")
+                    .font(UsTwoTheme.editorialTitle(calendarTitleFontSize))
+                    .foregroundStyle(UsTwoTheme.textPrimary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+
+                Spacer(minLength: 8)
+
+                HStack(spacing: 6) {
+                    Text(homeMonthYearShortText(selectedCalendarDate))
+                        .font(.system(size: 14, weight: .semibold))
+                        .monospacedDigit()
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 10, weight: .bold))
+                }
+                .foregroundStyle(UsTwoTheme.accent)
             }
-            .foregroundStyle(UsTwoTheme.accent)
             .frame(minHeight: 44)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Mở lịch chung tháng \(homeMonthYearShortText(selectedCalendarDate))")
+        .buttonStyle(UsTwoTactileButtonStyle())
+        .accessibilityLabel("Lịch hai đứa, mở lịch chung tháng \(homeMonthYearShortText(selectedCalendarDate))")
     }
 
     private var homeMiniCalendarWeekStrip: some View {
