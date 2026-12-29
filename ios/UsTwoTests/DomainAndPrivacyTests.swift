@@ -746,4 +746,46 @@ final class DomainAndPrivacyTests: XCTestCase {
             XCTFail("Expected .invalid date query for 29/02/2025")
         }
     }
+
+    func testMomentReplyPayloadEncodeParseAndDisplayText() throws {
+        let momentId = UUID()
+        let mediaId = UUID()
+        let senderId = UUID()
+
+        let encodedPhoto = MomentReplyPayload.encode(
+            momentId: momentId,
+            mediaId: mediaId,
+            isVideo: false,
+            momentSenderId: senderId,
+            replyText: "Ảnh này đẹp quá [nhớ Đà Lạt]!\nHôm nào đi lại nhé ❤️"
+        )
+        let parsedPhoto = try XCTUnwrap(MomentReplyPayload.parse(encodedPhoto))
+        XCTAssertEqual(parsedPhoto.momentId, momentId)
+        XCTAssertEqual(parsedPhoto.mediaId, mediaId)
+        XCTAssertFalse(parsedPhoto.isVideo)
+        XCTAssertEqual(parsedPhoto.momentSenderId, senderId)
+        XCTAssertEqual(parsedPhoto.replyText, "Ảnh này đẹp quá [nhớ Đà Lạt]!\nHôm nào đi lại nhé ❤️")
+        XCTAssertEqual(MomentReplyPayload.displayText(from: encodedPhoto), parsedPhoto.replyText)
+
+        let encodedVideo = MomentReplyPayload.encode(
+            momentId: momentId,
+            mediaId: mediaId,
+            isVideo: true,
+            momentSenderId: nil,
+            replyText: "Video cưng xỉu"
+        )
+        let parsedVideo = try XCTUnwrap(MomentReplyPayload.parse(encodedVideo))
+        XCTAssertTrue(parsedVideo.isVideo)
+        XCTAssertNil(parsedVideo.momentSenderId)
+        XCTAssertEqual(parsedVideo.replyText, "Video cưng xỉu")
+
+        // Plain text and malformed tags must safely pass through without crashing or stripping
+        XCTAssertNil(MomentReplyPayload.parse("Tin nhắn bình thường"))
+        XCTAssertEqual(MomentReplyPayload.displayText(from: "Tin nhắn bình thường"), "Tin nhắn bình thường")
+        XCTAssertNil(MomentReplyPayload.parse("[moment_reply:v1:not-a-uuid:also-bad:photo]hello"))
+        XCTAssertEqual(
+            MomentReplyPayload.displayText(from: "[moment_reply:v1:not-a-uuid:also-bad:photo]hello"),
+            "[moment_reply:v1:not-a-uuid:also-bad:photo]hello"
+        )
+    }
 }

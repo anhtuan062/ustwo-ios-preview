@@ -777,7 +777,7 @@ public struct ChatTabView: View {
         guard !query.isEmpty else { return [] }
         return env.messages.compactMap { msg in
             guard msg.recalledAt == nil else { return nil }
-            let body = msg.body ?? ""
+            let body = MomentReplyPayload.displayText(from: msg.body) ?? ""
             return body.localizedCaseInsensitiveContains(query) ? msg.id : nil
         }
     }
@@ -1361,7 +1361,7 @@ public struct ChatTabView: View {
         let current = pinned[safeIdx]
         let senderLabel = current.senderId == env.activeUserId ? env.selfDisplayLabel : env.partnerDisplayLabel
         let snippet: String = {
-            if let body = current.body, !body.isEmpty { return body }
+            if let body = MomentReplyPayload.displayText(from: current.body), !body.isEmpty { return body }
             if current.kind == "voice" { return "Tin nhắn thoại" }
             if current.kind == "sticker" { return "Nhãn dán" }
             return "Ảnh"
@@ -1555,9 +1555,17 @@ public struct ChatTabView: View {
                 }
 
                 VStack(alignment: isSelf ? .trailing : .leading, spacing: 3) {
+                    let momentReply = resolvedMomentReplyPayload(for: msg, replyTarget: replyTarget)
                     ZStack(alignment: isSelf ? .bottomLeading : .bottomTrailing) {
                         Group {
-                            if let target = replyTarget {
+                            if let momentReply {
+                                momentReplyBubble(
+                                    msg,
+                                    payload: momentReply,
+                                    isSelf: isSelf,
+                                    isLastInGroup: isLastInGroup
+                                )
+                            } else if let target = replyTarget {
                                 let isBorderlessSticker = msg.kind == "sticker" && msg.recalledAt == nil && !msg.isOneTime
                                 let isReplyMediaCard = (msg.kind == "photo" || msg.kind == "moment" || msg.kind == "video")
                                     && msg.recalledAt == nil && !msg.isOneTime && msg.mediaId != nil
@@ -1790,8 +1798,16 @@ public struct ChatTabView: View {
 
                             // 2. Spotlighted Real Message Bubble / Photo in crisp focus aligned to sender side
                             VStack(alignment: horizontalAlign, spacing: 4) {
+                                let momentReply = resolvedMomentReplyPayload(for: msg, replyTarget: replyTarget)
                                 Group {
-                                    if let target = replyTarget {
+                                    if let momentReply {
+                                        momentReplyBubble(
+                                            msg,
+                                            payload: momentReply,
+                                            isSelf: isSelf,
+                                            isLastInGroup: true
+                                        )
+                                    } else if let target = replyTarget {
                                         let isReplyMediaCard = (msg.kind == "photo" || msg.kind == "moment" || msg.kind == "video")
                                             && msg.recalledAt == nil && !msg.isOneTime && msg.mediaId != nil
                                         VStack(alignment: isSelf ? .trailing : .leading, spacing: 4) {
@@ -1844,10 +1860,10 @@ public struct ChatTabView: View {
                                     Task { await togglePin(msg) }
                                 }
 
-                                if let body = msg.body, !body.isEmpty {
+                                if let copyableText = MomentReplyPayload.displayText(from: msg.body), !copyableText.isEmpty {
                                     Divider().overlay(UsTwoTheme.divider)
                                     overlayActionButton(title: "Sao chép", icon: "doc.on.doc") {
-                                        UIPasteboard.general.string = body
+                                        UIPasteboard.general.string = copyableText
                                         UsTwoHaptics.success()
                                         actionOverlayMessage = nil
                                         showTransientToast("Đã sao chép tin nhắn")
@@ -1906,8 +1922,9 @@ public struct ChatTabView: View {
     private func replyPreviewSnippet(for target: ChatMessageItem) -> String {
         if target.recalledAt != nil { return "Tin nhắn đã thu hồi" }
         if target.isOneTime { return "Ảnh chỉ xem 1 lần" }
-        if let body = target.body?.trimmingCharacters(in: .whitespacesAndNewlines), !body.isEmpty {
-            return body
+        if let cleanBody = MomentReplyPayload.displayText(from: target.body)?
+            .trimmingCharacters(in: .whitespacesAndNewlines), !cleanBody.isEmpty {
+            return cleanBody
         }
         switch target.kind {
         case "voice": return "Tin nhắn thoại"
@@ -1918,9 +1935,234 @@ public struct ChatTabView: View {
         }
     }
 
+    private func isMomentReplyTarget(_ msg: ChatMessageItem) -> Bool {
+        msg.momentId != nil
+            || msg.kind == "moment"
+            || msg.clientMessageId.hasPrefix("moment-ref:")
+            || msg.clientMessageId.hasPrefix("moment-linked:")
+    }
+
+    private func isVideoMomentReference(_ msg: ChatMessageItem) -> Bool {
+        if msg.kind == "video" { return true }
+        if let mid = msg.momentId,
+           let moment = env.moments.first(where: { $0.id == mid }) {
+            return moment.isVideoMedia
+        }
+        if let mediaId = msg.mediaId,
+           let moment = env.moments.first(where: { $0.mediaId == mediaId }) {
+            return moment.isVideoMedia
+        }
+        return false
+    }
+
+    private func resolvedMomentReplyPayload(
+        for msg: ChatMessageItem,
+        replyTarget: ChatMessageItem?
+    ) -> MomentReplyPayload? {
+        guard msg.recalledAt == nil, !msg.isOneTime, msg.kind == "text" else { return nil }
+        if let parsed = MomentReplyPayload.parse(msg.body) {
+            return parsed
+        }
+        if let target = replyTarget,
+           target.recalledAt == nil,
+           !target.isOneTime,
+           isMomentReplyTarget(target),
+           let mediaId = target.mediaId {
+            let replyText = MomentReplyPayload.displayText(from: msg.body) ?? ""
+            return MomentReplyPayload(
+                momentId: target.momentId ?? target.id,
+                mediaId: mediaId,
+                isVideo: isVideoMomentReference(target),
+                momentSenderId: target.senderId,
+                replyText: replyText
+            )
+        }
+        return nil
+    }
+
+    private func momentReplyHeaderLabel(for payload: MomentReplyPayload, isSelf: Bool) -> String {
+        let liveMoment = env.moments.first(where: { $0.id == payload.momentId })
+        let ownerId = payload.momentSenderId ?? liveMoment?.senderId
+        let isOwnMoment = ownerId != nil && ownerId == env.activeUserId
+        if isSelf {
+            if isOwnMoment {
+                return "Bạn đã trả lời khoảnh khắc của mình"
+            }
+            return "Bạn đã trả lời khoảnh khắc của \(env.partnerDisplayLabel)"
+        } else {
+            if isOwnMoment {
+                return "\(env.partnerDisplayLabel) đã trả lời khoảnh khắc của bạn"
+            }
+            return "\(env.partnerDisplayLabel) đã trả lời khoảnh khắc của mình"
+        }
+    }
+
+    /// Facebook Messenger story-reply style card:
+    /// header label -> vertical rounded photo/video thumbnail with outer accent rail -> reply bubble attached below.
+    private func momentReplyBubble(
+        _ msg: ChatMessageItem,
+        payload: MomentReplyPayload,
+        isSelf: Bool,
+        isLastInGroup: Bool
+    ) -> some View {
+        let liveMoment = env.moments.first(where: { $0.id == payload.momentId })
+        let isVideo = payload.isVideo || (liveMoment?.isVideoMedia == true)
+        let isMomentRecalled = liveMoment?.recalledAt != nil
+        let momentCaption = StyledCaption.parse(liveMoment?.caption)?.text
+        let replyText = payload.replyText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let isEmojiReply = isPureShortEmoji(replyText)
+        let cardWidth: CGFloat = 114
+        let cardHeight: CGFloat = 152
+
+        return VStack(alignment: isSelf ? .trailing : .leading, spacing: 5) {
+            HStack(spacing: 4) {
+                Image(systemName: isVideo ? "video.fill" : "photo.fill")
+                    .font(.system(size: 9.5, weight: .semibold))
+                Text(momentReplyHeaderLabel(for: payload, isSelf: isSelf))
+                    .font(.system(size: 11.5, weight: .medium))
+                    .lineLimit(1)
+            }
+            .foregroundStyle(UsTwoTheme.textSecondary)
+            .padding(.horizontal, 4)
+
+            HStack(alignment: .center, spacing: 8) {
+                if !isSelf {
+                    Capsule()
+                        .fill(UsTwoTheme.accent.opacity(0.45))
+                        .frame(width: 3, height: isMomentRecalled ? 56 : cardHeight - 10)
+                }
+
+                if isMomentRecalled {
+                    VStack(spacing: 6) {
+                        Image(systemName: "photo.slash")
+                            .font(.system(size: 18, weight: .medium))
+                            .foregroundStyle(UsTwoTheme.textSecondary)
+                        Text("Khoảnh khắc đã gỡ")
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(UsTwoTheme.textSecondary)
+                            .multilineTextAlignment(.center)
+                    }
+                    .frame(width: cardWidth, height: 74)
+                    .background(UsTwoTheme.quoteSurface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .stroke(UsTwoTheme.divider, lineWidth: 0.8)
+                    )
+                } else {
+                    ZStack(alignment: .topLeading) {
+                        ChatMediaThumbnailView(
+                            mediaId: payload.mediaId,
+                            width: cardWidth,
+                            height: cardHeight,
+                            adaptAspectRatio: false,
+                            isVideo: isVideo
+                        ) { data in
+                            if isComposerFocused {
+                                dismissChatKeyboard()
+                            } else {
+                                fullScreenImageData = data
+                            }
+                        }
+                        .task(id: payload.mediaId) {
+                            if let localThumb = liveMoment?.localThumbnailData,
+                               env.mediaThumbnailCache[payload.mediaId] == nil {
+                                env.mediaThumbnailCache[payload.mediaId] = localThumb
+                            }
+                        }
+
+                        if isVideo {
+                            HStack(spacing: 3) {
+                                Image(systemName: "video.fill")
+                                    .font(.system(size: 9, weight: .semibold))
+                                if let dur = liveMoment?.durationSeconds, dur > 0 {
+                                    Text(formatDuration(max(1, dur.rounded())))
+                                        .font(.system(size: 10, weight: .semibold))
+                                        .monospacedDigit()
+                                } else {
+                                    Text("Video")
+                                        .font(.system(size: 10, weight: .semibold))
+                                }
+                            }
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 3)
+                            .background(.black.opacity(0.55), in: Capsule())
+                            .padding(7)
+                            .allowsHitTesting(false)
+                        }
+
+                        if let momentCaption, !momentCaption.isEmpty {
+                            VStack {
+                                Spacer()
+                                Text(momentCaption)
+                                    .font(.system(size: 10.5, weight: .medium))
+                                    .foregroundStyle(.white)
+                                    .lineLimit(1)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 6)
+                                    .background(
+                                        LinearGradient(
+                                            colors: [.clear, .black.opacity(0.62)],
+                                            startPoint: .top,
+                                            endPoint: .bottom
+                                        )
+                                    )
+                            }
+                            .frame(width: cardWidth, height: cardHeight)
+                            .allowsHitTesting(false)
+                        }
+                    }
+                    .frame(width: cardWidth, height: cardHeight)
+                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .stroke(UsTwoTheme.divider.opacity(0.9), lineWidth: 0.8)
+                    )
+                    .shadow(color: .black.opacity(0.08), radius: 5, y: 2)
+                }
+
+                if isSelf {
+                    Capsule()
+                        .fill(UsTwoTheme.accent.opacity(0.45))
+                        .frame(width: 3, height: isMomentRecalled ? 56 : cardHeight - 10)
+                }
+            }
+
+            if !replyText.isEmpty {
+                if isEmojiReply {
+                    Text(replyText)
+                        .font(.system(size: 38))
+                        .padding(.horizontal, 4)
+                } else {
+                    Text(replyText)
+                        .font(.system(size: 16))
+                        .lineSpacing(2)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+                        .background(isSelf ? UsTwoTheme.accent : UsTwoTheme.bubbleIncoming)
+                        .foregroundStyle(isSelf ? UsTwoTheme.onAccent : UsTwoTheme.textPrimary)
+                        .clipShape(
+                            UnevenRoundedRectangle(
+                                topLeadingRadius: 18,
+                                bottomLeadingRadius: isSelf ? 18 : (isLastInGroup ? 4 : 18),
+                                bottomTrailingRadius: isSelf ? (isLastInGroup ? 4 : 18) : 18,
+                                topTrailingRadius: 18,
+                                style: .continuous
+                            )
+                        )
+                }
+            }
+        }
+        .frame(maxWidth: 262, alignment: isSelf ? .trailing : .leading)
+    }
+
     private func attachedQuoteHeader(target: ChatMessageItem) -> some View {
         let senderLabel = target.senderId == env.activeUserId ? env.selfDisplayLabel : env.partnerDisplayLabel
         let snippet = replyPreviewSnippet(for: target)
+        let embeddedMomentPayload = target.recalledAt == nil && !target.isOneTime ? MomentReplyPayload.parse(target.body) : nil
+        let thumbMediaId = (target.recalledAt == nil && !target.isOneTime) ? (target.mediaId ?? embeddedMomentPayload?.mediaId) : nil
+        let thumbIsVideo = isVideoMomentReference(target) || (embeddedMomentPayload?.isVideo == true)
 
         return HStack(spacing: 9) {
             Capsule()
@@ -1928,8 +2170,8 @@ public struct ChatTabView: View {
                 .frame(width: 2.5, height: 38)
 
             // Never leak thumbnail for recalled or one-time media!
-            if target.recalledAt == nil && !target.isOneTime, let mediaId = target.mediaId {
-                ChatMediaThumbnailView(mediaId: mediaId, width: 42, height: 42, isVideo: target.kind == "video") { _ in }
+            if let mediaId = thumbMediaId {
+                ChatMediaThumbnailView(mediaId: mediaId, width: 42, height: 42, isVideo: thumbIsVideo) { _ in }
                     .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                     .allowsHitTesting(false)
             }
@@ -2068,7 +2310,7 @@ public struct ChatTabView: View {
                 }
             }
         } else {
-            Text(msg.body ?? "")
+            Text(MomentReplyPayload.displayText(from: msg.body) ?? "")
                 .font(.system(size: 16))
                 .lineSpacing(2)
         }
@@ -2177,25 +2419,45 @@ public struct ChatTabView: View {
             Divider().overlay(UsTwoTheme.divider)
 
             if let reply = env.replyingToMessage {
+                let isMomentReply = isMomentReplyTarget(reply)
+                let replyIsVideo = isVideoMomentReference(reply)
                 let senderLabel = reply.senderId == env.activeUserId ? env.selfDisplayLabel : env.partnerDisplayLabel
+                let replyHeader: String = {
+                    if isMomentReply {
+                        return reply.senderId == env.activeUserId
+                            ? "Đang trả lời khoảnh khắc của bạn"
+                            : "Đang trả lời khoảnh khắc của \(senderLabel)"
+                    }
+                    return "Đang trả lời \(senderLabel)"
+                }()
+                let replyMomentPayload = (reply.recalledAt == nil && !reply.isOneTime) ? MomentReplyPayload.parse(reply.body) : nil
+                let replyThumbMediaId = (reply.recalledAt == nil && !reply.isOneTime) ? (reply.mediaId ?? replyMomentPayload?.mediaId) : nil
+                let replyThumbIsVideo = replyIsVideo || (replyMomentPayload?.isVideo == true)
                 HStack(spacing: 10) {
                     Capsule()
                         .fill(UsTwoTheme.accent)
-                        .frame(width: 3, height: 34)
+                        .frame(width: 3, height: isMomentReply ? 44 : 34)
 
-                    if reply.recalledAt == nil && !reply.isOneTime, let mediaId = reply.mediaId,
-                       reply.kind == "photo" || reply.kind == "video" || reply.kind == "moment" {
-                        ChatMediaThumbnailView(mediaId: mediaId, width: 34, height: 34, isVideo: reply.kind == "video") { _ in }
-                            .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    if let mediaId = replyThumbMediaId,
+                       isMomentReply || reply.kind == "photo" || reply.kind == "video" || replyMomentPayload != nil {
+                        ChatMediaThumbnailView(
+                            mediaId: mediaId,
+                            width: isMomentReply ? 36 : 34,
+                            height: isMomentReply ? 46 : 34,
+                            isVideo: replyThumbIsVideo
+                        ) { _ in }
+                            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                             .allowsHitTesting(false)
                     }
 
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Đang trả lời \(senderLabel)")
+                        Text(replyHeader)
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(UsTwoTheme.accent)
                             .lineLimit(1)
-                        Text(replyPreviewSnippet(for: reply))
+                        Text(isMomentReply && replyPreviewSnippet(for: reply) == "Khoảnh khắc"
+                             ? (replyIsVideo ? "Khoảnh khắc video" : "Khoảnh khắc ảnh")
+                             : replyPreviewSnippet(for: reply))
                             .font(.caption)
                             .foregroundStyle(UsTwoTheme.textSecondary)
                             .lineLimit(1)
@@ -2908,11 +3170,23 @@ public struct ChatTabView: View {
         // Synthetic moment references ("moment-ref:...") have no row in public.messages -> avoid FK violation.
         // Also never attach a reply FK to an unconfirmed local optimistic/failed message.
         let isSyntheticMomentRef = replyMsg?.clientMessageId.hasPrefix("moment-ref:") == true
+            || replyMsg?.clientMessageId.hasPrefix("moment-linked:") == true
         let isConfirmedReply = replyMsg.map {
             $0.deliveryState != .pending && $0.deliveryState != .sending && $0.deliveryState != .failed
         } ?? false
         let replyId: UUID? = (isSyntheticMomentRef || !isConfirmedReply) ? nil : replyMsg?.id
         let text: String = {
+            if let ref = replyMsg,
+               isMomentReplyTarget(ref),
+               let mediaId = ref.mediaId {
+                return MomentReplyPayload.encode(
+                    momentId: ref.momentId ?? ref.id,
+                    mediaId: mediaId,
+                    isVideo: isVideoMomentReference(ref),
+                    momentSenderId: ref.senderId,
+                    replyText: rawText
+                )
+            }
             guard isSyntheticMomentRef, let ref = replyMsg else { return rawText }
             let cleanTitle = StyledCaption.parse(ref.body)?.text ?? ref.body ?? "Khoảnh khắc"
             if cleanTitle != "Khoảnh khắc" && !cleanTitle.isEmpty {
@@ -3329,17 +3603,19 @@ public struct ChatTabView: View {
 
                     if let reply = env.replyingToMessage {
                         HStack(spacing: 8) {
-                            Image(systemName: "arrowshape.turn.up.left")
-                                .foregroundStyle(UsTwoTheme.accent)
+                            if reply.recalledAt == nil && !reply.isOneTime, let mediaId = reply.mediaId {
+                                ChatMediaThumbnailView(mediaId: mediaId, width: 32, height: 38, isVideo: isVideoMomentReference(reply)) { _ in }
+                                    .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                                    .allowsHitTesting(false)
+                            } else {
+                                Image(systemName: "arrowshape.turn.up.left")
+                                    .foregroundStyle(UsTwoTheme.accent)
+                            }
                             VStack(alignment: .leading, spacing: 2) {
                                 Text("Đang trả lời \(reply.senderId == env.activeUserId ? env.selfDisplayLabel : env.partnerDisplayLabel)")
                                     .font(.caption.weight(.semibold))
                                     .foregroundStyle(UsTwoTheme.accent)
-                                Text(reply.recalledAt != nil
-                                     ? "Tin nhắn đã được thu hồi"
-                                     : (reply.isOneTime
-                                        ? "Ảnh xem một lần"
-                                        : (reply.body ?? (reply.kind == "photo" ? "Ảnh" : (reply.kind == "voice" ? "Tin nhắn thoại" : "Tin nhắn")))))
+                                Text(replyPreviewSnippet(for: reply))
                                     .font(.caption)
                                     .foregroundStyle(UsTwoTheme.textSecondary)
                                     .lineLimit(1)
@@ -3353,6 +3629,7 @@ public struct ChatTabView: View {
                             .accessibilityLabel("Bỏ liên kết trả lời")
                         }
                         .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
                         .background(UsTwoTheme.quoteSurface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                     }
 

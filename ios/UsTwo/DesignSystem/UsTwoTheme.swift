@@ -259,6 +259,78 @@ public struct StyledCaption {
     }
 }
 
+/// Lossless, zero-migration structured payload for replying to a Moment in Chat
+/// (Messenger story-reply style: carries Moment ID, media ID, media kind, and Moment owner ID).
+public struct MomentReplyPayload: Equatable, Sendable {
+    public let momentId: UUID
+    public let mediaId: UUID
+    public let isVideo: Bool
+    public let momentSenderId: UUID?
+    public let replyText: String
+
+    private static let prefix = "[moment_reply:"
+
+    public init(
+        momentId: UUID,
+        mediaId: UUID,
+        isVideo: Bool,
+        momentSenderId: UUID?,
+        replyText: String
+    ) {
+        self.momentId = momentId
+        self.mediaId = mediaId
+        self.isVideo = isVideo
+        self.momentSenderId = momentSenderId
+        self.replyText = replyText
+    }
+
+    public static func encode(
+        momentId: UUID,
+        mediaId: UUID,
+        isVideo: Bool,
+        momentSenderId: UUID?,
+        replyText: String
+    ) -> String {
+        let kindToken = isVideo ? "video" : "photo"
+        let senderToken = momentSenderId?.uuidString.lowercased() ?? "-"
+        return "[moment_reply:v1:\(momentId.uuidString.lowercased()):\(mediaId.uuidString.lowercased()):\(kindToken):\(senderToken)]\(replyText)"
+    }
+
+    public static func parse(_ raw: String?) -> MomentReplyPayload? {
+        guard let raw, raw.hasPrefix(prefix), let closeIdx = raw.firstIndex(of: "]") else {
+            return nil
+        }
+        let metaStart = raw.index(raw.startIndex, offsetBy: prefix.count)
+        let meta = String(raw[metaStart..<closeIdx])
+        let parts = meta.split(separator: ":", omittingEmptySubsequences: false).map(String.init)
+        guard parts.count >= 4,
+              parts[0] == "v1",
+              let momentId = UUID(uuidString: parts[1]),
+              let mediaId = UUID(uuidString: parts[2]) else {
+            return nil
+        }
+        let isVideo = parts[3].lowercased() == "video"
+        let senderId: UUID? = (parts.count >= 5 && parts[4] != "-") ? UUID(uuidString: parts[4]) : nil
+        let text = String(raw[raw.index(after: closeIdx)...])
+        return MomentReplyPayload(
+            momentId: momentId,
+            mediaId: mediaId,
+            isVideo: isVideo,
+            momentSenderId: senderId,
+            replyText: text
+        )
+    }
+
+    /// Returns clean user-visible text with the structured header stripped when present.
+    public static func displayText(from raw: String?) -> String? {
+        guard let raw else { return nil }
+        if let parsed = parse(raw) {
+            return parsed.replyText
+        }
+        return raw
+    }
+}
+
 /// Reliable global keyboard dismissal helper for real iPhone devices (multiline TextFields, TabViews).
 @MainActor
 public enum UsTwoKeyboard {

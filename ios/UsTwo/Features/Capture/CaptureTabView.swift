@@ -1523,13 +1523,16 @@ public struct CaptureTabView: View {
         defer { isSendingReply = false }
 
         let replyTargetMsgId = await env.resolveLinkedMessageId(for: moment)
-        let messageBody: String = {
-            if replyTargetMsgId != nil { return trimmed }
-            if let cap = StyledCaption.parse(moment.caption)?.text, !cap.isEmpty {
-                return "Trả lời khoảnh khắc \"\(cap)\": \(trimmed)"
-            }
-            return "Trả lời khoảnh khắc lúc \(formatTimeHHmm(moment.createdAt)): \(trimmed)"
-        }()
+        if let thumb = moment.localThumbnailData, env.mediaThumbnailCache[moment.mediaId] == nil {
+            env.mediaThumbnailCache[moment.mediaId] = thumb
+        }
+        let messageBody = MomentReplyPayload.encode(
+            momentId: moment.id,
+            mediaId: moment.mediaId,
+            isVideo: moment.isVideoMedia,
+            momentSenderId: moment.senderId,
+            replyText: trimmed
+        )
 
         let outbox = env.syncEngine.enqueueMessage(
             coupleId: couple.id,
