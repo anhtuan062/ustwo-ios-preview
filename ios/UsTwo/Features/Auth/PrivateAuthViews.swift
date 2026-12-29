@@ -152,6 +152,13 @@ public struct LoginView: View {
                 }
                 AuthPassword(label: "Mật khẩu", mode: .password, value: $password) { startLogin() }
                 AuthFeedback(message: error ?? env.authNotice, success: error == nil && env.authNotice?.hasPrefix("Đã cập nhật") == true)
+                if env.pendingInvitationID != nil {
+                    AuthSecondary(title: "Hủy lời mời đang chờ") {
+                        env.pendingInvitationID = nil
+                        env.authNotice = nil
+                        error = nil
+                    }
+                }
                 AuthSecondary(title: "Quên mật khẩu?") { recovery = true }
                     .frame(maxWidth: .infinity, alignment: .trailing)
                 UsTwoPrimaryButton("Đăng nhập", isLoading: working) { startLogin() }
@@ -381,6 +388,7 @@ struct InvitePartnerView: View {
                 if changing { AuthSecondary(title: "Hủy đổi email") { changing = false } }
             }
             AuthFeedback(message: error ?? env.authNotice)
+            AuthSecondary(title: "Kiểm tra lại") { run { await env.refreshOnboarding() } }.disabled(busy)
             AuthSecondary(title: "Đăng xuất") { Task { await env.signOut() } }.disabled(busy)
         }
         .task(id: phase) {
@@ -483,6 +491,7 @@ public struct PairConfirmationView: View {
                         subtitle: "Mỗi người phải xác nhận kết nối lại. Dữ liệu cũ vẫn theo quyền của phiên bản ghép trước.")
                     UsTwoPrimaryButton(couple.partnerConfirmed ? "Đồng ý kết nối lại" : "Yêu cầu kết nối lại", isLoading: busy) { decide(true) }
                     if couple.partnerConfirmed { AuthSecondary(title: "Từ chối kết nối lại") { reject = true } }
+                    AuthSecondary(title: "Kiểm tra lại") { run { await env.refreshOnboarding() } }.disabled(busy)
                 default:
                     PairIdentity(couple: couple)
                     AuthHeading(title: "Ghép đôi với \(couple.partnerDisplayName)?", subtitle: "Hãy kiểm tra đúng người trước khi xác nhận.")
@@ -493,9 +502,11 @@ public struct PairConfirmationView: View {
                     UsTwoPrimaryButton("Xác nhận ghép đôi", isLoading: busy) { decide(true) }
                         .disabled(!(1...60).contains(displayName.trimmingCharacters(in: .whitespacesAndNewlines).count))
                     AuthSecondary(title: "Không phải người này") { reject = true }
+                    AuthSecondary(title: "Kiểm tra lại") { run { await env.refreshOnboarding() } }.disabled(busy)
                 }
             }
             AuthFeedback(message: error ?? env.authNotice)
+            AuthSecondary(title: "Kiểm tra lại") { run { await env.refreshOnboarding() } }.disabled(busy)
             AuthSecondary(title: "Đăng xuất") { Task { await env.signOut() } }.disabled(busy)
         }
         .onAppear { displayName = env.couple?.selfDisplayName ?? "" }
@@ -576,17 +587,32 @@ struct CoupleFirstSetupView: View {
             PhotosPicker(selection: $cover, matching: .images) { Text(cover == nil ? "Chọn ảnh bìa chung" : "Đổi ảnh bìa đã chọn") }
                 .frame(minHeight: 44)
             AuthFeedback(message: error)
+            if error != nil {
+                AuthSecondary(title: "Tải lại bản mới") {
+                    Task {
+                        busy = true
+                        defer { busy = false }
+                        await env.refreshOnboarding()
+                        syncSetupFieldsFromCouple()
+                        error = nil
+                    }
+                }.disabled(busy)
+            }
             UsTwoPrimaryButton("Lưu và bắt đầu", isLoading: busy) { complete(save: true) }
                 .disabled(busy)
             AuthSecondary(title: "Để sau") { complete(save: false) }.disabled(busy)
         }
         .onAppear {
-            guard let c = env.couple else { return }
-            name = c.relationshipName
-            label = c.dayCounterLabel
-            hasDate = c.startDate != nil
-            date = c.startDate ?? env.clock.now
+            syncSetupFieldsFromCouple()
         }
+    }
+
+    private func syncSetupFieldsFromCouple() {
+        guard let c = env.couple else { return }
+        name = c.relationshipName
+        label = c.dayCounterLabel
+        hasDate = c.startDate != nil
+        date = c.startDate ?? env.clock.now
     }
 
     private func complete(save: Bool) {

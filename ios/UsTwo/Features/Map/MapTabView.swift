@@ -1,5 +1,4 @@
 import CoreLocation
-import MapKit
 import SwiftUI
 import UIKit
 
@@ -8,12 +7,6 @@ public struct MapTabView: View {
     @Environment(AppEnvironment.self) private var env
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var cameraPosition: MapCameraPosition = .region(
-        MKCoordinateRegion(
-            center: CLLocationCoordinate2D(latitude: 14.0583, longitude: 108.2772),
-            span: MKCoordinateSpan(latitudeDelta: 9, longitudeDelta: 12)
-        )
-    )
     @State private var hasCenteredInitially = false
     @State private var hasUserSelectedFocus = false
     @State private var initialOwnPinWasCentered = false
@@ -101,7 +94,10 @@ public struct MapTabView: View {
             }
             .toolbar(.hidden, for: .navigationBar)
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                bottomPartnerSheet
+                TimelineView(.periodic(from: .now, by: 30)) { timeline in
+                    let _ = timeline.date
+                    bottomPartnerSheet
+                }
             }
             .sheet(isPresented: $showSavedPlaces, onDismiss: {
                 Task { await loadSavedPlaces() }
@@ -142,6 +138,12 @@ public struct MapTabView: View {
                 selectedSavedPlaceAddressRequestID = UUID()
                 resolvedPartnerAddress = nil
                 lastGeocodedPartnerLocation = nil
+                hasCenteredInitially = false
+                hasUserSelectedFocus = false
+                initialOwnPinWasCentered = false
+                initialPartnerPinWasCentered = false
+                focusTarget = .both
+                isExploringMap = false
                 guard env.authRoute == .ready else { return }
                 Task { await loadSavedPlaces() }
             }
@@ -512,6 +514,21 @@ public struct MapTabView: View {
                                         .foregroundStyle(MapDesignTokens.primary)
                                         .frame(maxWidth: .infinity, minHeight: 44)
                                 }
+                                if isOwn {
+                                    Button(action: openSettings) {
+                                        Text("Mở Cài đặt")
+                                            .font(.system(size: 16, weight: .semibold))
+                                            .foregroundStyle(MapDesignTokens.primary)
+                                            .frame(maxWidth: .infinity, minHeight: 48)
+                                            .contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(UsTwoTactileButtonStyle())
+                                    .padding(.top, 8)
+                                    .overlay(alignment: .top) {
+                                        Rectangle().fill(MapDesignTokens.divider).frame(height: 0.7)
+                                    }
+                                    .accessibilityLabel("Mở cài đặt UsTwo")
+                                }
                                 if canRoute {
                                     Button {
                                         openDirectionsToCurrentPartner()
@@ -730,19 +747,6 @@ public struct MapTabView: View {
         } else {
             infoRow(icon: "clock", title: "Lần gửi gần nhất", value: "Chưa đồng bộ")
         }
-        Button(action: openSettings) {
-            Text("Mở Cài đặt")
-                .font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(MapDesignTokens.primary)
-                .frame(maxWidth: .infinity, minHeight: 48)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(UsTwoTactileButtonStyle())
-        .padding(.top, 8)
-        .overlay(alignment: .top) {
-            Rectangle().fill(MapDesignTokens.divider).frame(height: 0.7)
-        }
-        .accessibilityLabel("Mở cài đặt UsTwo")
     }
 
     private func savedPlaceDetailPanel(_ place: SavedPlaceItem) -> some View {
@@ -811,6 +815,16 @@ public struct MapTabView: View {
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(MapDesignTokens.primary)
                 .frame(minHeight: 44)
+            Button {
+                mapStyleError = nil
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(MapDesignTokens.secondary)
+                    .frame(width: 32, height: 44)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Đóng thông báo lỗi vệ tinh")
         }
         .padding(.horizontal, 18)
         .frame(minHeight: 46)
@@ -1007,6 +1021,11 @@ public struct MapTabView: View {
         guard !isRefreshingNow else { return }
         isRefreshingNow = true
         defer { isRefreshingNow = false }
+        #if !USTWO_PREVIEW
+        if !env.locationService.hasConfirmedShareWithPartner {
+            await env.locationService.ensureDefaultSharingOnMapOpen()
+        }
+        #endif
         env.locationService.requestLocationRefresh()
         await env.locationService.refreshPartnerLocation()
         await resolvePartnerAddressIfNeeded(for: env.locationService.partnerLocation)
@@ -1077,20 +1096,18 @@ public struct MapTabView: View {
             return matchedName
         }
         if let label = p.placeLabel?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !label.isEmpty {
+           !label.isEmpty,
+           !label.contains(",") {
+            let normLabel = label.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: Locale(identifier: "vi_VN"))
+            let adminPrefixes = ["phuong ", "xa ", "thi tran ", "quan ", "huyen ", "thanh pho ", "tinh ", "tp "]
+            guard !adminPrefixes.contains(where: { normLabel.hasPrefix($0) }) else { return nil }
             if let addr = resolvedPartnerAddress?.trimmingCharacters(in: .whitespacesAndNewlines), !addr.isEmpty {
                 let normAddr = addr.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: Locale(identifier: "vi_VN"))
-                let labelParts = label.split(separator: ",").map {
-                    $0.trimmingCharacters(in: .whitespacesAndNewlines)
-                        .folding(options: [.diacriticInsensitive, .caseInsensitive], locale: Locale(identifier: "vi_VN"))
-                }.filter { !$0.isEmpty }
-                let overlapsGeocode = !labelParts.isEmpty && labelParts.allSatisfy { normAddr.contains($0) }
-                if !overlapsGeocode {
-                    return label
+                if normAddr.contains(normLabel) {
+                    return nil
                 }
-            } else if !label.contains(",") {
-                return label
             }
+            return label
         }
         return nil
     }
@@ -1125,7 +1142,7 @@ public struct MapTabView: View {
         guard let fix = env.locationService.lastOwnFix else { return nil }
         let age = env.clock.now.timeIntervalSince(fix.timestamp)
         guard age >= -60,
-              LocationPrivacyService.isValidCoordinate(fix.coordinate) else { return nil }
+              LocationPrivacyService.isValidFix(fix) else { return nil }
         return fix
         #endif
     }
@@ -1180,8 +1197,12 @@ public struct MapTabView: View {
             return panelWeather(isOwn: true)?.placeName
         }
         guard let partner, authorized, partner.precisionLevel == .precise else { return nil }
-        let address = resolvedPartnerAddress ?? partner.placeLabel
-        guard let address, !address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        let address = (resolvedPartnerAddress ?? partner.placeLabel)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let address, !address.isEmpty else { return nil }
+        let headerLine = partnerPlaceLine(partner: partner, authorized: authorized)
+        if headerLine.localizedCaseInsensitiveCompare(address) == .orderedSame && address.count <= 48 {
+            return nil
+        }
         if let matchedName = partnerSavedPlaceName(partner: partner, authorized: authorized),
            address.localizedCaseInsensitiveCompare(matchedName) == .orderedSame { return nil }
         return address
@@ -1333,13 +1354,6 @@ public struct MapTabView: View {
         setPanelCollapsed(false)
         isExploringMap = false
         recenterToken += 1
-        #if USTWO_PREVIEW
-        let span = max(0.004, min(0.03, place.radiusMeters / 70_000))
-        cameraPosition = .region(MKCoordinateRegion(
-            center: CLLocationCoordinate2D(latitude: place.latitude, longitude: place.longitude),
-            span: MKCoordinateSpan(latitudeDelta: span, longitudeDelta: span)
-        ))
-        #endif
     }
 
     private func resolveSelectedSavedPlaceAddress() {
@@ -1449,45 +1463,6 @@ public struct MapTabView: View {
         focusTarget = target
         recenterToken += 1
         isExploringMap = false
-        var coords: [CLLocationCoordinate2D] = []
-        if let own = permittedOwnFix {
-            if target == .own {
-                cameraPosition = .region(MKCoordinateRegion(
-                    center: own.coordinate,
-                    span: MKCoordinateSpan(latitudeDelta: 0.008, longitudeDelta: 0.008)
-                ))
-                return
-            }
-            coords.append(own.coordinate)
-        }
-        if let pCoord = validPartner {
-            if target == .partner {
-                cameraPosition = .region(MKCoordinateRegion(
-                    center: pCoord,
-                    span: MKCoordinateSpan(latitudeDelta: 0.008, longitudeDelta: 0.008)
-                ))
-                return
-            }
-            coords.append(pCoord)
-        }
-        guard !coords.isEmpty else { return }
-        if coords.count == 1 {
-            cameraPosition = .region(MKCoordinateRegion(
-                center: coords[0],
-                span: MKCoordinateSpan(latitudeDelta: 0.015, longitudeDelta: 0.015)
-            ))
-            return
-        }
-        let minLat = coords.map(\.latitude).min()!
-        let maxLat = coords.map(\.latitude).max()!
-        let minLng = coords.map(\.longitude).min()!
-        let maxLng = coords.map(\.longitude).max()!
-        let center = CLLocationCoordinate2D(latitude: (minLat + maxLat) / 2, longitude: (minLng + maxLng) / 2)
-        let span = MKCoordinateSpan(
-            latitudeDelta: max(0.018, (maxLat - minLat) * 2.5),
-            longitudeDelta: max(0.018, (maxLng - minLng) * 2.5)
-        )
-        cameraPosition = .region(MKCoordinateRegion(center: center, span: span))
     }
 }
 

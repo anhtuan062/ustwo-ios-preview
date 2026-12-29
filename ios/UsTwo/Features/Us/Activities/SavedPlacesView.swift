@@ -163,16 +163,9 @@ public struct SavedPlacesView: View {
                     address: addressText(for: place),
                     isHighlighted: highlightedPlaceID == place.id,
                     isDeleting: deletingIDs.contains(place.id),
-                    onTap: { openEditor(place) },
-                    onDelete: { requestDelete(place) }
+                    onTap: { openEditor(place) }
                 )
                 .id(place.id)
-                .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                    Button(role: .destructive) { requestDelete(place) } label: {
-                        Label("Xóa", systemImage: "trash")
-                    }
-                    .disabled(deletingIDs.contains(place.id))
-                }
             }
         }
     }
@@ -357,7 +350,11 @@ public struct SavedPlacesView: View {
             Task { @MainActor in
                 let address = await SavedPlaceAddressLookup.reverseGeocode(latitude: latitude, longitude: longitude)
                 guard addressKeyByID[id] == key else { return }
-                addressByID[id] = address
+                if let address {
+                    addressByID[id] = address
+                } else {
+                    addressKeyByID.removeValue(forKey: id)
+                }
                 resolvingAddressIDs.remove(id)
             }
         }
@@ -479,7 +476,6 @@ private struct SavedPlaceRow: View {
     let isHighlighted: Bool
     let isDeleting: Bool
     let onTap: () -> Void
-    let onDelete: () -> Void
     @ScaledMetric(relativeTo: .body) private var titleSize: CGFloat = 17
 
     var body: some View {
@@ -524,7 +520,7 @@ private struct SavedPlaceRow: View {
         .disabled(isDeleting)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(place.name), \(address), bán kính \(Int(place.radiusMeters)) mét")
-        .accessibilityHint("Chạm để chỉnh sửa. Vuốt sang trái để xóa.")
+        .accessibilityHint("Chạm để xem, chỉnh sửa hoặc xóa.")
     }
 }
 
@@ -540,7 +536,7 @@ enum SavedPlaceIconResolver {
         if contains(value, ["cong vien", "park"]) { return "leaf" }
         if contains(value, ["sieu thi", "market", "grocery"]) { return "cart" }
         if contains(value, ["gym", "the hinh", "fitness"]) { return "dumbbell" }
-        if contains(value, ["nha", "can ho", "home", "apartment"]) { return "house" }
+        if contains(value, ["phong tro", "nha tro", "tro", "ktx", "ky tuc xa", "nha", "can ho", "home", "apartment"]) { return "house" }
         return "mappin"
     }
 
@@ -627,6 +623,7 @@ private struct SavedPlaceEditorSheet: View {
     @State private var coordinate: CLLocationCoordinate2D?
     @State private var radius: Double
     @State private var address: String?
+    @State private var isResolvingAddress = false
     @State private var isChangingLocation = false
     @State private var searchQuery = ""
     @State private var searchResults: [MKMapItem] = []
@@ -744,13 +741,17 @@ private struct SavedPlaceEditorSheet: View {
 
                 SavedPlaceRadiusMap(
                     coordinate: coordinate,
+                    initialCenter: env.locationService.lastOwnFix?.coordinate,
                     title: trimmedName.isEmpty ? "Địa điểm" : trimmedName,
                     radius: radius,
                     googleMapsApiKey: "",
                     isSatellite: mapStylePreference == "satellite"
                 ) { selectedCoordinate in
+                    focusedField = nil
+                    UsTwoKeyboard.dismiss()
                     coordinate = selectedCoordinate
                     address = nil
+                    isResolvingAddress = false
                     locationKey = ""
                     isChangingLocation = false
                     searchQuery = ""
@@ -767,7 +768,7 @@ private struct SavedPlaceEditorSheet: View {
 
                 if let coordinate {
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(address ?? "Đang xác định địa chỉ…")
+                        Text(address ?? (isResolvingAddress ? "Đang xác định địa chỉ…" : "Chưa xác định được địa chỉ"))
                             .font(.system(size: 16, weight: .semibold))
                             .foregroundStyle(MapDesignTokens.text)
                             .lineLimit(2)
@@ -885,7 +886,7 @@ private struct SavedPlaceEditorSheet: View {
                 .font(.system(size: 20))
                 .foregroundStyle(MapDesignTokens.primary)
                 .accessibilityHidden(true)
-            Text(address ?? "Đang xác định địa chỉ…")
+            Text(address ?? (isResolvingAddress ? "Đang xác định địa chỉ…" : "Chưa xác định được địa chỉ"))
                 .font(.system(size: 15.5, weight: .medium))
                 .foregroundStyle(MapDesignTokens.text)
                 .lineLimit(2)
@@ -1170,7 +1171,14 @@ private struct SavedPlaceEditorSheet: View {
             return
         }
         coordinate = fix.coordinate
-        address = await SavedPlaceAddressLookup.reverseGeocode(latitude: fix.coordinate.latitude, longitude: fix.coordinate.longitude)
+        let fixedKey = "\(fix.coordinate.latitude),\(fix.coordinate.longitude)"
+        locationKey = fixedKey
+        isResolvingAddress = true
+        let resolved = await SavedPlaceAddressLookup.reverseGeocode(latitude: fix.coordinate.latitude, longitude: fix.coordinate.longitude)
+        if locationKey == fixedKey {
+            address = resolved
+            isResolvingAddress = false
+        }
         isChangingLocation = false
         searchQuery = ""
         searchResults = []
@@ -1203,10 +1211,12 @@ private struct SavedPlaceEditorSheet: View {
         let key = "\(coordinate.latitude),\(coordinate.longitude)"
         guard locationKey != key, address == nil else { return }
         locationKey = key
+        isResolvingAddress = true
         Task { @MainActor in
             let result = await SavedPlaceAddressLookup.reverseGeocode(latitude: coordinate.latitude, longitude: coordinate.longitude)
             guard locationKey == key, self.coordinateKey == key else { return }
             address = result
+            isResolvingAddress = false
         }
     }
 
@@ -1271,6 +1281,7 @@ private struct SavedPlaceEditorSheet: View {
 
 private struct SavedPlaceRadiusMap: View {
     let coordinate: CLLocationCoordinate2D?
+    let initialCenter: CLLocationCoordinate2D?
     let title: String
     let radius: Double
     let googleMapsApiKey: String
@@ -1299,6 +1310,8 @@ private struct SavedPlaceRadiusMap: View {
             fitSavedPlaces: coordinate != nil,
             isSatellite: isSatellite,
             selectedSavedPlaceID: coordinate == nil ? nil : "editor",
+            initialCameraCenter: coordinate ?? initialCenter,
+            initialCameraZoom: 15,
             recenterToken: recenterToken,
             visibleBottomInset: 0,
             onMapCoordinateSelected: { latitude, longitude in

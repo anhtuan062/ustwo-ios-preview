@@ -80,6 +80,8 @@ public struct HomeTabView: View {
         let symbolName: String
         let isSpecial: Bool
         var eventId: UUID? = nil
+        var subtitleSymbol: String? = nil
+        var isInProgress: Bool = false
     }
 
     public var body: some View {
@@ -264,6 +266,18 @@ public struct HomeTabView: View {
                 if env.couple != nil {
                     Task { await refreshDashboardData() }
                 }
+            }
+            .onChange(of: env.calendarEventsSnapshot) { _, snapshot in
+                guard let snapshot else { return }
+                let sorted = snapshot.sorted { $0.startsAt < $1.startsAt }
+                if sorted != upcomingEvents {
+                    upcomingEvents = sorted
+                    dashboardDataContextKey = homeContextKey
+                }
+            }
+            .onChange(of: env.realtime.refreshSequence) { _, _ in
+                guard env.selectedTab == .home, scenePhase == .active else { return }
+                Task { await refreshDashboardData() }
             }
             .task(id: homeDayTaskID) {
                 guard env.selectedTab == .home else { return }
@@ -473,26 +487,29 @@ public struct HomeTabView: View {
             }
             .shadow(color: Color(red: 0.45, green: 0.29, blue: 0.20).opacity(0.09), radius: 14, y: 6)
 
-            HStack(spacing: 0) {
-                homeWeatherColumn(
-                    title: "Bạn",
-                    weather: env.weatherService.current,
-                    isRefreshing: isRefreshingOwnWeather,
-                    placeholder: ownWeatherPlaceholder
-                )
-                Rectangle()
-                    .fill(UsTwoTheme.divider)
-                    .frame(width: 1, height: 48)
-                    .padding(.horizontal, 12)
-                    .accessibilityHidden(true)
-                homeWeatherColumn(
-                    title: "Người ấy",
-                    weather: env.weatherService.partnerCurrent,
-                    isRefreshing: isRefreshingPartnerWeather,
-                    placeholder: partnerWeatherPlaceholder
-                )
+            TimelineView(.periodic(from: .now, by: 60)) { timeline in
+                let _ = timeline.date
+                HStack(spacing: 0) {
+                    homeWeatherColumn(
+                        title: "Bạn",
+                        weather: env.weatherService.current,
+                        isRefreshing: isRefreshingOwnWeather,
+                        placeholder: ownWeatherPlaceholder
+                    )
+                    Rectangle()
+                        .fill(UsTwoTheme.divider)
+                        .frame(width: 1, height: 48)
+                        .padding(.horizontal, 12)
+                        .accessibilityHidden(true)
+                    homeWeatherColumn(
+                        title: "Người ấy",
+                        weather: env.weatherService.partnerCurrent,
+                        isRefreshing: isRefreshingPartnerWeather,
+                        placeholder: partnerWeatherPlaceholder
+                    )
+                }
+                .padding(.horizontal, 4)
             }
-            .padding(.horizontal, 4)
 
             if let safeDistance {
                 HStack(spacing: 7) {
@@ -792,7 +809,7 @@ public struct HomeTabView: View {
         let leadingBlanks = (cal.component(.weekday, from: interval.start) - cal.firstWeekday + 7) % 7
         let cellCount = ((leadingBlanks + dayRange.count + 6) / 7) * 7
         return (0..<cellCount).map { index in
-            guard index >= leadingBlanks else { return nil }
+            guard index >= leadingBlanks, index < leadingBlanks + dayRange.count else { return nil }
             return cal.date(byAdding: .day, value: index - leadingBlanks, to: interval.start)
         }
     }
@@ -959,7 +976,8 @@ public struct HomeTabView: View {
                     .lineLimit(1)
 
                 if !activity.subtitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    Label(activity.subtitle, systemImage: activity.isSpecial ? "calendar" : "mappin.and.ellipse")
+                    let subIcon = activity.subtitleSymbol ?? (activity.isSpecial ? "calendar" : "clock")
+                    Label(activity.subtitle, systemImage: subIcon)
                         .font(.caption2)
                         .foregroundStyle(UsTwoTheme.textSecondary)
                         .lineLimit(1)
@@ -1027,6 +1045,9 @@ public struct HomeTabView: View {
         }
 
         let time = formatTimeHHmm(activity.date)
+        if activity.isInProgress {
+            return "Đang diễn ra · \(time)"
+        }
         if activity.daysRemaining == 0 {
             return "Hôm nay · \(time)"
         }
@@ -1059,6 +1080,21 @@ public struct HomeTabView: View {
             .accessibilityHint("Mở lịch chung")
 
             Spacer(minLength: 4)
+
+            if !homeGregorianCal.isDate(selectedCalendarDate, inSameDayAs: env.clock.now) {
+                Button {
+                    selectHomeCalendarDate(env.clock.now)
+                } label: {
+                    Text("Hôm nay")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(UsTwoTheme.accent)
+                        .padding(.horizontal, 10)
+                        .frame(minHeight: 30)
+                        .background(UsTwoTheme.accentSoft, in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Quay về hôm nay")
+            }
 
             Button {
                 UsTwoHaptics.light()
@@ -1522,7 +1558,9 @@ public struct HomeTabView: View {
     // MARK: - 5. Latest Locket Moment Shortcut Card (Routes to Tab 3 Khoảnh khắc)
 
     private var latestMomentShortcutCard: some View {
-        let latest = env.partnerMoments.first ?? env.moments.first
+        let activePartner = env.partnerMoments.filter { $0.recalledAt == nil }
+        let activeAll = env.moments.filter { $0.recalledAt == nil }
+        let latest = activePartner.first ?? activeAll.first
 
         return Button {
             UsTwoHaptics.light()
@@ -1663,15 +1701,24 @@ public struct HomeTabView: View {
                 ))
                 continue
             }
-            guard ev.startsAt > env.clock.now else { continue }
+            let effectiveEnd = ev.endsAt ?? ev.startsAt
+            guard effectiveEnd > env.clock.now else { continue }
+            let isInProgress = ev.startsAt <= env.clock.now && effectiveEnd > env.clock.now
             let days = max(0, cal.dateComponents([.day], from: todayStart, to: cal.startOfDay(for: ev.startsAt)).day ?? 0)
-            let sub: String = {
-                if let place = ev.placeName?.trimmingCharacters(in: .whitespacesAndNewlines), !place.isEmpty {
-                    return "\(formatTimeHHmm(ev.startsAt)) · \(place)"
-                }
-                if let note = ev.notes?.trimmingCharacters(in: .whitespacesAndNewlines), !note.isEmpty { return note }
-                return formatTimeHHmm(ev.startsAt)
-            }()
+            let place = ev.placeName?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let note = ev.notes?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let sub: String
+            let subSymbol: String
+            if let place, !place.isEmpty {
+                sub = "\(formatTimeHHmm(ev.startsAt)) · \(place)"
+                subSymbol = "mappin.and.ellipse"
+            } else if let note, !note.isEmpty {
+                sub = note
+                subSymbol = "note.text"
+            } else {
+                sub = formatTimeHHmm(ev.startsAt)
+                subSymbol = "clock"
+            }
             results.append(CountdownItem(
                 id: "ev-\(ev.id.uuidString)",
                 title: ev.title,
@@ -1680,7 +1727,9 @@ public struct HomeTabView: View {
                 daysRemaining: days,
                 symbolName: "calendar",
                 isSpecial: false,
-                eventId: ev.id
+                eventId: ev.id,
+                subtitleSymbol: subSymbol,
+                isInProgress: isInProgress
             ))
         }
 
@@ -1714,10 +1763,11 @@ public struct HomeTabView: View {
             }
         }
 
-        if dashboardDataContextKey == contextKey,
-           upcomingEvents.isEmpty,
-           let cached = env.calendarEventsSnapshot {
+        if upcomingEvents.isEmpty,
+           let cached = env.calendarEventsSnapshot,
+           !cached.isEmpty {
             upcomingEvents = cached.sorted { $0.startsAt < $1.startsAt }
+            dashboardDataContextKey = contextKey
         }
 
         async let eventsTask = env.gateway.fetchCalendarEvents(coupleId: cid)
@@ -1835,8 +1885,16 @@ public struct HomeTabView: View {
         dashboardDataContextKey = homeContextKey
         calendarEditorContextKey = nil
         env.autoStatus.updateCalendarEvents(upcomingEvents)
-        selectedCalendarDate = ev.startsAt
-        displayedMonth = ev.startsAt
+        let focusDate: Date = {
+            if ev.eventKind == "anniversary" {
+                let cal = homeGregorianCal
+                return nextAnnualOccurrence(of: ev.startsAt, from: cal.startOfDay(for: env.clock.now), cal: cal) ?? ev.startsAt
+            }
+            return ev.startsAt
+        }()
+        selectedCalendarDate = focusDate
+        displayedMonth = focusDate
+        monthJumpDate = focusDate
 
         let msg: String
         if ev.eventKind == "anniversary" {
@@ -1968,14 +2026,6 @@ private struct HeroHeartConnectorShape: Shape {
         return path
     }
 
-    func leftConnectorPoint(in rect: CGRect, progress: CGFloat) -> CGPoint {
-        point(on: leftCurve(in: rect), progress: progress)
-    }
-
-    func rightConnectorPoint(in rect: CGRect, progress: CGFloat) -> CGPoint {
-        point(on: rightCurve(in: rect), progress: progress)
-    }
-
     private func leftCurve(in rect: CGRect) -> (start: CGPoint, control1: CGPoint, control2: CGPoint, end: CGPoint) {
         (
             CGPoint(x: max(8, rect.width * 0.18), y: rect.height * 0.50),
@@ -1991,30 +2041,6 @@ private struct HeroHeartConnectorShape: Shape {
             CGPoint(x: rect.width * 0.64, y: rect.height * 0.58),
             CGPoint(x: rect.width * 0.60, y: rect.height * 0.38),
             CGPoint(x: rect.width * 0.5 + 11, y: rect.height * 0.32)
-        )
-    }
-
-    private func point(
-        on curve: (start: CGPoint, control1: CGPoint, control2: CGPoint, end: CGPoint),
-        progress: CGFloat
-    ) -> CGPoint {
-        let t = min(1, max(0, progress))
-        let inverse = 1 - t
-        let inverseSquared = inverse * inverse
-        let tSquared = t * t
-        let startWeight = inverseSquared * inverse
-        let control1Weight = 3 * inverseSquared * t
-        let control2Weight = 3 * inverse * tSquared
-        let endWeight = tSquared * t
-        return CGPoint(
-            x: startWeight * curve.start.x
-                + control1Weight * curve.control1.x
-                + control2Weight * curve.control2.x
-                + endWeight * curve.end.x,
-            y: startWeight * curve.start.y
-                + control1Weight * curve.control1.y
-                + control2Weight * curve.control2.y
-                + endWeight * curve.end.y
         )
     }
 }
@@ -2063,11 +2089,11 @@ public struct MomentImageView: View {
         return env.mediaCache[moment.mediaId]
     }
 
-    private func ensureTempVideoURL(for data: Data) -> URL? {
+    nonisolated private static func writeTempVideoURL(mediaId: UUID, data: Data) -> URL? {
         let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("ustwo_media_\(moment.mediaId.uuidString.lowercased()).mp4")
+            .appendingPathComponent("ustwo_media_\(mediaId.uuidString.lowercased()).mp4")
         if !FileManager.default.fileExists(atPath: url.path) {
-            try? data.write(to: url, options: .atomic)
+            try? data.write(to: url, options: [.atomic, .completeFileProtection])
         }
         return FileManager.default.fileExists(atPath: url.path) ? url : nil
     }
@@ -2079,7 +2105,7 @@ public struct MomentImageView: View {
 
                 if let data = activeData {
                     if CameraMediaProcessor.isMP4VideoData(data) {
-                        let resolvedVideoURL = (loadedMediaId == moment.mediaId ? cachedVideoURL : nil) ?? ensureTempVideoURL(for: data)
+                        let resolvedVideoURL = (loadedMediaId == moment.mediaId ? cachedVideoURL : nil)
                         if autoplayVideo, let url = resolvedVideoURL {
                             ZStack(alignment: .topLeading) {
                                 SquareVideoLoopView(
@@ -2168,11 +2194,19 @@ public struct MomentImageView: View {
                                     .frame(width: geo.size.width, height: geo.size.height)
                             }
                         } else {
-                            Image(uiImage: uiImage)
-                                .resizable()
-                                .scaledToFill()
-                                .frame(width: geo.size.width, height: geo.size.height)
-                                .clipped()
+                            ZStack {
+                                Image(uiImage: uiImage)
+                                    .resizable()
+                                    .scaledToFill()
+                                    .frame(width: geo.size.width, height: geo.size.height)
+                                    .clipped()
+                                if moment.isVideoMedia && !autoplayVideo {
+                                    Image(systemName: "play.circle.fill")
+                                        .font(.system(size: min(32, max(18, geo.size.width * 0.34))))
+                                        .foregroundStyle(.white.opacity(0.92))
+                                        .shadow(color: .black.opacity(0.45), radius: 4, y: 2)
+                                }
+                            }
                         }
                     } else {
                         Image(systemName: "photo")
@@ -2190,28 +2224,34 @@ public struct MomentImageView: View {
                 }
 
                 if mediaLoadFailed {
-                    VStack {
-                        Spacer()
-                        HStack(spacing: 8) {
-                            Image(systemName: "exclamationmark.triangle")
-                                .font(.system(size: 12, weight: .semibold))
-                            Text("Không tải được khoảnh khắc")
-                                .font(.caption.weight(.medium))
-                                .lineLimit(1)
-                            Spacer(minLength: 4)
-                            Button("Thử lại") {
-                                UsTwoHaptics.light()
-                                retryAttempt &+= 1
+                    if geo.size.width >= 140 {
+                        VStack {
+                            Spacer()
+                            HStack(spacing: 8) {
+                                Image(systemName: "exclamationmark.triangle")
+                                    .font(.system(size: 12, weight: .semibold))
+                                Text("Không tải được khoảnh khắc")
+                                    .font(.caption.weight(.medium))
+                                    .lineLimit(1)
+                                Spacer(minLength: 4)
+                                Button("Thử lại") {
+                                    UsTwoHaptics.light()
+                                    retryAttempt &+= 1
+                                }
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.white)
                             }
-                            .font(.caption.weight(.semibold))
                             .foregroundStyle(.white)
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 9)
+                            .background(Color.black.opacity(0.68))
+                            .clipShape(Capsule())
+                            .padding(10)
                         }
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 11)
-                        .padding(.vertical, 9)
-                        .background(Color.black.opacity(0.68))
-                        .clipShape(Capsule())
-                        .padding(10)
+                    } else {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(UsTwoTheme.textSecondary)
                     }
                 }
             }
@@ -2241,6 +2281,16 @@ public struct MomentImageView: View {
             onLoadedChange?(false)
             if !allowsRemoteLoad {
                 loadedMediaId = expectedId
+                if let cached = moment.localThumbnailData ?? env.mediaThumbnailCache[expectedId] ?? env.mediaCache[expectedId] {
+                    loadedData = cached
+                    if CameraMediaProcessor.isMP4VideoData(cached) {
+                        let writtenURL = await Task.detached(priority: .utility) {
+                            Self.writeTempVideoURL(mediaId: expectedId, data: cached)
+                        }.value
+                        guard !Task.isCancelled, expectedId == moment.mediaId else { return }
+                        cachedVideoURL = writtenURL
+                    }
+                }
                 isMediaLoading = false
                 return
             }
@@ -2256,7 +2306,11 @@ public struct MomentImageView: View {
             loadedMediaId = expectedId
             loadedData = resolved
             if let data = resolved, CameraMediaProcessor.isMP4VideoData(data) {
-                cachedVideoURL = ensureTempVideoURL(for: data)
+                let writtenURL = await Task.detached(priority: .utility) {
+                    Self.writeTempVideoURL(mediaId: expectedId, data: data)
+                }.value
+                guard !Task.isCancelled, expectedId == moment.mediaId else { return }
+                cachedVideoURL = writtenURL
                 if !autoplayVideo {
                     let posterData = await Task.detached(priority: .utility) {
                         CameraMediaProcessor.extractVideoThumbnailData(fromMP4Data: data, maxDimension: 420)
@@ -2427,6 +2481,7 @@ public struct MomentFullScreenView: View {
                                         .allowsHitTesting(false)
                                 }
 
+                                if isChromeVisible {
                                 HStack(spacing: 10) {
                                     Button {
                                         videoSession.togglePlayback()
@@ -2476,12 +2531,17 @@ public struct MomentFullScreenView: View {
                                 .padding(.horizontal, 8)
                                 .background(.black.opacity(0.58), in: Capsule())
                                 .padding(12)
+                                .transition(.opacity)
+                                .onAppear {
+                                    if !isVideoScrubbing { videoScrubValue = videoSession.currentTime }
+                                }
                                 .onChange(of: videoScrubValue) { _, value in
-                                    if isVideoScrubbing { videoSession.updateScrubbing(to: value) }
+                                    if isVideoScrubbing { videoScrubValue = value; videoSession.updateScrubbing(to: value) }
                                 }
-                                .onChange(of: videoSession.currentTime) { _, value in
-                                    if !isVideoScrubbing { videoScrubValue = value }
                                 }
+                            }
+                            .onChange(of: videoSession.currentTime) { _, value in
+                                if !isVideoScrubbing { videoScrubValue = value }
                             }
                             .frame(width: proxy.size.width, height: proxy.size.height)
                         }
@@ -2593,7 +2653,7 @@ public struct MomentFullScreenView: View {
                 .simultaneousGesture(
                     DragGesture(minimumDistance: 45)
                         .onEnded { value in
-                            guard !isVideoMoment, !isVideoScrubbing else { return }
+                            guard !isVideoMoment, !isVideoScrubbing, zoomScale <= 1.05, fullResolutionData == nil else { return }
                             if abs(value.translation.width) > abs(value.translation.height) * 1.25 {
                                 stepMoment(direction: value.translation.width < 0 ? 1 : -1)
                             } else if value.translation.height > 110 {
@@ -2642,8 +2702,8 @@ public struct MomentFullScreenView: View {
                                         clientMessageId: "moment-linked:\(moment.id.uuidString.lowercased())",
                                         coupleId: moment.coupleId,
                                         senderId: moment.senderId,
-                                        kind: "moment",
-                                        body: cleanCaption?.isEmpty == false ? cleanCaption : "Khoảnh khắc",
+                                        kind: isVideoMoment ? "video" : "moment",
+                                        body: cleanCaption?.isEmpty == false ? cleanCaption : (isVideoMoment ? "Video khoảnh khắc" : "Khoảnh khắc"),
                                         mediaId: moment.mediaId,
                                         momentId: moment.id,
                                         replyToMessageId: nil,
@@ -3022,8 +3082,13 @@ struct HomeCalendarEventDetailSheet: View {
                         Label(dateText, systemImage: "calendar")
                         if isAnniversary {
                             Label("Lặp lại hằng năm", systemImage: "repeat")
-                            Label("Nhắc hằng năm lúc 9:00", systemImage: "bell")
-                                .foregroundStyle(UsTwoTheme.textSecondary)
+                            if anniversaryEventId != nil {
+                                Label("Nhắc hằng năm lúc 9:00", systemImage: "bell")
+                                    .foregroundStyle(UsTwoTheme.textSecondary)
+                            } else {
+                                Label("Mốc đặc biệt của hai bạn", systemImage: "sparkles")
+                                    .foregroundStyle(UsTwoTheme.textSecondary)
+                            }
                         } else {
                             Label(timeText, systemImage: "clock")
                             Label("Nhắc trước 15 phút & đúng giờ", systemImage: "bell")
@@ -3381,24 +3446,25 @@ private struct CoupleHeroEditSheet: View {
                 }
                 .frame(minHeight: 54)
 
-                compactRowDivider
+                if hasStartDate {
+                    compactRowDivider
 
-                HStack(spacing: 10) {
-                    compactRowIcon("calendar")
-                    Text("Ngày")
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle(UsTwoTheme.textPrimary)
-                        .lineLimit(1)
-                    Spacer(minLength: 4)
-                    DatePicker("Ngày bắt đầu", selection: $startDate, in: ...env.clock.now, displayedComponents: .date)
-                        .labelsHidden()
-                        .datePickerStyle(.compact)
-                        .disabled(!hasStartDate)
-                        .environment(\.calendar, coupleCalendar)
-                        .environment(\.timeZone, coupleCalendar.timeZone)
-                        .accessibilityLabel("Ngày bắt đầu")
+                    HStack(spacing: 10) {
+                        compactRowIcon("calendar")
+                        Text("Ngày")
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(UsTwoTheme.textPrimary)
+                            .lineLimit(1)
+                        Spacer(minLength: 4)
+                        DatePicker("Ngày bắt đầu", selection: $startDate, in: ...env.clock.now, displayedComponents: .date)
+                            .labelsHidden()
+                            .datePickerStyle(.compact)
+                            .environment(\.calendar, coupleCalendar)
+                            .environment(\.timeZone, coupleCalendar.timeZone)
+                            .accessibilityLabel("Ngày bắt đầu")
+                    }
+                    .frame(minHeight: 54)
                 }
-                .frame(minHeight: 54)
 
                 compactRowDivider
 
@@ -3417,12 +3483,8 @@ private struct CoupleHeroEditSheet: View {
                         .focused($focusedField, equals: .counterLabel)
                         .onSubmit { focusedField = nil }
                         .multilineTextAlignment(.trailing)
-                        .frame(maxWidth: 132)
+                        .frame(maxWidth: 146)
                         .accessibilityLabel("Nhãn bộ đếm")
-                    Image(systemName: "chevron.right")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(UsTwoTheme.textSecondary.opacity(0.75))
-                        .accessibilityHidden(true)
                 }
                 .frame(minHeight: 54)
 

@@ -7,6 +7,7 @@ import SwiftUI
 public struct PrivacySettingsView: View {
     @Environment(AppEnvironment.self) private var env
     @State private var syncError: String?
+    @State private var pendingFailedSettings: SharingSettingsDTO?
     @State private var isSavingSharing = false
     @State private var isUpdatingLock = false
 
@@ -173,12 +174,18 @@ public struct PrivacySettingsView: View {
     ) async {
         guard let cid = env.couple?.id else { return }
         var next = env.sharingSettings
+        if env.locationService.hasConfirmedShareWithPartner {
+            next.locationMode = env.locationService.sharingMode
+            next.locationPrecision = env.locationService.precision
+        }
         mutate(&next)
         env.sharingSettings = next
         isSavingSharing = true
         defer { isSavingSharing = false }
         do {
             _ = try await env.gateway.updateSharingSettings(coupleId: cid, settings: next)
+            env.locationService.syncBaseSharingSettings(next)
+            pendingFailedSettings = nil
             syncError = nil
             if !next.allowWidgetPhotos {
                 env.widgetStore.wipeAll()
@@ -186,8 +193,9 @@ public struct PrivacySettingsView: View {
             env.updateWidgetSnapshot()
             UsTwoHaptics.light()
         } catch {
-            // Rollback cleanly to the server-confirmed value when save fails
+            // Rollback cleanly to the server-confirmed value while keeping user's intended toggle for "Thử lại"
             env.sharingSettings = previous
+            pendingFailedSettings = next
             syncError = "Chưa đồng bộ thay đổi quyền riêng tư: \(error.localizedDescription)"
         }
     }
@@ -196,9 +204,20 @@ public struct PrivacySettingsView: View {
         guard let cid = env.couple?.id else { return }
         isSavingSharing = true
         defer { isSavingSharing = false }
+        var next = pendingFailedSettings ?? env.sharingSettings
+        if env.locationService.hasConfirmedShareWithPartner {
+            next.locationMode = env.locationService.sharingMode
+            next.locationPrecision = env.locationService.precision
+        }
         do {
-            _ = try await env.gateway.updateSharingSettings(coupleId: cid, settings: env.sharingSettings)
+            _ = try await env.gateway.updateSharingSettings(coupleId: cid, settings: next)
+            env.sharingSettings = next
+            env.locationService.syncBaseSharingSettings(next)
+            pendingFailedSettings = nil
             syncError = nil
+            if !next.allowWidgetPhotos {
+                env.widgetStore.wipeAll()
+            }
             env.updateWidgetSnapshot()
             UsTwoHaptics.light()
         } catch {

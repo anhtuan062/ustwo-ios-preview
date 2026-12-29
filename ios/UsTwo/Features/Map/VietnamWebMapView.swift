@@ -78,6 +78,8 @@ public struct VietnamWebMapView: UIViewRepresentable {
     let isSatellite: Bool
     let selectedSavedPlaceID: String?
     let focusTarget: FocusTarget
+    let initialCameraCenter: CLLocationCoordinate2D?
+    let initialCameraZoom: Double
     let recenterToken: Int
     let reloadToken: Int
     let visibleBottomInset: Double
@@ -100,6 +102,8 @@ public struct VietnamWebMapView: UIViewRepresentable {
         isSatellite: Bool = false,
         selectedSavedPlaceID: String? = nil,
         focusTarget: FocusTarget = .both,
+        initialCameraCenter: CLLocationCoordinate2D? = nil,
+        initialCameraZoom: Double = 15,
         recenterToken: Int,
         reloadToken: Int = 0,
         visibleBottomInset: Double = 180,
@@ -121,6 +125,8 @@ public struct VietnamWebMapView: UIViewRepresentable {
         self.isSatellite = isSatellite
         self.selectedSavedPlaceID = selectedSavedPlaceID
         self.focusTarget = focusTarget
+        self.initialCameraCenter = initialCameraCenter
+        self.initialCameraZoom = initialCameraZoom
         self.recenterToken = recenterToken
         self.reloadToken = reloadToken
         self.visibleBottomInset = visibleBottomInset
@@ -185,6 +191,9 @@ public struct VietnamWebMapView: UIViewRepresentable {
         let partnerAvatarChanged = !context.coordinator.hasAvatarSnapshot
             || context.coordinator.lastPartnerPinPresent != (partnerPin != nil)
             || context.coordinator.lastPartnerAvatar != partnerPin?.avatarBase64
+        let effectiveCameraSnapshot: [String: Double]? = context.coordinator.lastCameraSnapshot ?? initialCameraCenter.map {
+            ["latitude": $0.latitude, "longitude": $0.longitude, "zoom": initialCameraZoom]
+        }
         let payload = Self.encodeStateJSON(
             own: ownPin,
             partner: partnerPin,
@@ -196,7 +205,7 @@ public struct VietnamWebMapView: UIViewRepresentable {
             focusTarget: focusTarget,
             shouldRecenter: shouldRecenter,
             visibleBottomInset: visibleBottomInset,
-            cameraSnapshot: context.coordinator.lastCameraSnapshot,
+            cameraSnapshot: effectiveCameraSnapshot,
             ownAvatarChanged: ownAvatarChanged,
             partnerAvatarChanged: partnerAvatarChanged
         )
@@ -730,12 +739,13 @@ public struct VietnamWebMapView: UIViewRepresentable {
           <style>
             html,body,#map { margin:0; padding:0; width:100%; height:100%; background:#f5f2ed; font-family:-apple-system,BlinkMacSystemFont,sans-serif; }
             .leaflet-control-attribution { font-size:9px !important; opacity:0.65; }
-            .pin-root { position:relative; width:176px; height:88px; pointer-events:auto; }
-            .pin-wrap { position:absolute; left:88px; bottom:0; display:flex; flex-direction:column; align-items:center; transform:translateX(calc(-50% + var(--shift))); }
+            .pin-root { position:relative; width:176px; height:88px; pointer-events:none; }
+            .pin-wrap { position:absolute; left:88px; bottom:0; display:flex; flex-direction:column; align-items:center; transform:translateX(calc(-50% + var(--shift))); pointer-events:auto; }
             .pin-avatar { width:50px; height:50px; border-radius:50%; border:3px solid #fff; box-shadow:0 4px 12px rgba(0,0,0,0.22); background:#F9E9ED; color:#800F2F; font-weight:700; font-size:18px; display:flex; align-items:center; justify-content:center; overflow:hidden; box-sizing:border-box; }
             .pin-avatar.selected { width:56px; height:56px; border-color:#800F2F !important; }
             .pin-avatar img { width:100%; height:100%; object-fit:cover; }
             .pin-tip { width:0; height:0; border-left:6px solid transparent; border-right:6px solid transparent; border-top:8px solid #fff; margin-top:-1px; }
+            .pin-avatar.selected + .pin-tip { border-top-color:#800F2F; }
             .pin-label { margin-top:2px; max-width:170px; overflow:hidden; text-overflow:ellipsis; background:rgba(255,252,250,0.98); color:#211B1D; border:1px solid rgba(33,27,29,0.12); border-radius:999px; padding:3px 9px; font-size:11.5px; font-weight:600; white-space:nowrap; box-shadow:0 2px 6px rgba(0,0,0,0.10); }
             .pin-leader { position:absolute; bottom:3px; height:1.5px; background:rgba(255,255,255,0.95); box-shadow:0 0 1px rgba(33,27,29,0.35); pointer-events:none; }
             .place-pill { display:inline-flex; align-items:center; gap:4px; background:rgba(255,255,255,0.95); color:#301A16; border:1.5px solid #800F2F; border-radius:999px; padding:3px 8px; font-size:10.5px; font-weight:700; white-space:nowrap; box-shadow:0 2px 8px rgba(0,0,0,0.14); transform:translate(-50%,-50%); }
@@ -956,7 +966,7 @@ public struct VietnamWebMapView: UIViewRepresentable {
               });
               updateOverlays(state);
               if (state.partner && state.partner.radius) {
-                if (!window.partnerAccuracyCircle) window.partnerAccuracyCircle = L.circle([state.partner.lat, state.partner.lng], { radius: state.partner.radius, color: '#800F2F', weight: 1, opacity: 0.35, fillColor: '#800F2F', fillOpacity: 0.08 }).addTo(map);
+                if (!window.partnerAccuracyCircle) window.partnerAccuracyCircle = L.circle([state.partner.lat, state.partner.lng], { radius: state.partner.radius, color: '#800F2F', weight: 1, opacity: 0.35, fillColor: '#800F2F', fillOpacity: 0.08, interactive: false }).addTo(map);
                 else window.partnerAccuracyCircle.setLatLng([state.partner.lat, state.partner.lng]).setRadius(state.partner.radius);
               } else if (window.partnerAccuracyCircle) {
                 map.removeLayer(window.partnerAccuracyCircle); window.partnerAccuracyCircle = null;

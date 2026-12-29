@@ -142,28 +142,32 @@ private struct SquareAVPlayerLayerView: UIViewRepresentable {
         view.playerLayer.player = player
         view.playerLayer.videoGravity = .resizeAspectFill
         view.playerLayer.contentsScale = UIScreen.main.scale
+        view.observeReadyForDisplayIfNeeded()
         return view
     }
 
     func updateUIView(_ uiView: PlayerContainerView, context: Context) {
+        uiView.onReadyForDisplay = onReadyForDisplay
         if uiView.playerLayer.player !== player {
             uiView.didSignalReady = false
             uiView.playerLayer.player = player
+            uiView.observeReadyForDisplayIfNeeded(reset: true)
         }
-        uiView.onReadyForDisplay = onReadyForDisplay
     }
 
     final class PlayerContainerView: UIView {
         override class var layerClass: AnyClass { AVPlayerLayer.self }
         var playerLayer: AVPlayerLayer { layer as! AVPlayerLayer }
-        var onReadyForDisplay: (() -> Void)? {
-            didSet { observeReadyForDisplay() }
-        }
+        var onReadyForDisplay: (() -> Void)?
         var didSignalReady = false
         private var readyObservation: NSKeyValueObservation?
 
-        private func observeReadyForDisplay() {
-            readyObservation?.invalidate()
+        func observeReadyForDisplayIfNeeded(reset: Bool = false) {
+            if reset {
+                readyObservation?.invalidate()
+                readyObservation = nil
+            }
+            guard readyObservation == nil else { return }
             readyObservation = playerLayer.observe(\.isReadyForDisplay, options: [.initial, .new]) { [weak self] layer, _ in
                 guard layer.isReadyForDisplay, let self, !self.didSignalReady else { return }
                 self.didSignalReady = true
@@ -255,7 +259,7 @@ public struct CaptureTabView: View {
     }
 
     private func isVideoMoment(_ moment: MomentItem) -> Bool {
-        if moment.mediaKind?.lowercased() == "video" { return true }
+        if moment.isVideoMedia { return true }
         if let cached = env.mediaCache[moment.mediaId], CameraMediaProcessor.isMP4VideoData(cached) { return true }
         return false
     }
@@ -441,7 +445,7 @@ public struct CaptureTabView: View {
                 }
                 Button("Hủy", role: .cancel) { pendingDeleteMoment = nil }
             } message: {
-                Text(pendingDeleteMoment?.mediaKind == "video"
+                Text(pendingDeleteMoment.map(isVideoMoment) == true
                     ? "Video này sẽ không còn xuất hiện trong Khoảnh khắc và Album của hai bạn."
                     : "Ảnh này sẽ không còn xuất hiện trong Khoảnh khắc và Album của hai bạn.")
             }
@@ -508,9 +512,6 @@ public struct CaptureTabView: View {
             .onChange(of: env.focusedMomentId) { _, _ in consumeLinkedMomentIfNeeded() }
             .onChange(of: selectedMoment?.mediaId) { _, mediaId in
                 if momentVideoSession.mediaId != mediaId {
-                    if let previousMediaId = momentVideoSession.mediaId {
-                        env.purgeMomentMediaCache(mediaId: previousMediaId)
-                    }
                     momentVideoSession.invalidate()
                     primaryImageLoadedMomentId = nil
                 }
@@ -826,7 +827,9 @@ public struct CaptureTabView: View {
 
     @ViewBuilder
     private func locketHeroCard(moment: MomentItem, side: CGFloat) -> some View {
-        let reactions = Array((env.momentReactions[moment.id] ?? [:]).values)
+        let reactions = (env.momentReactions[moment.id] ?? [:])
+            .sorted { $0.key.uuidString < $1.key.uuidString }
+            .map(\.value)
 
         let isVideo = isVideoMoment(moment)
         let media = Group {
@@ -981,9 +984,10 @@ public struct CaptureTabView: View {
                     }
                 } else {
                     Button {
-                        env.toggleSaveMoment(moment)
+                        UsTwoHaptics.light()
+                        env.navigateToUs(.albumAndMemoryMap)
                     } label: {
-                        Label(env.savedMomentIds.contains(moment.id) ? "Bỏ lưu khoảnh khắc" : "Lưu vào Album", systemImage: env.savedMomentIds.contains(moment.id) ? "bookmark.slash" : "bookmark")
+                        Label("Xem trong Album", systemImage: "photo.on.rectangle")
                     }
                 }
             } label: {
@@ -1002,11 +1006,13 @@ public struct CaptureTabView: View {
     private func locketCaption(for moment: MomentItem) -> some View {
         if let styled = StyledCaption.parse(moment.caption) {
             let hasExplicitStyle = moment.caption?.hasPrefix("[style:") == true
+            let hexUpper = styled.colorHex.uppercased()
+            let isLowContrastOnLight = hexUpper == "#FFFFFF" || hexUpper == "#FCEBD5" || hexUpper == "#FFE066" || hexUpper == "#B8F2E6" || hexUpper == "#FFFDF9"
             let isExpanded = expandedCaptionMomentId == moment.id
             VStack(alignment: .leading, spacing: 3) {
                 Text(styled.text)
                     .font(hasExplicitStyle ? styled.fontStyle.swiftUIFont(size: captionTextSize) : .system(size: captionTextSize))
-                    .foregroundStyle(hasExplicitStyle ? styled.color : UsTwoTheme.textPrimary)
+                    .foregroundStyle((hasExplicitStyle && !isLowContrastOnLight) ? styled.color : UsTwoTheme.textPrimary)
                     .lineLimit(isExpanded ? nil : 3)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityLabel("Chú thích: \(styled.text)")
@@ -1153,7 +1159,12 @@ public struct CaptureTabView: View {
                                 if canSend { Task { await sendInlineReply(for: moment) } }
                             }
 
-                        if canSend {
+                        if isSendingReply {
+                            ProgressView()
+                                .controlSize(.small)
+                                .tint(UsTwoTheme.accent)
+                                .frame(width: 26, height: 26)
+                        } else if canSend {
                             Button {
                                 Task { await sendInlineReply(for: moment) }
                             } label: {
@@ -1251,8 +1262,13 @@ public struct CaptureTabView: View {
                         .foregroundStyle(UsTwoTheme.accent)
                         .frame(maxWidth: .infinity)
                     }
-                    if env.ownMomentHistoryLoadError != nil {
+                    if filter != .partner && env.ownMomentHistoryLoadError != nil {
                         Button("Thử tải lại") { Task { await env.loadMoreOwnMoments() } }
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(UsTwoTheme.accent)
+                            .frame(maxWidth: .infinity)
+                    } else if filter != .mine && env.partnerMomentHistoryLoadError != nil {
+                        Button("Thử tải lại") { Task { await env.loadMorePartnerMoments() } }
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(UsTwoTheme.accent)
                             .frame(maxWidth: .infinity)
@@ -1291,7 +1307,7 @@ public struct CaptureTabView: View {
                                     .padding(.vertical, 14)
                                 }
                             }
-                            if env.hasMoreOwnMoments {
+                            if filter != .partner && env.hasMoreOwnMoments {
                                 if env.isLoadingOwnMomentsPage {
                                     ProgressView()
                                         .frame(maxWidth: .infinity)
@@ -1469,14 +1485,6 @@ public struct CaptureTabView: View {
         visibilityGate.reset()
     }
 
-    private func formatTimeHHmm(_ date: Date) -> String {
-        let fmt = DateFormatter()
-        fmt.locale = Locale(identifier: "vi_VN")
-        fmt.timeZone = .current
-        fmt.dateFormat = "HH:mm"
-        return fmt.string(from: date)
-    }
-
     private func momentTimestamp(_ date: Date) -> String {
         let calendar = Calendar.current
         let timeFormatter = DateFormatter()
@@ -1546,7 +1554,7 @@ public struct CaptureTabView: View {
         let messageBody = MomentReplyPayload.encode(
             momentId: moment.id,
             mediaId: moment.mediaId,
-            isVideo: moment.isVideoMedia,
+            isVideo: isVideoMoment(moment),
             momentSenderId: moment.senderId,
             replyText: trimmed
         )
@@ -1702,6 +1710,8 @@ private struct LocketCameraModalView: View {
                 if !unlocked {
                     cancelCountdown()
                     camera.stop()
+                } else if env.selectedTab == .capture && scenePhase == .active && capturedData == nil && capturedVideoURL == nil && !showVideoTrimEditor {
+                    Task { await camera.checkAndStart() }
                 }
             }
             .onChange(of: selectedPhotoItem) { _, item in

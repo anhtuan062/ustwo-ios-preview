@@ -138,7 +138,9 @@ public struct MainFiveTabView: View {
 
 private struct AppLockOverlayView: View {
     @Environment(AppEnvironment.self) private var env
+    @Environment(\.scenePhase) private var scenePhase
     @State private var isAuthenticating = false
+    @State private var shouldAutoUnlock = true
 
     var body: some View {
         ZStack {
@@ -178,8 +180,13 @@ private struct AppLockOverlayView: View {
             }
             .padding(28)
         }
-        .task {
-            await attemptUnlock()
+        .onChange(of: scenePhase, initial: true) { _, phase in
+            if phase == .background {
+                shouldAutoUnlock = true
+            } else if phase == .active && shouldAutoUnlock {
+                shouldAutoUnlock = false
+                Task { await attemptUnlock() }
+            }
         }
     }
 
@@ -187,7 +194,7 @@ private struct AppLockOverlayView: View {
         guard !isAuthenticating else { return }
         isAuthenticating = true
         defer { isAuthenticating = false }
-        if await env.appLock.unlock() {
+        if env.appLock.isUnlocked || (await env.appLock.unlock()) {
             await env.finishUnlockOrBootstrap()
         }
     }

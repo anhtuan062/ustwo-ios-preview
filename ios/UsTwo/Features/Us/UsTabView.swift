@@ -172,9 +172,8 @@ public struct UsTabView: View {
             JournalView()
         case .letters:
             LettersHubView()
-        case .letterDetail(let id):
+        case .letterDetail:
             LettersHubView()
-                .onAppear { env.focusedLetterId = id }
         case .milestones:
             CalendarAndListsView()
         case .sharedDrawing:

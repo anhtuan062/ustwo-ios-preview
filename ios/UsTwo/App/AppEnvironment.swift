@@ -529,6 +529,7 @@ public final class AppEnvironment {
                 return
             }
             activeUserId = session.userId
+            mediaStore.updateUserNamespace(session.userId.uuidString.lowercased())
             pendingInvitationID = secureStore.getString(forKey: KeychainStore.Key.pendingInvitation).flatMap(UUID.init(uuidString:))
             syncEngine.updateActiveSenderForReconnect(session.userId)
             await verifyDeviceAndLoadCouple()
@@ -545,13 +546,17 @@ public final class AppEnvironment {
         defer { authOperation = false }
         let session = try await gateway.signIn(email: email, password: password)
         activeUserId = session.userId
+        mediaStore.updateUserNamespace(session.userId.uuidString.lowercased())
         if let pendingInvitationID, let privateGateway = gateway as? PrivateOnboardingGateway {
             do {
                 _ = try await privateGateway.inspectInvitation(id: pendingInvitationID)
                 try secureStore.setString(pendingInvitationID.uuidString, forKey: KeychainStore.Key.pendingInvitation)
             } catch {
+                self.pendingInvitationID = nil
+                secureStore.delete(forKey: KeychainStore.Key.pendingInvitation)
                 await gateway.signOut()
                 activeUserId = nil
+                mediaStore.updateUserNamespace("guest")
                 throw OnboardingError.invitationUnavailable
             }
         }
@@ -661,8 +666,15 @@ public final class AppEnvironment {
         focusedLetterId = nil
         appLock.pendingDeepLink = nil
         pendingWidgetApproval = nil
+        initializedPair = nil
+        viewerOverrides = .default
+        recentTouches = []
+        unreadLettersCount = 0
+        couple?.selfConfirmed = false
+        couple?.partnerConfirmed = false
         couple?.status = "disconnected"
         authRoute = .disconnected
+        try? await loadCoupleAndBootstrap()
     }
 
     public func signOut() async {
@@ -718,12 +730,21 @@ public final class AppEnvironment {
         pendingIncomingPartnerCountBanner = 0
         messages = []
         savedPlaces = []
+        savedPlacesSnapshotCoupleId = nil
+        savedPlacesSnapshotOwnerId = nil
         calendarEventsSnapshot = nil
         activitySnapshotCoupleId = nil
         usPath = []
         couple = nil
         activeUserId = nil
+        sharingSettings = .privacyDefault
+        viewerOverrides = .default
+        recentTouches = []
+        unreadLettersCount = 0
+        selectedTab = .home
+        pendingOpenCameraSheet = false
         syncEngine.updateActiveSenderForReconnect(nil)
+        mediaStore.updateUserNamespace("guest")
         replyingToMessage = nil
         focusedMomentId = nil
         focusedMessageId = nil
@@ -802,6 +823,9 @@ public final class AppEnvironment {
                         try await loadCoupleAndBootstrap()
                         return
                     }
+                    if let updatedCouple = fresh.couple {
+                        self.couple = updatedCouple
+                    }
                     authNotice = nil
                 } catch BackendError.deviceRevoked {
                     await handleSessionRevoked()
@@ -817,8 +841,36 @@ public final class AppEnvironment {
         flushPendingDeepLinkAfterUnlock()
     }
 
+    public func refreshCoupleSummary() async {
+        guard authRoute == .ready, appLock.isUnlocked, let current = couple else { return }
+        if let privateGateway = gateway as? PrivateOnboardingGateway {
+            guard let fresh = try? await privateGateway.onboardingSnapshot() else { return }
+            onboarding = fresh
+            if fresh.state != "active" || fresh.couple?.pairVersion != current.pairVersion {
+                initializedPair = nil
+                try? await loadCoupleAndBootstrap()
+                return
+            }
+            if let updated = fresh.couple {
+                self.couple = updated
+                await preloadIdentityMedia(for: updated)
+            }
+            return
+        }
+        guard let updated = try? await gateway.fetchCoupleSummary() else { return }
+        if updated.status != "active" || updated.pairVersion != current.pairVersion {
+            initializedPair = nil
+            try? await loadCoupleAndBootstrap()
+            return
+        }
+        self.couple = updated
+        await preloadIdentityMedia(for: updated)
+    }
+
     private func bootstrapActiveCouple(_ summary: CoupleSummary) async {
         if let user = activeUserId { notificationService.configureCalendar(user: user, couple: summary.id, version: summary.pairVersion) }
+        notificationService.reregisterCachedPushTokenIfNeeded()
+        hasMoreOwnMoments = true
         setMediaCacheScope(for: summary)
         realtime.attach(coupleId: summary.id)
         if let settings = try? await gateway.fetchSharingSettings(coupleId: summary.id) {
@@ -919,8 +971,32 @@ public final class AppEnvironment {
             let fetchedCalendarResult = try? await calendarList
             let fetchedPlaces = try? await savedPlacesList
 
-            self.moments = fetchedMoments.filter { $0.recalledAt == nil }
-            hasMoreOwnMoments = true
+            let activeFetched = fetchedMoments.filter { $0.recalledAt == nil }
+            let fetchedIds = Set(activeFetched.map(\.id))
+            let oldestHead = activeFetched.min { ($0.createdAt, $0.id.uuidString) < ($1.createdAt, $1.id.uuidString) }
+            let headIsExhaustive = fetchedMoments.count < 60
+            var mergedMomentsById: [UUID: MomentItem] = [:]
+            for existing in self.moments where existing.recalledAt == nil {
+                let inHeadWindow: Bool = {
+                    if headIsExhaustive { return true }
+                    guard let oldestHead else { return true }
+                    return (existing.createdAt, existing.id.uuidString) >= (oldestHead.createdAt, oldestHead.id.uuidString)
+                }()
+                if inHeadWindow && !fetchedIds.contains(existing.id) {
+                    purgeMomentMediaCache(mediaId: existing.mediaId)
+                } else {
+                    mergedMomentsById[existing.id] = existing
+                }
+            }
+            for m in activeFetched {
+                mergedMomentsById[m.id] = m.mergingMediaMetadata(from: mergedMomentsById[m.id])
+            }
+            self.moments = mergedMomentsById.values.sorted {
+                ($0.createdAt, $0.id.uuidString) > ($1.createdAt, $1.id.uuidString)
+            }
+            if headIsExhaustive {
+                hasMoreOwnMoments = false
+            }
             ownMomentHistoryLoadError = nil
             for m in self.moments {
                 if let d = m.localThumbnailData {
@@ -1176,6 +1252,21 @@ public final class AppEnvironment {
         let previousNewestId = partnerMoments.first?.id
         let momentsMetaById = Dictionary(uniqueKeysWithValues: moments.map { ($0.id, $0) })
         var byId = Dictionary(uniqueKeysWithValues: partnerMoments.map { ($0.id, $0) })
+        if isRefreshHead {
+            let pageActiveIds = Set(page.items.filter { $0.recalledAt == nil }.map(\.id))
+            let oldestInPage = page.items.min { ($0.createdAt, $0.id.uuidString) < ($1.createdAt, $1.id.uuidString) }
+            for (existingId, existing) in byId where !pageActiveIds.contains(existingId) {
+                let inHeadWindow: Bool = {
+                    if !page.hasMore { return true }
+                    guard let oldestInPage else { return true }
+                    return (existing.createdAt, existing.id.uuidString) >= (oldestInPage.createdAt, oldestInPage.id.uuidString)
+                }()
+                if inHeadWindow {
+                    byId.removeValue(forKey: existingId)
+                    purgeMomentMediaCache(mediaId: existing.mediaId)
+                }
+            }
+        }
         for item in page.items where item.recalledAt == nil {
             if let d = item.localThumbnailData {
                 mediaThumbnailCache[item.mediaId] = d
@@ -1679,6 +1770,7 @@ public final class AppEnvironment {
         pendingInvitationID = info.id
         try secureStore.setString(info.id.uuidString, forKey: KeychainStore.Key.pendingInvitation)
         activeUserId = session.userId
+        mediaStore.updateUserNamespace(session.userId.uuidString.lowercased())
         incomingInvitation = nil
         syncEngine.updateActiveSenderForReconnect(session.userId)
         await verifyDeviceAndLoadCouple()
@@ -1686,7 +1778,7 @@ public final class AppEnvironment {
 
     func refreshOnboarding() async {
         guard !onboardingRefresh, activeUserId != nil, [.invitePartner, .invitationWaiting, .pairConfirmation, .pairWaiting,
-            .pairDeclined, .disconnected, .reconnectWaiting, .reconnectDeclined].contains(authRoute) else { return }
+            .pairDeclined, .disconnected, .reconnectWaiting, .reconnectDeclined, .coupleSetup].contains(authRoute) else { return }
         onboardingRefresh = true
         defer { onboardingRefresh = false }
         do { try await loadCoupleAndBootstrap(); authNotice = nil }

@@ -182,7 +182,7 @@ actor WidgetHTTPSClient {
                     "pairing_id": pending.pairing_id.uuidString.lowercased(), "client_secret": pending.client_secret
                 ])
                 if response.statusCode == 429 { _ = throttle(response, state: &state, endpoint: endpoint); return true }
-                guard [200, 404, 410].contains(response.statusCode) else { return false }
+                guard [200, 403, 404, 410].contains(response.statusCode) else { return false }
                 state.pending = nil
                 state.expired = true
                 guard save(state, endpoint: endpoint) else { return true }

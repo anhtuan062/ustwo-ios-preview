@@ -397,7 +397,7 @@ public struct MomentInlineVideoView: View {
         GeometryReader { geo in
             ZStack {
                 posterLayer(size: geo.size)
-                    .opacity(reportedReadyFor == moment.id && !hasPlaybackError ? 0 : 1)
+                    .opacity(isActive && reportedReadyFor == moment.id && !hasPlaybackError ? 0 : 1)
                     .blur(radius: hasPlaybackError ? 9 : 0)
                     .overlay {
                         if hasPlaybackError { Color.black.opacity(0.38) }
@@ -593,6 +593,9 @@ public struct MomentInlineVideoView: View {
             session.setSurfaceActive(false, owner: owner)
         }
         .onAppear {
+            if session.momentId == moment.id {
+                scrubTime = session.currentTime
+            }
             if isActive && scenePhase == .active && session.momentId == moment.id {
                 session.setSurfaceActive(true, owner: owner)
             }
@@ -732,20 +735,29 @@ public struct MomentPlayerLayerView: UIViewRepresentable {
 
     public func makeUIView(context: Context) -> PlayerContainer {
         let view = PlayerContainer()
+        view.onReady = onReadyForDisplay
         view.playerLayer.player = player
         view.playerLayer.videoGravity = gravity == .aspectFill ? .resizeAspectFill : .resizeAspect
-        view.onReady = onReadyForDisplay
+        view.ensureObservingReadiness()
         return view
     }
 
     public func updateUIView(_ uiView: PlayerContainer, context: Context) {
-        if uiView.playerLayer.player !== player {
+        let playerChanged = uiView.playerLayer.player !== player
+        if playerChanged {
             uiView.ready = false
             uiView.playerLayer.player = player
         }
-        uiView.playerLayer.videoGravity = gravity == .aspectFill ? .resizeAspectFill : .resizeAspect
+        let targetGravity: AVLayerVideoGravity = gravity == .aspectFill ? .resizeAspectFill : .resizeAspect
+        if uiView.playerLayer.videoGravity != targetGravity {
+            uiView.playerLayer.videoGravity = targetGravity
+        }
         uiView.onReady = onReadyForDisplay
-        if uiView.playerLayer.isReadyForDisplay {
+        if playerChanged {
+            uiView.ensureObservingReadiness()
+        }
+        if !uiView.ready && uiView.playerLayer.isReadyForDisplay {
+            uiView.ready = true
             DispatchQueue.main.async { [weak uiView] in
                 guard let uiView, uiView.playerLayer.player === player,
                       uiView.playerLayer.isReadyForDisplay else { return }
@@ -755,6 +767,7 @@ public struct MomentPlayerLayerView: UIViewRepresentable {
     }
 
     public static func dismantleUIView(_ uiView: PlayerContainer, coordinator: ()) {
+        uiView.stopObserving()
         uiView.onReady = nil
         uiView.playerLayer.player = nil
     }
@@ -763,12 +776,10 @@ public struct MomentPlayerLayerView: UIViewRepresentable {
         public override class var layerClass: AnyClass { AVPlayerLayer.self }
         public var playerLayer: AVPlayerLayer { layer as! AVPlayerLayer }
         public var ready = false
-        public var onReady: (() -> Void)? {
-            didSet { observeReadiness() }
-        }
+        public var onReady: (() -> Void)?
         private var readiness: NSKeyValueObservation?
 
-        private func observeReadiness() {
+        func ensureObservingReadiness() {
             readiness?.invalidate()
             readiness = playerLayer.observe(\.isReadyForDisplay, options: [.initial, .new]) { [weak self] layer, _ in
                 guard layer.isReadyForDisplay, let self, !self.ready else { return }
@@ -780,6 +791,11 @@ public struct MomentPlayerLayerView: UIViewRepresentable {
                     self.onReady?()
                 }
             }
+        }
+
+        func stopObserving() {
+            readiness?.invalidate()
+            readiness = nil
         }
     }
 }

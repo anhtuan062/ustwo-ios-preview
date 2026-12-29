@@ -46,6 +46,9 @@ public final class NotificationService: NSObject {
     public func refreshStatus() async {
         let settings = await UNUserNotificationCenter.current().notificationSettings()
         authorizationStatus = settings.authorizationStatus
+        if (authorizationStatus == .authorized || authorizationStatus == .provisional) && config.apnsEnabled {
+            UIApplication.shared.registerForRemoteNotifications()
+        }
     }
 
     public func requestAuthorization() async -> Bool {
@@ -55,6 +58,22 @@ public final class NotificationService: NSObject {
             UIApplication.shared.registerForRemoteNotifications()
         }
         return granted
+    }
+
+    public func reregisterCachedPushTokenIfNeeded() {
+        if (authorizationStatus == .authorized || authorizationStatus == .provisional) && config.apnsEnabled {
+            UIApplication.shared.registerForRemoteNotifications()
+        }
+        guard let hex = apnsTokenHex,
+              let sessionIdStr = secureStore.getString(forKey: KeychainStore.Key.deviceSessionId),
+              let sessionId = UUID(uuidString: sessionIdStr) else { return }
+        Task {
+            try? await gateway.registerPushToken(
+                deviceSessionId: sessionId,
+                environment: config.apnsEnvironment,
+                token: hex
+            )
+        }
     }
 
     public func handleRegisteredDeviceToken(_ tokenData: Data) {

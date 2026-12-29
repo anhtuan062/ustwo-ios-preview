@@ -6,6 +6,7 @@ import SwiftUI
 /// a later “Cắt lại” can choose a different interval from the same asset.
 public struct VideoTrimEditorView: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
 
     public let sourceURL: URL
     public let initialStartTime: Double?
@@ -123,6 +124,11 @@ public struct VideoTrimEditorView: View {
         }
         .toolbar(.hidden, for: .navigationBar)
         .task { await loadSource() }
+        .onChange(of: scenePhase) { _, phase in
+            guard phase != .active else { return }
+            player?.pause()
+            isPreviewPlaying = false
+        }
         .onDisappear { releasePlayer() }
         .preferredColorScheme(.light)
     }
@@ -160,12 +166,13 @@ public struct VideoTrimEditorView: View {
             RoundedRectangle(cornerRadius: 22, style: .continuous)
                 .fill(.black)
             if let player {
-                MomentPlayerLayerView(player: player, gravity: .aspectFit)
+                MomentPlayerLayerView(player: player, gravity: preserveAspectRatio ? .aspectFit : .aspectFill)
                     .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
             } else {
                 ProgressView().tint(.white)
             }
         }
+        .modifier(TrimPreviewAspectModifier(isSquare: !preserveAspectRatio))
         .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
     }
 
@@ -179,6 +186,11 @@ public struct VideoTrimEditorView: View {
                 } else {
                     if playheadTime < selection.startTime || playheadTime >= selection.endTime {
                         seekPreview(to: selection.startTime)
+                    }
+                    if !isMuted {
+                        let audioSession = AVAudioSession.sharedInstance()
+                        try? audioSession.setCategory(.playback, mode: .moviePlayback)
+                        try? audioSession.setActive(true)
                     }
                     player.isMuted = isMuted
                     player.play()
@@ -520,5 +532,18 @@ public struct VideoTrimEditorView: View {
         guard value.isFinite, value >= 0 else { return "00:00" }
         let seconds = Int(value.rounded(.down))
         return String(format: "%02d:%02d", seconds / 60, seconds % 60)
+    }
+}
+
+private struct TrimPreviewAspectModifier: ViewModifier {
+    let isSquare: Bool
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if isSquare {
+            content.aspectRatio(1, contentMode: .fit)
+        } else {
+            content
+        }
     }
 }

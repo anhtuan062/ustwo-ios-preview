@@ -215,6 +215,10 @@ public struct LettersHubView: View {
         .onChange(of: env.focusedLetterId) { _, _ in
             Task { await consumeFocusedLetterIfNeeded() }
         }
+        .onChange(of: env.realtime.refreshSequence) { _, _ in
+            guard !isSaving, !isCancellingLetter, !isRedeemingVoucher else { return }
+            Task { await reload() }
+        }
     }
 
     private func canCancelBeforeUnlock(_ item: LetterItem) -> Bool {
@@ -679,6 +683,10 @@ public struct LettersHubView: View {
 
     private func consumeFocusedLetterIfNeeded() async {
         guard let targetId = env.focusedLetterId else { return }
+        if !hasLoaded || !letters.contains(where: { $0.id == targetId }) {
+            await reload()
+        }
+        guard env.focusedLetterId == targetId else { return }
         env.focusedLetterId = nil
         guard let item = letters.first(where: { $0.id == targetId }) else {
             infoMessage = "Không tìm thấy lá thư hoặc thư đã bị hủy."
@@ -702,6 +710,10 @@ public struct LettersHubView: View {
 
     private func saveLetter(asDraft: Bool) async {
         guard let couple = env.couple, let uid = env.activeUserId, !isSaving else { return }
+        if !asDraft && scheduleFuture && unlockDate <= env.clock.now {
+            composerError = "Thời điểm hẹn mở phải ở trong tương lai. Hãy chọn lại ngày giờ."
+            return
+        }
         isSaving = true
         composerError = nil
         defer { isSaving = false }
@@ -726,7 +738,11 @@ public struct LettersHubView: View {
         do {
             _ = try await env.gateway.scheduleLetter(coupleId: couple.id, letter: draft, saveAsDraft: asDraft)
             if let oldDraftId = editingDraftId {
-                try? await env.gateway.cancelLetter(letterId: oldDraftId)
+                do {
+                    try await env.gateway.cancelLetter(letterId: oldDraftId)
+                } catch {
+                    errorMessage = "Đã lưu thư mới nhưng chưa xóa được bản nháp cũ."
+                }
                 editingDraftId = nil
             }
             showComposer = false

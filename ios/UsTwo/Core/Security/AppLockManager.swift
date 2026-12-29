@@ -139,7 +139,7 @@ public final class AppLockManager {
             isUnlocked = success
             lastAuthError = success ? nil : "Xác thực không thành công."
             return success
-        } catch let authError as LAError where [.userCancel, .systemCancel, .appCancel].contains(authError.code) {
+        } catch let authError as LAError where [.userCancel, .systemCancel, .appCancel, .notInteractive].contains(authError.code) {
             lastAuthError = nil
             return false
         } catch {

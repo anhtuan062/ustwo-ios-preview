@@ -92,7 +92,10 @@ public struct ProfileHubView: View {
                 .padding(.top, 8)
                 .padding(.bottom, 32)
             }
-            .refreshable { syncFromCouple() }
+            .refreshable {
+                await env.refreshCoupleSummary()
+                syncFromCouple()
+            }
             .scrollDismissesKeyboard(.interactively)
         }
         .navigationTitle("Hồ sơ")

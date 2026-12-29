@@ -129,6 +129,10 @@ public struct JournalView: View {
         .task {
             await loadEntries()
         }
+        .onChange(of: env.realtime.refreshSequence) { _, _ in
+            guard !isUploadingEntry, !isDeletingEntry else { return }
+            Task { await loadEntries() }
+        }
     }
 
     // MARK: - Editorial Timeline (J01)
@@ -435,7 +439,7 @@ public struct JournalView: View {
                 isLoadingExistingPhoto = true
                 Task {
                     let fetched = await env.loadMediaData(mediaId: mediaId)
-                    if editingEntry?.id == entry.id, existingEditingMediaId == mediaId {
+                    if editingEntry?.id == entry.id, existingEditingMediaId == mediaId, draftPhotoData == nil {
                         draftPhotoData = fetched
                         originalEditingMediaData = fetched
                     }

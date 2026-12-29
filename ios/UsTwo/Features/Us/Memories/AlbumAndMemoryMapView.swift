@@ -2,6 +2,7 @@ import AVFoundation
 import AVKit
 import CoreLocation
 import MapKit
+import Photos
 import PhotosUI
 import SwiftUI
 import UIKit
@@ -228,7 +229,10 @@ public struct AlbumAndMemoryMapView: View {
     @State private var isSelecting = false
     @State private var selectedIds: Set<UUID> = []
     @State private var activeDetailMomentId: UUID?
-    @State private var batchSaveBanner: String?
+    @State private var batchActionBanner: String?
+    @State private var isRunningBatchDownload = false
+    @State private var isRunningBatchDelete = false
+    @State private var showBatchDeleteConfirm = false
 
     // Paginated Album history (both couple members, independent of tab 3's 60-item cap)
     @State private var albumPages: [MomentItem] = []
@@ -497,17 +501,26 @@ public struct AlbumAndMemoryMapView: View {
 
             if selectedSection == 0 {
                 if !isSelecting {
-                    Button {
-                        UsTwoHaptics.light()
-                        env.navigateToUs(.duoPhoto)
+                    Menu {
+                        Button {
+                            UsTwoHaptics.light()
+                            env.selectedTab = .capture
+                        } label: {
+                            Label("Đăng khoảnh khắc mới", systemImage: "camera.fill")
+                        }
+                        Button {
+                            UsTwoHaptics.light()
+                            env.navigateToUs(.duoPhoto)
+                        } label: {
+                            Label("Tạo Ảnh đôi", systemImage: "rectangle.split.2x1")
+                        }
                     } label: {
                         Image(systemName: "plus")
                             .font(.system(size: 20, weight: .regular))
                             .foregroundStyle(UsTwoPaperPalette.wine)
                             .frame(width: 40, height: 44)
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Tạo ảnh đôi")
+                    .accessibilityLabel("Thêm vào Album")
                 }
 
                 Button {
@@ -599,12 +612,12 @@ public struct AlbumAndMemoryMapView: View {
                 .padding(.bottom, 8)
             }
 
-            if let batchSaveBanner {
+            if let batchActionBanner {
                 HStack(spacing: 8) {
-                    Image(systemName: "bookmark.fill")
+                    Image(systemName: "checkmark.circle.fill")
                         .font(.caption)
                         .foregroundStyle(UsTwoPaperPalette.wine)
-                    Text(batchSaveBanner)
+                    Text(batchActionBanner)
                         .font(.caption.weight(.medium))
                         .foregroundStyle(UsTwoPaperPalette.ink)
                     Spacer()
@@ -888,49 +901,142 @@ public struct AlbumAndMemoryMapView: View {
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if isSelecting && selectedSection == 0 {
-                HStack(spacing: 12) {
-                    Text("Đã chọn \(selectedIds.count) mục")
-                        .font(.system(size: 16, weight: .semibold))
+                let selectedMoments = allActiveMoments.filter { selectedIds.contains($0.id) }
+                let deletableOwnCount = selectedMoments.filter { $0.senderId == env.activeUserId }.count
+                HStack(spacing: 10) {
+                    Text("Đã chọn \(selectedIds.count)")
+                        .font(.system(size: 15, weight: .semibold))
                         .monospacedDigit()
                         .foregroundStyle(UsTwoPaperPalette.ink)
                     Spacer()
-                    Button {
-                        let count = selectedIds.count
-                        guard count > 0 else { return }
-                        env.saveMomentsBatch(selectedIds)
-                        UsTwoHaptics.success()
-                        selectedIds.removeAll()
-                        isSelecting = false
-                        let msg = "Đã lưu \(count) mục vào Đã lưu."
-                        withAnimation(UsTwoTheme.quickAnimation) { batchSaveBanner = msg }
-                        Task {
-                            try? await Task.sleep(for: .seconds(3))
-                            if batchSaveBanner == msg {
-                                withAnimation(.easeOut(duration: 0.2)) { batchSaveBanner = nil }
+
+                    if deletableOwnCount > 0 {
+                        Button {
+                            UsTwoHaptics.light()
+                            showBatchDeleteConfirm = true
+                        } label: {
+                            HStack(spacing: 5) {
+                                if isRunningBatchDelete {
+                                    ProgressView().controlSize(.small).tint(UsTwoTheme.statusDanger)
+                                } else {
+                                    Image(systemName: "trash")
+                                        .font(.system(size: 13.5, weight: .semibold))
+                                }
+                                Text("Xóa (\(deletableOwnCount))")
+                                    .font(.system(size: 14.5, weight: .semibold))
+                                    .monospacedDigit()
                             }
+                            .foregroundStyle(UsTwoTheme.statusDanger)
+                            .padding(.horizontal, 14)
+                            .frame(minHeight: 44)
+                            .background(UsTwoTheme.statusDanger.opacity(0.12), in: Capsule())
                         }
+                        .buttonStyle(.plain)
+                        .disabled(isRunningBatchDownload || isRunningBatchDelete)
+                    }
+
+                    Button {
+                        Task { await downloadSelectedMomentsToPhotos(selectedMoments) }
                     } label: {
-                        HStack(spacing: 7) {
-                            Image(systemName: "bookmark")
-                                .font(.system(size: 14, weight: .semibold))
-                            Text(selectedIds.isEmpty ? "Lưu mục" : "Lưu \(selectedIds.count) mục")
-                                .font(.system(size: 15.5, weight: .semibold))
-                                .monospacedDigit()
+                        HStack(spacing: 6) {
+                            if isRunningBatchDownload {
+                                ProgressView().controlSize(.small).tint(.white)
+                            } else {
+                                Image(systemName: "arrow.down.to.line")
+                                    .font(.system(size: 13.5, weight: .semibold))
+                            }
+                            Text(isRunningBatchDownload ? "Đang tải…" : "Lưu về máy")
+                                .font(.system(size: 14.5, weight: .semibold))
                         }
                         .foregroundStyle(.white)
-                        .padding(.horizontal, 20)
+                        .padding(.horizontal, 16)
                         .frame(minHeight: 44)
                         .background(UsTwoPaperPalette.wine, in: Capsule())
                     }
                     .buttonStyle(UsTwoTactileButtonStyle())
-                    .disabled(selectedIds.isEmpty)
+                    .disabled(selectedIds.isEmpty || isRunningBatchDownload || isRunningBatchDelete)
                     .opacity(selectedIds.isEmpty ? 0.45 : 1.0)
                 }
-                .padding(.horizontal, 18)
+                .padding(.horizontal, 16)
                 .padding(.vertical, 12)
                 .background(UsTwoPaperPalette.background)
                 .overlay(alignment: .top) { Divider().overlay(UsTwoPaperPalette.divider) }
             }
+        }
+        .confirmationDialog(
+            "Xóa các mục của bạn đã chọn?",
+            isPresented: $showBatchDeleteConfirm,
+            titleVisibility: .visible
+        ) {
+            let ownTargets = allActiveMoments.filter { selectedIds.contains($0.id) && $0.senderId == env.activeUserId }
+            Button("Xóa \(ownTargets.count) mục", role: .destructive) {
+                Task { await deleteSelectedOwnMoments(ownTargets) }
+            }
+            Button("Hủy", role: .cancel) {}
+        } message: {
+            Text("Chỉ các ảnh hoặc video do bạn đăng mới bị gỡ khỏi Album, Khoảnh khắc và Widget của cả hai.")
+        }
+    }
+
+    private func showTemporaryBanner(_ text: String) {
+        withAnimation(UsTwoTheme.quickAnimation) { batchActionBanner = text }
+        Task {
+            try? await Task.sleep(for: .seconds(3.2))
+            if batchActionBanner == text {
+                withAnimation(.easeOut(duration: 0.2)) { batchActionBanner = nil }
+            }
+        }
+    }
+
+    private func downloadSelectedMomentsToPhotos(_ targets: [MomentItem]) async {
+        guard !targets.isEmpty, !isRunningBatchDownload else { return }
+        isRunningBatchDownload = true
+        defer { isRunningBatchDownload = false }
+
+        let auth = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
+        guard auth == .authorized || auth == .limited else {
+            showTemporaryBanner("Chưa có quyền lưu ảnh/video. Hãy bật quyền Ảnh trong Cài đặt iPhone.")
+            return
+        }
+
+        var savedCount = 0
+        for moment in targets {
+            if await AlbumMediaSaver.saveMomentToPhotoLibrary(moment: moment, env: env) {
+                savedCount += 1
+            }
+        }
+        selectedIds.removeAll()
+        isSelecting = false
+        if savedCount > 0 {
+            UsTwoHaptics.success()
+            showTemporaryBanner("Đã lưu \(savedCount)/\(targets.count) mục về Thư viện ảnh.")
+        } else {
+            showTemporaryBanner("Chưa lưu được mục nào về máy. Hãy kiểm tra kết nối mạng.")
+        }
+    }
+
+    private func deleteSelectedOwnMoments(_ targets: [MomentItem]) async {
+        guard !targets.isEmpty, !isRunningBatchDelete else { return }
+        isRunningBatchDelete = true
+        defer { isRunningBatchDelete = false }
+        var deletedCount = 0
+        for moment in targets {
+            do {
+                try await env.deleteMoment(moment)
+                albumPages.removeAll { $0.id == moment.id }
+                selectedIds.remove(moment.id)
+                deletedCount += 1
+            } catch {
+                continue
+            }
+        }
+        isSelecting = false
+        selectedIds.removeAll()
+        if deletedCount > 0 {
+            UsTwoHaptics.success()
+            showTemporaryBanner("Đã xóa \(deletedCount) mục khỏi Album.")
+        } else {
+            showTemporaryBanner("Chưa xóa được mục nào. Hãy thử lại.")
         }
     }
 
@@ -1113,11 +1219,8 @@ public struct AlbumAndMemoryMapView: View {
                                 let isHighlighted = highlightedPinId == pin.id
                                 Button {
                                     UsTwoHaptics.light()
-                                    if highlightedPinId == pin.id {
-                                        activeDetailPin = pins.first(where: { $0.id == pin.id }) ?? pin
-                                    } else {
-                                        highlightedPinId = pin.id
-                                    }
+                                    highlightedPinId = pin.id
+                                    activeDetailPin = pins.first(where: { $0.id == pin.id }) ?? pin
                                 } label: {
                                     HStack(spacing: 12) {
                                         Group {
@@ -1148,7 +1251,7 @@ public struct AlbumAndMemoryMapView: View {
                                         }
                                         Spacer(minLength: 0)
                                         if !pin.orderedPhotoMediaIds.isEmpty {
-                                            Label("\(pin.orderedPhotoMediaIds.count) ảnh", systemImage: "photo.on.rectangle")
+                                            Label("\(pin.orderedPhotoMediaIds.count) mục", systemImage: "photo.on.rectangle")
                                                 .font(.caption2.weight(.medium)).foregroundStyle(UsTwoPaperPalette.secondary)
                                         }
                                         Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(UsTwoPaperPalette.secondary)
@@ -1489,6 +1592,13 @@ private struct AlbumGridTile: View {
                 thumbnailImage = img
                 return
             }
+            if !isVideo, let fullPhoto = await env.loadMediaData(mediaId: moment.mediaId) {
+                guard !Task.isCancelled else { return }
+                if !CameraMediaProcessor.isMP4VideoData(fullPhoto), let img = UIImage(data: fullPhoto) {
+                    thumbnailImage = img
+                    return
+                }
+            }
             if !Task.isCancelled && thumbnailImage == nil {
                 loadFailed = true
             }
@@ -1511,8 +1621,12 @@ private struct AlbumMomentDetailSheet: View {
     @State private var showDeleteConfirm = false
     @State private var isDeleting = false
     @State private var isSavingToJournal = false
+    @State private var isDownloadingToPhotos = false
+    @State private var isPreparingShare = false
+    @State private var shareActivityItems: [Any]?
     @State private var savedJournalMomentIds: Set<UUID> = []
     @State private var journalEntryIdByMoment: [UUID: UUID] = [:]
+    @State private var actionNotice: String?
     @State private var actionError: String?
 
     init(moments: [MomentItem], initialMomentId: UUID, onDeletedMoment: @escaping (UUID) -> Void) {
@@ -1526,9 +1640,14 @@ private struct AlbumMomentDetailSheet: View {
         moments.first(where: { $0.id == currentMomentId }) ?? moments.first
     }
 
+    private var currentIndexDisplay: String? {
+        guard moments.count > 1, let idx = moments.firstIndex(where: { $0.id == currentMomentId }) else { return nil }
+        return "\(idx + 1) / \(moments.count)"
+    }
+
     var body: some View {
         VStack(spacing: 0) {
-            // Header: Đóng · Khoảnh khắc (serif wine) · Trash (author only)
+            // Header: Đóng · Khoảnh khắc (serif wine) + index · Trash (author only)
             HStack {
                 Button("Đóng") {
                     dismiss()
@@ -1539,9 +1658,17 @@ private struct AlbumMomentDetailSheet: View {
 
                 Spacer()
 
-                Text("Khoảnh khắc")
-                    .font(UsTwoTheme.editorialTitle(22))
-                    .foregroundStyle(UsTwoPaperPalette.wine)
+                VStack(spacing: 1) {
+                    Text("Khoảnh khắc")
+                        .font(UsTwoTheme.editorialTitle(21))
+                        .foregroundStyle(UsTwoPaperPalette.wine)
+                    if let idxLabel = currentIndexDisplay {
+                        Text(idxLabel)
+                            .font(.caption2.weight(.medium))
+                            .monospacedDigit()
+                            .foregroundStyle(UsTwoPaperPalette.secondary)
+                    }
+                }
 
                 Spacer()
 
@@ -1604,17 +1731,43 @@ private struct AlbumMomentDetailSheet: View {
                                     .foregroundStyle(UsTwoPaperPalette.secondary)
                             }
                             Spacer()
-                            Button {
-                                UsTwoHaptics.light()
-                                env.toggleSaveMoment(moment)
-                            } label: {
-                                Image(systemName: env.savedMomentIds.contains(moment.id) ? "bookmark.fill" : "bookmark")
-                                    .font(.system(size: 20, weight: .regular))
-                                    .foregroundStyle(UsTwoPaperPalette.wine)
-                                    .frame(width: 44, height: 44, alignment: .trailing)
+                            HStack(spacing: 4) {
+                                Button {
+                                    Task { await downloadMomentToPhotos(moment) }
+                                } label: {
+                                    Group {
+                                        if isDownloadingToPhotos {
+                                            ProgressView().controlSize(.small).tint(UsTwoPaperPalette.wine)
+                                        } else {
+                                            Image(systemName: "arrow.down.to.line")
+                                                .font(.system(size: 19, weight: .medium))
+                                                .foregroundStyle(UsTwoPaperPalette.wine)
+                                        }
+                                    }
+                                    .frame(width: 40, height: 44)
+                                }
+                                .buttonStyle(.plain)
+                                .disabled(isDownloadingToPhotos)
+                                .accessibilityLabel("Lưu về máy")
+
+                                Button {
+                                    Task { await prepareShare(for: moment) }
+                                } label: {
+                                    Group {
+                                        if isPreparingShare {
+                                            ProgressView().controlSize(.small).tint(UsTwoPaperPalette.wine)
+                                        } else {
+                                            Image(systemName: "square.and.arrow.up")
+                                                .font(.system(size: 18.5, weight: .medium))
+                                                .foregroundStyle(UsTwoPaperPalette.wine)
+                                        }
+                                    }
+                                    .frame(width: 40, height: 44)
+                                }
+                                .buttonStyle(.plain)
+                                .disabled(isPreparingShare)
+                                .accessibilityLabel("Chia sẻ")
                             }
-                            .buttonStyle(.plain)
-                            .accessibilityLabel(env.savedMomentIds.contains(moment.id) ? "Bỏ đánh dấu đã lưu" : "Lưu vào Đã lưu")
                         }
 
                         if let styled = StyledCaption.parse(moment.caption) {
@@ -1625,6 +1778,12 @@ private struct AlbumMomentDetailSheet: View {
                                 .font(styled.fontStyle.swiftUIFont(size: 17))
                                 .foregroundStyle((isStyledTag && !isLightInk) ? styled.color : UsTwoPaperPalette.ink)
                                 .fixedSize(horizontal: false, vertical: true)
+                        }
+
+                        if let actionNotice {
+                            Text(actionNotice)
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(UsTwoTheme.sage)
                         }
 
                         if let actionError {
@@ -1746,6 +1905,72 @@ private struct AlbumMomentDetailSheet: View {
         .preferredColorScheme(.light)
         .onChange(of: currentMomentId) { _, _ in
             actionError = nil
+            actionNotice = nil
+        }
+        .sheet(isPresented: Binding(
+            get: { shareActivityItems != nil },
+            set: {
+                if !$0 {
+                    if let urls = shareActivityItems?.compactMap({ $0 as? URL }) {
+                        for url in urls where url.lastPathComponent.hasPrefix("ustwo_share_") {
+                            try? FileManager.default.removeItem(at: url)
+                        }
+                    }
+                    shareActivityItems = nil
+                }
+            }
+        )) {
+            if let items = shareActivityItems {
+                AlbumActivityShareSheet(items: items)
+            }
+        }
+    }
+
+    private func downloadMomentToPhotos(_ moment: MomentItem) async {
+        guard !isDownloadingToPhotos else { return }
+        isDownloadingToPhotos = true
+        actionError = nil
+        actionNotice = nil
+        defer { isDownloadingToPhotos = false }
+
+        let auth = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
+        guard auth == .authorized || auth == .limited else {
+            actionError = "Chưa có quyền lưu ảnh/video. Hãy bật quyền Ảnh trong Cài đặt iPhone."
+            return
+        }
+        if await AlbumMediaSaver.saveMomentToPhotoLibrary(moment: moment, env: env) {
+            UsTwoHaptics.success()
+            actionNotice = moment.isVideoMedia ? "Đã lưu video về Thư viện ảnh." : "Đã lưu ảnh về Thư viện ảnh."
+        } else {
+            actionError = "Chưa tải được media về máy. Hãy thử lại khi có mạng."
+        }
+    }
+
+    private func prepareShare(for moment: MomentItem) async {
+        guard !isPreparingShare else { return }
+        isPreparingShare = true
+        actionError = nil
+        defer { isPreparingShare = false }
+        guard let data = await env.loadFullResolutionMomentMediaData(mediaId: moment.mediaId) else {
+            actionError = "Chưa tải được dữ liệu để chia sẻ."
+            return
+        }
+        if moment.isVideoMedia || CameraMediaProcessor.isMP4VideoData(data) {
+            let temp = FileManager.default.temporaryDirectory
+                .appendingPathComponent("ustwo_share_\(moment.id.uuidString.lowercased()).mp4")
+            do {
+                try await Task.detached(priority: .userInitiated) {
+                    try data.write(to: temp, options: [.atomic, .completeFileProtection])
+                }.value
+                shareActivityItems = [temp]
+            } catch {
+                try? FileManager.default.removeItem(at: temp)
+                actionError = "Chưa chuẩn bị được video để chia sẻ."
+            }
+        } else if let img = UIImage(data: data) {
+            shareActivityItems = [img]
+        } else {
+            actionError = "Định dạng ảnh không hợp lệ."
         }
     }
 
@@ -1862,6 +2087,14 @@ private struct AlbumDetailMediaPage: View {
         }
         .task(id: moment.mediaId) {
             let expectedMediaId = moment.mediaId
+            videoPlayer?.pause()
+            videoPlayer = nil
+            if let old = ownedTempURL {
+                try? FileManager.default.removeItem(at: old)
+                ownedTempURL = nil
+            }
+            fullImage = nil
+            previewImage = nil
             zoomScale = 1.0
             lastZoomScale = 1.0
             if let thumb = moment.localThumbnailData ?? env.mediaThumbnailCache[expectedMediaId],
@@ -1901,4 +2134,46 @@ private struct AlbumDetailMediaPage: View {
             }
         }
     }
+}
+
+private enum AlbumMediaSaver {
+    @MainActor
+    static func saveMomentToPhotoLibrary(moment: MomentItem, env: AppEnvironment) async -> Bool {
+        guard let data = await env.loadFullResolutionMomentMediaData(mediaId: moment.mediaId) else {
+            return false
+        }
+        let isVideo = moment.isVideoMedia || CameraMediaProcessor.isMP4VideoData(data)
+        if isVideo {
+            let temp = FileManager.default.temporaryDirectory
+                .appendingPathComponent("ustwo_save_\(UUID().uuidString.lowercased()).mp4")
+            do {
+                try data.write(to: temp, options: [.atomic])
+                defer { try? FileManager.default.removeItem(at: temp) }
+                try await PHPhotoLibrary.shared().performChanges {
+                    PHAssetChangeRequest.creationRequestForAssetFromVideo(atFileURL: temp)
+                }
+                return true
+            } catch {
+                return false
+            }
+        } else if let image = UIImage(data: data) {
+            do {
+                try await PHPhotoLibrary.shared().performChanges {
+                    PHAssetChangeRequest.creationRequestForAsset(from: image)
+                }
+                return true
+            } catch {
+                return false
+            }
+        }
+        return false
+    }
+}
+
+private struct AlbumActivityShareSheet: UIViewControllerRepresentable {
+    let items: [Any]
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        UIActivityViewController(activityItems: items, applicationActivities: nil)
+    }
+    func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
 }

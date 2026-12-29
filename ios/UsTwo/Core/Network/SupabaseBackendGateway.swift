@@ -407,9 +407,15 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
 
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: timezone) ?? .current
+        let utcDateFormatter = DateFormatter()
+        utcDateFormatter.calendar = Calendar(identifier: .gregorian)
+        utcDateFormatter.locale = Locale(identifier: "en_US_POSIX")
+        utcDateFormatter.timeZone = TimeZone(secondsFromGMT: 0)
+        utcDateFormatter.dateFormat = "yyyy-MM-dd"
         let startDateMatches: Bool
         if let startDate, let persistedDate = updated.start_date {
             startDateMatches = calendar.isDate(startDate, inSameDayAs: persistedDate)
+                || dateFormatter.string(from: startDate) == utcDateFormatter.string(from: persistedDate)
         } else {
             startDateMatches = startDate == nil && updated.start_date == nil
         }
@@ -708,8 +714,12 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
         struct Params: Encodable { let p_couple_id: UUID; let p_revert_to_previous: Bool; let p_min_grant_version: Int64? }
         struct Res: Decodable { let grant_version: Int64 }
         let supa = try client()
-        let res: Res = try await supa.rpc("stop_sharing", params: Params(p_couple_id: coupleId, p_revert_to_previous: revertToPrevious, p_min_grant_version: minGrantVersion)).execute().value
-        return res.grant_version
+        do {
+            let res: Res = try await supa.rpc("stop_sharing", params: Params(p_couple_id: coupleId, p_revert_to_previous: revertToPrevious, p_min_grant_version: minGrantVersion)).execute().value
+            return res.grant_version
+        } catch {
+            throw mapError(error)
+        }
     }
 
     public func publishLocation(coupleId: UUID, grantVersion: Int64, lat: Double, lng: Double, accuracy: Double, measuredAt: Date, speed: Double?, heading: Double?, placeLabel: String?) async throws -> Bool {
@@ -746,15 +756,19 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
             let matched_place_name: String?
         }
         let supa = try client()
-        let r: Res = try await supa.rpc("read_partner_location", params: ["p_couple_id": coupleId.uuidString]).execute().value
-        return PartnerLocationDTO(
-            shared: r.shared, hasFix: r.has_fix ?? false, mode: LocationSharingMode(rawValue: r.mode ?? "private") ?? .private,
-            precisionLevel: r.precision_level.flatMap(LocationPrecision.init(rawValue:)),
-            latitude: r.latitude, longitude: r.longitude, accuracyMeters: r.accuracy_meters,
-            speedMps: r.speed_mps, headingDeg: r.heading_deg, placeLabel: r.place_label,
-            measuredAt: r.measured_at, receivedAt: r.received_at, expiresAt: r.expires_at, liveExpiresAt: r.live_expires_at,
-            matchedPlaceName: r.matched_place_name
-        )
+        do {
+            let r: Res = try await supa.rpc("read_partner_location", params: ["p_couple_id": coupleId.uuidString]).execute().value
+            return PartnerLocationDTO(
+                shared: r.shared, hasFix: r.has_fix ?? false, mode: LocationSharingMode(rawValue: r.mode ?? "private") ?? .private,
+                precisionLevel: r.precision_level.flatMap(LocationPrecision.init(rawValue:)),
+                latitude: r.latitude, longitude: r.longitude, accuracyMeters: r.accuracy_meters,
+                speedMps: r.speed_mps, headingDeg: r.heading_deg, placeLabel: r.place_label,
+                measuredAt: r.measured_at, receivedAt: r.received_at, expiresAt: r.expires_at, liveExpiresAt: r.live_expires_at,
+                matchedPlaceName: r.matched_place_name
+            )
+        } catch {
+            throw mapError(error)
+        }
     }
 
     public func reserveAndUploadMedia(coupleId: UUID, kind: String, mimeType: String, data: Data, thumbnailData: Data?, durationSeconds: Double?, isOneTime: Bool, unlockAt: Date?) async throws -> UUID {
@@ -764,16 +778,20 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
         }
         struct Res: Decodable { let media_id: UUID; let storage_path: String; let thumbnail_path: String? }
         let supa = try client()
-        let res: Res = try await supa.rpc("reserve_media", params: Params(
-            p_couple_id: coupleId, p_media_kind: kind, p_mime_type: mimeType,
-            p_byte_size: Int64(data.count), p_duration_seconds: durationSeconds, p_is_one_time: isOneTime, p_unlock_at: unlockAt
-        )).execute().value
+        do {
+            let res: Res = try await supa.rpc("reserve_media", params: Params(
+                p_couple_id: coupleId, p_media_kind: kind, p_mime_type: mimeType,
+                p_byte_size: Int64(data.count), p_duration_seconds: durationSeconds, p_is_one_time: isOneTime, p_unlock_at: unlockAt
+            )).execute().value
 
-        try await supa.storage.from("ustwo-media").upload(res.storage_path, data: data, options: FileOptions(contentType: mimeType, upsert: false))
-        if let thumbPath = res.thumbnail_path, let thumb = thumbnailData {
-            try await supa.storage.from("ustwo-media").upload(thumbPath, data: thumb, options: FileOptions(contentType: "image/jpeg", upsert: false))
+            try await supa.storage.from("ustwo-media").upload(res.storage_path, data: data, options: FileOptions(contentType: mimeType, upsert: false))
+            if let thumbPath = res.thumbnail_path, let thumb = thumbnailData {
+                try await supa.storage.from("ustwo-media").upload(thumbPath, data: thumb, options: FileOptions(contentType: "image/jpeg", upsert: false))
+            }
+            return res.media_id
+        } catch {
+            throw mapError(error)
         }
-        return res.media_id
     }
 
     public func reserveMemoryPinPhoto(coupleId: UUID, byteCount: Int64) async throws -> UUID {
@@ -949,12 +967,21 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
         let effective = config.applyingRuntimeOverride(from: secureStore)
         guard effective.isConfigured, let baseURL = effective.supabaseURL,
               let device = secureStore.getString(forKey: KeychainStore.Key.deviceSessionId),
-              let token = secureStore.getString(forKey: KeychainStore.Key.accessToken), !token.isEmpty else {
+              !device.isEmpty else {
             return
         }
         let endpoint = baseURL.appendingPathComponent("functions/v1/dispatch-notifications")
         let apiKey = effective.supabasePublishableKey
+        let fallbackToken = secureStore.getString(forKey: KeychainStore.Key.accessToken)
+        let supa = try? client()
         Task.detached(priority: .utility) {
+            let freshToken: String?
+            if let supa {
+                freshToken = try? await supa.auth.session.accessToken
+            } else {
+                freshToken = nil
+            }
+            guard let token = freshToken ?? fallbackToken, !token.isEmpty else { return }
             var req = URLRequest(url: endpoint)
             req.httpMethod = "POST"
             req.timeoutInterval = 8
@@ -971,11 +998,15 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
         struct Params: Encodable { let p_couple_id: UUID; let p_client_moment_id: String; let p_media_id: UUID; let p_caption: String?; let p_allow_widget: Bool }
         struct Res: Decodable { let moment_id: UUID; let message_id: UUID? }
         let supa = try client()
-        let res: Res = try await supa.rpc("finalize_moment", params: Params(
-            p_couple_id: coupleId, p_client_moment_id: clientMomentId, p_media_id: mediaId, p_caption: caption, p_allow_widget: allowWidget
-        )).execute().value
-        triggerNotificationDispatch()
-        return (res.moment_id, res.message_id)
+        do {
+            let res: Res = try await supa.rpc("finalize_moment", params: Params(
+                p_couple_id: coupleId, p_client_moment_id: clientMomentId, p_media_id: mediaId, p_caption: caption, p_allow_widget: allowWidget
+            )).execute().value
+            triggerNotificationDispatch()
+            return (res.moment_id, res.message_id)
+        } catch {
+            throw mapError(error)
+        }
     }
 
     public func fetchMoments(coupleId: UUID, limit: Int) async throws -> [MomentItem] {
@@ -1307,11 +1338,16 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
         guard let uidStr = secureStore.getString(forKey: KeychainStore.Key.userId), let uid = UUID(uuidString: uidStr) else {
             throw BackendError.unauthenticated
         }
-        let res: Res = try await supa.rpc("send_message", params: Params(
-            p_couple_id: coupleId, p_client_message_id: clientMessageId, p_kind: kind, p_body: body,
-            p_media_id: mediaId, p_reply_to_message_id: replyTo, p_sticker_key: stickerKey,
-            p_is_one_time: isOneTime, p_disappear_after_seconds: disappearSeconds, p_scheduled_for: scheduledFor
-        )).execute().value
+        let res: Res
+        do {
+            res = try await supa.rpc("send_message", params: Params(
+                p_couple_id: coupleId, p_client_message_id: clientMessageId, p_kind: kind, p_body: body,
+                p_media_id: mediaId, p_reply_to_message_id: replyTo, p_sticker_key: stickerKey,
+                p_is_one_time: isOneTime, p_disappear_after_seconds: disappearSeconds, p_scheduled_for: scheduledFor
+            )).execute().value
+        } catch {
+            throw mapError(error)
+        }
         if scheduledFor == nil {
             triggerNotificationDispatch()
         }
@@ -1360,7 +1396,10 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
         guard let uidStr = secureStore.getString(forKey: KeychainStore.Key.userId), let uid = UUID(uuidString: uidStr) else {
             throw BackendError.unauthenticated
         }
-        try await supa.from("push_tokens").upsert(Row(user_id: uid, device_session_id: deviceSessionId, environment: environment, token: token, is_active: true)).execute()
+        try await supa.from("push_tokens").upsert(
+            Row(user_id: uid, device_session_id: deviceSessionId, environment: environment, token: token, is_active: true),
+            onConflict: "environment,token"
+        ).execute()
     }
 
     public func sendTouch(coupleId: UUID, clientEventId: String, kind: String, note: String?) async throws -> (matched: Bool, todayMissCount: Int) {
@@ -1443,7 +1482,34 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
     }
 
     public func saveJournalEntry(coupleId: UUID, entry: JournalEntryItem) async throws {
-        struct Row: Encodable { let id: UUID; let couple_id: UUID; let author_id: UUID; let title: String; let entry_date: Date; let body: String; let media_id: UUID?; let place_name: String?; let is_reference: Bool }
+        struct Row: Encodable {
+            let id: UUID
+            let couple_id: UUID
+            let author_id: UUID
+            let title: String
+            let entry_date: Date
+            let body: String
+            let media_id: UUID?
+            let place_name: String?
+            let is_reference: Bool
+
+            enum CodingKeys: String, CodingKey {
+                case id, couple_id, author_id, title, entry_date, body, media_id, place_name, is_reference
+            }
+
+            func encode(to encoder: Encoder) throws {
+                var c = encoder.container(keyedBy: CodingKeys.self)
+                try c.encode(id, forKey: .id)
+                try c.encode(couple_id, forKey: .couple_id)
+                try c.encode(author_id, forKey: .author_id)
+                try c.encode(title, forKey: .title)
+                try c.encode(entry_date, forKey: .entry_date)
+                try c.encode(body, forKey: .body)
+                try c.encode(media_id, forKey: .media_id)
+                try c.encode(place_name, forKey: .place_name)
+                try c.encode(is_reference, forKey: .is_reference)
+            }
+        }
         let supa = try client()
         try await supa.from("journal_entries").upsert(Row(
             id: entry.id, couple_id: coupleId, author_id: entry.authorId, title: entry.title,
@@ -1660,6 +1726,9 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
             p_unlock_at: letter.unlockAt, p_display_timezone: letter.displayTimezone, p_open_when_prompt: letter.openWhenPrompt,
             p_require_biometric: letter.requireBiometric, p_is_one_time: letter.isOneTime, p_save_as_draft: saveAsDraft
         )).execute().value
+        if !saveAsDraft && (letter.unlockAt == nil || letter.unlockAt! <= Date()) {
+            triggerNotificationDispatch()
+        }
         return res.letter_id
     }
 

@@ -35,7 +35,12 @@ struct NotifySettingsSection: View {
     private var timezone: TimeZone { TimeZone(identifier: preferences?.timezone ?? "Asia/Ho_Chi_Minh") ?? .current }
 
     var body: some View {
-        let hasRegistered = grants.contains { checked[$0.id] == true }
+        let hasRegistered = grants.contains {
+            $0.companionType == "notify"
+                && $0.isActive
+                && $0.expiresAt > env.clock.now
+                && checked[$0.id] == true
+        }
         VStack(alignment: .leading, spacing: 14) {
             localRow
             Divider()
@@ -169,7 +174,8 @@ struct NotifySettingsSection: View {
             ForEach(grants) { grant in
                 VStack(alignment: .leading, spacing: 5) {
                     Text(grant.deviceLabel).font(.headline)
-                    Text(grant.expiresAt <= env.clock.now ? "Quyền đã hết hạn" :
+                    Text(!grant.isActive ? "Đã thu hồi" :
+                         grant.expiresAt <= env.clock.now ? "Quyền đã hết hạn" :
                          checked[grant.id] == true ? "Đã đăng ký Web Push" :
                          checked[grant.id] == false ? "Đã liên kết · cần đăng ký hoặc bật lại" : "Đã liên kết · chờ kiểm tra đăng ký")
                         .font(.footnote)
@@ -251,7 +257,12 @@ struct NotifySettingsSection: View {
         reloading = true
         defer { reloading = false }
         await env.notificationService.refreshStatus()
-        guard let gateway else { preferences = preferences ?? NotifyPreferences(); return }
+        guard let gateway else {
+            preferences = nil
+            checked = [:]
+            error = "Cài đặt UsTwo Notify chưa khả dụng trong bản này."
+            return
+        }
         let viewer = env.activeUserId
         do {
             async let remotePreferences = gateway.notifyPreferences(update: nil)
@@ -274,16 +285,25 @@ struct NotifySettingsSection: View {
         let viewer = env.activeUserId
         Task {
             do {
-                _ = try await gateway.notifyPreferences(update: fields)
+                let updated = try await gateway.notifyPreferences(update: fields)
                 saving.subtract(fields.keys)
-                guard env.activeUserId == viewer, saving.isEmpty else { return }
-                let fresh = try await gateway.notifyPreferences(update: nil)
-                guard saving.isEmpty, env.activeUserId == viewer else { return }
-                preferences = fresh
-                env.sharingSettings.notifyPreview = fresh.notifyPreview
+                guard env.activeUserId == viewer else { return }
+                preferences = updated
+                env.sharingSettings.notifyPreview = updated.notifyPreview
                 error = nil
+                if saving.isEmpty {
+                    let fresh = try await gateway.notifyPreferences(update: nil)
+                    guard saving.isEmpty, env.activeUserId == viewer else { return }
+                    preferences = fresh
+                    env.sharingSettings.notifyPreview = fresh.notifyPreview
+                }
             } catch {
                 saving.subtract(fields.keys)
+                guard env.activeUserId == viewer else { return }
+                if saving.isEmpty, let fresh = try? await gateway.notifyPreferences(update: nil), env.activeUserId == viewer {
+                    preferences = fresh
+                    env.sharingSettings.notifyPreview = fresh.notifyPreview
+                }
                 self.error = "Chưa lưu được tùy chọn thông báo."
             }
         }

@@ -122,17 +122,22 @@ public struct MiniGamesHubView: View {
     private func loadLiveHubStatuses() async {
         guard let cid = env.couple?.id, let uid = env.activeUserId else { return }
         let partnerId = env.couple?.partnerId
+        let gateway = env.gateway
+        let now = env.clock.now
+        let gameList = games
         await withTaskGroup(of: (String, (String, Bool)?).self) { group in
-            for game in games {
+            for game in gameList {
+                let gameId = game.id
+                let gameType = game.gameType
                 group.addTask {
-                    guard let s = try? await env.gateway.getOrCreateGameSession(coupleId: cid, gameType: game.gameType) else {
-                        return (game.id, nil)
+                    guard let s = try? await gateway.getOrCreateGameSession(coupleId: cid, gameType: gameType) else {
+                        return (gameId, nil)
                     }
-                    let partnerHere = GameLiveSyncHelper.isPartnerInRoom(session: s, partnerId: partnerId, now: env.clock.now)
+                    let partnerHere = GameLiveSyncHelper.isPartnerInRoom(session: s, partnerId: partnerId, now: now)
                     if partnerHere {
-                        return (game.id, ("Đang trong phòng", true))
+                        return (gameId, ("Đang trong phòng", true))
                     }
-                    switch game.id {
+                    switch gameId {
                     case "caro":
                         let turnId = s.currentTurnUserId ?? s.createdBy
                         let won = s.publicState["caro_won"] == "1"

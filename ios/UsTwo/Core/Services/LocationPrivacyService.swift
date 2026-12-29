@@ -112,6 +112,15 @@ public final class LocationPrivacyService: NSObject {
         applyCoreLocationMode()
     }
 
+    public func syncBaseSharingSettings(_ settings: SharingSettingsDTO) {
+        var merged = settings
+        if hasSyncedServerGrant && sharingMode != .private {
+            merged.locationMode = sharingMode
+            merged.locationPrecision = precision
+        }
+        self.baseSharingSettings = merged
+    }
+
     public var hasConfirmedShareWithPartner: Bool {
         hasSyncedServerGrant && sharingMode != .private && !pendingOfflineStopSync
     }
@@ -419,8 +428,14 @@ public final class LocationPrivacyService: NSObject {
             && (-180...180).contains(coordinate.longitude)
     }
 
+    public static func isValidFix(_ location: CLLocation) -> Bool {
+        isValidCoordinate(location.coordinate)
+            && location.horizontalAccuracy.isFinite
+            && location.horizontalAccuracy >= 0
+    }
+
     public static func isOwnFixFresh(_ fix: CLLocation?, now: Date) -> Bool {
-        guard let fix, isValidCoordinate(fix.coordinate) else { return false }
+        guard let fix, isValidFix(fix) else { return false }
         let age = now.timeIntervalSince(fix.timestamp)
         return age >= -60 && age <= maxFreshAgeSeconds
     }
@@ -563,7 +578,7 @@ public final class LocationPrivacyService: NSObject {
 
     private func handleIncomingLocation(_ location: CLLocation) {
         checkLiveExpiryIfNeeded()
-        guard Self.isValidCoordinate(location.coordinate) else { return }
+        guard Self.isValidFix(location) else { return }
         lastOwnFix = location
         onOwnLocationUpdated?(location)
         persistOwnFix(location, placeLabel: ownPlaceLabel)
@@ -697,7 +712,7 @@ public final class LocationPrivacyService: NSObject {
             }
 
             if let osCached = manager.location,
-               Self.isValidCoordinate(osCached.coordinate),
+               Self.isValidFix(osCached),
                clock.now.timeIntervalSince(osCached.timestamp) >= -60 {
                 if candidateFix == nil || osCached.timestamp > candidateFix!.timestamp {
                     let moved = candidateFix.map { osCached.distance(from: $0) >= 200 } ?? true
@@ -734,11 +749,11 @@ public final class LocationPrivacyService: NSObject {
         #if USTWO_PREVIEW
         return
         #else
-        guard let coupleId = activeCoupleId, Self.isValidCoordinate(location.coordinate) else { return }
+        guard let coupleId = activeCoupleId, Self.isValidFix(location) else { return }
         let payload = CachedOwnLocation(
             latitude: location.coordinate.latitude,
             longitude: location.coordinate.longitude,
-            accuracyMeters: max(0, location.horizontalAccuracy),
+            accuracyMeters: location.horizontalAccuracy,
             timestamp: location.timestamp,
             placeLabel: placeLabel
         )
