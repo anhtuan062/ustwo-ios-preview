@@ -37,6 +37,7 @@ public final class MomentVideoPlaybackSession: ObservableObject {
     private var playerGeneration = UUID()
     private var isInterrupted = false
     private var lastScrubSeekUptime: TimeInterval = 0
+    private var audioSessionIsActive = false
 
     public init() {
         interruptionObserver = NotificationCenter.default.addObserver(
@@ -164,6 +165,7 @@ public final class MomentVideoPlaybackSession: ObservableObject {
             guard let self, self.momentId == momentId, self.playerGeneration == generation else { return }
             if let seconds = loadedDuration?.seconds, seconds.isFinite, seconds > 0 { self.duration = seconds }
             self.hasAudioTrack = !audioTracks.isEmpty
+            self.syncPlayback()
         }
         syncPlayback()
     }
@@ -180,14 +182,9 @@ public final class MomentVideoPlaybackSession: ObservableObject {
 
     public func setMuted(_ muted: Bool) {
         guard muted != isMuted else { return }
-        if muted { deactivateAudioSession() }
         isMuted = muted
         player?.isMuted = muted || !hasAudioTrack
-        if !muted, hasAudioTrack {
-            let audio = AVAudioSession.sharedInstance()
-            try? audio.setCategory(.playback, mode: .moviePlayback, options: [.mixWithOthers])
-            try? audio.setActive(true)
-        }
+        syncPlayback()
     }
 
     public func togglePlayback() {
@@ -293,13 +290,20 @@ public final class MomentVideoPlaybackSession: ObservableObject {
             deactivateAudioSession()
             return
         }
-        if !isMuted && hasAudioTrack {
-            let audio = AVAudioSession.sharedInstance()
-            try? audio.setCategory(.playback, mode: .moviePlayback, options: [.mixWithOthers])
-            try? audio.setActive(true)
-        }
+        if !isMuted && hasAudioTrack { activateAudioSession() }
         player.isMuted = isMuted || !hasAudioTrack
         player.play()
+    }
+
+    private func activateAudioSession() {
+        let audio = AVAudioSession.sharedInstance()
+        try? audio.setCategory(.playback, mode: .moviePlayback, options: [.mixWithOthers])
+        do {
+            try audio.setActive(true)
+            audioSessionIsActive = true
+        } catch {
+            audioSessionIsActive = false
+        }
     }
 
     private func tearDownPlayer(removeFile: Bool) {
@@ -319,8 +323,13 @@ public final class MomentVideoPlaybackSession: ObservableObject {
     }
 
     private func deactivateAudioSession() {
-        guard !isMuted else { return }
-        try? AVAudioSession.sharedInstance().setActive(false, options: [.notifyOthersOnDeactivation])
+        guard audioSessionIsActive else { return }
+        do {
+            try AVAudioSession.sharedInstance().setActive(false, options: [.notifyOthersOnDeactivation])
+            audioSessionIsActive = false
+        } catch {
+            // Keep the state active so a later teardown can retry deactivation.
+        }
     }
 
     deinit {

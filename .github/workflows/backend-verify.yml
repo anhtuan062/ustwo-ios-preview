@@ -5,6 +5,7 @@ on:
   push:
     paths:
       - "supabase/**"
+      - "scriptable/**"
       - "scripts/**"
       - "ios/project.yml"
       - "ios/Config/**"
@@ -38,8 +39,8 @@ jobs:
         run: pip install pytest psycopg[binary] PyYAML
       - name: Secret scan
         run: python3 scripts/secret-scan.py
-      - name: Run Edge Function unit tests
-        run: node --test supabase/tests/test_functions.mjs
+      - name: Run Edge Function and Scriptable tests
+        run: node --test supabase/tests/test_functions.mjs supabase/tests/test_widgets.mjs
       - name: Run PostgreSQL RLS & RPC suite
         env:
           USTWO_TEST_PG_DSN: postgresql://postgres:postgres@127.0.0.1:5432/ustwo_test

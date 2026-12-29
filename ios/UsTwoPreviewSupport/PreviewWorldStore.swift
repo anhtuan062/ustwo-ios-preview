@@ -52,6 +52,13 @@ public enum PreviewScenario: String, CaseIterable, Identifiable, Sendable {
     public var id: String { rawValue }
 }
 
+struct PreviewAnniversaryMediaRecord {
+    let coupleId: UUID
+    let eventId: UUID?
+    let counterDay: Int?
+    let item: AnniversaryMediaAttachmentItem
+}
+
 /// Loads real bundled Hanoi lifestyle preview photos from PreviewAssets.xcassets (ONLY compiled into UsTwoPreview!).
 /// Falls back cleanly to calm warm solid cards if an asset is missing in unit tests.
 public enum PreviewAssetFactory {
@@ -168,6 +175,11 @@ public actor PreviewWorldStore {
     public var strokes: [DrawingStrokeItem] = []
     public var journal: [JournalEntryItem] = []
     public var memoryPins: [MemoryPinItem] = []
+    var memoryPinWriteReceipts: [String: (payload: String, snapshot: MemoryPinItem)] = [:]
+    var memoryPinPhotoReservations: Set<UUID> = []
+    var memoryPinUploadedPhotoIds: Set<UUID> = []
+    var memoryPinMediaKindsById: [UUID: String] = [:]
+    var anniversaryMediaRecords: [PreviewAnniversaryMediaRecord] = []
     public var letters: [LetterItem] = []
     public var savedPlacesByRole: [PreviewRole: [SavedPlaceItem]] = [:]
     public var savedPlaces: [SavedPlaceItem] = []
@@ -183,6 +195,7 @@ public actor PreviewWorldStore {
     public var activeDuoSession: DuoSessionItem?
     public var consumedOneTimeMessageIds: Set<UUID> = []
     public var companionGrantsByRole: [PreviewRole: [CompanionGrantDTO]] = [:]
+    var widgetVisibilityByRole: [PreviewRole: WidgetVisibility] = [:]
 
     private var autoReplyTask: Task<Void, Never>?
 
@@ -219,6 +232,11 @@ public actor PreviewWorldStore {
 
     public func resetToSeed(scenario: PreviewScenario = .paired) {
         cancelPendingTasks()
+        memoryPinWriteReceipts = [:]
+        memoryPinPhotoReservations = []
+        memoryPinUploadedPhotoIds = []
+        memoryPinMediaKindsById = [:]
+        anniversaryMediaRecords = []
         let base = Self.defaultV6SeedDate()
         clock.set(base)
         offlineRoles = []
@@ -458,10 +476,11 @@ public actor PreviewWorldStore {
         activeRole = .an
         savedPlaces = savedPlacesByRole[.an] ?? []
 
+        let memoryGalleryMediaIds = moments.filter { !$0.isVideoMedia && $0.recalledAt == nil }.prefix(4).map(\.mediaId)
         memoryPins = [
-            MemoryPinItem(id: UUID(), title: "Quán cà phê góc phố cổ", note: "Buổi sáng hoa giấy nở rực", status: "visited", latitude: 21.0458, longitude: 105.8422, visitedDate: startDate),
-            MemoryPinItem(id: UUID(), title: "Hoàng hôn Hồ Tây", note: "Chiều ngồi cạnh nhau nhìn mặt trời lặn", status: "visited", latitude: 21.0520, longitude: 105.8260, visitedDate: base.addingTimeInterval(-86400 * 14)),
-            MemoryPinItem(id: UUID(), title: "Đà Lạt kỷ niệm 1 năm", note: "Dự định tháng sau đi cùng nhau", status: "planned", latitude: 11.9404, longitude: 108.4583, visitedDate: nil)
+            MemoryPinItem(id: UUID(), title: "Quán cà phê góc phố cổ", note: "Buổi sáng hoa giấy nở rực", status: "visited", latitude: 21.0458, longitude: 105.8422, visitedDate: startDate, photoMediaIds: [], addressText: "Phố cổ Hà Nội", revision: 1),
+            MemoryPinItem(id: UUID(), title: "Hoàng hôn Hồ Tây", note: "Chiều ngồi cạnh nhau nhìn mặt trời lặn", status: "visited", latitude: 21.0520, longitude: 105.8260, visitedDate: base.addingTimeInterval(-86400 * 14), mediaId: memoryGalleryMediaIds.first, photoMediaIds: memoryGalleryMediaIds, addressText: "Đường Thanh Niên, Tây Hồ, Hà Nội", revision: 3),
+            MemoryPinItem(id: UUID(), title: "Đà Lạt kỷ niệm 1 năm", note: "Dự định tháng sau đi cùng nhau", status: "planned", latitude: 11.9404, longitude: 108.4583, visitedDate: nil, photoMediaIds: [], addressText: "Đà Lạt", revision: 1)
         ]
 
         // Seed 5 journal memories
@@ -521,6 +540,7 @@ public actor PreviewWorldStore {
         gamePayloadsByRound = [:]
         activeDuoSession = nil
         consumedOneTimeMessageIds = []
+        widgetVisibilityByRole = [:]
         companionGrantsByRole = [
             .an: [
                 CompanionGrantDTO(id: UUID(), companionType: "widgetkit", deviceLabel: "iPhone XS (Mô phỏng)", isActive: true, lastUsedAt: base.addingTimeInterval(-300), expiresAt: base.addingTimeInterval(86400 * 90)),

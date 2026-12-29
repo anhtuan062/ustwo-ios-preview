@@ -132,6 +132,7 @@ public enum UsTwoPaperPalette {
     public static let wineSoft = Color(red: 0.969, green: 0.914, blue: 0.925)       // #F7E9EC
 
     // Semantic aliases matching UsTwoTheme naming conventions
+    public static let surface = Color.white
     public static let textPrimary = ink
     public static let textSecondary = secondary
     public static let controlFill = controlSurface

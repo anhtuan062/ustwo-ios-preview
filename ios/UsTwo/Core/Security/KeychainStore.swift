@@ -25,19 +25,24 @@ public final class KeychainStore: SecureStoreProtocol, @unchecked Sendable {
         public static let appLockEnabled = "ustwo.security.app_lock_enabled"
         public static let customSupabaseURL = "ustwo.server.supabase_url"
         public static let customSupabasePublishableKey = "ustwo.server.supabase_publishable_key"
+        public static let authOrigin = "ustwo.auth.origin"
+        public static let pendingInvitation = "ustwo.auth.pending_invitation"
     }
 
     public func setString(_ value: String, forKey key: String) throws {
         guard let data = value.data(using: .utf8) else { return }
-        delete(forKey: key)
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
-            kSecAttrAccount as String: key,
-            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
-            kSecValueData as String: data
+            kSecAttrAccount as String: key
         ]
-        let status = SecItemAdd(query as CFDictionary, nil)
+        let update = SecItemUpdate(query as CFDictionary, [kSecValueData as String: data] as CFDictionary)
+        if update == errSecSuccess { return }
+        guard update == errSecItemNotFound else { throw NSError(domain: NSOSStatusErrorDomain, code: Int(update)) }
+        let item = query.merging([
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly, kSecValueData as String: data
+        ]) { _, value in value }
+        let status = SecItemAdd(item as CFDictionary, nil)
         guard status == errSecSuccess else {
             throw NSError(domain: NSOSStatusErrorDomain, code: Int(status))
         }

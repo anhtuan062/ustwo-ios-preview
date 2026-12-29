@@ -8,6 +8,7 @@ public struct MilestonesView: View {
     @Environment(AppEnvironment.self) private var env
     @State private var randomMoment: MomentItem?
     @State private var selectedMilestoneDays: Int?
+    @State private var showAnniversaryMedia = false
     @State private var reminderStatus: String?
 
     public var body: some View {
@@ -32,6 +33,15 @@ public struct MilestonesView: View {
                                 .font(.caption)
                                 .foregroundStyle(UsTwoTheme.textSecondary)
                                 .padding(.top, 4)
+                        }
+                        Button {
+                            selectedMilestoneDays = days
+                            reminderStatus = nil
+                        } label: {
+                            Label("Ảnh và video cho ngày thứ \(days)", systemImage: "photo.on.rectangle.angled")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(UsTwoTheme.accent)
+                                .frame(maxWidth: .infinity, minHeight: 44)
                         }
                     }
                     .frame(maxWidth: .infinity)
@@ -217,6 +227,16 @@ public struct MilestonesView: View {
                         .foregroundStyle(UsTwoTheme.sage)
                 }
 
+                Button {
+                    showAnniversaryMedia = true
+                } label: {
+                    Label("Ảnh và video ngày thứ \(milestoneDays)", systemImage: "photo.on.rectangle.angled")
+                        .font(.subheadline.weight(.semibold))
+                        .frame(maxWidth: .infinity, minHeight: 48)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(UsTwoTheme.accent)
+
                 if let reminderStatus {
                     Text(reminderStatus)
                         .font(.caption)
@@ -235,5 +255,12 @@ public struct MilestonesView: View {
             }
         }
         .presentationDetents([.medium])
+        .sheet(isPresented: $showAnniversaryMedia) {
+            AnniversaryMediaGallerySheet(
+                eventId: nil,
+                counterDay: milestoneDays,
+                title: "Ngày \(milestoneDays) của hai bạn"
+            )
+        }
     }
 }

@@ -156,6 +156,8 @@ targets:
     deploymentTarget: "18.0"
     sources:
       - path: UsTwoTests
+      - path: ../supabase/tests/fixtures/widget.json
+        buildPhase: resources
       - path: UsTwoPreviewSupport/T08PreviewAudio.wav
         buildPhase: resources
       - path: UsTwoPreviewSupport/T10Trim45s.mp4

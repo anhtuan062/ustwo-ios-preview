@@ -5,6 +5,7 @@ import Foundation
 public enum UsTwoDeepLink: Equatable, Sendable {
     case home
     case moment(id: UUID)
+    case notificationMoment(id: UUID)
     case chat(messageId: UUID?)
     case map
     case capture
@@ -13,6 +14,9 @@ public enum UsTwoDeepLink: Equatable, Sendable {
     case dailyQuestion
     case pet
     case widgetSettings
+    case notifySettings
+    case fun
+    case calendar(eventId: UUID?)
     case pair(purpose: String, code: String)
 
     public var url: URL {
@@ -21,6 +25,8 @@ public enum UsTwoDeepLink: Equatable, Sendable {
             return URL(string: "ustwo://home")!
         case .moment(let id):
             return URL(string: "ustwo://moment/\(id.uuidString.lowercased())")!
+        case .notificationMoment(let id):
+            return URL(string: "ustwo://moment/\(id.uuidString.lowercased())?source=notification")!
         case .chat(let messageId):
             if let messageId {
                 return URL(string: "ustwo://chat?messageId=\(messageId.uuidString.lowercased())")!
@@ -40,59 +46,77 @@ public enum UsTwoDeepLink: Equatable, Sendable {
             return URL(string: "ustwo://pet")!
         case .widgetSettings:
             return URL(string: "ustwo://widget-settings")!
+        case .notifySettings:
+            return URL(string: "ustwo://notify-settings")!
+        case .fun:
+            return URL(string: "ustwo://fun")!
+        case .calendar(let id):
+            if let id { return URL(string: "ustwo://calendar/\(id.uuidString.lowercased())")! }
+            return URL(string: "ustwo://calendar")!
         case .pair(let purpose, let code):
-            return URL(string: "ustwo://pair?purpose=\(purpose)&code=\(code.uppercased())")!
+            var components = URLComponents()
+            components.scheme = "ustwo"
+            components.host = "pair"
+            components.queryItems = [.init(name: "purpose", value: purpose), .init(name: "code", value: code.uppercased())]
+            return components.url ?? UsTwoDeepLink.widgetSettings.url
         }
     }
 
     /// Strict parser: rejects unknown schemes, unknown hosts, or malformed UUIDs by returning nil (caller routes safely to Home).
     public static func parse(_ url: URL) -> UsTwoDeepLink? {
-        guard url.scheme?.lowercased() == "ustwo",
+        guard url.scheme?.lowercased() == "ustwo", url.user == nil, url.password == nil, url.port == nil, url.fragment == nil,
               let host = url.host?.lowercased() else {
             return nil
         }
         let pathParts = url.pathComponents.filter { $0 != "/" }
         switch host {
         case "home":
-            return .home
+            return pathParts.isEmpty && url.query == nil ? .home : nil
         case "moment":
-            guard let raw = pathParts.first, let id = UUID(uuidString: raw) else { return nil }
-            return .moment(id: id)
+            guard pathParts.count == 1, let raw = pathParts.first, let id = UUID(uuidString: raw) else { return nil }
+            if url.query == nil { return .moment(id: id) }
+            guard URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems == [.init(name: "source", value: "notification")] else { return nil }
+            return .notificationMoment(id: id)
         case "chat":
             let comps = URLComponents(url: url, resolvingAgainstBaseURL: false)
-            if let raw = comps?.queryItems?.first(where: { $0.name == "messageId" })?.value {
-                guard let id = UUID(uuidString: raw) else { return nil }
-                return .chat(messageId: id)
-            }
-            return .chat(messageId: nil)
+            let items = comps?.queryItems ?? []
+            if items.isEmpty { return .chat(messageId: nil) }
+            guard items.count == 1, items[0].name == "messageId",
+                  let raw = items[0].value, let id = UUID(uuidString: raw) else { return nil }
+            return .chat(messageId: id)
         case "map":
-            return .map
+            return pathParts.isEmpty && url.query == nil ? .map : nil
         case "capture":
-            return .capture
+            return pathParts.isEmpty && url.query == nil ? .capture : nil
         case "touch":
-            guard let kind = pathParts.first, !kind.isEmpty else { return nil }
+            guard pathParts.count == 1, url.query == nil, let kind = pathParts.first, !kind.isEmpty else { return nil }
             return .touch(kind: kind)
         case "letter":
-            guard let raw = pathParts.first, let id = UUID(uuidString: raw) else { return nil }
+            guard url.query == nil, pathParts.count == 1, let raw = pathParts.first,
+                  let id = UUID(uuidString: raw) else { return nil }
             return .letter(id: id)
         case "daily-question":
-            return .dailyQuestion
+            return pathParts.isEmpty && url.query == nil ? .dailyQuestion : nil
         case "pet":
-            return .pet
+            return pathParts.isEmpty && url.query == nil ? .pet : nil
         case "widget-settings":
-            return .widgetSettings
+            return pathParts.isEmpty && url.query == nil ? .widgetSettings : nil
+        case "notify-settings":
+            return pathParts.isEmpty && url.query == nil ? .notifySettings : nil
+        case "fun":
+            return pathParts.isEmpty && url.query == nil ? .fun : nil
+        case "calendar":
+            if pathParts.isEmpty && url.query == nil { return .calendar(eventId: nil) }
+            guard url.query == nil, pathParts.count == 1, let part = pathParts.first, let id = UUID(uuidString: part) else { return nil }
+            return .calendar(eventId: id)
         case "pair":
             let comps = URLComponents(url: url, resolvingAgainstBaseURL: false)
-            let purpose = (comps?.queryItems?.first(where: { $0.name == "purpose" })?.value ?? "widgetkit").lowercased()
-            let code = (comps?.queryItems?.first(where: { $0.name == "code" })?.value ?? "")
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-                .uppercased()
-            guard ["widgetkit", "scriptable", "notify"].contains(purpose),
-                  code.count == 6,
-                  code.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber) }) else {
-                return nil
-            }
-            return .pair(purpose: purpose, code: code)
+            guard pathParts.isEmpty, let items = comps?.queryItems, items.count == 2,
+                  let purpose = items.first(where: { $0.name == "purpose" })?.value?.lowercased(),
+                  let rawCode = items.first(where: { $0.name == "code" })?.value,
+                  rawCode.utf8.count == 6, rawCode.utf8.allSatisfy({ $0 < 128 }),
+                  ["widgetkit", "scriptable", "notify"].contains(purpose), WidgetContract.isPairingCode(rawCode.uppercased()) else { return nil }
+            return .pair(purpose: purpose, code: rawCode.uppercased())
         default:
             return nil
         }

@@ -91,5 +91,9 @@
 	<string>$(USTWO_SUPABASE_PUBLISHABLE_KEY)</string>
 	<key>USTWO_SUPABASE_URL</key>
 	<string>$(USTWO_SUPABASE_URL)</string>
+	<key>USTWO_NOTIFY_SITE_URL</key>
+	<string>$(USTWO_NOTIFY_SITE_URL)</string>
+	<key>USTWO_AUTH_MIN_PASSWORD_LENGTH</key>
+	<string>$(USTWO_AUTH_MIN_PASSWORD_LENGTH)</string>
 </dict>
 </plist>

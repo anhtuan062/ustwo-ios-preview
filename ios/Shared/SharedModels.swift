@@ -123,10 +123,12 @@ public enum CoupleCalendarMath {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = TimeZone(identifier: timeZoneIdentifier) ?? TimeZone(identifier: "Asia/Ho_Chi_Minh") ?? .current
         let startComps = calendar.dateComponents([.month, .day], from: startDate)
+        let firstOccurrence = calendar.startOfDay(for: startDate)
         let today = calendar.startOfDay(for: now)
         let currentYear = calendar.component(.year, from: today)
 
         guard let month = startComps.month, let day = startComps.day else { return nil }
+        if firstOccurrence >= today { return firstOccurrence }
 
         for offset in 0...1 {
             let year = currentYear + offset
@@ -137,7 +139,7 @@ public enum CoupleCalendarMath {
                 resolvedDay = day
             }
             if let candidate = calendar.date(from: DateComponents(year: year, month: month, day: resolvedDay)),
-               candidate >= today {
+               candidate >= today, candidate >= firstOccurrence {
                 return candidate
             }
         }

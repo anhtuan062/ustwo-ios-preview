@@ -450,6 +450,7 @@ public struct CaptureTabView: View {
                     env.selectedHomeMomentId = filteredMoments.first?.id
                 }
                 consumePendingCameraLaunchIfNeeded()
+                consumeLinkedMomentIfNeeded()
                 restartSeenLoop()
             }
             .onDisappear {
@@ -480,6 +481,7 @@ public struct CaptureTabView: View {
                 showReactionPicker = false
                 if tab == .capture {
                     consumePendingCameraLaunchIfNeeded()
+                    consumeLinkedMomentIfNeeded()
                     restartSeenLoop()
                 } else {
                     feedInteractionRevision &+= 1
@@ -503,6 +505,7 @@ public struct CaptureTabView: View {
                 unseenJumpError = nil
                 visibilityGate.reset()
             }
+            .onChange(of: env.focusedMomentId) { _, _ in consumeLinkedMomentIfNeeded() }
             .onChange(of: selectedMoment?.mediaId) { _, mediaId in
                 if momentVideoSession.mediaId != mediaId {
                     if let previousMediaId = momentVideoSession.mediaId {
@@ -513,9 +516,11 @@ public struct CaptureTabView: View {
                 }
             }
             .onChange(of: env.appLock.isUnlocked) { _, unlocked in
-                guard !unlocked, let mediaId = momentVideoSession.mediaId else { return }
+                guard !unlocked else { return }
+                fullScreenMoment = nil
+                let mediaId = momentVideoSession.mediaId
                 momentVideoSession.invalidate()
-                env.purgeMomentMediaCache(mediaId: mediaId)
+                if let mediaId { env.purgeMomentMediaCache(mediaId: mediaId) }
                 primaryImageLoadedMomentId = nil
             }
             .onChange(of: isReplyFocused) { _, focused in
@@ -536,6 +541,18 @@ public struct CaptureTabView: View {
     }
 
     // MARK: - C01/C02 feed header, sender filter and unseen navigation
+
+    private func consumeLinkedMomentIfNeeded() {
+        guard env.selectedTab == .capture, env.appLock.isUnlocked, let id = env.focusedMomentId,
+              let moment = moments(matching: .all).first(where: { $0.id == id && $0.recalledAt == nil }) else { return }
+        env.focusedMomentId = nil
+        filter = .all
+        isGridMode = false
+        showCameraSheet = false
+        showPartnerDetailSheet = false
+        env.selectedHomeMomentId = id
+        fullScreenMoment = moment
+    }
 
     private var locketTopBar: some View {
         VStack(spacing: 10) {

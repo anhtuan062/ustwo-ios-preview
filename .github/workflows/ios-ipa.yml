@@ -61,7 +61,7 @@ jobs:
       - name: Run secret scan & unit/contract tests
         run: |
           python3 scripts/secret-scan.py
-          node --test supabase/tests/test_functions.mjs
+          node --test supabase/tests/test_functions.mjs supabase/tests/test_widgets.mjs
           pytest -v supabase/tests/test_backend_suite.py
 
       - name: Build & verify UsTwo-Companions artifact

@@ -12,7 +12,7 @@ if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 if (Test-Path "supabase/tests/test_functions.mjs") {
     Write-Host "=== [2/3] Edge Function & Domain Logic Tests (Node) ===" -ForegroundColor Cyan
-    node --test supabase/tests/test_functions.mjs
+    node --test supabase/tests/test_functions.mjs supabase/tests/test_widgets.mjs
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 }
 

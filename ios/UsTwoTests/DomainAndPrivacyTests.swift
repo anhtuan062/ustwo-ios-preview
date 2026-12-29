@@ -131,6 +131,15 @@ final class DomainAndPrivacyTests: XCTestCase {
         XCTAssertEqual(comps.year, 2025)
         XCTAssertEqual(comps.month, 2)
         XCTAssertEqual(comps.day, 28)
+
+        let futureStart = try XCTUnwrap(utcCal.date(from: DateComponents(year: 2027, month: 4, day: 1, hour: 9)))
+        let beforeFutureStart = try XCTUnwrap(utcCal.date(from: DateComponents(year: 2026, month: 1, day: 10)))
+        let firstAnniversary = try XCTUnwrap(CoupleCalendarMath.nextAnniversary(
+            from: futureStart,
+            now: beforeFutureStart,
+            timeZoneIdentifier: "Asia/Ho_Chi_Minh"
+        ))
+        XCTAssertTrue(utcCal.isDate(firstAnniversary, inSameDayAs: futureStart))
     }
 
     // AC05 / AC06: Two-gate widget privacy rule (chat-only photos NEVER enter widget)
@@ -787,5 +796,44 @@ final class DomainAndPrivacyTests: XCTestCase {
             MomentReplyPayload.displayText(from: "[moment_reply:v1:not-a-uuid:also-bad:photo]hello"),
             "[moment_reply:v1:not-a-uuid:also-bad:photo]hello"
         )
+    }
+
+    func testMiniGamesNormalizerScoreAndContentIntegrity() {
+        // Vietnamese diacritic & whitespace normalization
+        XCTAssertTrue(GameTextNormalizer.isMatch("  Cà   Phê   Sữa Đá ", "ca phe sua da"))
+        XCTAssertTrue(GameTextNormalizer.isMatch("Đà Lạt", "da lat"))
+        XCTAssertFalse(GameTextNormalizer.isMatch("Phở bò", "Bún chả"))
+        XCTAssertTrue(GameTextNormalizer.isNearMatch(guess: "ca phe", target: "Cà phê sữa đá"))
+        XCTAssertEqual(GameTextNormalizer.wordHint(for: "Cà phê", revealFirstLetters: false), "__  ___ (2 từ)")
+        XCTAssertEqual(GameTextNormalizer.wordHint(for: "Cà phê", revealFirstLetters: true), "C_  p__ (2 từ)")
+
+        // Per-user score isolation (prevents Caro score swap on reset)
+        let userA = UUID()
+        let userB = UUID()
+        let state: [String: String] = [
+            GameScoreHelper.userScoreKey(prefix: "caro_score", userId: userA): "4",
+            GameScoreHelper.userScoreKey(prefix: "caro_score", userId: userB): "2",
+            "score_x": "99"
+        ]
+        XCTAssertEqual(GameScoreHelper.score(for: userA, in: state, prefix: "caro_score", legacyKey: "score_x"), 4)
+        XCTAssertEqual(GameScoreHelper.score(for: userB, in: state, prefix: "caro_score", legacyKey: "score_o"), 2)
+
+        // Challenge nextIncompleteDay skips already-completed day 2 and picks day 1 first
+        XCTAssertEqual(GameScoreHelper.nextIncompleteDay(total: 7, completed: [2, 3]), 1)
+        XCTAssertEqual(GameScoreHelper.nextIncompleteDay(total: 7, completed: [1, 2, 3, 4, 5, 6, 7]), nil)
+
+        // Non-repeating prompt picker never returns current when >1 items exist
+        let sample = ["A", "B"]
+        for _ in 0..<20 {
+            XCTAssertEqual(GameScoreHelper.nextNonRepeating(from: sample, excluding: "A"), "B")
+        }
+
+        // Rich Vietnamese content bank sanity checks (zero repeats in 30-day challenge)
+        XCTAssertEqual(GamePromptBank.challengeTasks30.count, 30)
+        XCTAssertEqual(Set(GamePromptBank.challengeTasks30).count, 30)
+        XCTAssertGreaterThanOrEqual(GamePromptBank.allDrawWords.count, 40)
+        XCTAssertGreaterThanOrEqual(GamePromptBank.knowEachOtherPrompts.count, 30)
+        XCTAssertGreaterThanOrEqual(GamePromptBank.thisOrThatPairs.count, 30)
+        XCTAssertEqual(GamePromptBank.wheelPresets.count, 4)
     }
 }

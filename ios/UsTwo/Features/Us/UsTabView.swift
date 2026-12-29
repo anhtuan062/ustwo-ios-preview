@@ -8,8 +8,7 @@ import UserNotifications
 /// Tab 5: Hai đứa (B00) — Editorial Scrapbook Hub matching B00-B02-Mockup.png.
 /// - Clean light-paper surface (#FFFCFA), wine burgundy serif header (#800F2F) + gear button (Cài đặt).
 /// - Borderless profile shortcut row with two overlapping avatars -> Hồ sơ (.profileHub).
-/// - Exact 5 full-width hairline rows with 5 bespoke watercolor PNGs:
-///   Album ảnh, Nhật ký, Thư (+ unread count badge), Lịch chung, Góc vui.
+/// - Three full-width hairline rows: Album ảnh, Lịch chung, Góc vui.
 public struct UsTabView: View {
     @Environment(AppEnvironment.self) private var env
 
@@ -100,7 +99,7 @@ public struct UsTabView: View {
                         .accessibilityElement(children: .combine)
                         .accessibilityLabel("\(coupleHeadingTitle), Hồ sơ của hai đứa")
 
-                        // Exact 5 editorial rows separated by hairlines
+                        // Three editorial rows separated by hairlines
                         VStack(spacing: 0) {
                             Divider().overlay(UsTwoPaperPalette.divider)
 
@@ -108,33 +107,6 @@ public struct UsTabView: View {
                                 UsTwoV6UsRow(
                                     artwork: .album,
                                     title: "Album ảnh",
-                                    artworkSize: 96,
-                                    artworkColumnWidth: 108,
-                                    rowMinHeight: 98,
-                                    titleFontSize: 19
-                                )
-                            }
-                            .buttonStyle(.plain)
-                            Divider().overlay(UsTwoPaperPalette.divider)
-
-                            NavigationLink(value: UsRoute.journal) {
-                                UsTwoV6UsRow(
-                                    artwork: .journal,
-                                    title: "Nhật ký",
-                                    artworkSize: 96,
-                                    artworkColumnWidth: 108,
-                                    rowMinHeight: 98,
-                                    titleFontSize: 19
-                                )
-                            }
-                            .buttonStyle(.plain)
-                            Divider().overlay(UsTwoPaperPalette.divider)
-
-                            NavigationLink(value: UsRoute.letters) {
-                                UsTwoV6UsRow(
-                                    artwork: .letters,
-                                    title: "Thư",
-                                    badgeCount: env.unreadLettersCount,
                                     artworkSize: 96,
                                     artworkColumnWidth: 108,
                                     rowMinHeight: 98,
@@ -237,6 +209,7 @@ public struct UsTabView: View {
 public struct FunHubView: View {
     @Environment(AppEnvironment.self) private var env
     @State private var dailySubtitle = "Cùng trả lời một câu hỏi mới mỗi ngày"
+    @State private var duoSubtitle = "Đặt chủ đề và ghép hai bức ảnh thành khung đôi"
 
     public var body: some View {
         ZStack {
@@ -258,7 +231,7 @@ public struct FunHubView: View {
                     NavigationLink(value: UsRoute.miniGames) {
                         funRow(
                             title: "Trò chơi hai người",
-                            subtitle: "Caro, Kéo búa bao, Vẽ và đoán cùng 5 trò khác",
+                            subtitle: "Caro, Vẽ và đoán, Vòng quay, Chọn A/B cùng 5 trò khác",
                             systemImage: "gamecontroller"
                         )
                     }
@@ -278,7 +251,7 @@ public struct FunHubView: View {
                     NavigationLink(value: UsRoute.duoPhoto) {
                         funRow(
                             title: "Ảnh đôi mỗi ngày",
-                            subtitle: "Đặt chủ đề và ghép hai bức ảnh thành khung đôi",
+                            subtitle: duoSubtitle,
                             systemImage: "rectangle.split.2x1"
                         )
                     }
@@ -302,6 +275,24 @@ public struct FunHubView: View {
                     dailySubtitle = "Đã có câu trả lời của bạn"
                 } else {
                     dailySubtitle = "Cùng trả lời một câu hỏi mới mỗi ngày"
+                }
+            }
+            if let duo = try? await env.gateway.fetchActiveDuoSession(coupleId: cid),
+               duo.status != "cancelled" {
+                let uid = env.activeUserId
+                let selfDone = (duo.seat1AuthorId == uid) || (duo.seat2AuthorId == uid)
+                let partnerDone = (duo.seat1AuthorId != nil && duo.seat1AuthorId != uid)
+                    || (duo.seat2AuthorId != nil && duo.seat2AuthorId != uid)
+                if duo.isReadyToCompose {
+                    duoSubtitle = "Cả hai đã ghép xong khung ảnh đôi"
+                } else if env.clock.now <= duo.expiresAt {
+                    if !selfDone && partnerDone {
+                        duoSubtitle = "\(env.partnerDisplayLabel) đã gửi ảnh · Chờ nửa còn lại của bạn"
+                    } else if selfDone {
+                        duoSubtitle = "Đã gửi phần của bạn · Chờ \(env.partnerDisplayLabel)"
+                    } else {
+                        duoSubtitle = "Phiên Ảnh đôi đang mở · Chụp cùng nhau ngay"
+                    }
                 }
             }
         }

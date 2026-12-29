@@ -22,6 +22,10 @@ public struct DuoPhotoView: View {
     @State private var isWorking = false
     @State private var showCancelConfirm = false
     @State private var isSavingToLibrary = false
+    @State private var isSavingToAlbum = false
+    @State private var savedToAlbum = false
+    @State private var showCameraSheet = false
+    @State private var showStartNewDraft = false
 
     private var hasSelfSubmitted: Bool {
         guard let session = activeSession, let uid = env.activeUserId else { return false }
@@ -60,13 +64,13 @@ public struct DuoPhotoView: View {
                         ProgressView("Đang kiểm tra phiên Ảnh đôi…")
                             .tint(UsTwoPaperPalette.wine)
                             .frame(maxWidth: .infinity, minHeight: 160)
-                    } else if let session = activeSession, session.status != "cancelled" {
+                    } else if !showStartNewDraft, let session = activeSession, session.status != "cancelled" {
                         activeSessionSection(session)
                     } else {
                         createSessionSection
                     }
 
-                    if let composedPreview {
+                    if !showStartNewDraft, let composedPreview {
                         VStack(alignment: .leading, spacing: 12) {
                             Text("Khung ảnh đôi hoàn chỉnh")
                                 .font(UsTwoTheme.editorialTitle(20))
@@ -81,6 +85,25 @@ public struct DuoPhotoView: View {
                                     RoundedRectangle(cornerRadius: 14, style: .continuous)
                                         .stroke(UsTwoPaperPalette.divider, lineWidth: 1)
                                 )
+
+                            Button {
+                                Task { await saveComposedToAlbum(composedPreview) }
+                            } label: {
+                                HStack(spacing: 6) {
+                                    if isSavingToAlbum {
+                                        ProgressView().controlSize(.small).tint(.white)
+                                    } else {
+                                        Image(systemName: savedToAlbum ? "checkmark.circle.fill" : "photo.on.rectangle.angled")
+                                    }
+                                    Text(isSavingToAlbum ? "Đang lưu vào Album…" : (savedToAlbum ? "Đã lưu vào Album chung" : "Lưu vào Album chung"))
+                                        .font(.subheadline.weight(.semibold))
+                                }
+                                .foregroundStyle(.white)
+                                .frame(maxWidth: .infinity, minHeight: UsTwoTheme.minTouchSize)
+                                .background(savedToAlbum ? UsTwoTheme.sage : UsTwoPaperPalette.wine)
+                                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            }
+                            .disabled(isSavingToAlbum || savedToAlbum)
 
                             HStack(spacing: 10) {
                                 Button {
@@ -111,20 +134,42 @@ public struct DuoPhotoView: View {
                                         Text("Chia sẻ")
                                             .font(.subheadline.weight(.semibold))
                                     }
-                                    .foregroundStyle(.white)
+                                    .foregroundStyle(UsTwoPaperPalette.textPrimary)
                                     .frame(maxWidth: .infinity, minHeight: UsTwoTheme.minTouchSize)
-                                    .background(UsTwoPaperPalette.wine)
+                                    .background(UsTwoPaperPalette.controlFill)
                                     .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                                 }
                             }
+
+                            Button {
+                                showStartNewDraft = true
+                                savedToAlbum = false
+                                statusMessage = nil
+                                errorMessage = nil
+                            } label: {
+                                Label("Tạo phiên Ảnh đôi mới", systemImage: "plus.circle")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(UsTwoPaperPalette.wine)
+                                    .frame(maxWidth: .infinity, minHeight: 42)
+                            }
+                            .buttonStyle(.plain)
                         }
                         .usTwoCard(cornerRadius: 16)
                     }
 
                     if let statusMessage {
-                        Text(statusMessage)
-                            .font(.footnote)
-                            .foregroundStyle(UsTwoTheme.sage)
+                        HStack(spacing: 10) {
+                            Text(statusMessage)
+                                .font(.footnote)
+                                .foregroundStyle(UsTwoTheme.sage)
+                            if savedToAlbum {
+                                Button("Mở Album") {
+                                    env.navigateToUs(.albumAndMemoryMap)
+                                }
+                                .font(.footnote.weight(.semibold))
+                                .foregroundStyle(UsTwoPaperPalette.wine)
+                            }
+                        }
                     }
                     if let errorMessage {
                         Text(errorMessage)
@@ -159,8 +204,30 @@ public struct DuoPhotoView: View {
             guard let item else { return }
             Task { await handlePickedPhoto(item) }
         }
+        .fullScreenCover(isPresented: $showCameraSheet) {
+            DuoCameraCaptureSheet { image in
+                showCameraSheet = false
+                if let jpeg = image.jpegData(compressionQuality: 0.92) {
+                    Task { await submitPhotoData(jpeg) }
+                }
+            } onCancel: {
+                showCameraSheet = false
+            }
+            .ignoresSafeArea()
+        }
         .task {
             await loadActiveSession()
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(4))
+                guard !Task.isCancelled else { break }
+                if !isWorking && !showStartNewDraft,
+                   let s = activeSession,
+                   s.status != "cancelled",
+                   !s.isReadyToCompose,
+                   env.clock.now <= s.expiresAt {
+                    await loadActiveSession(silent: true)
+                }
+            }
         }
     }
 
@@ -181,6 +248,15 @@ public struct DuoPhotoView: View {
                 Task { await createSession() }
             }
             .disabled(isWorking)
+
+            if showStartNewDraft && activeSession != nil {
+                Button("Quay lại ảnh đôi vừa ghép") {
+                    showStartNewDraft = false
+                }
+                .font(.caption.weight(.medium))
+                .foregroundStyle(UsTwoPaperPalette.textSecondary)
+                .frame(maxWidth: .infinity)
+            }
         }
         .usTwoCard(cornerRadius: 16)
     }
@@ -247,19 +323,38 @@ public struct DuoPhotoView: View {
                     .font(.footnote)
                     .foregroundStyle(UsTwoTheme.sage)
             } else if hasSelfSubmitted {
-                Text("Bạn đã gửi phần của mình. Đang chờ \(env.partnerDisplayLabel) gửi nửa còn lại.")
+                Text("Bạn đã gửi phần của mình. Đang tự cập nhật khi \(env.partnerDisplayLabel) gửi nửa còn lại…")
                     .font(.footnote)
                     .foregroundStyle(UsTwoPaperPalette.textSecondary)
             } else {
-                PhotosPicker(selection: $selfPhotoItem, matching: .images) {
-                    Text(isWorking ? "Đang gửi ảnh…" : "Chọn ảnh phần của bạn")
-                        .font(.body.weight(.semibold))
-                        .foregroundStyle(.white)
+                HStack(spacing: 10) {
+                    if UIImagePickerController.isSourceTypeAvailable(.camera) {
+                        Button {
+                            showCameraSheet = true
+                        } label: {
+                            Label(isWorking ? "Đang gửi…" : "Chụp ảnh ngay", systemImage: "camera.fill")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(.white)
+                                .frame(maxWidth: .infinity, minHeight: 50)
+                                .background(UsTwoPaperPalette.wine)
+                                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        }
+                        .disabled(isWorking)
+                    }
+
+                    PhotosPicker(selection: $selfPhotoItem, matching: .images) {
+                        Label(
+                            UIImagePickerController.isSourceTypeAvailable(.camera) ? "Thư viện" : (isWorking ? "Đang gửi ảnh…" : "Chọn ảnh phần của bạn"),
+                            systemImage: "photo.on.rectangle"
+                        )
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(UIImagePickerController.isSourceTypeAvailable(.camera) ? UsTwoPaperPalette.wine : .white)
                         .frame(maxWidth: .infinity, minHeight: 50)
-                        .background(UsTwoPaperPalette.wine)
+                        .background(UIImagePickerController.isSourceTypeAvailable(.camera) ? UsTwoPaperPalette.wineSoft : UsTwoPaperPalette.wine)
                         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    }
+                    .disabled(isWorking)
                 }
-                .disabled(isWorking)
 
                 #if USTWO_PREVIEW
                 Button("Dùng ảnh mẫu phần của \(env.selfDisplayLabel) (Preview)") {
@@ -334,19 +429,24 @@ public struct DuoPhotoView: View {
 
     // MARK: - Actions
 
-    private func loadActiveSession() async {
+    private func loadActiveSession(silent: Bool = false) async {
         guard let cid = env.couple?.id else {
             isLoadingInitial = false
             return
         }
-        errorMessage = nil
+        if !silent { errorMessage = nil }
         defer { isLoadingInitial = false }
         do {
+            let wasReady = activeSession?.isReadyToCompose == true
             let session = try await env.gateway.fetchActiveDuoSession(coupleId: cid)
             activeSession = session
             await loadSlotImagesAndComposeIfReady(session)
+            if silent && !wasReady && session?.isReadyToCompose == true {
+                UsTwoHaptics.success()
+                statusMessage = "\(env.partnerDisplayLabel) vừa gửi nửa còn lại — đã ghép khung đôi!"
+            }
         } catch {
-            errorMessage = error.localizedDescription
+            if !silent { errorMessage = error.localizedDescription }
         }
     }
 
@@ -362,6 +462,8 @@ public struct DuoPhotoView: View {
             seat1ImageData = nil
             seat2ImageData = nil
             composedPreview = nil
+            savedToAlbum = false
+            showStartNewDraft = false
             statusMessage = "Đã mời \(env.partnerDisplayLabel) chụp Ảnh đôi (hạn 30 phút)."
             UsTwoHaptics.success()
         } catch {
@@ -443,6 +545,46 @@ public struct DuoPhotoView: View {
         }
     }
 
+    private func saveComposedToAlbum(_ image: UIImage) async {
+        guard !isSavingToAlbum, !savedToAlbum, let couple = env.couple, let uid = env.activeUserId else { return }
+        isSavingToAlbum = true
+        errorMessage = nil
+        defer { isSavingToAlbum = false }
+        guard let jpeg = image.jpegData(compressionQuality: 0.9) else {
+            errorMessage = "Chưa xuất được ảnh đôi."
+            return
+        }
+        let name = "duo_composed_\(UUID().uuidString.lowercased()).jpg"
+        do {
+            _ = try env.mediaStore.writeProtectedData(jpeg, filename: name)
+        } catch {
+            errorMessage = "Chưa lưu tạm được ảnh trên máy: \(error.localizedDescription)"
+            return
+        }
+        let captionText: String = {
+            if let p = activeSession?.promptText, !p.isEmpty {
+                return "Ảnh đôi: \(p)"
+            }
+            return "Ảnh đôi của hai đứa"
+        }()
+        let outbox = env.syncEngine.enqueueMoment(
+            coupleId: couple.id,
+            senderId: uid,
+            localMediaFilename: name,
+            caption: captionText,
+            allowWidget: false
+        )
+        let outcome = await env.syncEngine.flushItem(clientId: outbox.clientId, activeSenderId: uid)
+        if case .confirmed = outcome {
+            await env.refreshDelta()
+            savedToAlbum = true
+            statusMessage = "Đã lưu khung ảnh đôi vào Album chung."
+            UsTwoHaptics.success()
+        } else {
+            statusMessage = "Đã lưu trên máy — sẽ đồng bộ vào Album khi có mạng."
+        }
+    }
+
     private func saveComposedToPhotos(_ image: UIImage) async {
         guard !isSavingToLibrary else { return }
         isSavingToLibrary = true
@@ -491,6 +633,40 @@ public struct DuoPhotoView: View {
             dateCaption: env.clock.now.formatted(date: .abbreviated, time: .omitted)
         ) {
             composedPreview = UIImage(data: composed)
+        }
+    }
+}
+
+private struct DuoCameraCaptureSheet: UIViewControllerRepresentable {
+    let onCapture: (UIImage) -> Void
+    let onCancel: () -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
+
+    func makeUIViewController(context: Context) -> UIImagePickerController {
+        let picker = UIImagePickerController()
+        picker.sourceType = UIImagePickerController.isSourceTypeAvailable(.camera) ? .camera : .photoLibrary
+        picker.allowsEditing = false
+        picker.delegate = context.coordinator
+        return picker
+    }
+
+    func updateUIViewController(_ uiViewController: UIImagePickerController, context: Context) {}
+
+    final class Coordinator: NSObject, UINavigationControllerDelegate, UIImagePickerControllerDelegate {
+        let parent: DuoCameraCaptureSheet
+        init(parent: DuoCameraCaptureSheet) { self.parent = parent }
+
+        func imagePickerController(_ picker: UIImagePickerController, didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]) {
+            if let image = info[.originalImage] as? UIImage {
+                parent.onCapture(image)
+            } else {
+                parent.onCancel()
+            }
+        }
+
+        func imagePickerControllerDidCancel(_ picker: UIImagePickerController) {
+            parent.onCancel()
         }
     }
 }

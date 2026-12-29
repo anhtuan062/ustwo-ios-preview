@@ -1,86 +1,80 @@
 <!doctype html>
 <html lang="vi">
 <head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <meta name="theme-color" content="#FCFAF7" />
-  <meta name="apple-mobile-web-app-capable" content="yes" />
-  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
-  <meta name="apple-mobile-web-app-title" content="UsTwo Notify" />
-  <title>UsTwo Notify · Báo khi có tin</title>
-  <link rel="manifest" href="./manifest.webmanifest" />
-  <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png" />
-  <link rel="stylesheet" href="./styles.css" />
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self' https:; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta name="theme-color" content="#FFFCFA">
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="apple-touch-icon" sizes="180x180" href="./icons/apple-touch-icon.png">
+  <link rel="stylesheet" href="./styles.css">
+  <title>UsTwo Notify</title>
+  <script defer src="./routes.js"></script>
+  <script defer src="./app.js"></script>
 </head>
 <body>
-  <main class="container">
-    <header class="hero">
-      <div class="eyebrow">UsTwo Notify</div>
-      <h1>Báo khi có tin mới</h1>
-      <p class="subtitle">Nhận thông báo kín đáo trên iPhone khi bạn đóng ứng dụng UsTwo.</p>
-    </header>
-
-    <section id="env-banner" class="card notice hidden"></section>
-
-    <!-- Push-Landing Bridge Mode (focused when opened from a notification) -->
-    <section id="open-bridge" class="card bridge-card hidden">
-      <h2>Có cập nhật mới từ người ấy</h2>
-      <p id="bridge-desc" class="hint">Chạm nút bên dưới để mở thẳng vào UsTwo.</p>
-      <a id="open-native-btn" class="btn primary" href="ustwo://home">Mở ứng dụng UsTwo</a>
-      <p class="hint small">Nếu không mở được, hãy kiểm tra xem ứng dụng UsTwo đã được gia hạn 7 ngày trên SideStore chưa.</p>
-      <button id="toggle-setup-btn" class="link-btn subtle-btn hidden" type="button">Mở cài đặt thông báo</button>
+  <main>
+    <header><img src="./art/notify-icon.png" width="56" height="56" alt=""><p>UsTwo Notify</p></header>
+    <section id="loading"><h1>Đang kiểm tra kết nối</h1></section>
+    <section id="install" hidden>
+      <img class="art" src="./art/notify-invitation.png" alt="">
+      <h1>Thêm vào Màn hình chính</h1>
+      <ol><li>Chạm vào Chia sẻ</li><li>Chọn Thêm vào Màn hình chính</li><li>Mở biểu tượng UsTwo Notify</li></ol>
+      <details><summary>Không thấy tùy chọn cài?</summary><p>Mở trang này trong Safari, rồi tìm Thêm vào Màn hình chính trong menu Chia sẻ.</p></details>
     </section>
-
-    <div id="wizard-flow">
-      <div id="step-progress" class="step-progress" aria-label="Tiến độ cài đặt">
-        <span data-step="1" class="step-dot done">1. Máy chủ</span>
-        <span data-step="2" class="step-dot active">2. Kết nối</span>
-        <span data-step="3" class="step-dot">3. Bật báo tin</span>
+    <section id="link" hidden>
+      <img class="art" src="./art/notify-invitation.png" alt="">
+      <h1>Liên kết với UsTwo</h1>
+      <p>Chọn kết nối rồi xác nhận quyền trong ứng dụng UsTwo.</p>
+      <button id="start">Kết nối UsTwo Notify</button>
+      <div id="pending" hidden>
+        <p>Mã ghép của thiết bị này</p>
+        <strong class="code" id="code"></strong>
+        <p id="expiry"></p>
+        <a class="primary" id="approval">Duyệt trong UsTwo</a>
+        <button id="claim" class="secondary">Tôi đã duyệt</button>
       </div>
-
-      <section id="step-2-card" class="card">
-        <h2>Bước 1 · Kết nối với UsTwo</h2>
-        <p class="hint">Bấm nút bên dưới để mở UsTwo tự duyệt 1 chạm, không cần gõ mã. Chỉ cấp quyền báo tin mới, không đọc tin nhắn.</p>
-        <div id="pair-status" class="status-pill">Chưa liên kết</div>
-        <div id="pair-code-box" class="code-box hidden"></div>
-        <div class="btn-row">
-          <button id="start-pair-btn" class="btn primary" type="button">Kết nối nhanh 1 chạm với UsTwo</button>
-          <button id="claim-pair-btn" class="btn secondary hidden" type="button">Kiểm tra lại kết nối</button>
-        </div>
-        <a id="open-ustwo-pair" class="link-btn hidden" href="ustwo://home">Mở lại UsTwo để tự duyệt →</a>
-      </section>
-
-      <section id="step-3-card" class="card">
-        <h2>Bước 2 · Bật thông báo trên iPhone</h2>
-        <p id="push-status" class="hint">Mở UsTwo Notify từ biểu tượng trên Màn hình chính rồi bấm Bật thông báo.</p>
-        <div class="btn-row">
-          <button id="enable-push-btn" class="btn primary" type="button" disabled>Bật thông báo</button>
-          <button id="test-push-btn" class="btn secondary" type="button" disabled>Gửi thông báo thử</button>
-        </div>
-        <div class="btn-row">
-          <button id="unlink-btn" class="btn danger hidden" type="button">Ngắt liên kết thiết bị này</button>
-        </div>
-      </section>
-
-      <details id="step-1-card" class="card help-card">
-        <summary>Cài đặt máy chủ nâng cao</summary>
-        <p class="hint" style="margin-top: 10px;">Địa chỉ máy chủ đã được gắn sẵn mặc định. Chỉ đổi khi bạn chuyển dự án Supabase khác.</p>
-        <label for="api-base">URL dự án Supabase HTTPS</label>
-        <input id="api-base" type="url" placeholder="https://bzlqntkqrvtbqvudzpmd.supabase.co" autocomplete="off" />
-        <button id="save-endpoint-btn" class="btn secondary" type="button" style="margin-top: 8px;">Lưu địa chỉ máy chủ</button>
-      </details>
-
-      <details class="card help-card">
-        <summary>Hướng dẫn thêm vào Màn hình chính trên iPhone</summary>
-        <ol class="steps">
-          <li>Mở trang này bằng <strong>Safari</strong> trên iPhone.</li>
-          <li>Bấm biểu tượng <strong>Chia sẻ</strong> → chọn <strong>Thêm vào Màn hình chính</strong>.</li>
-          <li>Mở <strong>UsTwo Notify</strong> từ biểu tượng vừa thêm.</li>
-          <li>Nếu chưa tự kết nối, bấm <strong>Kết nối nhanh 1 chạm với UsTwo</strong>, quay lại trang này rồi bấm <strong>Bật thông báo</strong>.</li>
-        </ol>
-      </details>
-    </div>
+      <details id="manual"><summary>Dùng mã ghép thủ công</summary><p>Tạo mã tại đây. Trong UsTwo, mở Hai đứa → Cài đặt → Widget &amp; Thông báo → Thông báo → Cài đặt nâng cao và nhập mã.</p></details>
+    </section>
+    <section id="permission" hidden>
+      <img class="art" src="./art/notify-bell.png" alt="">
+      <h1 id="permission-title">Bật thông báo</h1>
+      <p>Nhận tin nhắn và khoảnh khắc mới từ người ấy.</p>
+      <p class="check">✓ Đã liên kết với UsTwo</p>
+      <button id="enable" disabled>Bật thông báo</button>
+      <p id="permission-help">Chọn Cho phép khi iPhone hỏi.</p>
+      <button id="repair" class="secondary">Kiểm tra lại</button>
+    </section>
+    <section id="connected" hidden>
+      <img class="art" src="./art/notify-connected.png" alt="">
+      <h1>Đã bật thông báo</h1>
+      <ul class="checks"><li>Liên kết UsTwo <span aria-label="Đã xác nhận">✓</span></li><li>Quyền thông báo <span aria-label="Đã xác nhận">✓</span></li><li>Đăng ký Web Push <span aria-label="Đã xác nhận">✓</span></li></ul>
+      <button id="test">Gửi thông báo thử</button>
+      <a class="secondary" href="ustwo://notify-settings">Quản lý thiết bị</a>
+    </section>
+    <section id="bridge" hidden>
+      <img class="art" src="./art/notify-letter.png" alt="">
+      <h1 id="bridge-title">Bạn có cập nhật mới</h1>
+      <p>Mở UsTwo để xem.</p>
+      <a class="primary" id="open-native" href="ustwo://home">Mở UsTwo</a>
+      <button class="secondary" id="later">Để sau</button>
+      <details><summary>Ứng dụng chưa mở?</summary><p>Kiểm tra UsTwo đã được cài và ứng dụng còn hạn trong SideStore, sau đó bấm Mở UsTwo lại.</p></details>
+    </section>
+    <section id="problem" hidden>
+      <img class="art" src="./art/notify-bell.png" alt="">
+      <h1>Chưa thể kết nối</h1>
+      <button id="retry">Thử lại</button>
+    </section>
+    <p id="feedback" role="status" aria-live="polite"></p>
+    <details id="help" hidden>
+      <summary>Trợ giúp kết nối</summary>
+      <label for="server">Máy chủ UsTwo (HTTPS)</label>
+      <input id="server" type="url" autocomplete="url" inputmode="url">
+      <button id="save-server" class="secondary">Lưu máy chủ</button>
+      <button id="unlink" class="secondary">Ngắt liên kết</button>
+    </details>
+    <noscript>Bật JavaScript trong Safari để liên kết và đăng ký thông báo.</noscript>
   </main>
-  <script type="module" src="./app.js"></script>
 </body>
 </html>

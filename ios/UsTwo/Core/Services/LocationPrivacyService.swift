@@ -34,6 +34,9 @@ public final class LocationPrivacyService: NSObject {
     private var activeOwnerId: UUID?
     private var baseSharingSettings: SharingSettingsDTO = .privacyDefault
     private var hasSyncedServerGrant: Bool = false
+    private var pendingRevocationCoupleId: UUID?
+    private var pendingRevocationGrantVersion: Int64?
+    private var pendingRevocationRevertToPrevious = false
     private var hasRequestedAlwaysUpgrade: Bool = false
     private var lastPublishThrottleAt: Date?
     private var publishTask: Task<Void, Never>?
@@ -68,6 +71,9 @@ public final class LocationPrivacyService: NSObject {
         self.manager.delegate = self
         self.authorizationStatus = manager.authorizationStatus
         self.manager.pausesLocationUpdatesAutomatically = true
+        self.syncEngine.onLocationRevocationSynced = { [weak self] coupleId, grantVersion in
+            self?.handleSyncedLocationRevocation(coupleId: coupleId, grantVersion: grantVersion)
+        }
     }
 
     public func configure(coupleId: UUID, ownerId: UUID? = nil, settings: SharingSettingsDTO) {
@@ -92,8 +98,13 @@ public final class LocationPrivacyService: NSObject {
         self.activeOwnerId = ownerId
         self.baseSharingSettings = settings
         self.hasSyncedServerGrant = false
+        let pendingRevocation = syncEngine.pendingLocationRevocation(for: coupleId)
+        self.pendingOfflineStopSync = pendingRevocation != nil
+        self.pendingRevocationCoupleId = pendingRevocation == nil ? nil : coupleId
+        self.pendingRevocationGrantVersion = pendingRevocation?.minGrantVersion
+        self.pendingRevocationRevertToPrevious = pendingRevocation?.revertToPrevious ?? false
         // Always-on precise continuous sharing per user requirement
-        self.sharingMode = .smart
+        self.sharingMode = pendingRevocation == nil ? .smart : .private
         self.previousMode = .smart
         self.precision = .precise
         self.liveExpiresAt = nil
@@ -119,6 +130,10 @@ public final class LocationPrivacyService: NSObject {
         activeCoupleId = nil
         activeOwnerId = nil
         hasSyncedServerGrant = false
+        pendingOfflineStopSync = false
+        pendingRevocationCoupleId = nil
+        pendingRevocationGrantVersion = nil
+        pendingRevocationRevertToPrevious = false
         lastOwnFix = nil
         ownPlaceLabel = nil
         ownSavedPlaces = []
@@ -261,6 +276,9 @@ public final class LocationPrivacyService: NSObject {
         self.precision = precision
         self.liveExpiresAt = nil
         self.pendingOfflineStopSync = false
+        self.pendingRevocationCoupleId = nil
+        self.pendingRevocationGrantVersion = nil
+        self.pendingRevocationRevertToPrevious = false
         self.lastPublishThrottleAt = nil
         applyCoreLocationMode()
         if let fix = lastOwnFix, Self.isOwnFixFresh(fix, now: clock.now) {
@@ -281,6 +299,9 @@ public final class LocationPrivacyService: NSObject {
         self.sharingMode = .live
         self.precision = precision
         self.pendingOfflineStopSync = false
+        self.pendingRevocationCoupleId = nil
+        self.pendingRevocationGrantVersion = nil
+        self.pendingRevocationRevertToPrevious = false
         self.hasSyncedServerGrant = true
         applyCoreLocationMode()
     }
@@ -307,11 +328,36 @@ public final class LocationPrivacyService: NSObject {
             grantVersion = max(grantVersion, serverVersion)
             hasSyncedServerGrant = true
             pendingOfflineStopSync = false
+            pendingRevocationCoupleId = nil
+            pendingRevocationGrantVersion = nil
+            pendingRevocationRevertToPrevious = false
         } catch {
             hasSyncedServerGrant = false
-            syncEngine.enqueueLocationRevocation(coupleId: coupleId, minGrantVersion: grantVersion, revertToPrevious: revertToPrevious)
             pendingOfflineStopSync = true
+            pendingRevocationCoupleId = coupleId
+            pendingRevocationGrantVersion = grantVersion
+            pendingRevocationRevertToPrevious = revertToPrevious
+            syncEngine.enqueueLocationRevocation(coupleId: coupleId, minGrantVersion: grantVersion, revertToPrevious: revertToPrevious)
+            await syncEngine.flushAllPending(activeSenderId: activeOwnerId)
         }
+    }
+
+    private func handleSyncedLocationRevocation(coupleId: UUID, grantVersion: Int64) {
+        guard LocationRevocationContract.matchesAcknowledgement(
+            pendingCoupleId: pendingRevocationCoupleId,
+            pendingGrantVersion: pendingRevocationGrantVersion,
+            acknowledgedCoupleId: coupleId,
+            acknowledgedGrantVersion: grantVersion
+        ) else { return }
+        pendingOfflineStopSync = false
+        pendingRevocationCoupleId = nil
+        pendingRevocationGrantVersion = nil
+        if pendingRevocationRevertToPrevious {
+            sharingMode = previousMode
+            applyCoreLocationMode()
+        }
+        pendingRevocationRevertToPrevious = false
+        hasSyncedServerGrant = true
     }
 
     /// Refreshes partner location: clears pin immediately when revoked or live-expired; retains last-known authorized location when sharing remains active without a brand-new fix (B03 / U09).

@@ -18,7 +18,7 @@ export function isValidPushEndpoint(rawUrl: string): boolean {
   } catch {
     return false;
   }
-  if (parsed.protocol !== "https:") return false;
+  if (parsed.protocol !== "https:" || parsed.username || parsed.password || parsed.port || parsed.hash || rawUrl.length > 2048) return false;
   const host = parsed.hostname.toLowerCase();
   if (host === "localhost" || host === "127.0.0.1" || host.startsWith("10.") || host.startsWith("192.168.")) {
     return false;
@@ -111,11 +111,12 @@ export function classifyWebPushResponse(
     return { action: "config_error" };
   }
   if (httpStatus === 429) {
-    const parsed = Number(retryAfterHeader);
-    const delay = Number.isFinite(parsed) && parsed > 0 ? Math.min(parsed, 600) : 60;
+    const seconds = Number(retryAfterHeader);
+    const dateDelay = retryAfterHeader ? (Date.parse(retryAfterHeader) - Date.now()) / 1000 : 0;
+    const delay = Number.isFinite(seconds) && seconds > 0 ? seconds : Number.isFinite(dateDelay) && dateDelay > 0 ? Math.ceil(dateDelay) : 60;
     return { action: "retry", retryAfterSeconds: delay };
   }
-  if (httpStatus >= 500) {
+  if (httpStatus === 0 || httpStatus >= 500) {
     const delay = Math.min(300, 15 * Math.pow(2, Math.max(0, Math.min(attemptCount, 4) - 1)));
     return { action: "retry", retryAfterSeconds: delay };
   }

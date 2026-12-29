@@ -453,7 +453,7 @@ public struct MapTabView: View {
         return VStack(spacing: 0) {
             panelHandle
             if env.locationService.pendingOfflineStopSync {
-                inlineNotice(icon: "wifi.slash", text: "Đã dừng trên máy; sẽ đồng bộ thu hồi khi có mạng.")
+                inlineNotice(icon: "arrow.triangle.2.circlepath", text: "Đã dừng trên máy; đang chờ máy chủ xác nhận thu hồi.")
                     .padding(.horizontal, 18)
             }
             if let selectedPlace = selectedSavedPlace {
@@ -470,7 +470,8 @@ public struct MapTabView: View {
                         avatar: avatar,
                         initials: initials,
                         placeLine: isOwn ? ownPlaceLine : partnerPlaceLine(partner: partner, authorized: partnerAuthorized),
-                        freshnessLine: isOwn ? ownFreshnessLine : partnerFreshnessLine(partner: partner, authorized: partnerAuthorized, fresh: partnerFresh, distance: distance, now: now)
+                        freshnessLine: isOwn ? ownFreshnessLine : partnerFreshnessLine(partner: partner, authorized: partnerAuthorized, fresh: partnerFresh, now: now),
+                        distanceLine: isOwn ? nil : distance.map { "Cách \(formatVietnameseDistance($0))" }
                     )
 
                     if !isBottomCardCollapsed {
@@ -576,7 +577,8 @@ public struct MapTabView: View {
         avatar: Data?,
         initials: String,
         placeLine: String,
-        freshnessLine: String
+        freshnessLine: String,
+        distanceLine: String?
     ) -> some View {
         if isOwn {
             HStack(spacing: 12) {
@@ -660,7 +662,15 @@ public struct MapTabView: View {
                             .font(.system(size: panelCaptionSize, weight: .regular))
                             .monospacedDigit()
                             .foregroundStyle(MapDesignTokens.secondary)
-                            .lineLimit(1)
+                            .lineLimit(2)
+                            .fixedSize(horizontal: false, vertical: true)
+                        if let distanceLine {
+                            Text(distanceLine)
+                                .font(.system(size: panelCaptionSize, weight: .medium))
+                                .monospacedDigit()
+                                .foregroundStyle(MapDesignTokens.secondary)
+                                .lineLimit(1)
+                        }
                     }
                     Spacer(minLength: 3)
                     panelDisclosureChevron
@@ -1091,7 +1101,10 @@ public struct MapTabView: View {
         }
         let isFresh = LocationPrivacyService.isPartnerFixFresh(p, now: env.clock.now)
         if let savedName = partnerSavedPlaceName(partner: p, authorized: authorized) {
-            return savedName
+            guard let address = resolvedPartnerAddress?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !address.isEmpty,
+                  address.localizedCaseInsensitiveCompare(savedName) != .orderedSame else { return savedName }
+            return "\(savedName) · \(address)"
         }
         if p.precisionLevel == .approximate { return "Khu vực gần đúng" }
         if let addr = resolvedPartnerAddress, !addr.isEmpty {
@@ -1166,11 +1179,11 @@ public struct MapTabView: View {
             guard matchedOwnSavedPlaceName != nil else { return nil }
             return panelWeather(isOwn: true)?.placeName
         }
-        guard let partner, authorized,
-              let matchedName = partnerSavedPlaceName(partner: partner, authorized: authorized) else { return nil }
+        guard let partner, authorized, partner.precisionLevel == .precise else { return nil }
         let address = resolvedPartnerAddress ?? partner.placeLabel
-        guard let address, !address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              address.localizedCaseInsensitiveCompare(matchedName) != .orderedSame else { return nil }
+        guard let address, !address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        if let matchedName = partnerSavedPlaceName(partner: partner, authorized: authorized),
+           address.localizedCaseInsensitiveCompare(matchedName) == .orderedSame { return nil }
         return address
     }
 
@@ -1224,16 +1237,11 @@ public struct MapTabView: View {
         partner: PartnerLocationDTO?,
         authorized: Bool,
         fresh: Bool,
-        distance: Double?,
         now: Date
     ) -> String {
         guard authorized, let measured = partner?.measuredAt else { return "Thời điểm GPS chưa rõ" }
         if fresh {
-            let base = "Vị trí cập nhật \(relativeMeasurementTime(measured, now: now))"
-            if let distance {
-                return "\(base) · Cách \(formatVietnameseDistance(distance))"
-            }
-            return base
+            return "Vị trí cập nhật \(relativeMeasurementTime(measured, now: now))"
         }
         return "Vị trí gần nhất · \(relativeMeasurementTime(measured, now: now))"
     }

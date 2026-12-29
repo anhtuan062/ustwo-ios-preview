@@ -10,6 +10,28 @@ final class UsTwoJourneyUITests: XCTestCase {
     }
 
     @MainActor
+    func testWidgetLinkRequiresExplicitApprovalAndSupportsCancel() throws {
+        let app = XCUIApplication()
+        app.launchArguments += ["--clean-screenshots"]
+        let link = try XCTUnwrap(URL(string: "ustwo://pair?purpose=scriptable&code=AQ23WE"))
+        app.open(link)
+        let code = app.staticTexts["widget.approval.code"]
+        XCTAssertTrue(code.waitForExistence(timeout: 12))
+        XCTAssertEqual(code.label, "AQ23WE")
+        XCTAssertTrue(app.staticTexts["Scriptable"].exists)
+        XCTAssertFalse(app.staticTexts["Đã duyệt. Hãy mở Scriptable và chọn Kiểm tra sau duyệt."].exists)
+        app.buttons["Hủy"].tap()
+        XCTAssertTrue(app.staticTexts["Chỉ trên Widget"].waitForExistence(timeout: 5))
+        XCTAssertFalse(code.exists)
+        app.open(link)
+        let allow = app.buttons["widget.approval.allow"]
+        XCTAssertTrue(allow.waitForExistence(timeout: 5))
+        attachScreenshot(name: "W03-Confirm-Scriptable")
+        allow.tap()
+        XCTAssertTrue(app.staticTexts["Đã duyệt. Hãy mở Scriptable và chọn Kiểm tra sau duyệt."].waitForExistence(timeout: 6))
+    }
+
+    @MainActor
     func testV6FiveMainTabsAndUnseenFlow() throws {
         let app = XCUIApplication()
         app.launchArguments += ["--clean-screenshots"]

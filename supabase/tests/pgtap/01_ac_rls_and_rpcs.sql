@@ -54,7 +54,6 @@ DECLARE
   v_cnt INTEGER;
   v_media_id UUID;
   v_moment_id UUID;
-  v_msg_id UUID;
   v_letter_id UUID;
   v_session_id UUID;
   v_err BOOLEAN;
@@ -129,15 +128,15 @@ BEGIN
   v_media_id := (public.reserve_media(v_couple, 'photo', 'image/jpeg', 120000) ->> 'media_id')::uuid;
   v_res := public.finalize_moment(v_couple, 'client-mom-1', v_media_id, 'Chiều nay đẹp quá', true);
   v_moment_id := (v_res ->> 'moment_id')::uuid;
-  v_msg_id := (v_res ->> 'message_id')::uuid;
-  -- Replay same client_moment_id -> idempotent, no duplicate moment or message
+  ASSERT v_res ->> 'message_id' IS NULL, 'AC05: A moment does not create a Chat message';
+  -- Replay same client_moment_id -> idempotent, no duplicate moment
   v_res := public.finalize_moment(v_couple, 'client-mom-1', v_media_id, 'Chiều nay đẹp quá', true);
   ASSERT (v_res ->> 'idempotent_replay')::boolean = true, 'AC07: Moment finalize retry must be idempotent';
   SELECT COUNT(*) INTO v_cnt FROM public.moments WHERE couple_id = v_couple;
   ASSERT v_cnt = 1, 'AC05/AC07: Must have exactly 1 moment';
 
-  -- Recall moment message (AC08)
-  PERFORM public.recall_message(v_msg_id);
+  -- The Moments flow removes the row using its own owner-only RPC (AC08).
+  PERFORM public.delete_own_moment(v_moment_id);
   PERFORM set_config('request.jwt.claim.sub', v_b::text, true);
   PERFORM set_config('app.device_session_id', v_ds_b1::text, true);
   SELECT COUNT(*) INTO v_cnt FROM public.moments WHERE id = v_moment_id;

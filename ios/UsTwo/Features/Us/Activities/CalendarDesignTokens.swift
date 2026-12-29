@@ -219,6 +219,8 @@ struct CalendarEventAgendaRow: View {
     let timeZone: TimeZone
     let onOpen: () -> Void
     var supportingText: String? = nil
+    var dateBadgeText: String? = nil
+    var countdownBadgeText: String? = nil
 
     private var timeLabel: String {
         guard event.eventKind != "anniversary" else { return "Hằng năm" }
@@ -232,21 +234,42 @@ struct CalendarEventAgendaRow: View {
     var body: some View {
         Button(action: onOpen) {
             HStack(alignment: .top, spacing: 12) {
-                Text(timeLabel)
-                    .font(.body.weight(.semibold))
-                    .monospacedDigit()
-                    .foregroundStyle(CalendarDesignTokens.textPrimary)
-                    .frame(width: 60, alignment: .leading)
+                VStack(alignment: .leading, spacing: 2) {
+                    if let dateBadgeText, !dateBadgeText.isEmpty {
+                        Text(dateBadgeText)
+                            .font(.caption.weight(.semibold))
+                            .monospacedDigit()
+                            .foregroundStyle(CalendarDesignTokens.primary)
+                            .lineLimit(1)
+                    }
+                    Text(timeLabel)
+                        .font(dateBadgeText == nil ? .body.weight(.semibold) : .caption.weight(.medium))
+                        .monospacedDigit()
+                        .foregroundStyle(dateBadgeText == nil ? CalendarDesignTokens.textPrimary : CalendarDesignTokens.textSecondary)
+                        .lineLimit(1)
+                }
+                .frame(width: 66, alignment: .leading)
 
                 Rectangle()
                     .fill(CalendarDesignTokens.divider)
                     .frame(width: 1, height: 42)
 
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(event.title)
-                        .font(.body.weight(.medium))
-                        .foregroundStyle(CalendarDesignTokens.textPrimary)
-                        .fixedSize(horizontal: false, vertical: true)
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text(event.title)
+                            .font(.body.weight(.medium))
+                            .foregroundStyle(CalendarDesignTokens.textPrimary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 4)
+                        if let countdownBadgeText, !countdownBadgeText.isEmpty {
+                            Text(countdownBadgeText)
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(CalendarDesignTokens.primary)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(CalendarDesignTokens.primarySoft, in: Capsule())
+                        }
+                    }
                     if let place = event.placeName?.trimmingCharacters(in: .whitespacesAndNewlines), !place.isEmpty {
                         Label(place, systemImage: "mappin.and.ellipse")
                             .font(.subheadline)
@@ -275,7 +298,7 @@ struct CalendarEventAgendaRow: View {
         }
         .buttonStyle(.plain)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(event.title), \(timeLabel)")
+        .accessibilityLabel("\(event.title), \(dateBadgeText ?? "") \(timeLabel)")
         .accessibilityHint("Chạm để xem chi tiết, chỉnh sửa hoặc xóa sự kiện.")
         .frame(minHeight: 60, alignment: .center)
     }

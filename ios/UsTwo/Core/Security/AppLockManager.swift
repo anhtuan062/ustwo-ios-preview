@@ -14,6 +14,7 @@ public final class AppLockManager {
     public var pendingDeepLink: UsTwoDeepLink?
 
     private let store: SecureStoreProtocol
+    private var isEvaluatingUnlock = false
 
     public init(store: SecureStoreProtocol) {
         self.store = store
@@ -64,8 +65,8 @@ public final class AppLockManager {
         context.localizedFallbackTitle = "Dùng mật mã iPhone"
         var authError: NSError?
         guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &authError) else {
-            setLockEnabled(false)
-            return true
+            lastAuthError = "Xác thực không khả dụng. Khóa ứng dụng vẫn đang bật."
+            return false
         }
         do {
             let verified = try await context.evaluatePolicy(
@@ -94,6 +95,10 @@ public final class AppLockManager {
         }
     }
 
+    public func coverForInactivity() {
+        isPrivacyCurtainVisible = true
+    }
+
     public func handleScenePhaseActive() {
         isPrivacyCurtainVisible = false
         if !isLockEnabled {
@@ -117,6 +122,9 @@ public final class AppLockManager {
             isUnlocked = true
             return true
         }
+        guard !isEvaluatingUnlock else { return false }
+        isEvaluatingUnlock = true
+        defer { isEvaluatingUnlock = false }
         let context = LAContext()
         context.localizedFallbackTitle = "Dùng mật mã iPhone"
         var error: NSError?
@@ -131,6 +139,9 @@ public final class AppLockManager {
             isUnlocked = success
             lastAuthError = success ? nil : "Xác thực không thành công."
             return success
+        } catch let authError as LAError where [.userCancel, .systemCancel, .appCancel].contains(authError.code) {
+            lastAuthError = nil
+            return false
         } catch {
             lastAuthError = "Không thể mở khóa. Vui lòng thử lại."
             return false

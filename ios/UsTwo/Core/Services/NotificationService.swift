@@ -19,6 +19,16 @@ public final class NotificationService: NSObject {
     private let secureStore: SecureStoreProtocol
     private let wakeReminderId = "ustwo.wake.reminder"
     private let calendarReminderPrefix = "ustwo.cal."
+    private var calendarScope: String?
+    private var localReminderChoice = true
+    private var scheduleRevision: UInt64 = 0
+    var onOpenLink: ((URL) -> Void)?
+
+    var canScheduleLocalReminders: Bool {
+        authorizationStatus == .authorized || authorizationStatus == .provisional || authorizationStatus == .ephemeral
+    }
+
+    var localRemindersEnabled: Bool { localReminderChoice }
 
     public init(config: AppConfig, gateway: BackendGatewayProtocol, secureStore: SecureStoreProtocol) {
         self.config = config
@@ -93,157 +103,131 @@ public final class NotificationService: NSObject {
         pendingWakeReminderDate = nil
     }
 
-    // MARK: - Calendar Note & Event Local Notifications
+    // MARK: - Calendar reminders
 
-    /// Schedules local iOS reminders (15 min before + exact start time) for a calendar note/event.
+    func configureCalendar(user: UUID, couple: UUID, version: Int) {
+        let scope = "\(user.uuidString).\(couple.uuidString).\(version)"
+        if calendarScope != scope { scheduleRevision &+= 1 }
+        calendarScope = scope
+        localReminderChoice = (UserDefaults.standard.object(forKey: "ustwo.local-reminders.\(user.uuidString)") as? Bool) ?? true
+    }
+
+    func setLocalRemindersEnabled(_ enabled: Bool) {
+        localReminderChoice = enabled
+        if let user = secureStore.getString(forKey: KeychainStore.Key.userId) {
+            UserDefaults.standard.set(enabled, forKey: "ustwo.local-reminders.\(user.uppercased())")
+        }
+        if !enabled { cancelAllCalendarReminders() }
+    }
+
     @discardableResult
     public func scheduleCalendarEventReminder(event: CalendarEventItem) async -> Bool {
-        // Replace old pending reminders after a successful event update, even if the
-        // user has since revoked notification permission.
-        cancelCalendarEventReminder(eventId: event.id)
+        await reconcileCalendar([event], replaceAll: false)
+    }
+
+    public func syncCalendarEventReminders(_ events: [CalendarEventItem]) async {
+        _ = await reconcileCalendar(events, replaceAll: true)
+    }
+
+    private func reconcileCalendar(_ events: [CalendarEventItem], replaceAll: Bool) async -> Bool {
+        scheduleRevision &+= 1
+        let revision = scheduleRevision
         await refreshStatus()
-        if authorizationStatus == .notDetermined {
-            let granted = await requestAuthorization()
-            if !granted { return false }
-        } else if authorizationStatus != .authorized && authorizationStatus != .provisional {
-            return false
-        }
+        guard revision == scheduleRevision, let scope = calendarScope else { return false }
         let center = UNUserNotificationCenter.current()
-        var eventCalendar = Calendar(identifier: .gregorian)
-        eventCalendar.timeZone = TimeZone(identifier: event.timeZoneIdentifier ?? "Asia/Ho_Chi_Minh") ?? .current
-        let detailParts = [event.placeName, event.notes]
-            .compactMap { raw -> String? in
-                guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else { return nil }
-                return trimmed
-            }
-        let bodySummary = detailParts.isEmpty ? "Đến ngày đặc biệt của hai bạn rồi." : detailParts.joined(separator: " · ")
-
-        // Annual recurring anniversary reminder (09:00 every year; Feb 29 maps to Feb 28 in non-leap years)
-        if event.eventKind == "anniversary" {
-            let md = eventCalendar.dateComponents([.month, .day], from: event.startsAt)
-            let nowYear = eventCalendar.component(.year, from: Date())
-            var yearlyComps = DateComponents()
-            yearlyComps.calendar = eventCalendar
-            yearlyComps.timeZone = eventCalendar.timeZone
-            yearlyComps.month = md.month
-            if md.month == 2 && md.day == 29 && !CoupleCalendarMath.isLeapYear(nowYear) {
-                yearlyComps.day = 28
-            } else {
-                yearlyComps.day = md.day
-            }
-            yearlyComps.hour = 9
-            yearlyComps.minute = 0
-
-            let yearlyContent = UNMutableNotificationContent()
-            yearlyContent.title = "Kỷ niệm: \(event.title)"
-            yearlyContent.body = bodySummary
-            yearlyContent.sound = .default
-
-            let yearlyReq = UNNotificationRequest(
-                identifier: "\(calendarReminderPrefix)\(event.id.uuidString).yearly",
-                content: yearlyContent,
-                trigger: UNCalendarNotificationTrigger(dateMatching: yearlyComps, repeats: true)
-            )
-            return (try? await center.add(yearlyReq)) != nil
+        let pending = await center.pendingNotificationRequests()
+        guard revision == scheduleRevision else { return false }
+        let managed = pending.filter { request in
+            request.identifier.hasPrefix(calendarReminderPrefix) && (replaceAll || events.contains {
+                request.identifier.contains("." + $0.id.uuidString + ".")
+            })
         }
-
-        let now = Date()
-        guard event.startsAt > now.addingTimeInterval(5) else {
+        guard canScheduleLocalReminders, localRemindersEnabled else {
+            center.removePendingNotificationRequests(withIdentifiers: managed.map(\.identifier))
             return false
         }
-
-        var scheduledCount = 0
-        let eventBody = detailParts.isEmpty ? "Đến lịch chung của hai bạn rồi." : detailParts.joined(separator: " · ")
-
-        let preDate = event.startsAt.addingTimeInterval(-15 * 60)
-        if preDate > now.addingTimeInterval(30) {
-            let preContent = UNMutableNotificationContent()
-            preContent.title = "Sắp đến: \(event.title)"
-            preContent.body = detailParts.isEmpty ? "Còn 15 phút nữa là đến giờ." : "Còn 15 phút · \(eventBody)"
-            preContent.sound = .default
-            var preComps = eventCalendar.dateComponents([.year, .month, .day, .hour, .minute, .second], from: preDate)
-            preComps.calendar = eventCalendar
-            preComps.timeZone = eventCalendar.timeZone
-            let preReq = UNNotificationRequest(
-                identifier: "\(calendarReminderPrefix)\(event.id.uuidString).pre15",
-                content: preContent,
-                trigger: UNCalendarNotificationTrigger(dateMatching: preComps, repeats: false)
-            )
-            if (try? await center.add(preReq)) != nil {
-                scheduledCount += 1
+        let planned = events.filter { $0.rsvpStatus != "declined" }.flatMap { event in
+            CalendarReminderDates.upcoming(start: event.startsAt, kind: event.eventKind,
+                timezone: event.timeZoneIdentifier, now: Date()).map { (event, $0) }
+        }.sorted { $0.1.date < $1.1.date }.prefix(50)
+        var wanted: Set<String> = []
+        let known = Dictionary(uniqueKeysWithValues: managed.map { ($0.identifier, $0) })
+        var successful = false
+        for (event, occurrence) in planned {
+            guard revision == scheduleRevision else { return false }
+            let id = "\(calendarReminderPrefix)\(scope).\(event.id.uuidString).\(Int(occurrence.date.timeIntervalSince1970)).\(occurrence.kind)"
+            guard wanted.insert(id).inserted else { continue }
+            let title = occurrence.kind == "pre15" ? "Sắp đến: \(event.title)" : event.title
+            let body = occurrence.kind == "pre15" ? "Còn 15 phút đến lịch của hai bạn." : "Mở UsTwo để xem lịch."
+            if let existing = known[id], existing.content.title == title, existing.content.body == body {
+                successful = true
+                continue
             }
+            let content = UNMutableNotificationContent()
+            content.title = title
+            content.body = body
+            content.sound = .default
+            let eventId = event.eventKind == "birthday" ? nil : event.id
+            content.userInfo = ["deep_link": UsTwoDeepLink.calendar(eventId: eventId).url.absoluteString]
+            var calendar = Calendar(identifier: .gregorian)
+            calendar.timeZone = TimeZone(secondsFromGMT: 0) ?? .current
+            var parts = calendar.dateComponents([.year, .month, .day, .hour, .minute, .second], from: occurrence.date)
+            parts.timeZone = calendar.timeZone
+            let request = UNNotificationRequest(identifier: id, content: content,
+                trigger: UNCalendarNotificationTrigger(dateMatching: parts, repeats: false))
+            do {
+                try await center.add(request)
+                guard revision == scheduleRevision else {
+                    if calendarScope != scope || !localRemindersEnabled {
+                        center.removePendingNotificationRequests(withIdentifiers: [id])
+                    }
+                    return false
+                }
+                successful = true
+            } catch { /* leave the prior matching ID intact for a later reconciliation */ }
         }
-
-        let atContent = UNMutableNotificationContent()
-        atContent.title = event.title
-        atContent.body = eventBody
-        atContent.sound = .default
-        var atComps = eventCalendar.dateComponents([.year, .month, .day, .hour, .minute, .second], from: event.startsAt)
-        atComps.calendar = eventCalendar
-        atComps.timeZone = eventCalendar.timeZone
-        let atReq = UNNotificationRequest(
-            identifier: "\(calendarReminderPrefix)\(event.id.uuidString).at",
-            content: atContent,
-            trigger: UNCalendarNotificationTrigger(dateMatching: atComps, repeats: false)
-        )
-        if (try? await center.add(atReq)) != nil {
-            scheduledCount += 1
+        if revision == scheduleRevision {
+            center.removePendingNotificationRequests(withIdentifiers: managed.map(\.identifier).filter { !wanted.contains($0) })
         }
-        return scheduledCount > 0
+        return successful
     }
 
     public func cancelCalendarEventReminder(eventId: UUID) {
-        let ids = [
-            "\(calendarReminderPrefix)\(eventId.uuidString).pre15",
-            "\(calendarReminderPrefix)\(eventId.uuidString).at",
-            "\(calendarReminderPrefix)\(eventId.uuidString).yearly"
-        ]
-        UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: ids)
+        scheduleRevision &+= 1
+        let needle = "." + eventId.uuidString + "."
+        let prefix = calendarReminderPrefix
+        let center = UNUserNotificationCenter.current()
+        center.getPendingNotificationRequests { requests in
+            center.removePendingNotificationRequests(withIdentifiers: requests.map(\.identifier).filter {
+                $0.hasPrefix(prefix) && $0.contains(needle)
+            })
+        }
     }
 
     public func cancelAllCalendarReminders() {
+        scheduleRevision &+= 1
+        let prefix = calendarReminderPrefix
         let center = UNUserNotificationCenter.current()
         center.getPendingNotificationRequests { requests in
-            let ids = requests.map(\.identifier).filter { $0.hasPrefix(self.calendarReminderPrefix) }
-            if !ids.isEmpty {
-                center.removePendingNotificationRequests(withIdentifiers: ids)
-            }
-        }
-    }
-
-    /// Reconciles local reminders for all upcoming shared calendar events and annual anniversaries.
-    public func syncCalendarEventReminders(_ events: [CalendarEventItem]) async {
-        await refreshStatus()
-        guard authorizationStatus == .authorized || authorizationStatus == .provisional else { return }
-
-        let center = UNUserNotificationCenter.current()
-        let now = Date()
-        let upcoming = events
-            .filter { $0.eventKind == "anniversary" || $0.startsAt > now.addingTimeInterval(5) }
-            .sorted { $0.startsAt < $1.startsAt }
-            .prefix(25)
-        let activeIds = Set(upcoming.map { $0.id.uuidString })
-
-        let pending = await center.pendingNotificationRequests()
-        let staleIds = pending
-            .map(\.identifier)
-            .filter { id in
-                guard id.hasPrefix(calendarReminderPrefix) else { return false }
-                let trimmed = String(id.dropFirst(calendarReminderPrefix.count))
-                let uuidPart = trimmed.split(separator: ".").first.map(String.init) ?? ""
-                return !activeIds.contains(uuidPart)
-            }
-        if !staleIds.isEmpty {
-            center.removePendingNotificationRequests(withIdentifiers: staleIds)
-        }
-
-        for ev in upcoming {
-            _ = await scheduleCalendarEventReminder(event: ev)
+            center.removePendingNotificationRequests(withIdentifiers: requests.map(\.identifier).filter { $0.hasPrefix(prefix) })
         }
     }
 }
 
 extension NotificationService: UNUserNotificationCenterDelegate {
+    nonisolated public func userNotificationCenter(
+        _ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse
+    ) async {
+        guard response.actionIdentifier == UNNotificationDefaultActionIdentifier,
+              let raw = response.notification.request.content.userInfo["deep_link"] as? String,
+              let url = URL(string: raw), let route = UsTwoDeepLink.parse(url) else { return }
+        switch route {
+        case .chat, .moment, .notificationMoment, .letter, .map, .calendar, .dailyQuestion, .fun, .home:
+            await MainActor.run { onOpenLink?(url) }
+        default: break
+        }
+    }
+
     nonisolated public func userNotificationCenter(
         _ center: UNUserNotificationCenter,
         willPresent notification: UNNotification

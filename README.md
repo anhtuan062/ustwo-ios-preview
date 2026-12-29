@@ -43,6 +43,7 @@ Chạy một lệnh duy nhất từ Windows 11 để GitHub Actions (runner macO
 Sau đó cài từng máy A và B bằng **SideStore** (Apple Account miễn phí, không cần Mac), rồi bật **WidgetKit / Scriptable** và **UsTwo Notify (Web Push)** theo:
 - [docs/WINDOWS-SIDESTORE.md](docs/WINDOWS-SIDESTORE.md) — Toàn bộ quy trình Windows 11 → GitHub Actions → SideStore trên hai iPhone.
 - [docs/WIDGETS-AND-NOTIFY.md](docs/WIDGETS-AND-NOTIFY.md) — Cài đặt WidgetKit, Scriptable dự phòng và UsTwo Notify Web Push miễn phí.
+- [docs/AUTH-ONBOARDING.md](docs/AUTH-ONBOARDING.md) — Auth, lời mời riêng, ghép đôi, đổi iPhone chính và callback khôi phục mật khẩu.
 
 **Luồng thử đầu tiên:** A đăng nhập → xác nhận ghép đôi → B đăng nhập → xác nhận ghép đôi → A vào tab **Chụp** chụp ảnh và chọn **Gửi khoảnh khắc** → B nhận thông báo **UsTwo Notify**, thấy ảnh trên WidgetKit/Scriptable hoặc **Trang chủ**, chạm ảnh để trả lời → A nhận đúng phản hồi trong **Trò chuyện**.
 

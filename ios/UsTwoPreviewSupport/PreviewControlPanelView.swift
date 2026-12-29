@@ -106,6 +106,25 @@ private struct PreviewControlPanelSheet: View {
                         .accessibilityIdentifier("preview_hide_chrome_toggle")
                 }
 
+                Section("Đăng nhập và ghép đôi") {
+                    authScene("Đăng nhập", "login")
+                    authScene("Khôi phục mật khẩu", "recovery")
+                    authScene("Đăng ký từ lời mời", "registration")
+                    authScene("Mời người ấy", "invite")
+                    authScene("Đang chờ email", "invite-waiting")
+                    authScene("Cần xác nhận thiết bị", "device-replacement")
+                    authScene("Xác nhận ghép đôi", "pair-confirm")
+                    authScene("Đang chờ người ấy", "pair-waiting")
+                    authScene("Lời mời bị từ chối", "pair-declined")
+                    authScene("Cặp đôi đã ngắt", "disconnected")
+                    authScene("Chờ kết nối lại", "reconnect-waiting")
+                    authScene("Kết nối lại bị từ chối", "reconnect-declined")
+                    authScene("Ghép đôi thành công", "connected")
+                    authScene("Thiết lập cặp đôi", "setup")
+                    authScene("Lỗi cần thử lại", "retry")
+                    authScene("Tài khoản chưa cấp quyền", "not-provisioned")
+                }
+
                 // Section 2: Network & Error Simulation
                 Section("Mô phỏng mạng & Đồng hồ ảo") {
                     Toggle("Mất mạng vai hiện tại", isOn: $offlineSelf)
@@ -215,6 +234,14 @@ private struct PreviewControlPanelSheet: View {
         }
         .buttonStyle(.bordered)
         .frame(maxWidth: .infinity)
+    }
+
+    private func authScene(_ title: String, _ scene: String) -> some View {
+        Button(title) {
+            env.previewAuthScene(scene)
+            dismiss()
+        }
+        .accessibilityIdentifier("preview_auth_" + scene)
     }
 
     private func tabChip(_ title: String, _ tab: MainTab) -> some View {

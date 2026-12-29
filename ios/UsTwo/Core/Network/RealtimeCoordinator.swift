@@ -9,6 +9,7 @@ import Observation
 public final class RealtimeCoordinator {
     public private(set) var isSubscribed: Bool = false
     public private(set) var activeCoupleId: UUID?
+    public private(set) var refreshSequence: Int64 = 0
     public var onRefreshSignal: (() async -> Void)?
 
     private var pollingTask: Task<Void, Never>?
@@ -30,6 +31,7 @@ public final class RealtimeCoordinator {
                 try? await Task.sleep(for: .seconds(12))
                 guard !Task.isCancelled, let self, self.isSubscribed else { break }
                 await self.onRefreshSignal?()
+                self.refreshSequence &+= 1
             }
         }
     }

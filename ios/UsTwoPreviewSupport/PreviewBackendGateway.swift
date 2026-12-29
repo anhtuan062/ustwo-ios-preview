@@ -33,6 +33,22 @@ public final class PreviewBackendGateway: BackendGatewayProtocol, @unchecked Sen
         await store.approveMockCompanion(purpose: expectedPurpose)
     }
 
+    public func approveWidgetPairing(shortCode: String, expectedPurpose: String, allowExtras: Bool) async throws {
+        try await approveCompanionPairing(shortCode: shortCode, expectedPurpose: expectedPurpose)
+    }
+
+    public func widgetVisibility(coupleId: UUID, update: WidgetVisibility?) async throws -> WidgetVisibility {
+        try await simulateNetworkChecks(isWrite: update != nil)
+        return await store.mockWidgetVisibility(update)
+    }
+
+    public func canOpenWidgetMoment(coupleId: UUID, momentId: UUID) async throws -> Bool {
+        let couple = await store.makeCoupleSummary()
+        guard couple.id == coupleId else { return false }
+        let moment = try await fetchMomentById(coupleId: coupleId, momentId: momentId)
+        return moment?.senderId == couple.partnerId && moment?.allowWidget == true && moment?.recalledAt == nil
+    }
+
     public func listCompanionGrants() async throws -> [CompanionGrantDTO] {
         let role = await store.activeRole
         return await store.companionGrantsByRole[role] ?? []
@@ -180,6 +196,39 @@ public final class PreviewBackendGateway: BackendGatewayProtocol, @unchecked Sen
         return await store.storeMediaBlob(data, thumbnailData: thumbnailData)
     }
 
+    public func reserveMemoryPinPhoto(coupleId: UUID, byteCount: Int64) async throws -> UUID {
+        guard coupleId == store.coupleId else { throw BackendError.forbidden("Ảnh không thuộc cặp đôi hiện tại.") }
+        guard byteCount > 0 else { throw BackendError.forbidden("Ảnh không có dữ liệu.") }
+        try await simulateNetworkChecks(isWrite: true)
+        return await store.reserveMemoryPinPhoto()
+    }
+
+    public func reserveMemoryPinMedia(coupleId: UUID, mediaKind: String, mimeType: String, byteCount: Int64, durationSeconds: Double?) async throws -> UUID {
+        guard coupleId == store.coupleId else { throw BackendError.forbidden("Media không thuộc cặp đôi hiện tại.") }
+        guard ["photo", "video"].contains(mediaKind), byteCount > 0,
+              mediaKind != "video" || (durationSeconds.map { $0 > 0 && $0 <= 15.05 } ?? false) else {
+            throw BackendError.forbidden("Ảnh hoặc video không hợp lệ.")
+        }
+        try await simulateNetworkChecks(isWrite: true)
+        return await store.reserveMemoryPinMedia(kind: mediaKind)
+    }
+
+    public func uploadMemoryPinPhoto(coupleId: UUID, mediaId: UUID, data: Data, thumbnailData: Data) async throws {
+        guard coupleId == store.coupleId else { throw BackendError.forbidden("Ảnh không thuộc cặp đôi hiện tại.") }
+        try await simulateNetworkChecks(isWrite: true)
+        try await store.completeMemoryPinPhotoUpload(id: mediaId, data: data, thumbnailData: thumbnailData)
+    }
+
+    public func uploadMemoryPinMedia(coupleId: UUID, mediaId: UUID, mediaKind: String, mimeType: String, data: Data, thumbnailData: Data) async throws {
+        guard coupleId == store.coupleId else { throw BackendError.forbidden("Media không thuộc cặp đôi hiện tại.") }
+        guard ["photo", "video"].contains(mediaKind), !data.isEmpty, !thumbnailData.isEmpty,
+              mediaKind != "video" || CameraMediaProcessor.isMP4VideoData(data) else {
+            throw BackendError.forbidden("Media không hợp lệ.")
+        }
+        try await simulateNetworkChecks(isWrite: true)
+        try await store.completeMemoryPinMediaUpload(id: mediaId, kind: mediaKind, data: data, thumbnailData: thumbnailData)
+    }
+
     public func fetchMediaData(mediaId: UUID) async throws -> Data {
         try await simulateNetworkChecks(isWrite: false)
         if await store.unavailableFullMediaIds.contains(mediaId) {
@@ -321,12 +370,32 @@ public final class PreviewBackendGateway: BackendGatewayProtocol, @unchecked Sen
         await store.removeJournal(id: id)
     }
     public func fetchMemoryPins(coupleId: UUID) async throws -> [MemoryPinItem] { await store.memoryPins }
-    public func addMemoryPin(coupleId: UUID, pin: MemoryPinItem) async throws { await store.addPin(pin) }
+    public func addMemoryPin(coupleId: UUID, pin: MemoryPinItem) async throws {
+        _ = try await saveMemoryPinGallery(coupleId: coupleId, pin: pin, expectedRevision: nil, operationId: UUID())
+    }
+    public func updateMemoryPin(coupleId: UUID, pin: MemoryPinItem) async throws {
+        _ = try await saveMemoryPinGallery(coupleId: coupleId, pin: pin, expectedRevision: pin.revision, operationId: UUID())
+    }
+    public func saveMemoryPinGallery(coupleId: UUID, pin: MemoryPinItem, expectedRevision: Int?, operationId: UUID) async throws -> MemoryPinItem {
+        guard coupleId == store.coupleId else { throw BackendError.forbidden("Địa điểm không thuộc cặp đôi hiện tại.") }
+        try await simulateNetworkChecks(isWrite: true)
+        return try await store.saveMemoryPin(pin, expectedRevision: expectedRevision, operationId: operationId)
+    }
     public func updateMemoryPinMedia(pinId: UUID, mediaId: UUID?) async throws {
+        try await simulateNetworkChecks(isWrite: true)
         await store.updatePinMedia(pinId: pinId, mediaId: mediaId)
     }
     public func deleteMemoryPin(id: UUID) async throws {
         try await simulateNetworkChecks(isWrite: true)
+        await store.removePin(id: id)
+    }
+    public func deleteMemoryPin(id: UUID, expectedRevision: Int) async throws {
+        try await simulateNetworkChecks(isWrite: true)
+        let pins = await store.memoryPins
+        guard let current = pins.first(where: { $0.id == id }) else {
+            throw BackendError.forbidden("Địa điểm này đã được gỡ.")
+        }
+        guard current.revision == expectedRevision else { throw BackendError.serverError("MEMORY_PIN_CONFLICT") }
         await store.removePin(id: id)
     }
 
@@ -410,6 +479,24 @@ public final class PreviewBackendGateway: BackendGatewayProtocol, @unchecked Sen
         }
     }
     public func fetchCalendarEvents(coupleId: UUID) async throws -> [CalendarEventItem] { await store.calendarEvents }
+    public func fetchAnniversaryMediaAttachments(coupleId: UUID, eventId: UUID?, counterDay: Int?) async throws -> [AnniversaryMediaAttachmentItem] {
+        guard coupleId == store.coupleId, (eventId != nil) != (counterDay != nil) else {
+            throw BackendError.forbidden("Không xác định được ngày kỷ niệm cần mở.")
+        }
+        return await store.fetchAnniversaryMediaAttachments(eventId: eventId, counterDay: counterDay)
+    }
+    public func addAnniversaryMediaAttachment(coupleId: UUID, eventId: UUID?, counterDay: Int?, mediaId: UUID) async throws {
+        guard coupleId == store.coupleId else { throw BackendError.forbidden("Media không thuộc cặp đôi hiện tại.") }
+        try await simulateNetworkChecks(isWrite: true)
+        try await store.addAnniversaryMediaAttachment(eventId: eventId, counterDay: counterDay, mediaId: mediaId)
+    }
+    public func removeAnniversaryMediaAttachment(coupleId: UUID, eventId: UUID?, counterDay: Int?, mediaId: UUID) async throws {
+        guard coupleId == store.coupleId else { throw BackendError.forbidden("Media không thuộc cặp đôi hiện tại.") }
+        try await simulateNetworkChecks(isWrite: true)
+        guard await store.removeAnniversaryMediaAttachment(eventId: eventId, counterDay: counterDay, mediaId: mediaId) else {
+            throw BackendError.forbidden("Ảnh hoặc video đã được gỡ trước đó.")
+        }
+    }
     public func addCalendarEvent(coupleId: UUID, event: CalendarEventItem) async throws {
         try await simulateNetworkChecks(isWrite: true)
         await store.addCalendarEvent(event)
@@ -505,6 +592,11 @@ public final class PreviewBackendGateway: BackendGatewayProtocol, @unchecked Sen
 
 extension PreviewWorldStore {
     func setFailNext(_ val: Bool) { failNextSendOnce = val }
+
+    func mockWidgetVisibility(_ update: WidgetVisibility?) -> WidgetVisibility {
+        if let update { widgetVisibilityByRole[activeRole] = update }
+        return widgetVisibilityByRole[activeRole] ?? WidgetVisibility()
+    }
 
     func approveMockCompanion(purpose: String) {
         let grant = CompanionGrantDTO(id: UUID(), companionType: purpose, deviceLabel: "iPhone Preview (Mô phỏng)", isActive: true, lastUsedAt: clock.now, expiresAt: clock.now.addingTimeInterval(86400 * 90))
@@ -732,6 +824,89 @@ extension PreviewWorldStore {
         return id
     }
 
+    func reserveMemoryPinPhoto() -> UUID {
+        let id = UUID()
+        memoryPinPhotoReservations.insert(id)
+        return id
+    }
+
+    func reserveMemoryPinMedia(kind: String) -> UUID {
+        let id = reserveMemoryPinPhoto()
+        memoryPinMediaKindsById[id] = kind == "video" ? "video" : "photo"
+        return id
+    }
+
+    func completeMemoryPinPhotoUpload(id: UUID, data: Data, thumbnailData: Data) throws {
+        guard memoryPinPhotoReservations.contains(id) else {
+            throw BackendError.forbidden("Reservation ảnh không còn khả dụng.")
+        }
+        mediaBlobs[id] = data
+        mediaThumbnailBlobs[id] = thumbnailData
+        memoryPinPhotoReservations.remove(id)
+        memoryPinUploadedPhotoIds.insert(id)
+        memoryPinMediaKindsById[id] = "photo"
+    }
+
+    func completeMemoryPinMediaUpload(id: UUID, kind: String, data: Data, thumbnailData: Data) throws {
+        guard memoryPinPhotoReservations.contains(id) else {
+            throw BackendError.forbidden("Reservation media không còn khả dụng.")
+        }
+        mediaBlobs[id] = data
+        mediaThumbnailBlobs[id] = thumbnailData
+        memoryPinPhotoReservations.remove(id)
+        memoryPinUploadedPhotoIds.insert(id)
+        memoryPinMediaKindsById[id] = kind == "video" ? "video" : "photo"
+    }
+
+    func fetchAnniversaryMediaAttachments(eventId: UUID?, counterDay: Int?) -> [AnniversaryMediaAttachmentItem] {
+        anniversaryMediaRecords
+            .filter { $0.coupleId == coupleId && $0.eventId == eventId && $0.counterDay == counterDay }
+            .map(\.item)
+            .sorted { $0.position < $1.position }
+    }
+
+    func addAnniversaryMediaAttachment(eventId: UUID?, counterDay: Int?, mediaId: UUID) throws {
+        guard (eventId != nil) != (counterDay != nil), counterDay.map({ $0 > 0 }) ?? true else {
+            throw BackendError.forbidden("Không xác định được ngày kỷ niệm cần lưu.")
+        }
+        if let eventId {
+            guard calendarEvents.contains(where: { $0.id == eventId && $0.eventKind == "anniversary" }) else {
+                throw BackendError.forbidden("Ngày kỷ niệm không còn khả dụng.")
+            }
+        }
+        guard memoryPinUploadedPhotoIds.contains(mediaId) || moments.contains(where: { $0.mediaId == mediaId && $0.recalledAt == nil }) else {
+            throw BackendError.forbidden("Media chưa được tải lên hoặc chia sẻ.")
+        }
+        guard !anniversaryMediaRecords.contains(where: { $0.eventId == eventId && $0.counterDay == counterDay && $0.item.mediaId == mediaId }) else { return }
+        let count = anniversaryMediaRecords.filter { $0.eventId == eventId && $0.counterDay == counterDay }.count
+        guard count < 20 else { throw BackendError.forbidden("Một ngày kỷ niệm có thể có tối đa 20 mục media.") }
+        anniversaryMediaRecords.append(PreviewAnniversaryMediaRecord(
+            coupleId: coupleId, eventId: eventId, counterDay: counterDay,
+            item: AnniversaryMediaAttachmentItem(
+                id: UUID(), mediaId: mediaId,
+                mediaKind: memoryPinMediaKindsById[mediaId] ?? (moments.first(where: { $0.mediaId == mediaId })?.mediaKind ?? "photo"),
+                position: count, addedBy: activeRole.userId
+            )
+        ))
+    }
+
+    func removeAnniversaryMediaAttachment(eventId: UUID?, counterDay: Int?, mediaId: UUID) -> Bool {
+        let oldCount = anniversaryMediaRecords.count
+        anniversaryMediaRecords.removeAll { $0.eventId == eventId && $0.counterDay == counterDay && $0.item.mediaId == mediaId }
+        let removed = anniversaryMediaRecords.count < oldCount
+        if removed {
+            let indexes = anniversaryMediaRecords.indices.filter { anniversaryMediaRecords[$0].eventId == eventId && anniversaryMediaRecords[$0].counterDay == counterDay }
+            for (position, index) in indexes.enumerated() {
+                let old = anniversaryMediaRecords[index]
+                anniversaryMediaRecords[index] = PreviewAnniversaryMediaRecord(
+                    coupleId: old.coupleId, eventId: old.eventId, counterDay: old.counterDay,
+                    item: AnniversaryMediaAttachmentItem(id: old.item.id, mediaId: old.item.mediaId, mediaKind: old.item.mediaKind, position: position, addedBy: old.item.addedBy)
+                )
+            }
+        }
+        return removed
+    }
+
     func finalizePreviewMoment(clientMomentId: String, mediaId: UUID, caption: String?, allowWidget: Bool) -> (UUID, UUID?) {
         if let existing = moments.first(where: { $0.mediaId == mediaId }) {
             return (existing.id, messages.first(where: { $0.momentId == existing.id })?.id)
@@ -821,6 +996,67 @@ extension PreviewWorldStore {
             memoryPins.append(pin)
         }
     }
+    func saveMemoryPin(_ pin: MemoryPinItem, expectedRevision: Int?, operationId: UUID) throws -> MemoryPinItem {
+        let receiptKey = "\(pin.id.uuidString):\(operationId.uuidString)"
+        let ids = pin.orderedPhotoMediaIds
+        let payload = [
+            pin.id.uuidString, pin.title, pin.note ?? "", pin.status,
+            String(format: "%.7f", pin.latitude), String(format: "%.7f", pin.longitude),
+            pin.visitedDate?.timeIntervalSince1970.description ?? "", pin.addressText ?? "",
+            expectedRevision.map(String.init) ?? "new",
+            ids.map { "\($0.uuidString):\(pin.mediaKind(for: $0))" }.joined(separator: ",")
+        ].joined(separator: "|")
+        if let receipt = memoryPinWriteReceipts[receiptKey] {
+            guard receipt.payload == payload else { throw BackendError.forbidden("MEMORY_PIN_OPERATION_PAYLOAD_MISMATCH") }
+            return receipt.snapshot
+        }
+        let existing = memoryPins.first { $0.id == pin.id }
+        if let existing, expectedRevision != existing.revision {
+            throw BackendError.serverError("MEMORY_PIN_CONFLICT")
+        }
+        if existing == nil, expectedRevision != nil {
+            throw BackendError.serverError("MEMORY_PIN_CONFLICT")
+        }
+        let title = pin.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard (1...100).contains(title.count), (pin.note?.count ?? 0) <= 500,
+              (-90...90).contains(pin.latitude), (-180...180).contains(pin.longitude),
+              pin.status == "visited" || pin.status == "planned" else {
+            throw BackendError.forbidden("Thông tin địa điểm chưa hợp lệ.")
+        }
+        if pin.status == "planned", pin.visitedDate != nil {
+            throw BackendError.forbidden("Địa điểm muốn đi không thể có ngày đã đến.")
+        }
+        if let visitedDate = pin.visitedDate, visitedDate > clock.now {
+            throw BackendError.forbidden("Ngày đã đến không thể ở tương lai.")
+        }
+        guard Set(ids).count == ids.count else { throw BackendError.forbidden("Ảnh bị trùng.") }
+        let existingIds = Set(existing?.orderedPhotoMediaIds ?? [])
+        if let existing, existing.orderedPhotoMediaIds.count > 10 {
+            guard ids.count <= existing.orderedPhotoMediaIds.count, Set(ids).isSubset(of: existingIds) else {
+                throw BackendError.forbidden("Địa điểm cũ có hơn 10 ảnh. Hãy gỡ ảnh trước khi thêm ảnh mới.")
+            }
+        } else {
+            guard ids.count <= 10 else { throw BackendError.forbidden("Địa điểm đã đủ ảnh.") }
+        }
+        let availablePhotos = Set(moments.filter { $0.recalledAt == nil && ($0.mediaKind == "photo" || $0.mediaKind == "video") }.map(\.mediaId))
+            .union(existingIds)
+            .union(memoryPinUploadedPhotoIds)
+        guard ids.allSatisfy(availablePhotos.contains) else { throw BackendError.forbidden("Ảnh này không nằm trong Album chung.") }
+        guard ids.allSatisfy({ pin.mediaKind(for: $0) == "photo" || pin.mediaKind(for: $0) == "video" }) else {
+            throw BackendError.forbidden("Loại media địa điểm không hợp lệ.")
+        }
+        var saved = pin
+        saved.title = title
+        let normalizedNote = pin.note?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        saved.note = normalizedNote.isEmpty ? nil : normalizedNote
+        saved.photoMediaIds = ids
+        saved.mediaKindsById = Dictionary(uniqueKeysWithValues: ids.map { ($0.uuidString, pin.mediaKind(for: $0)) })
+        saved.mediaId = ids.first
+        saved.revision = (existing?.revision ?? 0) + 1
+        addPin(saved)
+        memoryPinWriteReceipts[receiptKey] = (payload, saved)
+        return saved
+    }
     func removePin(id: UUID) { memoryPins.removeAll { $0.id == id } }
     func deletePreviewMoment(id: UUID) {
         moments.removeAll { $0.id == id && $0.senderId == activeRole.userId }
@@ -901,6 +1137,7 @@ extension PreviewWorldStore {
     func removeCalendarEvent(id: UUID) -> Bool {
         let oldCount = calendarEvents.count
         calendarEvents.removeAll { $0.id == id }
+        anniversaryMediaRecords.removeAll { $0.eventId == id }
         return calendarEvents.count < oldCount
     }
     func upsertListItem(_ item: SharedListItem) {
@@ -944,7 +1181,16 @@ extension PreviewWorldStore {
 
     func updatePinMedia(pinId: UUID, mediaId: UUID?) {
         if let idx = memoryPins.firstIndex(where: { $0.id == pinId }) {
-            memoryPins[idx].mediaId = mediaId
+            var ids = memoryPins[idx].orderedPhotoMediaIds
+            if let mediaId {
+                ids.removeAll { $0 == mediaId }
+                ids.insert(mediaId, at: 0)
+            } else if let oldCover = memoryPins[idx].mediaId {
+                ids.removeAll { $0 == oldCover }
+            }
+            memoryPins[idx].photoMediaIds = ids
+            memoryPins[idx].mediaId = ids.first
+            memoryPins[idx].revision = (memoryPins[idx].revision ?? 0) + 1
         }
     }
 
@@ -992,7 +1238,11 @@ extension PreviewWorldStore {
     ) -> GameSessionDTO {
         if let (k, existing) = gameSessionsByType.first(where: { $0.value.id == sessionId }) {
             var s = existing
-            if let publicState { s.publicState = publicState }
+            if let publicState {
+                for (key, value) in publicState {
+                    s.publicState[key] = value
+                }
+            }
             if let nextTurnUserId { s.currentTurnUserId = nextTurnUserId }
             if let roundNumber { s.roundNumber = roundNumber }
             if let winnerUserId { s.winnerUserId = winnerUserId }

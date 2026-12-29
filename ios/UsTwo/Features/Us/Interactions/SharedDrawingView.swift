@@ -12,6 +12,7 @@ public struct SharedDrawingView: View {
     @State private var activePoints: [NormalizedPoint] = []
     @State private var unsyncedStrokeIds: Set<String> = []
     @State private var selectedColorHex = "#800F2F"
+    @State private var isEraserActive = false
     @State private var lineWidth: Double = 4.0
     @State private var isSyncing = false
     @State private var isSaving = false
@@ -19,6 +20,15 @@ public struct SharedDrawingView: View {
     @State private var errorMessage: String?
     @State private var savedToAlbum = false
     @State private var showLeaveConfirm = false
+    @State private var showClearOwnConfirm = false
+
+    private var activeStrokeColorHex: String {
+        isEraserActive ? "#FFFFFF" : selectedColorHex
+    }
+
+    private var activeStrokeWidth: Double {
+        isEraserActive ? max(12.0, lineWidth * 2.2) : lineWidth
+    }
 
     private let palette: [(hex: String, name: String)] = [
         ("#800F2F", "Đỏ rượu"),
@@ -84,7 +94,7 @@ public struct SharedDrawingView: View {
                                 drawStroke(points: stroke.points, colorHex: stroke.colorHex, width: stroke.lineWidth, in: &ctx, size: size)
                             }
                             if !activePoints.isEmpty {
-                                drawStroke(points: activePoints, colorHex: selectedColorHex, width: lineWidth, in: &ctx, size: size)
+                                drawStroke(points: activePoints, colorHex: activeStrokeColorHex, width: activeStrokeWidth, in: &ctx, size: size)
                             }
                         }
                         .gesture(
@@ -104,51 +114,90 @@ public struct SharedDrawingView: View {
                 }
                 .padding(.horizontal, 16)
 
-                // Color palette with full 44×44 touch targets
-                HStack(spacing: 8) {
+                // Color palette + Eraser with full 44×44 touch targets
+                HStack(spacing: 4) {
                     ForEach(palette, id: \.hex) { item in
+                        let isSelected = !isEraserActive && selectedColorHex == item.hex
                         Button {
                             UsTwoHaptics.light()
+                            isEraserActive = false
                             selectedColorHex = item.hex
                         } label: {
                             ZStack {
                                 Circle()
                                     .fill(colorFromHex(item.hex))
-                                    .frame(width: 26, height: 26)
-                                if selectedColorHex == item.hex {
+                                    .frame(width: 24, height: 24)
+                                if isSelected {
                                     Circle()
                                         .stroke(UsTwoPaperPalette.textPrimary, lineWidth: 2)
-                                        .frame(width: 34, height: 34)
+                                        .frame(width: 32, height: 32)
                                 }
                             }
-                            .frame(width: UsTwoTheme.minTouchSize, height: UsTwoTheme.minTouchSize)
+                            .frame(width: 40, height: UsTwoTheme.minTouchSize)
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel("Màu \(item.name)")
-                        .accessibilityAddTraits(selectedColorHex == item.hex ? .isSelected : [])
+                        .accessibilityAddTraits(isSelected ? .isSelected : [])
                     }
+
+                    Button {
+                        UsTwoHaptics.light()
+                        isEraserActive.toggle()
+                    } label: {
+                        ZStack {
+                            Circle()
+                                .fill(isEraserActive ? UsTwoPaperPalette.wine : UsTwoPaperPalette.controlFill)
+                                .frame(width: 30, height: 30)
+                            Image(systemName: "eraser.fill")
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(isEraserActive ? Color.white : UsTwoPaperPalette.textPrimary)
+                        }
+                        .frame(width: 40, height: UsTwoTheme.minTouchSize)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Cục tẩy")
+                    .accessibilityAddTraits(isEraserActive ? .isSelected : [])
                 }
 
-                // Brush size + Undo own + Save to Album
-                HStack(spacing: 12) {
-                    Slider(value: $lineWidth, in: 2...14)
-                        .tint(UsTwoPaperPalette.wine)
-                        .frame(maxWidth: 110)
-                        .accessibilityLabel("Độ dày nét vẽ")
+                // Brush size with live preview dot + Undo own + Clear own + Save to Album
+                HStack(spacing: 10) {
+                    HStack(spacing: 6) {
+                        Circle()
+                            .fill(isEraserActive ? UsTwoPaperPalette.textSecondary.opacity(0.4) : colorFromHex(selectedColorHex))
+                            .frame(width: max(5, min(16, lineWidth + 2)), height: max(5, min(16, lineWidth + 2)))
+                        Slider(value: $lineWidth, in: 2...14)
+                            .tint(UsTwoPaperPalette.wine)
+                            .frame(maxWidth: 92)
+                            .accessibilityLabel("Độ dày nét vẽ")
+                    }
 
                     Button {
                         Task { await undoOwnLastStroke() }
                     } label: {
-                        Text("Hoàn tác")
-                            .font(.subheadline.weight(.medium))
+                        Image(systemName: "arrow.uturn.backward")
+                            .font(.subheadline.weight(.semibold))
                             .foregroundStyle(UsTwoPaperPalette.textPrimary)
-                            .padding(.horizontal, 14)
-                            .frame(minHeight: UsTwoTheme.minTouchSize)
+                            .frame(width: UsTwoTheme.minTouchSize, height: UsTwoTheme.minTouchSize)
                             .background(UsTwoPaperPalette.controlFill)
                             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                     }
+                    .accessibilityLabel("Hoàn tác")
                     .accessibilityHint("Chỉ hoàn tác nét vẽ gần nhất của bạn")
+
+                    Button {
+                        showClearOwnConfirm = true
+                    } label: {
+                        Image(systemName: "trash")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(UsTwoTheme.statusDanger)
+                            .frame(width: UsTwoTheme.minTouchSize, height: UsTwoTheme.minTouchSize)
+                            .background(UsTwoPaperPalette.controlFill)
+                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    }
+                    .disabled(strokes.allSatisfy { $0.authorId != env.activeUserId || $0.undoneAt != nil })
+                    .accessibilityLabel("Xóa nét của bạn")
 
                     Button {
                         Task { await saveDrawingToAlbum() }
@@ -161,7 +210,7 @@ public struct SharedDrawingView: View {
                                 .font(.subheadline.weight(.semibold))
                         }
                         .foregroundStyle(.white)
-                        .padding(.horizontal, 16)
+                        .padding(.horizontal, 14)
                         .frame(minHeight: UsTwoTheme.minTouchSize)
                         .background(visibleStrokes.isEmpty ? UsTwoPaperPalette.wine.opacity(0.42) : UsTwoPaperPalette.wine)
                         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
@@ -235,6 +284,18 @@ public struct SharedDrawingView: View {
         } message: {
             Text("Một số nét vẽ mới chưa kịp đồng bộ lên máy chủ.")
         }
+        .confirmationDialog(
+            "Xóa tất cả nét vẽ của bạn?",
+            isPresented: $showClearOwnConfirm,
+            titleVisibility: .visible
+        ) {
+            Button("Xóa nét của bạn", role: .destructive) {
+                Task { await clearOwnStrokes() }
+            }
+            Button("Hủy", role: .cancel) {}
+        } message: {
+            Text("Chỉ các nét do bạn vẽ sẽ được gỡ; nét vẽ của \(env.partnerDisplayLabel) vẫn được giữ lại.")
+        }
         .task {
             await refreshStrokes()
             while !Task.isCancelled {
@@ -276,12 +337,7 @@ public struct SharedDrawingView: View {
     }
 
     private func drawStroke(points: [NormalizedPoint], colorHex: String, width: Double, in ctx: inout GraphicsContext, size: CGSize) {
-        guard let first = points.first else { return }
-        var path = Path()
-        path.move(to: CGPoint(x: first.x * size.width, y: first.y * size.height))
-        for pt in points.dropFirst() {
-            path.addLine(to: CGPoint(x: pt.x * size.width, y: pt.y * size.height))
-        }
+        let path = SmoothStrokePath.path(points: points, in: size)
         ctx.stroke(path, with: .color(colorFromHex(colorHex)), style: StrokeStyle(lineWidth: width, lineCap: .round, lineJoin: .round))
     }
 
@@ -295,8 +351,8 @@ public struct SharedDrawingView: View {
             seq: Int64(strokes.count + 1),
             clientStrokeId: "stroke-\(UUID().uuidString.lowercased())",
             authorId: uid,
-            colorHex: selectedColorHex,
-            lineWidth: lineWidth,
+            colorHex: activeStrokeColorHex,
+            lineWidth: activeStrokeWidth,
             points: activePoints,
             undoneAt: nil
         )
@@ -343,6 +399,23 @@ public struct SharedDrawingView: View {
         }
     }
 
+    private func clearOwnStrokes() async {
+        guard let uid = env.activeUserId else { return }
+        let ownActive = strokes.filter { $0.authorId == uid && $0.undoneAt == nil }
+        guard !ownActive.isEmpty else { return }
+        let now = env.clock.now
+        for idx in strokes.indices where strokes[idx].authorId == uid && strokes[idx].undoneAt == nil {
+            strokes[idx].undoneAt = now
+            unsyncedStrokeIds.remove(strokes[idx].clientStrokeId)
+        }
+        UsTwoHaptics.light()
+        for target in ownActive {
+            try? await env.gateway.undoDrawingStroke(strokeId: target.id)
+        }
+        statusMessage = "Đã xóa các nét vẽ của bạn."
+        savedToAlbum = false
+    }
+
     private func saveDrawingToAlbum() async {
         guard !isSaving, !visibleStrokes.isEmpty, let couple = env.couple, let uid = env.activeUserId else { return }
         isSaving = true
@@ -358,9 +431,21 @@ public struct SharedDrawingView: View {
                 let bez = UIBezierPath()
                 bez.lineWidth = stroke.lineWidth * 2
                 bez.lineCapStyle = .round
-                bez.move(to: CGPoint(x: first.x * 900, y: first.y * 900))
-                for p in stroke.points.dropFirst() {
-                    bez.addLine(to: CGPoint(x: p.x * 900, y: p.y * 900))
+                bez.lineJoinStyle = .round
+                let start = CGPoint(x: first.x * 900, y: first.y * 900)
+                bez.move(to: start)
+                if stroke.points.count == 2 {
+                    bez.addLine(to: CGPoint(x: stroke.points[1].x * 900, y: stroke.points[1].y * 900))
+                } else if stroke.points.count > 2 {
+                    for i in 1..<stroke.points.count {
+                        let prev = CGPoint(x: stroke.points[i - 1].x * 900, y: stroke.points[i - 1].y * 900)
+                        let curr = CGPoint(x: stroke.points[i].x * 900, y: stroke.points[i].y * 900)
+                        let mid = CGPoint(x: (prev.x + curr.x) * 0.5, y: (prev.y + curr.y) * 0.5)
+                        bez.addQuadCurve(to: mid, controlPoint: prev)
+                    }
+                    if let last = stroke.points.last {
+                        bez.addLine(to: CGPoint(x: last.x * 900, y: last.y * 900))
+                    }
                 }
                 UIColor(colorFromHex(stroke.colorHex)).setStroke()
                 bez.stroke()

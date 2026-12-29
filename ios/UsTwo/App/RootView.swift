@@ -7,22 +7,37 @@ public struct RootView: View {
         ZStack {
             Group {
                 switch env.authRoute {
+                case .booting, .authCallback, .authRetry, .notProvisioned:
+                    AuthRouteStatusView()
                 case .unconfigured:
                     ConfigurationMissingView()
                 case .login:
                     LoginView()
+                case .recovery:
+                    AuthPasswordCompletionView(invitation: nil)
+                case .invitationRegistration:
+                    if let invitation = env.incomingInvitation {
+                        AuthPasswordCompletionView(invitation: invitation)
+                    } else {
+                        AuthRouteStatusView()
+                    }
                 case .deviceReplacement(let existingName, let lastSeen):
                     DeviceReplacementView(existingDeviceName: existingName, lastSeenAt: lastSeen)
-                case .pairConfirmation:
+                case .invitePartner, .invitationWaiting:
+                    InvitePartnerView()
+                case .pairConfirmation, .pairWaiting, .pairDeclined, .reconnectWaiting, .reconnectDeclined, .disconnected:
                     PairConfirmationView()
-                case .disconnected:
-                    DisconnectedPairView()
+                case .coupleConnected:
+                    CoupleConnectedView()
+                case .coupleSetup:
+                    CoupleFirstSetupView()
                 case .ready:
-                    MainFiveTabView()
+                    if env.appLock.isUnlocked && !env.awaitingUnlockValidation { MainFiveTabView() }
+                    else { UsTwoTheme.background.ignoresSafeArea() }
                 }
             }
             // Lock overlay (Face ID or device passcode — U49 / AC08)
-            if env.authRoute == .ready && !env.appLock.isUnlocked {
+            if env.authRoute == .ready && (!env.appLock.isUnlocked || env.awaitingUnlockValidation) {
                 AppLockOverlayView()
             }
 
@@ -45,11 +60,12 @@ public struct RootView: View {
             PreviewFloatingOverlay()
             #endif
         }
-        .preferredColorScheme(env.forceDarkMode ? .dark : nil)
+        .preferredColorScheme(env.authRoute == .ready && env.forceDarkMode ? .dark : .light)
         .tint(UsTwoTheme.accent)
         .onChange(of: env.appLock.isUnlocked) { _, unlocked in
             if !unlocked {
                 env.voiceHaptic.stopAllPlayback()
+                env.pendingWidgetApproval = nil
             }
         }
         .alert("Thông báo", isPresented: Binding(
@@ -154,6 +170,11 @@ private struct AppLockOverlayView: View {
                     Task { await attemptUnlock() }
                 }
                 .frame(maxWidth: 240)
+                if let notice = env.authNotice {
+                    Text(notice).font(.footnote).foregroundStyle(UsTwoTheme.statusDanger)
+                }
+                Button("Đăng xuất") { Task { await env.signOut() } }
+                    .frame(minHeight: 44)
             }
             .padding(28)
         }
@@ -167,7 +188,7 @@ private struct AppLockOverlayView: View {
         isAuthenticating = true
         defer { isAuthenticating = false }
         if await env.appLock.unlock() {
-            env.flushPendingDeepLinkAfterUnlock()
+            await env.finishUnlockOrBootstrap()
         }
     }
 }

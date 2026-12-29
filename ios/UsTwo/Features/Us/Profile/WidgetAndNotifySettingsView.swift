@@ -2,11 +2,6 @@ import SwiftUI
 import UIKit
 
 /// N01–N07 — Widget màn hình chính & Thông báo
-/// - Live Widget preview loads cold thumbnails via `env.loadMediaThumbnailData`.
-/// - Separate WidgetKit / Scriptable purpose selector (`N02`) + split Widget/Notify pairing codes with 6-char clamp, Paste & Clear.
-/// - Toggle rollbacks on server failure; foreground notification permission refresh (`scenePhase == .active`).
-/// - Strict HTTPS validation for UsTwo Notify URL; never opens unapproved URL on pairing error.
-/// - Confirmation dialog + per-row loading lock on grant revocation (`N06`); preserves grants on reload error.
 public struct WidgetAndNotifySettingsView: View {
     @Environment(AppEnvironment.self) private var env
     @Environment(\.openURL) private var openURL
@@ -17,31 +12,15 @@ public struct WidgetAndNotifySettingsView: View {
     @State private var grantsLoadError: String?
     @State private var widgetPairingCode = ""
     @State private var widgetPairingPurpose = "widgetkit" // "widgetkit" | "scriptable"
-    @State private var notifyPairingCode = ""
     @State private var isApproving = false
-    @State private var isLaunchingOneTapNotify = false
     @State private var showManualWidgetCode = false
-    @State private var showManualNotifySetup = false
     @State private var pendingRevokeGrant: CompanionGrantDTO?
     @State private var revokingGrantIds: Set<UUID> = []
-    @State private var previewImageData: Data?
-    @State private var isRevertingWidgetToggle = false
-    @State private var isRevertingNotifyToggle = false
+    @State private var widgetVisibility: WidgetVisibility?
+    @State private var savingVisibility = false
+    @State private var approveExtras = false
     @State private var feedbackMessage: String?
     @State private var errorMessage: String?
-    @State private var notifySiteURL: String = UserDefaults.standard.string(forKey: "ustwo.notify.site_url") ?? "https://anhtuan062.github.io/ustwo-ios-preview/"
-
-    private var eligiblePreviewMoment: MomentItem? {
-        env.moments.first {
-            WidgetSnapshot.canDisplayMomentOnWidget(
-                isMomentNotChatOnly: true,
-                senderAllowedWidget: $0.allowWidget,
-                receiverEnabledWidget: env.sharingSettings.allowWidgetPhotos,
-                isRecalled: $0.recalledAt != nil,
-                isOneTime: false
-            )
-        }
-    }
 
     public var body: some View {
         @Bindable var bindableEnv = env
@@ -56,15 +35,16 @@ public struct WidgetAndNotifySettingsView: View {
                         .foregroundStyle(UsTwoPaperPalette.wine)
 
                     Picker("Tiện ích", selection: $activeSection) {
-                        Text("Widget iPhone").tag(0)
+                        Text("Widget").tag(0)
                         Text("Thông báo").tag(1)
                     }
                     .pickerStyle(.segmented)
 
                     if activeSection == 0 {
-                        widgetPhotoSection(allowWidgetBinding: $bindableEnv.sharingSettings.allowWidgetPhotos)
+                        widgetPhotoSection
                     } else {
-                        notifyPushSection(previewBinding: $bindableEnv.sharingSettings.notifyPreview)
+                        NotifySettingsSection(grants: grants.filter { $0.companionType == "notify" },
+                            revoking: revokingGrantIds, onRevoke: { pendingRevokeGrant = $0 }, onReload: reloadGrants)
                     }
 
                     if let feedbackMessage {
@@ -83,10 +63,20 @@ public struct WidgetAndNotifySettingsView: View {
             }
             .scrollDismissesKeyboard(.interactively)
         }
+        .navigationTitle("Widget & Thông báo")
         .navigationBarTitleDisplayMode(.inline)
         .usTwoKeyboardDismissToolbar(label: "Ẩn")
+        .sheet(item: $bindableEnv.pendingWidgetApproval) { request in
+            widgetApprovalSheet(request)
+        }
+        .onChange(of: env.pendingWidgetApproval) { _, request in
+            if let request { activeSection = request.purpose == "notify" ? 1 : 0 }
+        }
+        .onChange(of: env.notifySettingsRequested, initial: true) { _, requested in
+            if requested { activeSection = 1; env.notifySettingsRequested = false }
+        }
         .confirmationDialog(
-            "Thu hồi kết nối này?",
+            pendingRevokeGrant?.companionType == "notify" ? "Ngừng nhận trên \(pendingRevokeGrant?.deviceLabel ?? "thiết bị")?" : "Thu hồi kết nối này?",
             isPresented: Binding(
                 get: { pendingRevokeGrant != nil },
                 set: { if !$0 { pendingRevokeGrant = nil } }
@@ -108,142 +98,93 @@ public struct WidgetAndNotifySettingsView: View {
         .task {
             await env.notificationService.refreshStatus()
             await reloadGrants()
-            await loadPreviewThumbnailIfNeeded()
-        }
-        .onChange(of: eligiblePreviewMoment?.id) { _, _ in
-            Task { await loadPreviewThumbnailIfNeeded() }
+            await reloadVisibility()
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active {
-                Task { await env.notificationService.refreshStatus() }
+                Task {
+                    await env.notificationService.refreshStatus()
+                    await reloadGrants()
+                }
             }
         }
         .refreshable {
             await env.notificationService.refreshStatus()
             await reloadGrants()
-            await loadPreviewThumbnailIfNeeded()
+            await reloadVisibility()
         }
     }
 
     // MARK: - Tab 1: Widget iPhone (N01–N02)
 
-    private func widgetPhotoSection(allowWidgetBinding: Binding<Bool>) -> some View {
-        let partner = env.partnerDisplayLabel
+    private var widgetPhotoSection: some View {
         let widgetGrants = grants.filter { $0.companionType == "widgetkit" || $0.companionType == "scriptable" }
-
         return VStack(alignment: .leading, spacing: 18) {
-            VStack(spacing: 8) {
-                ZStack {
-                    if let m = eligiblePreviewMoment,
-                       let data = m.localThumbnailData ?? env.mediaCache[m.mediaId] ?? previewImageData,
-                       let img = UIImage(data: data) {
-                        Image(uiImage: img)
-                            .resizable()
-                            .scaledToFill()
-                            .frame(width: 162, height: 162)
-                            .clipped()
-                    } else {
-                        ZStack {
-                            UsTwoPaperPalette.controlFill
-                            VStack(spacing: 6) {
-                                Image(systemName: "photo")
-                                    .font(.title3)
-                                    .foregroundStyle(UsTwoPaperPalette.textSecondary)
-                                Text(env.sharingSettings.allowWidgetPhotos ? "Chưa có ảnh mới" : "Đang ẩn ảnh")
-                                    .font(.caption2)
-                                    .foregroundStyle(UsTwoPaperPalette.textSecondary)
-                            }
-                        }
-                        .frame(width: 162, height: 162)
-                    }
-                }
-                .frame(width: 162, height: 162)
-                .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 24, style: .continuous)
-                        .stroke(UsTwoPaperPalette.divider, lineWidth: 1)
-                )
-
-                Text("Xem trước Widget (Ảnh của \(partner))")
+            VStack(alignment: .leading, spacing: 11) {
+                Text("Chỉ trên Widget").font(.headline)
+                Text("Khi một người ẩn chú thích, vị trí hoặc khoảng cách, lựa chọn đó áp dụng cho Widget iPhone và Scriptable của cả hai.")
                     .font(.caption)
                     .foregroundStyle(UsTwoPaperPalette.textSecondary)
-            }
-            .frame(maxWidth: .infinity)
-
-            VStack(alignment: .leading, spacing: 6) {
-                Divider().overlay(UsTwoPaperPalette.divider)
-                Toggle(isOn: allowWidgetBinding) {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("Hiện ảnh của \(partner)")
-                            .font(.body)
-                            .foregroundStyle(UsTwoPaperPalette.textPrimary)
-                        Text("Tự động hiển thị khoảnh khắc mới nhất lên Widget.")
-                            .font(.caption)
-                            .foregroundStyle(UsTwoPaperPalette.textSecondary)
-                    }
+                visibilityToggle("Hiện ảnh của người ấy", field: \.photos)
+                visibilityToggle("Hiện chú thích", field: \.caption)
+                visibilityToggle("Hiện vị trí", field: \.location)
+                visibilityToggle("Hiện khoảng cách", field: \.distance)
+                    .disabled(widgetVisibility?.location != true)
+                if widgetVisibility == nil {
+                    Button("Tải cài đặt Widget") { Task { await reloadVisibility() } }
+                        .font(.footnote.weight(.semibold))
                 }
-                .tint(UsTwoPaperPalette.wine)
-                .padding(.vertical, 8)
-                .onChange(of: env.sharingSettings.allowWidgetPhotos) { oldVal, newVal in
-                    guard !isRevertingWidgetToggle else { return }
-                    Task { await saveAllowWidgetToggle(newVal: newVal, previousVal: oldVal) }
-                }
-                Divider().overlay(UsTwoPaperPalette.divider)
-            }
-
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 6) {
-                    Image(systemName: "sparkles.rectangle.stack")
-                        .foregroundStyle(UsTwoPaperPalette.wine)
-                    Text("Kích hoạt Widget 1 chạm")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(UsTwoPaperPalette.textPrimary)
-                }
-
-                if env.config.buildFlavor != .full {
-                    Text("Lưu ý: Bạn đang cài bản Core chưa có Widget. Hãy cài file UsTwo-Full-unsigned.ipa qua iloader để dùng Widget.")
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(UsTwoTheme.statusWarning)
-                }
-
-                guideStep(number: "1", text: "Ra Màn hình chính iPhone → nhấn giữ khoảng trống → bấm dấu + góc trên trái → tìm UsTwo và thêm Widget cỡ Nhỏ hoặc Vừa.")
-                guideStep(number: "2", text: "Chạm 1 lần vào Widget vừa thêm → UsTwo sẽ tự mở lên và kích hoạt ngay, không cần dán URL hay gõ mã.")
-
-                Button {
-                    env.reloadWidgetsIfEnabled()
-                    UsTwoHaptics.success()
-                    feedbackMessage = "Đã gửi lệnh làm mới Widget lên Màn hình chính."
-                } label: {
-                    HStack(spacing: 7) {
-                        Image(systemName: "arrow.clockwise")
-                            .font(.caption.weight(.semibold))
-                        Text("Làm mới Widget ngay")
-                            .font(.subheadline.weight(.semibold))
-                    }
-                    .foregroundStyle(UsTwoPaperPalette.wine)
-                    .frame(maxWidth: .infinity, minHeight: 40)
-                    .background(UsTwoPaperPalette.wineSoft)
-                    .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
-                }
-                .buttonStyle(.plain)
             }
             .usTwoCard(cornerRadius: 16, padding: 14)
 
-            // N02: Explicit WidgetKit vs Scriptable purpose selector
-            DisclosureGroup("Nhập mã thủ công nếu cần", isExpanded: $showManualWidgetCode) {
+            VStack(alignment: .leading, spacing: 10) {
+                Label("Kết nối Widget", systemImage: "link")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(UsTwoPaperPalette.wine)
+                if env.config.buildFlavor != .full {
+                    Text("Bản Core dùng Scriptable. Nhập máy chủ trong UsTwoPhoto rồi tạo mã để duyệt tại đây.")
+                        .font(.caption)
+                        .foregroundStyle(UsTwoPaperPalette.textSecondary)
+                } else {
+                    guideStep(number: "1", text: "Thêm UsTwo cỡ Nhỏ hoặc Vừa. Nếu dùng máy chủ riêng, nhấn giữ Widget và chọn Sửa tiện ích.")
+                    guideStep(number: "2", text: "Chạm Tạo mã, mở mã để duyệt trong UsTwo rồi trở lại Widget và bấm làm mới.")
+                    Button("Yêu cầu làm mới Widget") {
+                        env.reloadWidgetsIfEnabled()
+                        feedbackMessage = "Đã yêu cầu iOS làm mới Widget."
+                    }
+                    .font(.footnote.weight(.semibold))
+                }
+                if let endpoint = WidgetContract.endpoint(env.config.supabaseURL?.absoluteString) {
+                    HStack(spacing: 8) {
+                        Text(endpoint.absoluteString)
+                            .font(.caption.monospaced())
+                            .foregroundStyle(UsTwoPaperPalette.textSecondary)
+                            .textSelection(.enabled)
+                        Spacer()
+                        Button("Sao chép") {
+                            UIPasteboard.general.string = endpoint.absoluteString
+                            feedbackMessage = "Đã sao chép địa chỉ máy chủ."
+                        }
+                        .font(.caption.weight(.semibold))
+                    }
+                } else {
+                    Text("Chưa có địa chỉ máy chủ HTTPS dùng cho Widget.")
+                        .font(.caption)
+                        .foregroundStyle(UsTwoPaperPalette.textSecondary)
+                }
+            }
+            .usTwoCard(cornerRadius: 16, padding: 14)
+
+            DisclosureGroup("Nhập mã ghép", isExpanded: $showManualWidgetCode) {
                 VStack(alignment: .leading, spacing: 10) {
                     Picker("Loại kết nối", selection: $widgetPairingPurpose) {
                         Text("Widget iPhone").tag("widgetkit")
                         Text("Scriptable").tag("scriptable")
                     }
                     .pickerStyle(.segmented)
-
                     inlinePairingApprovalCard(
-                        title: widgetPairingPurpose == "scriptable"
-                            ? "Mã 6 ký tự từ Scriptable"
-                            : "Mã 6 ký tự từ Widget iPhone",
-                        code: $widgetPairingCode,
-                        purpose: widgetPairingPurpose
+                        title: "Mã 6 ký tự từ \(labelForType(widgetPairingPurpose))",
+                        code: $widgetPairingCode, purpose: widgetPairingPurpose
                     )
                 }
                 .padding(.top, 8)
@@ -252,159 +193,68 @@ public struct WidgetAndNotifySettingsView: View {
             .foregroundStyle(UsTwoPaperPalette.textSecondary)
             .padding(.horizontal, 4)
 
-            if let grantsLoadError {
-                grantsErrorRow(grantsLoadError)
-            }
-
+            if let grantsLoadError { grantsErrorRow(grantsLoadError) }
             if !widgetGrants.isEmpty {
                 connectedGrantsList(title: "Widget đang kết nối", items: widgetGrants)
             }
         }
     }
 
-    // MARK: - Tab 2: Thông báo trên iPhone & khi đóng app (N03–N06)
+    private func visibilityToggle(_ title: String, field: WritableKeyPath<WidgetVisibility, Bool>) -> some View {
+        Toggle(title, isOn: Binding(
+            get: { widgetVisibility?[keyPath: field] ?? false },
+            set: { value in
+                guard var updated = widgetVisibility, !savingVisibility else { return }
+                updated[keyPath: field] = value
+                savingVisibility = true
+                Task { await saveVisibility(updated) }
+            }
+        ))
+        .tint(UsTwoPaperPalette.wine)
+        .disabled(widgetVisibility == nil || savingVisibility || !env.appLock.isUnlocked)
+    }
 
-    private func notifyPushSection(previewBinding: Binding<Bool>) -> some View {
-        let notifyGrants = grants.filter { $0.companionType == "notify" }
-        let localStatus = env.notificationService.authorizationStatus
-
-        return VStack(alignment: .leading, spacing: 18) {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 8) {
-                    Image(systemName: localStatus == .authorized ? "bell.badge.fill" : "bell.fill")
-                        .foregroundStyle(localStatus == .authorized ? UsTwoTheme.sage : UsTwoPaperPalette.wine)
-                    Text("Thông báo nhắc lịch trên iPhone")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(UsTwoPaperPalette.textPrimary)
-                    Spacer()
-                    Text(localStatus == .authorized ? "Đã bật" : (localStatus == .denied ? "Đang tắt" : "Chưa bật"))
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(localStatus == .authorized ? UsTwoTheme.sage : UsTwoPaperPalette.textSecondary)
-                }
-
-                Text("Cho phép UsTwo gửi thông báo nhắc lịch hẹn, kỷ niệm và sinh nhật ngay trên iPhone.")
-                    .font(.caption)
-                    .foregroundStyle(UsTwoPaperPalette.textSecondary)
-                    .lineSpacing(2)
-
-                if localStatus == .denied {
-                    Button {
-                        if let settingsURL = URL(string: UIApplication.openSettingsURLString) {
-                            openURL(settingsURL)
-                        }
-                    } label: {
-                        HStack {
-                            Image(systemName: "gearshape")
-                            Text("Mở Cài đặt iPhone để bật lại thông báo")
-                                .font(.subheadline.weight(.semibold))
-                        }
-                        .foregroundStyle(UsTwoPaperPalette.wine)
-                        .frame(maxWidth: .infinity, minHeight: 42)
-                        .background(UsTwoPaperPalette.wineSoft)
-                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+    private func widgetApprovalSheet(_ request: WidgetApprovalRequest) -> some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    Text(labelForType(request.purpose)).font(.headline)
+                    Text(request.code).font(.largeTitle.monospaced().weight(.semibold))
+                        .accessibilityIdentifier("widget.approval.code")
+                    if request.purpose == "notify" {
+                        Text("Cho phép UsTwo Notify vừa tạo mã này đăng ký nhận thông báo kín đáo. Bật quyền hiển thị trong UsTwo Notify sau khi duyệt.")
+                    } else {
+                        Text("Cho phép thiết bị này đọc khoảnh khắc và chú thích được phép hiển thị trên Widget.")
+                        Toggle("Cho phép thêm số ngày, vị trí và khoảng cách", isOn: $approveExtras)
+                            .tint(UsTwoPaperPalette.wine)
+                        Text("Vị trí và khoảng cách tuân theo quyền chia sẻ hiện tại.").font(.footnote).foregroundStyle(.secondary)
                     }
-                    .buttonStyle(.plain)
-                } else if localStatus != .authorized {
-                    UsTwoPrimaryButton("Bật quyền thông báo ngay") {
-                        Task {
-                            let ok = await env.notificationService.requestAuthorization()
-                            feedbackMessage = ok
-                                ? "Đã bật quyền thông báo trên iPhone thành công!"
-                                : "Bạn chưa cho phép thông báo. Có thể bật lại trong Cài đặt iPhone."
-                        }
+                    if let errorMessage {
+                        Text(errorMessage).font(.footnote).foregroundStyle(UsTwoTheme.statusDanger)
                     }
-                }
-            }
-            .usTwoCard(cornerRadius: 16, padding: 14)
-
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 6) {
-                    Image(systemName: "safari.fill")
-                        .foregroundStyle(UsTwoPaperPalette.wine)
-                    Text("Thông báo khi đóng app — UsTwo Notify")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(UsTwoPaperPalette.textPrimary)
-                }
-
-                Text("Nhận thông báo tin nhắn và khoảnh khắc mới khi đóng app bằng Web Push miễn phí của Safari iOS, tự động kết nối không cần gõ mã.")
-                    .font(.caption)
-                    .foregroundStyle(UsTwoPaperPalette.textSecondary)
-                    .lineSpacing(2)
-
-                UsTwoPrimaryButton("Mở UsTwo Notify tự kết nối", isLoading: isLaunchingOneTapNotify) {
-                    Task { await launchPreApprovedNotify() }
-                }
-                .disabled(isLaunchingOneTapNotify)
-
-                guideStep(number: "1", text: "Bấm nút trên để mở Safari với liên kết đã duyệt sẵn → chọn Chia sẻ → Thêm vào Màn hình chính.")
-                guideStep(number: "2", text: "Mở biểu tượng UsTwo Notify ngoài Màn hình chính rồi bấm Bật thông báo là xong.")
-            }
-            .usTwoCard(cornerRadius: 16, padding: 14)
-
-            VStack(spacing: 0) {
-                Divider().overlay(UsTwoPaperPalette.divider)
-                Toggle("Hiện nội dung tin nhắn trong thông báo", isOn: previewBinding)
-                    .tint(UsTwoPaperPalette.wine)
-                    .padding(.vertical, 10)
-                    .onChange(of: env.sharingSettings.notifyPreview) { oldVal, newVal in
-                        guard !isRevertingNotifyToggle else { return }
-                        Task { await saveNotifyPreviewToggle(newVal: newVal, previousVal: oldVal) }
+                    UsTwoPrimaryButton("Cho phép", isLoading: isApproving) {
+                        Task { await approveWidget(request, allowExtras: approveExtras) }
                     }
-                Divider().overlay(UsTwoPaperPalette.divider)
-            }
-
-            DisclosureGroup("Cài đặt nâng cao hoặc nhập mã thủ công", isExpanded: $showManualNotifySetup) {
-                VStack(alignment: .leading, spacing: 12) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("Đường dẫn trang UsTwo Notify (HTTPS)")
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(UsTwoPaperPalette.textSecondary)
-                        TextField("https://anhtuan062.github.io/ustwo-ios-preview/", text: $notifySiteURL)
-                            .textInputAutocapitalization(.never)
-                            .autocorrectionDisabled()
-                            .keyboardType(.URL)
-                            .font(.footnote.monospaced())
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 8)
-                            .background(UsTwoPaperPalette.background)
-                            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(
-                                isValidHTTPSURL(notifySiteURL) ? UsTwoPaperPalette.divider : UsTwoTheme.statusDanger,
-                                lineWidth: 1
-                            ))
-                            .onChange(of: notifySiteURL) { _, newVal in
-                                let trimmed = newVal.trimmingCharacters(in: .whitespacesAndNewlines)
-                                if isValidHTTPSURL(trimmed) {
-                                    UserDefaults.standard.set(trimmed, forKey: "ustwo.notify.site_url")
-                                }
-                            }
-                        if !isValidHTTPSURL(notifySiteURL) {
-                            Text("Đường dẫn phải bắt đầu bằng https:// và hợp lệ.")
-                                .font(.caption2)
-                                .foregroundStyle(UsTwoTheme.statusDanger)
-                        }
+                    .disabled(isApproving || !env.matchesWidgetApproval(request))
+                    .accessibilityIdentifier("widget.approval.allow")
+                    Button("Hủy", role: .cancel) {
+                        env.pendingWidgetApproval = nil
                     }
-                    inlinePairingApprovalCard(
-                        title: "Nhập mã 6 ký tự từ UsTwo Notify",
-                        code: $notifyPairingCode,
-                        purpose: "notify"
-                    )
+                    .disabled(isApproving)
                 }
-                .padding(.top, 8)
+                .padding(20)
             }
-            .font(.footnote.weight(.medium))
-            .foregroundStyle(UsTwoPaperPalette.textSecondary)
-            .padding(.horizontal, 4)
-
-            if let grantsLoadError {
-                grantsErrorRow(grantsLoadError)
-            }
-
-            if !notifyGrants.isEmpty {
-                connectedGrantsList(title: "Thiết bị đang nhận thông báo", items: notifyGrants)
-            }
+            .navigationTitle(request.purpose == "notify" ? "Duyệt UsTwo Notify" : "Duyệt kết nối Widget")
+            .navigationBarTitleDisplayMode(.inline)
+        }
+        .interactiveDismissDisabled(isApproving)
+        .onAppear {
+            approveExtras = false
+            errorMessage = nil
         }
     }
+
+    // MARK: - Tab 2: Thông báo trên iPhone & khi đóng app (N03–N06)
 
     private func grantsErrorRow(_ message: String) -> some View {
         HStack(spacing: 8) {
@@ -445,7 +295,7 @@ public struct WidgetAndNotifySettingsView: View {
                 .foregroundStyle(UsTwoPaperPalette.textPrimary)
 
             HStack(spacing: 8) {
-                TextField("VD: A7K9M2", text: Binding(
+                TextField("Mã ghép", text: Binding(
                     get: { code.wrappedValue },
                     set: { code.wrappedValue = sanitizePairingCode($0) }
                 ))
@@ -484,7 +334,8 @@ public struct WidgetAndNotifySettingsView: View {
             }
 
             UsTwoPrimaryButton("Duyệt kết nối", isLoading: isApproving) {
-                Task { await approveCode(code: code, purpose: purpose) }
+                UsTwoKeyboard.dismiss()
+                env.requestWidgetApproval(purpose: purpose, code: sanitizePairingCode(code.wrappedValue))
             }
             .disabled(isApproving || code.wrappedValue.count < 6)
         }
@@ -500,14 +351,14 @@ public struct WidgetAndNotifySettingsView: View {
             Divider().overlay(UsTwoPaperPalette.divider)
             ForEach(items) { grant in
                 let isRevoking = revokingGrantIds.contains(grant.id)
-                let isExpired = grant.expiresAt < env.clock.now
+                let isExpired = grant.expiresAt <= env.clock.now
                 HStack(spacing: 10) {
                     VStack(alignment: .leading, spacing: 3) {
                         HStack(spacing: 6) {
                             Text("\(labelForType(grant.companionType)) · \(grant.deviceLabel)")
                                 .font(.subheadline.weight(.medium))
                                 .foregroundStyle(UsTwoPaperPalette.textPrimary)
-                            Text(isExpired ? "Hết hạn" : "Đang hoạt động")
+                            Text(isExpired ? "Hết hạn" : (grant.isActive ? "Đang hoạt động" : "Đã thu hồi"))
                                 .font(.caption2.weight(.semibold))
                                 .foregroundStyle(isExpired ? UsTwoTheme.statusWarning : UsTwoTheme.sage)
                         }
@@ -540,16 +391,6 @@ public struct WidgetAndNotifySettingsView: View {
 
     // MARK: - Actions
 
-    private func isValidHTTPSURL(_ raw: String) -> Bool {
-        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let url = URL(string: trimmed),
-              url.scheme?.lowercased() == "https",
-              let host = url.host, !host.isEmpty else {
-            return false
-        }
-        return true
-    }
-
     private func labelForType(_ type: String) -> String {
         switch type {
         case "widgetkit": return "Widget iPhone"
@@ -557,18 +398,6 @@ public struct WidgetAndNotifySettingsView: View {
         case "notify": return "UsTwo Notify"
         default: return type
         }
-    }
-
-    private func loadPreviewThumbnailIfNeeded() async {
-        guard let m = eligiblePreviewMoment else {
-            previewImageData = nil
-            return
-        }
-        if let cached = m.localThumbnailData ?? env.mediaCache[m.mediaId] {
-            previewImageData = cached
-            return
-        }
-        previewImageData = await env.loadMediaThumbnailData(mediaId: m.mediaId)
     }
 
     private func reloadGrants() async {
@@ -581,118 +410,53 @@ public struct WidgetAndNotifySettingsView: View {
         }
     }
 
-    private func saveAllowWidgetToggle(newVal: Bool, previousVal: Bool) async {
-        guard let cid = env.couple?.id else { return }
+    private func reloadVisibility() async {
+        guard !savingVisibility, env.appLock.isUnlocked, let cid = env.couple?.id, let viewer = env.activeUserId else { return }
         do {
-            _ = try await env.gateway.updateSharingSettings(coupleId: cid, settings: env.sharingSettings)
-            if !newVal { env.widgetStore.wipeAll() }
+            let received = try await env.gateway.widgetVisibility(coupleId: cid, update: nil)
+            guard !savingVisibility, env.couple?.id == cid, env.activeUserId == viewer else { return }
+            widgetVisibility = received
+        } catch {
+            errorMessage = "Chưa tải được cài đặt Widget."
+        }
+    }
+
+    private func saveVisibility(_ updated: WidgetVisibility) async {
+        defer { savingVisibility = false }
+        guard env.authRoute == .ready, env.appLock.isUnlocked, let cid = env.couple?.id, let viewer = env.activeUserId else { return }
+        do {
+            let confirmed = try await env.gateway.widgetVisibility(coupleId: cid, update: updated)
+            guard env.couple?.id == cid, env.activeUserId == viewer else { return }
+            widgetVisibility = confirmed
+            env.sharingSettings.allowWidgetPhotos = confirmed.photos
             env.updateWidgetSnapshot()
             errorMessage = nil
         } catch {
-            isRevertingWidgetToggle = true
-            env.sharingSettings.allowWidgetPhotos = previousVal
-            isRevertingWidgetToggle = false
-            errorMessage = "Chưa lưu được cài đặt widget: \(error.localizedDescription)"
+            errorMessage = "Chưa lưu được lựa chọn Widget. Hãy kiểm tra kết nối và thử lại."
         }
     }
 
-    private func saveNotifyPreviewToggle(newVal: Bool, previousVal: Bool) async {
-        guard let cid = env.couple?.id else { return }
-        do {
-            _ = try await env.gateway.updateSharingSettings(coupleId: cid, settings: env.sharingSettings)
-            errorMessage = nil
-        } catch {
-            isRevertingNotifyToggle = true
-            env.sharingSettings.notifyPreview = previousVal
-            isRevertingNotifyToggle = false
-            errorMessage = "Chưa lưu được cài đặt xem trước thông báo: \(error.localizedDescription)"
-        }
-    }
-
-    private func launchPreApprovedNotify() async {
-        guard !isLaunchingOneTapNotify else { return }
-        isLaunchingOneTapNotify = true
-        errorMessage = nil
-        feedbackMessage = nil
-        defer { isLaunchingOneTapNotify = false }
-
-        let baseSite = notifySiteURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard isValidHTTPSURL(baseSite) else {
-            errorMessage = "Đường dẫn UsTwo Notify phải là liên kết HTTPS hợp lệ."
-            return
-        }
-
-        guard let supaURL = env.config.supabaseURL else {
-            errorMessage = "Bản xem trước ngoại tuyến chưa kết nối máy chủ UsTwo Notify."
-            return
-        }
-
-        let cleanSite = baseSite.split(separator: "#").first.map(String.init) ?? baseSite
-        let apiStr = supaURL.absoluteString.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
-
-        struct StartRes: Decodable {
-            let pairing_id: String
-            let short_code: String
-            let client_secret: String
-        }
-
-        do {
-            let startURL = supaURL.appendingPathComponent("functions/v1/widget-api/pair/start")
-            var req = URLRequest(url: startURL)
-            req.httpMethod = "POST"
-            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            req.httpBody = try JSONSerialization.data(withJSONObject: [
-                "purpose": "notify",
-                "device_label": "iPhone UsTwo Notify"
-            ])
-            let (data, resp) = try await URLSession.shared.data(for: req)
-            guard let http = resp as? HTTPURLResponse, http.statusCode == 200 else {
-                errorMessage = "Máy chủ UsTwo Notify chưa phản hồi. Hãy thử lại hoặc dùng mã thủ công."
-                return
-            }
-            let parsed = try JSONDecoder().decode(StartRes.self, from: data)
-            try await env.gateway.approveCompanionPairing(shortCode: parsed.short_code, expectedPurpose: "notify")
-
-            let encApi = apiStr.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? apiStr
-            let encPid = parsed.pairing_id.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? parsed.pairing_id
-            let encSec = parsed.client_secret.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? parsed.client_secret
-            let targetStr = "\(cleanSite)#api=\(encApi)&pid=\(encPid)&sec=\(encSec)"
-            guard let url = URL(string: targetStr) else {
-                errorMessage = "Không tạo được liên kết UsTwo Notify hợp lệ."
-                return
-            }
-            UsTwoHaptics.success()
-            feedbackMessage = "Đã tạo liên kết duyệt sẵn. Hãy thêm trang vào Màn hình chính rồi mở để bật thông báo."
-            openURL(url)
-            await reloadGrants()
-        } catch {
-            errorMessage = "Chưa tạo được kết nối UsTwo Notify: \(error.localizedDescription)"
-        }
-    }
-
-    private func approveCode(code: Binding<String>, purpose: String) async {
-        UsTwoKeyboard.dismiss()
-        let cleaned = sanitizePairingCode(code.wrappedValue)
-        guard cleaned.count == 6, !isApproving else { return }
+    private func approveWidget(_ request: WidgetApprovalRequest, allowExtras: Bool) async {
+        guard !isApproving, env.pendingWidgetApproval == request, env.matchesWidgetApproval(request) else { return }
         isApproving = true
         errorMessage = nil
         feedbackMessage = nil
         defer { isApproving = false }
         do {
-            try await env.gateway.approveCompanionPairing(shortCode: cleaned, expectedPurpose: purpose)
-            code.wrappedValue = ""
-            switch purpose {
-            case "scriptable":
-                feedbackMessage = "Đã duyệt Scriptable thành công! Quay lại Scriptable để hoàn tất."
-            case "notify":
-                feedbackMessage = "Đã duyệt UsTwo Notify thành công! Quay lại trang UsTwo Notify để bật thông báo."
-            default:
-                feedbackMessage = "Đã duyệt Widget iPhone thành công! Quay lại Màn hình chính để làm mới Widget."
-            }
+            try await env.gateway.approveWidgetPairing(shortCode: request.code, expectedPurpose: request.purpose, allowExtras: allowExtras)
+            guard env.matchesWidgetApproval(request), env.pendingWidgetApproval == request else { return }
+            env.pendingWidgetApproval = nil
+            widgetPairingCode = ""
+            feedbackMessage = request.purpose == "scriptable"
+                ? "Đã duyệt. Hãy mở Scriptable và chọn Kiểm tra sau duyệt."
+                : request.purpose == "notify" ? "Đã duyệt. Hãy mở lại UsTwo Notify để hoàn tất đăng ký." : "Đã duyệt, hãy làm mới Widget."
+            if request.purpose != "notify" { env.updateWidgetSnapshot() }
             UsTwoHaptics.success()
             await reloadGrants()
         } catch {
-            errorMessage = "Chưa duyệt được mã \(labelForType(purpose)): \(error.localizedDescription)"
+            guard env.pendingWidgetApproval == request else { return }
+            errorMessage = error is WidgetPairingError || error is BackendError
+                ? error.localizedDescription : "Chưa duyệt được Widget. Hãy kiểm tra kết nối và thử lại."
         }
     }
 
@@ -702,6 +466,7 @@ public struct WidgetAndNotifySettingsView: View {
         defer { revokingGrantIds.remove(id) }
         do {
             try await env.gateway.revokeCompanionGrant(grantId: id)
+            if grants.first(where: { $0.id == id })?.companionType != "notify" { env.updateWidgetSnapshot() }
             feedbackMessage = "Đã thu hồi kết nối trên máy chủ."
             errorMessage = nil
             await reloadGrants()

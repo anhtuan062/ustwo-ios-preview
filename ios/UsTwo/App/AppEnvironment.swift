@@ -36,12 +36,35 @@ public enum UsRoute: Hashable {
 }
 
 public enum AppAuthRoute: Equatable {
+    case booting
     case unconfigured
     case login
+    case authCallback
+    case recovery
+    case invitationRegistration
+    case authRetry
+    case notProvisioned
+    case invitePartner
+    case invitationWaiting
+    case pairWaiting
+    case pairDeclined
+    case coupleConnected
+    case coupleSetup
+    case reconnectWaiting
+    case reconnectDeclined
     case deviceReplacement(existingDeviceName: String, lastSeenAt: Date?)
     case pairConfirmation
     case disconnected
     case ready
+}
+
+struct WidgetApprovalRequest: Identifiable, Equatable {
+    let id = UUID()
+    let purpose: String
+    let code: String
+    let userId: UUID
+    let coupleId: UUID
+    let pairVersion: Int
 }
 
 /// Central application container & state store (single source of truth per entity, MainActor-safe).
@@ -79,7 +102,7 @@ public final class AppEnvironment {
     public let seenStore: MomentSeenStore
 
     // Navigation & Auth State (per-tab path persistence, B06 / U05 / V6)
-    public var authRoute: AppAuthRoute = .login
+    public var authRoute: AppAuthRoute = .booting
     public var selectedTab: MainTab = .home
 #if USTWO_PREVIEW
     /// Selects a T07/T08 composer scene in Preview Mode without changing production routing.
@@ -89,6 +112,22 @@ public final class AppEnvironment {
     public var activeUserId: UUID?
     public var couple: CoupleSummary?
     public var globalBannerMessage: String?
+    var pendingWidgetApproval: WidgetApprovalRequest?
+    var onboarding: OnboardingSnapshot?
+    var incomingInvitation: IncomingCoupleInvitation?
+    var pendingInvitationID: UUID?
+    var notifySettingsRequested = false
+    var authNotice: String?
+    var awaitingUnlockValidation = false
+    var authMinimumPasswordLength: Int {
+        max(6, Int(Bundle.main.object(forInfoDictionaryKey: "USTWO_AUTH_MIN_PASSWORD_LENGTH") as? String ?? "") ?? 6)
+    }
+    private var authRevision = UUID()
+    private var authOperation = false
+    private var onboardingRefresh = false
+    private var initializedPair: String?
+    private var deepLinkRevision = UUID()
+    @ObservationIgnored private var lastAutomaticWidgetReload: Date?
 
     // Canonical P0 Data
     public var sharingSettings: SharingSettingsDTO = .privacyDefault
@@ -98,9 +137,7 @@ public final class AppEnvironment {
     public var moments: [MomentItem] = []
     /// Last successful shared activity snapshots, retained when an offline refresh fails.
     public var calendarEventsSnapshot: [CalendarEventItem]?
-    public var sharedListsSnapshot: [SharedListItem]?
     private var activitySnapshotCoupleId: UUID?
-    private var sharedListsSnapshotGeneration: UInt64 = 0
     private var savedPlacesSnapshotCoupleId: UUID?
     private var savedPlacesSnapshotOwnerId: UUID?
 
@@ -123,6 +160,8 @@ public final class AppEnvironment {
     public var replyingToMessage: ChatMessageItem?
     public var focusedMomentId: UUID?
     public var focusedMessageId: UUID?
+    public var focusedCalendarEventId: UUID?
+    public var chatOpenedFromLink = false
     public var focusedLetterId: UUID?
     public var lastSeq: Int64 = 0
     public var recentTouches: [TouchEventItem] = []
@@ -186,6 +225,8 @@ public final class AppEnvironment {
         self.notificationService = NotificationService(config: effectiveConfig, gateway: resolvedGateway, secureStore: secureStore)
         self.voiceHaptic = VoiceAndHapticService()
         self.autoStatus = AutoStatusService()
+        self.notificationService.onOpenLink = { [weak self] url in self?.handleIncomingURL(url) }
+        self.widgetStore.wipeAll()
 
         #if USTWO_PREVIEW
         let args = ProcessInfo.processInfo.arguments
@@ -228,7 +269,7 @@ public final class AppEnvironment {
         let previousURL = config.supabaseURL?.absoluteString.lowercased()
         let isSwitchingServer = previousURL != nil && previousURL != validated.url.absoluteString.lowercased()
 
-        if isSwitchingServer && authRoute == .ready {
+        if isSwitchingServer {
             await signOut()
         }
 
@@ -244,9 +285,7 @@ public final class AppEnvironment {
 
     /// Removes device-local Keychain server override and falls back to Info.plist build config.
     public func clearRuntimeServerConfig() async {
-        if authRoute == .ready {
-            await signOut()
-        }
+        await signOut()
         secureStore.delete(forKey: KeychainStore.Key.customSupabaseURL)
         secureStore.delete(forKey: KeychainStore.Key.customSupabasePublishableKey)
         self.config = baseConfig
@@ -471,37 +510,69 @@ public final class AppEnvironment {
     // MARK: - Auth & Device Lifecycle
 
     public func restoreSessionIfAvailable() async {
-        guard authRoute != .unconfigured else { return }
-        guard let session = await gateway.restoreAuthSession() else {
-            activeUserId = nil
-            syncEngine.updateActiveSenderForReconnect(nil)
-            authRoute = .login
-            return
+        guard [.booting, .authRetry].contains(authRoute), !authOperation else { return }
+        authOperation = true
+        defer { authOperation = false }
+        let revision = authRevision
+        do {
+            let session: AuthSessionInfo?
+            if let privateGateway = gateway as? PrivateOnboardingGateway {
+                session = try await privateGateway.verifiedSession()
+            } else {
+                session = await gateway.restoreAuthSession()
+            }
+            guard revision == authRevision else { return }
+            guard let session else {
+                activeUserId = nil
+                syncEngine.updateActiveSenderForReconnect(nil)
+                authRoute = .login
+                return
+            }
+            activeUserId = session.userId
+            pendingInvitationID = secureStore.getString(forKey: KeychainStore.Key.pendingInvitation).flatMap(UUID.init(uuidString:))
+            syncEngine.updateActiveSenderForReconnect(session.userId)
+            await verifyDeviceAndLoadCouple()
+        } catch {
+            guard revision == authRevision else { return }
+            authRoute = .authRetry
+            authNotice = "Chưa kiểm tra được phiên. Hãy kiểm tra kết nối và thử lại."
         }
-        activeUserId = session.userId
-        syncEngine.updateActiveSenderForReconnect(session.userId)
-        await verifyDeviceAndLoadCouple()
     }
 
     public func signIn(email: String, password: String) async throws {
+        guard !authOperation else { return }
+        authOperation = true
+        defer { authOperation = false }
         let session = try await gateway.signIn(email: email, password: password)
         activeUserId = session.userId
+        if let pendingInvitationID, let privateGateway = gateway as? PrivateOnboardingGateway {
+            do {
+                _ = try await privateGateway.inspectInvitation(id: pendingInvitationID)
+                try secureStore.setString(pendingInvitationID.uuidString, forKey: KeychainStore.Key.pendingInvitation)
+            } catch {
+                await gateway.signOut()
+                activeUserId = nil
+                throw OnboardingError.invitationUnavailable
+            }
+        }
         syncEngine.updateActiveSenderForReconnect(session.userId)
         await verifyDeviceAndLoadCouple()
     }
 
     public func verifyDeviceAndLoadCouple() async {
-        let deviceId = (secureStore as? KeychainStore)?.stableDeviceIdentifier()
-            ?? secureStore.getString(forKey: KeychainStore.Key.deviceIdentifier)
-            ?? "ios-device-\(UUID().uuidString.prefix(8))"
         let deviceName = UIDevice.current.name
+        let revision = authRevision
 
         do {
+            let deviceId = try stableAuthenticationDevice()
             let result = try await gateway.registerOrVerifyDevice(identifier: deviceId, deviceName: deviceName)
+            guard revision == authRevision else { return }
             switch result {
             case .active:
+                try await claimPendingInvitation()
                 try await loadCoupleAndBootstrap()
             case .replacementRequired(let existingName, let lastSeen):
+                secureStore.delete(forKey: KeychainStore.Key.deviceSessionId)
                 authRoute = .deviceReplacement(existingDeviceName: existingName, lastSeenAt: lastSeen)
             }
         } catch BackendError.deviceRevoked {
@@ -515,19 +586,36 @@ public final class AppEnvironment {
             globalBannerMessage = BackendError.unauthenticated.localizedDescription
             authRoute = .login
         } catch {
-            globalBannerMessage = error.localizedDescription
-            authRoute = .login
+            guard revision == authRevision else { return }
+            authNotice = error.localizedDescription
+            authRoute = .authRetry
         }
     }
 
+    private func stableAuthenticationDevice() throws -> String {
+        if let stored = secureStore.getString(forKey: KeychainStore.Key.deviceIdentifier), !stored.isEmpty { return stored }
+        let candidate = "ios-\(UUID().uuidString.lowercased())"
+        try secureStore.setString(candidate, forKey: KeychainStore.Key.deviceIdentifier)
+        guard secureStore.getString(forKey: KeychainStore.Key.deviceIdentifier) == candidate else { throw OnboardingError.retry }
+        return candidate
+    }
+
     public func confirmDeviceReplacement() async throws {
-        let deviceId = (secureStore as? KeychainStore)?.stableDeviceIdentifier() ?? "ios-replaced-\(UUID().uuidString.prefix(8))"
+        guard case .deviceReplacement = authRoute else { throw OnboardingError.retry }
+        let deviceId = try stableAuthenticationDevice()
         _ = try await gateway.replaceDevice(identifier: deviceId, deviceName: UIDevice.current.name)
+        try await claimPendingInvitation()
         try await loadCoupleAndBootstrap()
     }
 
     public func confirmPair(displayName: String, accept: Bool) async throws {
-        guard let coupleId = couple?.id else { return }
+        guard let couple else { throw OnboardingError.retry }
+        let coupleId = couple.id
+        if let privateGateway = gateway as? PrivateOnboardingGateway {
+            try await privateGateway.confirmPairVersion(coupleId: coupleId, version: couple.pairVersion, displayName: displayName, accept: accept)
+            try await loadCoupleAndBootstrap()
+            return
+        }
         let updated = try await gateway.confirmPair(coupleId: coupleId, displayName: displayName, accept: accept)
         self.couple = updated
         if updated.status == "active" {
@@ -563,30 +651,38 @@ public final class AppEnvironment {
         messages = []
         savedPlaces = []
         calendarEventsSnapshot = nil
-        sharedListsSnapshot = nil
         activitySnapshotCoupleId = nil
         usPath = []
         replyingToMessage = nil
         focusedMomentId = nil
         focusedMessageId = nil
+        focusedCalendarEventId = nil
+        chatOpenedFromLink = false
         focusedLetterId = nil
         appLock.pendingDeepLink = nil
+        pendingWidgetApproval = nil
         couple?.status = "disconnected"
         authRoute = .disconnected
     }
 
     public func signOut() async {
-        if let sidStr = secureStore.getString(forKey: KeychainStore.Key.deviceSessionId),
+        authRevision = UUID()
+        let canRevoke: Bool
+        if case .deviceReplacement = authRoute { canRevoke = false } else { canRevoke = activeUserId != nil }
+        if canRevoke, let sidStr = secureStore.getString(forKey: KeychainStore.Key.deviceSessionId),
            let sid = UUID(uuidString: sidStr) {
             try? await gateway.revokeDevice(sessionId: sid)
         }
         await gateway.signOut()
+        await (gateway as? PrivateOnboardingGateway)?.discardTemporaryAuth()
         await cleanupSensitiveLocalState()
         authRoute = .login
     }
 
     public func handleSessionRevoked() async {
+        authRevision = UUID()
         globalBannerMessage = BackendError.deviceRevoked.localizedDescription
+        await gateway.signOut()
         await cleanupSensitiveLocalState()
         authRoute = .login
     }
@@ -623,7 +719,6 @@ public final class AppEnvironment {
         messages = []
         savedPlaces = []
         calendarEventsSnapshot = nil
-        sharedListsSnapshot = nil
         activitySnapshotCoupleId = nil
         usPath = []
         couple = nil
@@ -632,19 +727,49 @@ public final class AppEnvironment {
         replyingToMessage = nil
         focusedMomentId = nil
         focusedMessageId = nil
+        focusedCalendarEventId = nil
+        chatOpenedFromLink = false
         focusedLetterId = nil
         appLock.pendingDeepLink = nil
+        pendingWidgetApproval = nil
+        onboarding = nil
+        incomingInvitation = nil
+        pendingInvitationID = nil
+        initializedPair = nil
+        awaitingUnlockValidation = false
+        authNotice = nil
+        notifySettingsRequested = false
         lastSeq = 0
     }
 
     private func loadCoupleAndBootstrap() async throws {
+        if let privateGateway = gateway as? PrivateOnboardingGateway {
+            let revision = authRevision
+            let snapshot = try await privateGateway.onboardingSnapshot()
+            guard revision == authRevision else { return }
+            onboarding = snapshot
+            self.couple = snapshot.couple
+            switch snapshot.state {
+            case "active":
+                if let summary = snapshot.couple { await makePairReady(summary) }
+            case "can_invite": authRoute = .invitePartner
+            case "invitation_waiting": authRoute = .invitationWaiting
+            case "waiting": authRoute = .pairWaiting
+            case "pair_declined": authRoute = .pairDeclined
+            case "confirm": authRoute = .pairConfirmation
+            case "disconnected": authRoute = .disconnected
+            case "reconnect_waiting": authRoute = .reconnectWaiting
+            case "reconnect_declined": authRoute = .reconnectDeclined
+            case "onboarding_success": if authRoute != .coupleSetup { authRoute = .coupleConnected }
+            default: authRoute = .notProvisioned
+            }
+            return
+        }
         let summary = try await gateway.fetchCoupleSummary()
         self.couple = summary
         switch summary.status {
         case "active":
-            authRoute = .ready
-            await bootstrapActiveCouple(summary)
-            flushPendingDeepLinkAfterUnlock()
+            await makePairReady(summary)
         case "disconnected":
             authRoute = .disconnected
         default:
@@ -652,20 +777,56 @@ public final class AppEnvironment {
         }
     }
 
+    private func makePairReady(_ summary: CoupleSummary) async {
+        guard let user = activeUserId else { return }
+        let scope = "\(user):\(summary.id):\(summary.pairVersion)"
+        if initializedPair == scope { return }
+        initializedPair = scope
+        authRoute = .ready
+        if appLock.isUnlocked { await finishUnlockOrBootstrap() }
+    }
+
+    func finishUnlockOrBootstrap() async {
+        guard appLock.isUnlocked else { return }
+        if authRoute == .ready, let summary = couple {
+            if awaitingUnlockValidation, let privateGateway = gateway as? PrivateOnboardingGateway {
+                do {
+                    guard let verified = try await privateGateway.verifiedSession(), verified.userId == activeUserId else {
+                        await handleSessionRevoked()
+                        return
+                    }
+                    let fresh = try await privateGateway.onboardingSnapshot()
+                    if fresh.state != "active" || fresh.couple?.pairVersion != summary.pairVersion {
+                        initializedPair = nil
+                        awaitingUnlockValidation = false
+                        try await loadCoupleAndBootstrap()
+                        return
+                    }
+                    authNotice = nil
+                } catch BackendError.deviceRevoked {
+                    await handleSessionRevoked()
+                    return
+                } catch {
+                    authNotice = "Chưa xác minh được phiên. Hãy kết nối mạng và thử lại."
+                    return
+                }
+            }
+            awaitingUnlockValidation = false
+            if mediaCacheScope == nil { await bootstrapActiveCouple(summary) }
+        }
+        flushPendingDeepLinkAfterUnlock()
+    }
+
     private func bootstrapActiveCouple(_ summary: CoupleSummary) async {
+        if let user = activeUserId { notificationService.configureCalendar(user: user, couple: summary.id, version: summary.pairVersion) }
         setMediaCacheScope(for: summary)
         realtime.attach(coupleId: summary.id)
-        if var settings = try? await gateway.fetchSharingSettings(coupleId: summary.id) {
-            settings.locationMode = .smart
-            settings.locationPrecision = .precise
+        if let settings = try? await gateway.fetchSharingSettings(coupleId: summary.id) {
             self.sharingSettings = settings
             locationService.configure(coupleId: summary.id, ownerId: activeUserId, settings: settings)
         } else {
             locationService.configure(coupleId: summary.id, ownerId: activeUserId, settings: .privacyDefault)
         }
-        #if !USTWO_PREVIEW
-        await locationService.ensureDefaultSharingOnMapOpen()
-        #endif
         #if USTWO_PREVIEW
         if let gw = gateway as? PreviewBackendGateway {
             let role = await gw.store.activeRole
@@ -722,7 +883,7 @@ public final class AppEnvironment {
     // MARK: - Delta Sync, V6 Partner Pagination & Seen Tracking
 
     public func refreshDelta() async {
-        guard authRoute == .ready, let couple else { return }
+        guard authRoute == .ready, appLock.isUnlocked, let couple else { return }
         let savedPlacesOwnerId = activeUserId
         if savedPlacesSnapshotCoupleId != couple.id || savedPlacesSnapshotOwnerId != savedPlacesOwnerId {
             savedPlaces = []
@@ -731,12 +892,9 @@ public final class AppEnvironment {
             autoStatus.updateSavedPlaces([])
             locationService.updateOwnSavedPlaces([])
         }
-        sharedListsSnapshotGeneration &+= 1
-        let sharedListsRequestGeneration = sharedListsSnapshotGeneration
         if activitySnapshotCoupleId != couple.id {
             activitySnapshotCoupleId = couple.id
             calendarEventsSnapshot = nil
-            sharedListsSnapshot = nil
         }
         do {
             async let newMoments = gateway.fetchMoments(coupleId: couple.id, limit: 60)
@@ -748,7 +906,6 @@ public final class AppEnvironment {
             async let lettersList = gateway.fetchLetters(coupleId: couple.id)
             async let touchesList = gateway.fetchRecentTouches(coupleId: couple.id, limit: 30)
             async let calendarList = gateway.fetchCalendarEvents(coupleId: couple.id)
-            async let sharedListsList = gateway.fetchSharedLists(coupleId: couple.id)
             async let savedPlacesList = gateway.fetchSavedPlaces(coupleId: couple.id)
 
             let fetchedMoments = try await newMoments
@@ -760,7 +917,6 @@ public final class AppEnvironment {
             let fetchedLetters = (try? await lettersList) ?? []
             let fetchedTouches = (try? await touchesList) ?? []
             let fetchedCalendarResult = try? await calendarList
-            let fetchedSharedLists = try? await sharedListsList
             let fetchedPlaces = try? await savedPlacesList
 
             self.moments = fetchedMoments.filter { $0.recalledAt == nil }
@@ -789,10 +945,7 @@ public final class AppEnvironment {
                 let fetchedCalendar = fetchedCalendarResult.sorted { $0.startsAt < $1.startsAt }
                 calendarEventsSnapshot = fetchedCalendar
                 autoStatus.updateCalendarEvents(fetchedCalendar)
-                await notificationService.syncCalendarEventReminders(fetchedCalendar)
-            }
-            if let fetchedSharedLists, sharedListsRequestGeneration == sharedListsSnapshotGeneration {
-                sharedListsSnapshot = fetchedSharedLists
+                await notificationService.syncCalendarEventReminders(calendarEventsForLocalReminders(fetchedCalendar))
             }
             if let fetchedPlaces,
                self.couple?.id == couple.id,
@@ -813,7 +966,7 @@ public final class AppEnvironment {
             if missingIdentityMedia {
                 await preloadIdentityMedia(for: couple)
             }
-            updateWidgetSnapshot()
+            reloadWidgetsIfEnabled(automatic: true)
         } catch BackendError.deviceRevoked {
             await handleSessionRevoked()
         } catch {
@@ -821,10 +974,28 @@ public final class AppEnvironment {
         }
     }
 
-    /// Applies the current list state and invalidates older in-flight refresh results.
-    public func recordSharedListsSnapshot(_ items: [SharedListItem]) {
-        sharedListsSnapshotGeneration &+= 1
-        sharedListsSnapshot = items
+    func calendarEventsForLocalReminders(_ events: [CalendarEventItem]) -> [CalendarEventItem] {
+        guard let couple, couple.status == "active" else { return events }
+        var result = events
+        let birthdays: [(UUID, String, Date?)] = [
+            (activeUserId ?? couple.partnerId, couple.selfDisplayName, couple.selfBirthday),
+            (couple.partnerId, couple.partnerDisplayName, couple.partnerBirthday),
+        ]
+        for (owner, name, birthday) in birthdays {
+            guard let birthday, !result.contains(where: { $0.id == owner }) else { continue }
+            result.append(CalendarEventItem(
+                id: owner,
+                title: "Sinh nhật \(name)",
+                notes: nil,
+                placeName: nil,
+                startsAt: birthday,
+                endsAt: birthday,
+                eventKind: "birthday",
+                rsvpStatus: "accepted",
+                timeZoneIdentifier: couple.timezone
+            ))
+        }
+        return result
     }
 
     public func reactToMoment(_ moment: MomentItem, emoji: String) async throws {
@@ -896,6 +1067,9 @@ public final class AppEnvironment {
     public func updateSelfBirthday(_ birthday: Date?) async throws {
         try await gateway.updateProfileBirthday(birthday)
         self.couple?.selfBirthday = birthday
+        if let calendarEventsSnapshot {
+            await notificationService.syncCalendarEventReminders(calendarEventsForLocalReminders(calendarEventsSnapshot))
+        }
     }
 
     public func clearOwnStatus() async throws {
@@ -942,7 +1116,6 @@ public final class AppEnvironment {
             try await gateway.updateOwnStatus(coupleId: coupleId, status: dto)
             self.ownStatus = dto
             autoStatus.syncCurrentServerStatus(dto)
-            updateWidgetSnapshot()
         } catch {
             // Transient background error; next evaluation cycle retries automatically
         }
@@ -973,7 +1146,6 @@ public final class AppEnvironment {
             self.ownStatus = dto
             autoStatus.syncCurrentServerStatus(dto)
             autoStatus.recordManualOverride(durationSeconds: 3 * 3600, now: clock.now)
-            updateWidgetSnapshot()
         } catch {
             // Retry on next foreground refresh via pending shortcut storage
         }
@@ -1036,6 +1208,7 @@ public final class AppEnvironment {
                 for pendingId in pendingLocalSeenIds {
                     try? await self.gateway.markMomentSeen(coupleId: cid, momentId: pendingId)
                 }
+                self.reloadWidgetsIfEnabled(automatic: true)
             }
         }
 
@@ -1139,6 +1312,7 @@ public final class AppEnvironment {
             try await gateway.markMomentSeen(coupleId: couple.id, momentId: target.id)
             guard activeUserId == uid, self.couple?.id == couple.id,
                   self.couple?.pairVersion == couple.pairVersion else { return }
+            reloadWidgetsIfEnabled()
             if let freshCount = try? await gateway.fetchUnseenPartnerMomentsCount(coupleId: couple.id) {
                 guard activeUserId == uid, self.couple?.id == couple.id,
                       self.couple?.pairVersion == couple.pairVersion else { return }
@@ -1183,15 +1357,23 @@ public final class AppEnvironment {
     /// Updates couple cover photo independently of Home moments & persists across relaunch (V6 Section 3.2 / V6-14).
     public func updateCoupleCoverMedia(imageData: Data) async throws {
         guard let couple else { return }
+        let coupleId = couple.id
+        let ownerId = activeUserId
         guard let processed = CameraMediaProcessor.sanitizeAndCompress(imageData: imageData) else {
             throw BackendError.serverError("Không thể xử lý ảnh bìa.")
         }
         let mediaId = try await gateway.reserveAndUploadMedia(
-            coupleId: couple.id, kind: "photo", mimeType: "image/jpeg",
+            coupleId: coupleId, kind: "photo", mimeType: "image/jpeg",
             data: processed.fullJpegData, thumbnailData: processed.thumbnailJpegData,
             durationSeconds: nil, isOneTime: false, unlockAt: nil
         )
-        try await gateway.updateCoupleCover(coupleId: couple.id, mediaId: mediaId)
+        guard self.couple?.id == coupleId, activeUserId == ownerId else {
+            throw BackendError.forbidden("Cặp đôi hoặc tài khoản đã thay đổi. Hãy mở lại thông tin hai đứa.")
+        }
+        try await gateway.updateCoupleCover(coupleId: coupleId, mediaId: mediaId)
+        guard self.couple?.id == coupleId, activeUserId == ownerId else {
+            throw BackendError.forbidden("Cặp đôi hoặc tài khoản đã thay đổi. Ảnh bìa chưa được cập nhật trên thiết bị này.")
+        }
         self.couple?.coverMediaId = mediaId
         self.mediaCache[mediaId] = processed.fullJpegData
         self.mediaThumbnailCache[mediaId] = processed.thumbnailJpegData
@@ -1242,75 +1424,18 @@ public final class AppEnvironment {
         }
     }
 
-    /// Rebuilds minimal WidgetSnapshot honoring the strict two-gate privacy rule (AC05/AC06/AC08/B05).
+    /// WidgetKit reads authorized data through HTTPS. Clear any snapshot from an earlier release.
     public func updateWidgetSnapshot() {
-        guard let couple, couple.status == "active" else {
-            widgetStore.wipeAll()
-            reloadWidgetsIfEnabled()
-            return
-        }
-
-        let eligibleMoment = moments.first { moment in
-            WidgetSnapshot.canDisplayMomentOnWidget(
-                isMomentNotChatOnly: true,
-                senderAllowedWidget: moment.allowWidget,
-                receiverEnabledWidget: sharingSettings.allowWidgetPhotos,
-                isRecalled: moment.recalledAt != nil,
-                isOneTime: false
-            )
-        }
-
-        let daysCount = couple.startDate.flatMap {
-            CoupleCalendarMath.loveDayCount(startDate: $0, now: clock.now, timeZoneIdentifier: couple.timezone)
-        }
-        let milestone = daysCount.flatMap { CoupleCalendarMath.nextMilestone(currentDays: $0) }
-        let distMeters = LocationPrivacyService.safeDistanceMeters(
-            ownLocation: locationService.lastOwnFix,
-            partner: locationService.partnerLocation,
-            now: clock.now
-        )
-        let distText = distMeters.map { m in
-            m < 1000 ? "~\(Int(m)) m" : String(format: "~%.1f km", m / 1000.0)
-        }
-        let activeSt = activePartnerStatus
-        let recentPartnerTouch = latestRecentPartnerTouch(withinSeconds: 2 * 3600)
-
-        let thumbName = eligibleMoment.map { "moment_\($0.id.uuidString.lowercased()).jpg" }
-        let snapshot = WidgetSnapshot(
-            pairVersion: couple.pairVersion,
-            updatedAt: clock.now,
-            expiresAt: clock.now.addingTimeInterval(60 * 60 * 12),
-            momentId: eligibleMoment?.id,
-            momentCaption: StyledCaption.parse(eligibleMoment?.caption)?.text,
-            momentSenderName: eligibleMoment?.senderId == activeUserId ? couple.selfDisplayName : partnerDisplayLabel,
-            momentCreatedAt: eligibleMoment?.createdAt,
-            thumbnailFilename: thumbName,
-            isDiscreetMode: eligibleMoment == nil || !sharingSettings.allowWidgetPhotos,
-            coupleName: couple.relationshipName,
-            loveDaysCount: daysCount,
-            dayCounterLabel: couple.dayCounterLabel,
-            nextMilestoneTitle: milestone.map { "Mốc \($0.targetDays) ngày" },
-            nextMilestoneDays: milestone?.daysRemaining,
-            partnerNickname: partnerDisplayLabel,
-            partnerStatusText: AppEnvironment.formatStatusDisplay(activeSt),
-            partnerMoodEmoji: activeSt?.moodEmoji,
-            partnerBatteryPercent: activeSt?.batteryLevel,
-            partnerIsCharging: activeSt?.isCharging,
-            partnerLocationLabel: locationService.partnerLocation?.matchedPlaceName ?? locationService.partnerLocation?.placeLabel,
-            approximateDistanceText: distText,
-            latestTouchKind: recentPartnerTouch?.kind,
-            latestTouchNote: recentPartnerTouch?.note,
-            latestTouchAt: recentPartnerTouch?.createdAt
-        )
-
-        try? widgetStore.save(snapshot: snapshot, thumbnailData: eligibleMoment?.localThumbnailData)
+        widgetStore.wipeAll()
         reloadWidgetsIfEnabled()
     }
 
-    public func reloadWidgetsIfEnabled() {
-        if config.widgetsEnabled {
-            WidgetCenter.shared.reloadAllTimelines()
-        }
+    public func reloadWidgetsIfEnabled(automatic: Bool = false) {
+        guard config.widgetsEnabled else { return }
+        let now = clock.now
+        if automatic, let previous = lastAutomaticWidgetReload, (0..<120).contains(now.timeIntervalSince(previous)) { return }
+        lastAutomaticWidgetReload = now
+        WidgetCenter.shared.reloadTimelines(ofKind: WidgetContract.kind)
     }
 
     // MARK: - Safe Deep Link & Typed Route Navigation (B06 / U05)
@@ -1323,17 +1448,63 @@ public final class AppEnvironment {
     }
 
     public func handleIncomingURL(_ url: URL) {
-        guard let link = UsTwoDeepLink.parse(url) else {
-            selectedTab = .home
+        if AuthCallback.isAuthURL(url) {
+            Task { await handleAuthCallback(url) }
             return
         }
-        if !appLock.isUnlocked {
+        deepLinkRevision = UUID()
+        guard let link = UsTwoDeepLink.parse(url) else {
+            return
+        }
+        if !appLock.isUnlocked || awaitingUnlockValidation {
             voiceHaptic.stopAllPlayback()
             appLock.enqueueDeepLink(link)
             return
         }
         routeDeepLink(link)
     }
+
+#if USTWO_PREVIEW
+    public func previewAuthScene(_ scene: String) {
+        let now = clock.now
+        let invitationID = UUID(uuidString: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa")!
+        incomingInvitation = IncomingCoupleInvitation(id: invitationID, email: "binh@example.test",
+            inviterName: "An", expiresAt: now.addingTimeInterval(3600), requiresPassword: true)
+        let pending = CoupleInvitationSummary(id: invitationID, emailHint: "b•••@example.test",
+            status: "sent", expiresAt: now.addingTimeInterval(3600), resendAt: now)
+        switch scene {
+        case "login": authRoute = .login
+        case "recovery": authRoute = .recovery
+        case "registration": authRoute = .invitationRegistration
+        case "retry": authRoute = .authRetry
+        case "not-provisioned": authRoute = .notProvisioned
+        case "device-replacement": authRoute = .deviceReplacement(existingDeviceName: "iPhone của An", lastSeenAt: now.addingTimeInterval(-1800))
+        case "invite-waiting":
+            onboarding = OnboardingSnapshot(state: "invitation_waiting", displayName: "An", invitation: pending, couple: nil, inviteCreatedPair: nil)
+            authRoute = .invitationWaiting
+        case "invite":
+            onboarding = OnboardingSnapshot(state: "can_invite", displayName: "An", invitation: nil, couple: nil, inviteCreatedPair: nil)
+            authRoute = .invitePartner
+        default:
+            guard var previewCouple = couple else { authRoute = .authRetry; return }
+            switch scene {
+            case "pair-confirm": previewCouple.status = "pending"; previewCouple.selfConfirmed = false; previewCouple.partnerConfirmed = false; authRoute = .pairConfirmation
+            case "pair-waiting": previewCouple.status = "pending"; previewCouple.selfConfirmed = true; previewCouple.partnerConfirmed = false; authRoute = .pairWaiting
+            case "pair-declined": previewCouple.status = "pending"; previewCouple.selfConfirmed = false; previewCouple.partnerConfirmed = false; authRoute = .pairDeclined
+            case "disconnected": previewCouple.status = "disconnected"; previewCouple.selfConfirmed = false; previewCouple.partnerConfirmed = false; authRoute = .disconnected
+            case "reconnect-waiting": previewCouple.status = "disconnected"; previewCouple.selfConfirmed = true; previewCouple.partnerConfirmed = false; authRoute = .reconnectWaiting
+            case "reconnect-declined": previewCouple.status = "disconnected"; previewCouple.selfConfirmed = false; previewCouple.partnerConfirmed = false; authRoute = .reconnectDeclined
+            case "connected": previewCouple.status = "active"; authRoute = .coupleConnected
+            case "setup": previewCouple.status = "active"; authRoute = .coupleSetup
+            default: authRoute = .login
+            }
+            couple = previewCouple
+        }
+        selectedTab = .home
+        usPath = []
+        appLock.pendingDeepLink = nil
+    }
+#endif
 
     public func flushPendingDeepLinkAfterUnlock() {
         if let link = appLock.consumePendingDeepLinkIfUnlocked() {
@@ -1350,33 +1521,11 @@ public final class AppEnvironment {
         case .home:
             selectedTab = .home
         case .moment(let id):
-            if let moment = partnerMoments.first(where: { $0.id == id && $0.recalledAt == nil })
-                ?? moments.first(where: { $0.id == id && $0.recalledAt == nil }) {
-                focusedMomentId = moment.id
-                selectedHomeMomentId = moment.id
-                selectedTab = .capture
-            } else if let cid = couple?.id {
-                Task {
-                    if let fetched = try? await gateway.fetchMomentById(coupleId: cid, momentId: id) {
-                        if fetched.senderId == couple?.partnerId && !partnerMoments.contains(where: { $0.id == fetched.id }) {
-                            partnerMoments.append(fetched)
-                            partnerMoments.sort { ($0.createdAt, $0.id.uuidString) > ($1.createdAt, $1.id.uuidString) }
-                        }
-                        focusedMomentId = fetched.id
-                        selectedHomeMomentId = fetched.id
-                        selectedTab = .capture
-                    } else {
-                        focusedMomentId = nil
-                        globalBannerMessage = "Ảnh này không còn khả dụng hoặc đã được thu hồi."
-                    }
-                }
-            } else {
-                focusedMomentId = nil
-                globalBannerMessage = "Ảnh này không còn khả dụng hoặc đã được thu hồi."
-            }
+            openLinkedMoment(id, link: link, requiresWidgetPermission: true)
+        case .notificationMoment(let id):
+            openLinkedMoment(id, link: link, requiresWidgetPermission: false)
         case .chat(let messageId):
-            focusedMessageId = messageId
-            selectedTab = .chat
+            openLinkedChat(messageId)
         case .map:
             selectedTab = .map
         case .capture:
@@ -1399,23 +1548,219 @@ public final class AppEnvironment {
         case .widgetSettings:
             selectedTab = .us
             usPath = [.settingsHub, .widgetAndNotify]
+        case .notifySettings:
+            notifySettingsRequested = true
+            selectedTab = .us
+            usPath = [.settingsHub, .widgetAndNotify]
+        case .fun:
+            selectedTab = .us
+            usPath = [.funHub]
+        case .calendar(let eventId):
+            focusedCalendarEventId = eventId
+            selectedTab = .us
+            usPath = [.calendarAndLists]
         case .pair(let purpose, let code):
             selectedTab = .us
             usPath = [.settingsHub, .widgetAndNotify]
-            Task { @MainActor in
-                do {
-                    try await gateway.approveCompanionPairing(shortCode: code, expectedPurpose: purpose)
-                    reloadWidgetsIfEnabled()
-                    if purpose == "notify" {
-                        globalBannerMessage = "Đã kích hoạt UsTwo Notify tự động! Quay lại biểu tượng UsTwo Notify để bấm Bật thông báo."
-                    } else {
-                        globalBannerMessage = "Đã kích hoạt Widget tự động! Quay ra Màn hình chính xem ngay."
-                    }
-                    UsTwoHaptics.success()
-                } catch {
-                    globalBannerMessage = "Chưa kích hoạt tự động được: \(error.localizedDescription)"
+            if purpose == "notify" { notifySettingsRequested = true }
+            requestWidgetApproval(purpose: purpose, code: code)
+        }
+    }
+
+    private func openLinkedChat(_ messageId: UUID?) {
+        chatOpenedFromLink = true
+        focusedMessageId = nil
+        selectedTab = .chat
+        guard let messageId, let couple, let user = activeUserId else { return }
+        let revision = deepLinkRevision
+        Task {
+            do {
+                let message = try await gateway.fetchLinkedMessage(coupleId: couple.id, id: messageId)
+                guard revision == deepLinkRevision, activeUserId == user, self.couple?.id == couple.id,
+                      self.couple?.pairVersion == couple.pairVersion, authRoute == .ready,
+                      appLock.isUnlocked, selectedTab == .chat else { return }
+                guard let message, message.recalledAt == nil,
+                      message.expiresAt.map({ $0 > clock.now }) ?? true,
+                      message.scheduledFor.map({ $0 <= clock.now }) ?? true else {
+                    globalBannerMessage = "Tin nhắn không còn khả dụng."
+                    return
                 }
+                messages.removeAll { $0.id == messageId }
+                messages.append(message)
+                messages.sort { $0.seq < $1.seq }
+                focusedMessageId = messageId
+            } catch {
+                guard revision == deepLinkRevision, activeUserId == user, selectedTab == .chat, appLock.isUnlocked else { return }
+                globalBannerMessage = "Chưa tải được tin nhắn. Hãy thử lại khi có mạng."
             }
+        }
+    }
+
+    func requestWidgetApproval(purpose: String, code: String) {
+        guard ["widgetkit", "scriptable", "notify"].contains(purpose), WidgetContract.isPairingCode(code),
+              authRoute == .ready, appLock.isUnlocked, let user = activeUserId, let couple, couple.status == "active" else { return }
+        pendingWidgetApproval = WidgetApprovalRequest(purpose: purpose, code: code, userId: user, coupleId: couple.id, pairVersion: couple.pairVersion)
+    }
+
+    private func handleAuthCallback(_ url: URL) async {
+        guard let handler = gateway as? PrivateOnboardingGateway else { return }
+        guard config.isConfigured, let callback = AuthCallback.parse(url) else {
+            globalBannerMessage = config.isConfigured ? OnboardingError.linkUnavailable.localizedDescription : "Hãy chọn đúng máy chủ UsTwo rồi mở lại liên kết."
+            return
+        }
+        guard authRoute != .authCallback else { return }
+        if case .join(let id) = callback {
+            guard activeUserId == nil, secureStore.getString(forKey: KeychainStore.Key.userId) == nil else {
+                globalBannerMessage = OnboardingError.anotherAccount.localizedDescription
+                return
+            }
+            authRevision = UUID()
+            pendingInvitationID = id
+            authRoute = .login
+            authNotice = "Đăng nhập bằng email đã nhận lời mời."
+            return
+        }
+        guard activeUserId == nil, secureStore.getString(forKey: KeychainStore.Key.userId) == nil else {
+            globalBannerMessage = OnboardingError.anotherAccount.localizedDescription
+            return
+        }
+        let revision = UUID()
+        authRevision = revision
+        authRoute = .authCallback
+        globalBannerMessage = nil
+        appLock.pendingDeepLink = nil
+        authNotice = nil
+        do {
+            switch callback {
+            case .recovery(let token):
+                _ = try await handler.resolveAuthLink(token: token, invitation: nil, magicLink: false)
+                guard revision == authRevision else { await handler.discardTemporaryAuth(); return }
+                authRoute = .recovery
+            case .invitation(let id, let token, let magicLink):
+                let info = try await handler.resolveAuthLink(token: token, invitation: id, magicLink: magicLink)
+                guard revision == authRevision else { await handler.discardTemporaryAuth(); return }
+                incomingInvitation = info
+                authRoute = .invitationRegistration
+            case .join: break
+            }
+        } catch {
+            guard revision == authRevision else { return }
+            authRoute = .login
+            authNotice = error.localizedDescription
+        }
+    }
+
+    private func claimPendingInvitation() async throws {
+        guard let id = pendingInvitationID, let privateGateway = gateway as? PrivateOnboardingGateway else { return }
+        try await privateGateway.claimInvitation(id: id)
+        pendingInvitationID = nil
+        secureStore.delete(forKey: KeychainStore.Key.pendingInvitation)
+    }
+
+    func cancelTemporaryAuth() async {
+        authRevision = UUID()
+        await (gateway as? PrivateOnboardingGateway)?.discardTemporaryAuth()
+        incomingInvitation = nil
+        pendingInvitationID = nil
+        authRoute = .login
+    }
+
+    func updateRecoveredPassword(_ password: String) async throws {
+        guard authRoute == .recovery, let handler = gateway as? PrivateOnboardingGateway else { throw OnboardingError.linkUnavailable }
+        try await handler.finishRecovery(password: password)
+        authRoute = .login
+        authNotice = "Đã cập nhật mật khẩu. Hãy đăng nhập lại."
+    }
+
+    func createInvitedAccount(name: String, password: String?) async throws {
+        guard authRoute == .invitationRegistration, let info = incomingInvitation,
+              let handler = gateway as? PrivateOnboardingGateway else { throw OnboardingError.invitationUnavailable }
+        let session = try await handler.finishInvitationAccount(id: info.id, name: name, password: password)
+        pendingInvitationID = info.id
+        try secureStore.setString(info.id.uuidString, forKey: KeychainStore.Key.pendingInvitation)
+        activeUserId = session.userId
+        incomingInvitation = nil
+        syncEngine.updateActiveSenderForReconnect(session.userId)
+        await verifyDeviceAndLoadCouple()
+    }
+
+    func refreshOnboarding() async {
+        guard !onboardingRefresh, activeUserId != nil, [.invitePartner, .invitationWaiting, .pairConfirmation, .pairWaiting,
+            .pairDeclined, .disconnected, .reconnectWaiting, .reconnectDeclined].contains(authRoute) else { return }
+        onboardingRefresh = true
+        defer { onboardingRefresh = false }
+        do { try await loadCoupleAndBootstrap(); authNotice = nil }
+        catch { authNotice = "Chưa kiểm tra được trạng thái. Hãy thử lại khi có mạng." }
+    }
+
+    func sendCoupleInvitation(email: String?, existing: UUID? = nil) async throws {
+        guard let handler = gateway as? PrivateOnboardingGateway else { throw OnboardingError.retry }
+        do { try await handler.sendInvitation(email: email, replacing: existing) }
+        catch { await refreshOnboarding(); throw error }
+        try await loadCoupleAndBootstrap()
+    }
+
+    func revokeCoupleInvitation(_ id: UUID) async throws {
+        guard let handler = gateway as? PrivateOnboardingGateway else { throw OnboardingError.retry }
+        try await handler.revokeInvitation(id: id)
+        try await loadCoupleAndBootstrap()
+    }
+
+    func dismissDeclinedPair() async throws {
+        guard let handler = gateway as? PrivateOnboardingGateway, let couple else { throw OnboardingError.retry }
+        try await handler.cancelInvitedPair(coupleId: couple.id, version: couple.pairVersion)
+        try await loadCoupleAndBootstrap()
+    }
+
+    func completeCoupleSetup() async throws {
+        guard let handler = gateway as? PrivateOnboardingGateway, let couple else { throw OnboardingError.retry }
+        try await handler.finishCoupleSetup(coupleId: couple.id, version: couple.pairVersion)
+        updateWidgetSnapshot()
+        try await loadCoupleAndBootstrap()
+    }
+
+    func saveFirstCoupleFields(_ previous: CoupleSummary, name: String, date: Date?, label: String) async throws {
+        guard let handler = gateway as? PrivateOnboardingGateway else { throw OnboardingError.retry }
+        try await handler.saveFirstCoupleFields(previous, name: name, date: date, label: label)
+    }
+
+    func matchesWidgetApproval(_ request: WidgetApprovalRequest) -> Bool {
+        authRoute == .ready && appLock.isUnlocked && activeUserId == request.userId && couple?.status == "active" &&
+            couple?.id == request.coupleId && couple?.pairVersion == request.pairVersion
+    }
+
+    private func openLinkedMoment(_ id: UUID, link: UsTwoDeepLink, requiresWidgetPermission: Bool) {
+        guard let couple, couple.status == "active", let viewer = activeUserId else { return }
+        let revision = deepLinkRevision
+        let server = config.supabaseURL
+        let device = secureStore.getString(forKey: KeychainStore.Key.deviceSessionId)
+        Task {
+            var fetched = try? await gateway.fetchMomentById(coupleId: couple.id, momentId: id)
+            if requiresWidgetPermission,
+               (try? await gateway.canOpenWidgetMoment(coupleId: couple.id, momentId: id)) != true {
+                fetched = nil
+            }
+            guard deepLinkRevision == revision, activeUserId == viewer, self.couple?.id == couple.id,
+                  self.couple?.pairVersion == couple.pairVersion, self.couple?.status == "active",
+                  config.supabaseURL == server, secureStore.getString(forKey: KeychainStore.Key.deviceSessionId) == device,
+                  authRoute == .ready else { return }
+            guard appLock.isUnlocked else { appLock.enqueueDeepLink(link); return }
+            guard let fetched, fetched.id == id, fetched.coupleId == couple.id, fetched.senderId == couple.partnerId,
+                  fetched.recalledAt == nil, !requiresWidgetPermission || fetched.allowWidget else {
+                selectedTab = .home
+                focusedMomentId = nil
+                globalBannerMessage = "Khoảnh khắc này không còn khả dụng."
+                return
+            }
+            if let index = partnerMoments.firstIndex(where: { $0.id == id }) {
+                partnerMoments[index] = fetched.mergingMediaMetadata(from: partnerMoments[index])
+            } else {
+                partnerMoments.append(fetched)
+                partnerMoments.sort { ($0.createdAt, $0.id.uuidString) > ($1.createdAt, $1.id.uuidString) }
+            }
+            selectedHomeMomentId = id
+            focusedMomentId = id
+            selectedTab = .capture
         }
     }
 

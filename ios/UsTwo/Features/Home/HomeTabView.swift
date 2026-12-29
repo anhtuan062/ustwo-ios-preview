@@ -23,7 +23,6 @@ private enum CoupleCoverImageLayout {
 public struct HomeTabView: View {
     @Environment(AppEnvironment.self) private var env
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.scenePhase) private var scenePhase
 
     @ScaledMetric(relativeTo: .title2) private var homeDateFontSize: CGFloat = 25
@@ -32,13 +31,9 @@ public struct HomeTabView: View {
     @ScaledMetric(relativeTo: .caption2) private var heroDurationFontSize: CGFloat = 10.5
     @ScaledMetric(relativeTo: .body) private var heroCoverHeight: CGFloat = 295
     @ScaledMetric(relativeTo: .body) private var heroCounterCardHeight: CGFloat = 152
-    @ScaledMetric(relativeTo: .caption) private var heroWeatherTemperatureFontSize: CGFloat = 12
-    @ScaledMetric(relativeTo: .caption2) private var heroWeatherDetailFontSize: CGFloat = 10.5
-    @ScaledMetric(relativeTo: .body) private var heroClusterScale: CGFloat = 1
     @ScaledMetric(relativeTo: .title2) private var calendarTitleFontSize: CGFloat = 22
     @ScaledMetric(relativeTo: .caption) private var calendarDayFontSize: CGFloat = 16
     @ScaledMetric(relativeTo: .caption2) private var calendarWeekdayFontSize: CGFloat = 11
-    @ScaledMetric(relativeTo: .body) private var calendarWeekScale: CGFloat = 1
 
     @State private var upcomingEvents: [CalendarEventItem] = []
     @State private var showCoupleEditSheet = false
@@ -48,11 +43,19 @@ public struct HomeTabView: View {
     @State private var homeToast: String?
     @State private var isLoadingDashboard = false
     @State private var calendarLoadError: String?
+    @State private var dashboardRequestID: UUID?
+    @State private var dashboardDataContextKey: String?
+    @State private var calendarEditorContextKey: String?
     @State private var ownWeatherRefreshCount = 0
     @State private var partnerWeatherRefreshCount = 0
+    @State private var lastObservedHomeDay: Date?
 
     private var isRefreshingOwnWeather: Bool { ownWeatherRefreshCount > 0 }
     private var isRefreshingPartnerWeather: Bool { partnerWeatherRefreshCount > 0 }
+    private var homeContextKey: String {
+        "\(env.couple?.id.uuidString ?? "none")|\(env.activeUserId?.uuidString ?? "none")"
+    }
+    private var homeDayTaskID: String { "\(homeContextKey)|\(env.selectedTab == .home)" }
 
     // Home calendar and sheet state
     @State private var displayedMonth: Date = Date()
@@ -63,6 +66,7 @@ public struct HomeTabView: View {
     @State private var editingCalendarEvent: CalendarEventItem?
     @State private var pendingDeleteCalendarEvent: CalendarEventItem?
     @State private var selectedCalendarEvent: CalendarEventItem?
+    @State private var selectedCalendarEventOccurrenceDate: Date?
     @State private var selectedCalendarSpecial: HomeCalendarSpecial?
     @State private var pendingCalendarEventEdit: CalendarEventItem?
     @State private var pendingCalendarEventDelete: CalendarEventItem?
@@ -179,13 +183,16 @@ public struct HomeTabView: View {
                 HomeCalendarEventDetailSheet(
                     event: event,
                     timeZone: env.couple?.timezone ?? "Asia/Ho_Chi_Minh",
+                    occurrenceDate: selectedCalendarEventOccurrenceDate,
                     onEdit: {
                         pendingCalendarEventEdit = event
                         selectedCalendarEvent = nil
+                        selectedCalendarEventOccurrenceDate = nil
                     },
                     onDelete: {
                         pendingCalendarEventDelete = event
                         selectedCalendarEvent = nil
+                        selectedCalendarEventOccurrenceDate = nil
                     }
                 )
             }
@@ -194,7 +201,8 @@ public struct HomeTabView: View {
                     title: special.title,
                     subtitle: special.subtitle,
                     date: special.date,
-                    timeZone: env.couple?.timezone ?? "Asia/Ho_Chi_Minh"
+                    timeZone: env.couple?.timezone ?? "Asia/Ho_Chi_Minh",
+                    counterDay: special.id == "anniv" ? 1 : nil
                 )
             }
             .confirmationDialog(
@@ -220,9 +228,8 @@ public struct HomeTabView: View {
             .task {
                 displayedMonth = env.clock.now
                 selectedCalendarDate = env.clock.now
-                #if !USTWO_PREVIEW
-                await env.locationService.ensureDefaultSharingOnMapOpen()
-                #endif
+                monthJumpDate = env.clock.now
+                lastObservedHomeDay = homeGregorianCal.startOfDay(for: env.clock.now)
                 await refreshDashboardData()
                 await refreshBothWeathers(force: false)
             }
@@ -234,6 +241,7 @@ public struct HomeTabView: View {
             }
             .onChange(of: env.selectedTab) { _, tab in
                 if tab == .home {
+                    syncHomeCalendarDayIfNeeded()
                     Task {
                         await refreshDashboardData()
                         await refreshBothWeathers(force: false)
@@ -241,11 +249,41 @@ public struct HomeTabView: View {
                 }
             }
             .onChange(of: scenePhase) { _, phase in
+                if phase == .active {
+                    syncHomeCalendarDayIfNeeded()
+                }
                 if phase == .active && env.selectedTab == .home {
                     Task {
                         await refreshDashboardData()
                         await refreshBothWeathers(force: false)
                     }
+                }
+            }
+            .onChange(of: homeContextKey) { _, _ in
+                resetHomeContextState()
+                if env.couple != nil {
+                    Task { await refreshDashboardData() }
+                }
+            }
+            .task(id: homeDayTaskID) {
+                guard env.selectedTab == .home else { return }
+                syncHomeCalendarDayIfNeeded()
+                while !Task.isCancelled {
+                    let calendar = homeGregorianCal
+                    let now = env.clock.now
+                    guard let nextDay = calendar.date(
+                        byAdding: .day,
+                        value: 1,
+                        to: calendar.startOfDay(for: now)
+                    ) else { return }
+                    let secondsUntilNextDay = max(1, nextDay.timeIntervalSince(now))
+                    do {
+                        try await Task.sleep(for: .seconds(secondsUntilNextDay))
+                    } catch {
+                        return
+                    }
+                    guard !Task.isCancelled else { return }
+                    syncHomeCalendarDayIfNeeded()
                 }
             }
         }
@@ -654,6 +692,7 @@ public struct HomeTabView: View {
     }
 
     private func matchesAnnualDay(origin: Date, targetDay: Date, cal: Calendar) -> Bool {
+        guard cal.startOfDay(for: targetDay) >= cal.startOfDay(for: origin) else { return false }
         let originMD = cal.dateComponents([.month, .day], from: origin)
         let targetYMD = cal.dateComponents([.year, .month, .day], from: targetDay)
         guard let oMonth = originMD.month, let oDay = originMD.day,
@@ -676,7 +715,7 @@ public struct HomeTabView: View {
                     title: CoupleCalendarMath.anniversaryTitle(for: env.couple?.dayCounterLabel),
                     subtitle: "Ngày đặc biệt của hai bạn",
                     symbolName: "heart.fill",
-                    date: start
+                    date: day
                 ))
             }
         }
@@ -687,7 +726,7 @@ public struct HomeTabView: View {
                     title: "Sinh nhật \(env.partnerDisplayLabel)",
                     subtitle: "Tự động từ Hồ sơ",
                     symbolName: "heart.fill",
-                    date: pb
+                    date: day
                 ))
             }
         }
@@ -698,7 +737,7 @@ public struct HomeTabView: View {
                     title: "Sinh nhật của bạn",
                     subtitle: "Tự động từ Hồ sơ",
                     symbolName: "heart.fill",
-                    date: sb
+                    date: day
                 ))
             }
         }
@@ -721,41 +760,6 @@ public struct HomeTabView: View {
         }
     }
 
-    private func daysUntilNextAnnual(of origin: Date) -> Int {
-        let cal = homeGregorianCal
-        let today = cal.startOfDay(for: env.clock.now)
-        let md = cal.dateComponents([.month, .day], from: origin)
-        let year = cal.component(.year, from: today)
-        var comps = DateComponents(year: year, month: md.month, day: md.day)
-        if let candidate = cal.date(from: comps), candidate >= today {
-            return max(0, cal.dateComponents([.day], from: today, to: candidate).day ?? 0)
-        }
-        comps.year = year + 1
-        if let nextYear = cal.date(from: comps) {
-            return max(0, cal.dateComponents([.day], from: today, to: nextYear).day ?? 0)
-        }
-        return 0
-    }
-
-    private func annualAnniversarySummary(for ev: CalendarEventItem) -> String {
-        let cal = homeGregorianCal
-        let today = cal.startOfDay(for: env.clock.now)
-        let origin = cal.startOfDay(for: ev.startsAt)
-        var parts: [String] = [formattedShortDayMonthYear(ev.startsAt)]
-        if origin <= today {
-            let days = (cal.dateComponents([.day], from: origin, to: today).day ?? 0) + 1
-            parts.append("Đã qua \(days) ngày")
-        }
-        return parts.joined(separator: " · ")
-    }
-
-    private func annualCountdownBadge(for origin: Date) -> String {
-        let left = daysUntilNextAnnual(of: origin)
-        if left == 0 { return "Hôm nay" }
-        if left == 1 { return "Ngày mai" }
-        return "Còn \(left) ngày"
-    }
-
     private func homeWeekDays(containing date: Date) -> [Date] {
         let cal = homeGregorianCal
         let day = cal.startOfDay(for: date)
@@ -771,6 +775,14 @@ public struct HomeTabView: View {
         let year = cal.component(.year, from: date)
         let currentYear = cal.component(.year, from: env.clock.now)
         return year == currentYear ? "Tháng \(month)" : "Tháng \(month), \(year)"
+    }
+
+    private func homeDateLabel(_ date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "vi_VN")
+        formatter.timeZone = homeGregorianCal.timeZone
+        formatter.dateFormat = "d MMM yyyy"
+        return formatter.string(from: date)
     }
 
     private func homeMonthGridDays(for month: Date) -> [Date?] {
@@ -876,6 +888,7 @@ public struct HomeTabView: View {
                 Button {
                     if let eventId = next.eventId,
                        let event = upcomingEvents.first(where: { $0.id == eventId }) {
+                        selectedCalendarEventOccurrenceDate = next.date
                         selectedCalendarEvent = event
                     } else {
                         selectHomeCalendarDate(next.date)
@@ -1033,28 +1046,51 @@ public struct HomeTabView: View {
     }
 
     private var homeCalendarActivitiesCard: some View {
-        Button {
-            UsTwoHaptics.light()
-            env.navigateToUs(.calendarAndLists)
-        } label: {
-            HStack(alignment: .firstTextBaseline) {
+        HStack(alignment: .center, spacing: 8) {
+            Button {
+                UsTwoHaptics.light()
+                env.navigateToUs(.calendarAndLists)
+            } label: {
                 Text("Lịch hai đứa")
                     .font(UsTwoTheme.editorialTitle(calendarTitleFontSize))
                     .foregroundStyle(UsTwoTheme.textPrimary)
-                Spacer(minLength: 8)
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint("Mở lịch chung")
+
+            Spacer(minLength: 4)
+
+            Button {
+                UsTwoHaptics.light()
+                monthJumpDate = selectedCalendarDate
+                showHomeMonthPicker = true
+            } label: {
                 HStack(spacing: 7) {
                     Text(homeMonthTitle(selectedCalendarDate))
                         .font(.system(size: 14, weight: .semibold))
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 11, weight: .bold))
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 10, weight: .bold))
                 }
                 .foregroundStyle(UsTwoTheme.accent)
                 .frame(minHeight: 44)
+                .contentShape(Rectangle())
             }
-            .contentShape(Rectangle())
+            .buttonStyle(.plain)
+            .accessibilityLabel("Mở lịch tháng \(homeMonthTitle(selectedCalendarDate))")
+
+            Button {
+                UsTwoHaptics.light()
+                presentQuickAddCalendarEvent()
+            } label: {
+                Image(systemName: "plus")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(UsTwoTheme.accent)
+                    .frame(width: 44, height: 44)
+                    .background(UsTwoTheme.accentSoft, in: Circle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Thêm sự kiện hoặc ngày kỷ niệm")
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Lịch hai đứa, \(homeMonthTitle(selectedCalendarDate)). Mở lịch chung.")
     }
 
     private var homeMiniCalendarWeekStrip: some View {
@@ -1217,6 +1253,7 @@ public struct HomeTabView: View {
 
         return Button {
             UsTwoHaptics.light()
+            selectedCalendarEventOccurrenceDate = isAnniversary ? selectedCalendarDate : nil
             selectedCalendarEvent = event
         } label: {
             HStack(alignment: .top, spacing: 9) {
@@ -1240,13 +1277,13 @@ public struct HomeTabView: View {
                             .monospacedDigit()
                             .foregroundStyle(UsTwoTheme.textSecondary)
                     }
-                    if let notes = event.notes, !notes.isEmpty {
+                    if let notes = event.notes?.trimmingCharacters(in: .whitespacesAndNewlines), !notes.isEmpty {
                         Text(notes)
                             .font(.caption)
                             .foregroundStyle(UsTwoTheme.textSecondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
-                    if let place = event.placeName, !place.isEmpty {
+                    if let place = event.placeName?.trimmingCharacters(in: .whitespacesAndNewlines), !place.isEmpty {
                         Label(place, systemImage: "mappin.and.ellipse")
                             .font(.caption2)
                             .foregroundStyle(UsTwoTheme.textSecondary)
@@ -1332,7 +1369,7 @@ public struct HomeTabView: View {
                         showDateJumpPicker = true
                     } label: {
                         HStack(spacing: 6) {
-                            Text(monthJumpDate.formatted(.dateTime.day().month(.abbreviated).year()))
+                            Text(homeDateLabel(monthJumpDate))
                                 .font(.caption.weight(.semibold))
                                 .monospacedDigit()
                             Image(systemName: "chevron.right")
@@ -1343,7 +1380,7 @@ public struct HomeTabView: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel("Chọn ngày bất kỳ, hiện tại \(monthJumpDate.formatted(date: .long, time: .omitted))")
+                    .accessibilityLabel("Chọn ngày bất kỳ, hiện tại \(homeDateLabel(monthJumpDate))")
                 }
                 .padding(.horizontal, 12)
                 .frame(minHeight: 44)
@@ -1435,6 +1472,8 @@ public struct HomeTabView: View {
                         .datePickerStyle(.wheel)
                         .labelsHidden()
                         .tint(UsTwoTheme.accent)
+                        .environment(\.calendar, cal)
+                        .environment(\.timeZone, cal.timeZone)
                         .onChange(of: monthJumpDate) { _, date in
                             withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) {
                                 selectedCalendarDate = date
@@ -1627,8 +1666,10 @@ public struct HomeTabView: View {
             guard ev.startsAt > env.clock.now else { continue }
             let days = max(0, cal.dateComponents([.day], from: todayStart, to: cal.startOfDay(for: ev.startsAt)).day ?? 0)
             let sub: String = {
-                if let place = ev.placeName, !place.isEmpty { return "\(formatTimeHHmm(ev.startsAt)) · \(place)" }
-                if let note = ev.notes, !note.isEmpty { return note }
+                if let place = ev.placeName?.trimmingCharacters(in: .whitespacesAndNewlines), !place.isEmpty {
+                    return "\(formatTimeHHmm(ev.startsAt)) · \(place)"
+                }
+                if let note = ev.notes?.trimmingCharacters(in: .whitespacesAndNewlines), !note.isEmpty { return note }
                 return formatTimeHHmm(ev.startsAt)
             }()
             results.append(CountdownItem(
@@ -1647,25 +1688,35 @@ public struct HomeTabView: View {
     }
 
     private func nextAnnualOccurrence(of date: Date, from todayStart: Date, cal: Calendar) -> Date? {
-        let comps = cal.dateComponents([.month, .day], from: date)
-        guard let m = comps.month, let d = comps.day else { return nil }
-        let year = cal.component(.year, from: todayStart)
-        for offset in 0...1 {
-            let y = year + offset
-            let day = (m == 2 && d == 29 && !(y % 4 == 0 && (y % 100 != 0 || y % 400 == 0))) ? 28 : d
-            if let candidate = cal.date(from: DateComponents(year: y, month: m, day: day)), candidate >= todayStart {
-                return candidate
-            }
-        }
-        return nil
+        CoupleCalendarMath.nextAnniversary(
+            from: date,
+            now: todayStart,
+            timeZoneIdentifier: cal.timeZone.identifier
+        )
     }
 
     private func refreshDashboardData() async {
-        guard let cid = env.couple?.id, !isLoadingDashboard else { return }
+        guard let cid = env.couple?.id else {
+            upcomingEvents = []
+            calendarLoadError = nil
+            dashboardDataContextKey = nil
+            return
+        }
+        guard !isLoadingDashboard else { return }
+        let contextKey = homeContextKey
+        let requestID = UUID()
         isLoadingDashboard = true
-        defer { isLoadingDashboard = false }
+        dashboardRequestID = requestID
+        defer {
+            if dashboardRequestID == requestID {
+                isLoadingDashboard = false
+                dashboardRequestID = nil
+            }
+        }
 
-        if upcomingEvents.isEmpty, let cached = env.calendarEventsSnapshot {
+        if dashboardDataContextKey == contextKey,
+           upcomingEvents.isEmpty,
+           let cached = env.calendarEventsSnapshot {
             upcomingEvents = cached.sorted { $0.startsAt < $1.startsAt }
         }
 
@@ -1673,15 +1724,21 @@ public struct HomeTabView: View {
         async let partnerLocTask: Void = env.locationService.refreshPartnerLocation()
         do {
             let fetchedEvents = try await eventsTask
+            guard isCurrentDashboardRequest(requestID, contextKey: contextKey) else { return }
             let sorted = fetchedEvents.sorted { $0.startsAt < $1.startsAt }
             upcomingEvents = sorted
             env.calendarEventsSnapshot = sorted
+            dashboardDataContextKey = contextKey
             env.autoStatus.updateCalendarEvents(sorted)
-            await env.notificationService.syncCalendarEventReminders(sorted)
+            await env.notificationService.syncCalendarEventReminders(env.calendarEventsForLocalReminders(sorted))
+            guard isCurrentDashboardRequest(requestID, contextKey: contextKey) else { return }
             calendarLoadError = nil
         } catch {
-            if let cached = env.calendarEventsSnapshot {
-                upcomingEvents = cached.sorted { $0.startsAt < $1.startsAt }
+            guard isCurrentDashboardRequest(requestID, contextKey: contextKey) else { return }
+            if dashboardDataContextKey == contextKey {
+                if let cached = env.calendarEventsSnapshot {
+                    upcomingEvents = cached.sorted { $0.startsAt < $1.startsAt }
+                }
                 calendarLoadError = nil
             } else {
                 calendarLoadError = error.localizedDescription
@@ -1690,14 +1747,65 @@ public struct HomeTabView: View {
         await partnerLocTask
     }
 
+    private func isCurrentDashboardRequest(_ requestID: UUID, contextKey: String) -> Bool {
+        !Task.isCancelled && dashboardRequestID == requestID && homeContextKey == contextKey
+    }
+
+    private func resetHomeContextState() {
+        dashboardRequestID = nil
+        isLoadingDashboard = false
+        dashboardDataContextKey = nil
+        calendarEditorContextKey = nil
+        upcomingEvents = []
+        calendarLoadError = nil
+        homeToast = nil
+        selectedCalendarEvent = nil
+        selectedCalendarEventOccurrenceDate = nil
+        selectedCalendarSpecial = nil
+        editingCalendarEvent = nil
+        pendingDeleteCalendarEvent = nil
+        pendingCalendarEventEdit = nil
+        pendingCalendarEventDelete = nil
+        showCoupleEditSheet = false
+        showQuickAddEventSheet = false
+        showHomeMonthPicker = false
+        showDateJumpPicker = false
+        displayedMonth = env.clock.now
+        selectedCalendarDate = env.clock.now
+        monthJumpDate = env.clock.now
+        lastObservedHomeDay = homeGregorianCal.startOfDay(for: env.clock.now)
+    }
+
+    private func syncHomeCalendarDayIfNeeded() {
+        let calendar = homeGregorianCal
+        let today = calendar.startOfDay(for: env.clock.now)
+        guard let previousDay = lastObservedHomeDay else {
+            lastObservedHomeDay = today
+            return
+        }
+        guard !calendar.isDate(previousDay, inSameDayAs: today) else { return }
+
+        let wasFollowingToday = calendar.isDate(selectedCalendarDate, inSameDayAs: previousDay)
+            && calendar.isDate(displayedMonth, equalTo: previousDay, toGranularity: .month)
+        let monthJumpFollowedToday = calendar.isDate(monthJumpDate, inSameDayAs: previousDay)
+        lastObservedHomeDay = today
+        guard wasFollowingToday else { return }
+
+        selectedCalendarDate = today
+        displayedMonth = today
+        if monthJumpFollowedToday { monthJumpDate = today }
+    }
+
     private func presentQuickAddCalendarEvent(defaultIsAnniversary: Bool = false) {
         quickAddEventDraftID = UUID()
         quickAddDefaultsToAnniversary = defaultIsAnniversary
+        calendarEditorContextKey = homeContextKey
         showQuickAddEventSheet = true
     }
 
     private func persistCalendarEvent(_ event: CalendarEventItem, isEdit: Bool) async throws -> Bool {
-        guard let coupleID = env.couple?.id else {
+        let contextKey = calendarEditorContextKey ?? homeContextKey
+        guard contextKey == homeContextKey, let coupleID = env.couple?.id else {
             throw BackendError.forbidden("Không tìm thấy cặp đôi hiện tại.")
         }
         if isEdit {
@@ -1705,10 +1813,18 @@ public struct HomeTabView: View {
         } else {
             try await env.gateway.addCalendarEvent(coupleId: coupleID, event: event)
         }
-        return await env.notificationService.scheduleCalendarEventReminder(event: event)
+        guard contextKey == homeContextKey else {
+            throw BackendError.forbidden("Cặp đôi đã thay đổi. Hãy mở lại lịch rồi thử lại.")
+        }
+        let reminderScheduled = await env.notificationService.scheduleCalendarEventReminder(event: event)
+        guard contextKey == homeContextKey else {
+            throw BackendError.forbidden("Cặp đôi đã thay đổi. Hãy mở lại lịch rồi thử lại.")
+        }
+        return reminderScheduled
     }
 
     private func handleSavedCalendarEvent(_ ev: CalendarEventItem, isEdit: Bool, reminderScheduled: Bool) {
+        guard calendarEditorContextKey == homeContextKey else { return }
         if let idx = upcomingEvents.firstIndex(where: { $0.id == ev.id }) {
             upcomingEvents[idx] = ev
         } else {
@@ -1716,6 +1832,8 @@ public struct HomeTabView: View {
         }
         upcomingEvents.sort { $0.startsAt < $1.startsAt }
         env.calendarEventsSnapshot = upcomingEvents
+        dashboardDataContextKey = homeContextKey
+        calendarEditorContextKey = nil
         env.autoStatus.updateCalendarEvents(upcomingEvents)
         selectedCalendarDate = ev.startsAt
         displayedMonth = ev.startsAt
@@ -1744,10 +1862,13 @@ public struct HomeTabView: View {
     }
 
     private func deleteCalendarEvent(_ ev: CalendarEventItem) async {
+        let contextKey = homeContextKey
         do {
             try await env.gateway.deleteCalendarEvent(id: ev.id)
+            guard homeContextKey == contextKey else { return }
             upcomingEvents.removeAll { $0.id == ev.id }
             env.calendarEventsSnapshot = upcomingEvents
+            dashboardDataContextKey = contextKey
             env.autoStatus.updateCalendarEvents(upcomingEvents)
             env.notificationService.cancelCalendarEventReminder(eventId: ev.id)
             UsTwoHaptics.light()
@@ -1761,6 +1882,7 @@ public struct HomeTabView: View {
                 }
             }
         } catch {
+            guard homeContextKey == contextKey else { return }
             withAnimation(UsTwoTheme.quickAnimation) {
                 homeToast = "Chưa xóa được sự kiện: \(error.localizedDescription)"
             }
@@ -1768,26 +1890,15 @@ public struct HomeTabView: View {
     }
 
     private func handleCalendarDetailDismissal() {
+        selectedCalendarEventOccurrenceDate = nil
         if let event = pendingCalendarEventEdit {
             pendingCalendarEventEdit = nil
+            calendarEditorContextKey = homeContextKey
             editingCalendarEvent = event
         }
         if let event = pendingCalendarEventDelete {
             pendingCalendarEventDelete = nil
             pendingDeleteCalendarEvent = event
-        }
-    }
-
-    private func timeOfDayGreeting(for date: Date) -> String {
-        var cal = Calendar(identifier: .gregorian)
-        cal.timeZone = TimeZone(identifier: env.couple?.timezone ?? "Asia/Ho_Chi_Minh") ?? .current
-        let hour = cal.component(.hour, from: date)
-        switch hour {
-        case 5..<11: return "Chào buổi sáng"
-        case 11..<14: return "Buổi trưa an lành"
-        case 14..<18: return "Buổi chiều nhẹ nhàng"
-        case 18..<22: return "Buổi tối ấm áp"
-        default: return "Đêm bình yên"
         }
     }
 
@@ -1798,14 +1909,6 @@ public struct HomeTabView: View {
         fmt.dateFormat = "EEEE, d 'tháng' M"
         let raw = fmt.string(from: date)
         return raw.prefix(1).uppercased() + raw.dropFirst()
-    }
-
-    private func formattedShortDayMonthYear(_ date: Date) -> String {
-        let fmt = DateFormatter()
-        fmt.locale = Locale(identifier: "vi_VN")
-        fmt.timeZone = TimeZone(identifier: env.couple?.timezone ?? "Asia/Ho_Chi_Minh") ?? .current
-        fmt.dateFormat = "dd/MM/yyyy"
-        return fmt.string(from: date)
     }
 
     private func formattedCurrentTime(for date: Date) -> String {
@@ -1822,26 +1925,6 @@ public struct HomeTabView: View {
         fmt.timeZone = TimeZone(identifier: env.couple?.timezone ?? "Asia/Ho_Chi_Minh") ?? .current
         fmt.dateFormat = "HH:mm"
         return fmt.string(from: date)
-    }
-
-    private func dayNumber(_ date: Date) -> String {
-        let fmt = DateFormatter()
-        fmt.timeZone = TimeZone(identifier: env.couple?.timezone ?? "Asia/Ho_Chi_Minh") ?? .current
-        fmt.dateFormat = "dd"
-        return fmt.string(from: date)
-    }
-
-    private func shortMonthLabel(_ date: Date) -> String {
-        let fmt = DateFormatter()
-        fmt.timeZone = TimeZone(identifier: env.couple?.timezone ?? "Asia/Ho_Chi_Minh") ?? .current
-        fmt.dateFormat = "'Th'M"
-        return fmt.string(from: date)
-    }
-
-    private func countdownBadgeText(_ days: Int) -> String {
-        if days == 0 { return "Hôm nay" }
-        if days == 1 { return "Ngày mai" }
-        return "Còn \(days) ngày"
     }
 
     private func formatDurationBreakdown(from start: Date, to now: Date, tzId: String) -> String? {
@@ -2851,6 +2934,7 @@ public struct MomentFullScreenView: View {
 
 /// Unified shared-calendar detail sheet for scheduled events and recurring anniversaries.
 struct HomeCalendarEventDetailSheet: View {
+    @Environment(AppEnvironment.self) private var env
     @Environment(\.dismiss) private var dismiss
 
     let title: String
@@ -2860,13 +2944,18 @@ struct HomeCalendarEventDetailSheet: View {
     let placeName: String?
     let notes: String?
     let isAnniversary: Bool
+    let anniversaryEventId: UUID?
+    let anniversaryCounterDay: Int?
     let timeZone: String
+    let occurrenceDate: Date?
     let onEdit: (() -> Void)?
     let onDelete: (() -> Void)?
+    @State private var showAnniversaryMedia = false
 
     init(
         event: CalendarEventItem,
         timeZone: String,
+        occurrenceDate: Date? = nil,
         onEdit: @escaping () -> Void,
         onDelete: @escaping () -> Void
     ) {
@@ -2877,12 +2966,15 @@ struct HomeCalendarEventDetailSheet: View {
         placeName = event.placeName
         notes = event.notes
         isAnniversary = event.eventKind == "anniversary"
+        anniversaryEventId = event.eventKind == "anniversary" ? event.id : nil
+        anniversaryCounterDay = nil
         self.timeZone = timeZone
+        self.occurrenceDate = occurrenceDate
         self.onEdit = onEdit
         self.onDelete = onDelete
     }
 
-    init(title: String, subtitle: String, date: Date, timeZone: String) {
+    init(title: String, subtitle: String, date: Date, timeZone: String, counterDay: Int? = nil) {
         self.title = title
         self.subtitle = subtitle
         startsAt = date
@@ -2890,7 +2982,10 @@ struct HomeCalendarEventDetailSheet: View {
         placeName = nil
         notes = nil
         isAnniversary = true
+        anniversaryEventId = nil
+        anniversaryCounterDay = counterDay
         self.timeZone = timeZone
+        occurrenceDate = nil
         onEdit = nil
         onDelete = nil
     }
@@ -2900,7 +2995,7 @@ struct HomeCalendarEventDetailSheet: View {
         formatter.locale = Locale(identifier: "vi_VN")
         formatter.timeZone = TimeZone(identifier: timeZone) ?? .current
         formatter.dateFormat = "EEEE, d MMMM yyyy"
-        return formatter.string(from: startsAt)
+        return formatter.string(from: occurrenceDate ?? startsAt)
     }
 
     private var timeText: String {
@@ -2927,12 +3022,33 @@ struct HomeCalendarEventDetailSheet: View {
                         Label(dateText, systemImage: "calendar")
                         if isAnniversary {
                             Label("Lặp lại hằng năm", systemImage: "repeat")
+                            Label("Nhắc hằng năm lúc 9:00", systemImage: "bell")
+                                .foregroundStyle(UsTwoTheme.textSecondary)
                         } else {
                             Label(timeText, systemImage: "clock")
+                            Label("Nhắc trước 15 phút & đúng giờ", systemImage: "bell")
+                                .foregroundStyle(UsTwoTheme.textSecondary)
                         }
                         if let place = placeName?.trimmingCharacters(in: .whitespacesAndNewlines), !place.isEmpty {
-                            Label(place, systemImage: "mappin.and.ellipse")
-                                .fixedSize(horizontal: false, vertical: true)
+                            HStack(alignment: .top, spacing: 8) {
+                                Label(place, systemImage: "mappin.and.ellipse")
+                                    .fixedSize(horizontal: false, vertical: true)
+                                Spacer(minLength: 6)
+                                if let encoded = place.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
+                                   let mapsURL = URL(string: "https://maps.apple.com/?q=\(encoded)") {
+                                    Button {
+                                        UIApplication.shared.open(mapsURL)
+                                    } label: {
+                                        Label("Chỉ đường", systemImage: "arrow.triangle.turn.up.right.diamond.fill")
+                                            .font(.caption.weight(.semibold))
+                                            .foregroundStyle(UsTwoTheme.accent)
+                                            .padding(.horizontal, 9)
+                                            .padding(.vertical, 5)
+                                            .background(UsTwoTheme.accentSoft, in: Capsule())
+                                    }
+                                    .buttonStyle(.plain)
+                                }
+                            }
                         }
                     }
                     .font(.body)
@@ -2959,6 +3075,37 @@ struct HomeCalendarEventDetailSheet: View {
                         }
                         .padding(.horizontal, 2)
                     }
+
+                    if isAnniversary && (anniversaryEventId != nil || anniversaryCounterDay != nil) {
+                        Button {
+                            showAnniversaryMedia = true
+                        } label: {
+                            Label("Ảnh và video kỷ niệm", systemImage: "photo.on.rectangle.angled")
+                                .font(.subheadline.weight(.semibold))
+                                .frame(maxWidth: .infinity, minHeight: 50)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(UsTwoTheme.accent)
+                    }
+
+                    Button {
+                        let summary = isAnniversary
+                            ? "Kỷ niệm: \"\(title)\" (\(dateText))"
+                            : "Lịch hẹn: \"\(title)\" · \(dateText), \(timeText)"
+                        dismiss()
+                        GameLiveSyncHelper.openTopicInChat(
+                            env: env,
+                            topicKey: "cal-\(anniversaryEventId?.uuidString.lowercased() ?? String(Int(startsAt.timeIntervalSince1970)))",
+                            summary: summary
+                        )
+                    } label: {
+                        Label("Nhắn vào Chat để bàn thêm", systemImage: "bubble.left.and.bubble.right")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(UsTwoTheme.accent)
+                            .frame(maxWidth: .infinity, minHeight: 46)
+                            .background(UsTwoTheme.accentSoft, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
                 }
                 .padding(20)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -3002,6 +3149,13 @@ struct HomeCalendarEventDetailSheet: View {
         }
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
+        .sheet(isPresented: $showAnniversaryMedia) {
+            AnniversaryMediaGallerySheet(
+                eventId: anniversaryEventId,
+                counterDay: anniversaryCounterDay,
+                title: "Ảnh & video kỷ niệm"
+            )
+        }
     }
 }
 
@@ -3026,6 +3180,12 @@ private struct CoupleHeroEditSheet: View {
     private enum EditorField: Hashable {
         case coupleName
         case counterLabel
+    }
+
+    private var coupleCalendar: Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: env.couple?.timezone ?? "Asia/Ho_Chi_Minh") ?? .current
+        return calendar
     }
 
     var body: some View {
@@ -3233,6 +3393,9 @@ private struct CoupleHeroEditSheet: View {
                     DatePicker("Ngày bắt đầu", selection: $startDate, in: ...env.clock.now, displayedComponents: .date)
                         .labelsHidden()
                         .datePickerStyle(.compact)
+                        .disabled(!hasStartDate)
+                        .environment(\.calendar, coupleCalendar)
+                        .environment(\.timeZone, coupleCalendar.timeZone)
                         .accessibilityLabel("Ngày bắt đầu")
                 }
                 .frame(minHeight: 54)
@@ -3406,6 +3569,7 @@ private struct CoupleHeroEditSheet: View {
                 timezone: couple.timezone,
                 dayCounterLabel: resolvedLabel
             )
+            guard env.couple?.id == couple.id else { return }
             env.couple?.relationshipName = resolvedName
             env.couple?.startDate = chosenDate
             env.couple?.dayCounterLabel = resolvedLabel

@@ -394,6 +394,13 @@ public struct MemoryPinItem: Codable, Equatable, Sendable, Identifiable {
     public var longitude: Double
     public var visitedDate: Date?
     public var mediaId: UUID?
+    /// Nullable until the ordered gallery relation has been loaded. `mediaId` remains
+    /// the compatibility cover for clients that only understand a single photo.
+    public var photoMediaIds: [UUID]?
+    /// Kind metadata for the ordered gallery. Missing values remain photos for old rows.
+    public var mediaKindsById: [String: String]?
+    public var addressText: String?
+    public var revision: Int?
 
     public init(
         id: UUID,
@@ -403,7 +410,11 @@ public struct MemoryPinItem: Codable, Equatable, Sendable, Identifiable {
         latitude: Double,
         longitude: Double,
         visitedDate: Date?,
-        mediaId: UUID? = nil
+        mediaId: UUID? = nil,
+        photoMediaIds: [UUID]? = nil,
+        mediaKindsById: [String: String]? = nil,
+        addressText: String? = nil,
+        revision: Int? = nil
     ) {
         self.id = id
         self.title = title
@@ -413,6 +424,36 @@ public struct MemoryPinItem: Codable, Equatable, Sendable, Identifiable {
         self.longitude = longitude
         self.visitedDate = visitedDate
         self.mediaId = mediaId
+        self.photoMediaIds = photoMediaIds
+        self.mediaKindsById = mediaKindsById
+        self.addressText = addressText
+        self.revision = revision
+    }
+
+    public var orderedPhotoMediaIds: [UUID] {
+        let ids = photoMediaIds ?? mediaId.map { [$0] } ?? []
+        var seen = Set<UUID>()
+        return ids.filter { seen.insert($0).inserted }
+    }
+
+    public func mediaKind(for mediaId: UUID) -> String {
+        mediaKindsById?[mediaId.uuidString] ?? "photo"
+    }
+}
+
+public struct AnniversaryMediaAttachmentItem: Codable, Equatable, Sendable, Identifiable {
+    public let id: UUID
+    public let mediaId: UUID
+    public let mediaKind: String
+    public let position: Int
+    public let addedBy: UUID
+
+    public init(id: UUID, mediaId: UUID, mediaKind: String, position: Int, addedBy: UUID) {
+        self.id = id
+        self.mediaId = mediaId
+        self.mediaKind = mediaKind
+        self.position = position
+        self.addedBy = addedBy
     }
 }
 
@@ -639,8 +680,33 @@ public struct CompanionGrantDTO: Codable, Equatable, Sendable, Identifiable {
     public let expiresAt: Date
 }
 
+enum WidgetPairingError: String, LocalizedError {
+    case invalidCode = "PAIRING_CODE_NOT_FOUND"
+    case expired = "PAIRING_CODE_EXPIRED"
+    case wrongPurpose = "PAIRING_PURPOSE_MISMATCH"
+    case used = "PAIRING_CODE_ALREADY_USED"
+    case locked = "PAIRING_CODE_LOCKED"
+    case cancelled = "PAIRING_CODE_CANCELLED"
+    case notPaired = "ACTIVE_COUPLE_REQUIRED"
+
+    var errorDescription: String? {
+        switch self {
+        case .invalidCode: return "Mã ghép chưa đúng. Kiểm tra lại mã trên Widget."
+        case .expired: return "Mã đã hết hạn. Hãy tạo mã mới trên Widget."
+        case .wrongPurpose: return "Mã thuộc loại kết nối khác. Hãy chọn đúng Widget iPhone hoặc Scriptable."
+        case .used: return "Mã đã được duyệt hoặc đã dùng. Hãy làm mới Widget."
+        case .locked: return "Mã đã bị khóa. Hãy tạo mã mới trên Widget."
+        case .cancelled: return "Mã ghép đã bị hủy."
+        case .notPaired: return "Hãy hoàn tất ghép đôi trong UsTwo trước khi duyệt Widget."
+        }
+    }
+}
+
 public protocol BackendGatewayProtocol: Sendable {
     func approveCompanionPairing(shortCode: String, expectedPurpose: String) async throws
+    func approveWidgetPairing(shortCode: String, expectedPurpose: String, allowExtras: Bool) async throws
+    func widgetVisibility(coupleId: UUID, update: WidgetVisibility?) async throws -> WidgetVisibility
+    func canOpenWidgetMoment(coupleId: UUID, momentId: UUID) async throws -> Bool
     func listCompanionGrants() async throws -> [CompanionGrantDTO]
     func revokeCompanionGrant(grantId: UUID) async throws
     func restoreAuthSession() async -> AuthSessionInfo?
@@ -680,6 +746,10 @@ public protocol BackendGatewayProtocol: Sendable {
 
     // Media, Moments & Chat
     func reserveAndUploadMedia(coupleId: UUID, kind: String, mimeType: String, data: Data, thumbnailData: Data?, durationSeconds: Double?, isOneTime: Bool, unlockAt: Date?) async throws -> UUID
+    func reserveMemoryPinPhoto(coupleId: UUID, byteCount: Int64) async throws -> UUID
+    func uploadMemoryPinPhoto(coupleId: UUID, mediaId: UUID, data: Data, thumbnailData: Data) async throws
+    func reserveMemoryPinMedia(coupleId: UUID, mediaKind: String, mimeType: String, byteCount: Int64, durationSeconds: Double?) async throws -> UUID
+    func uploadMemoryPinMedia(coupleId: UUID, mediaId: UUID, mediaKind: String, mimeType: String, data: Data, thumbnailData: Data) async throws
     func fetchMediaData(mediaId: UUID) async throws -> Data
     func fetchMediaThumbnailData(mediaId: UUID) async throws -> Data
     func openOneTimeMedia(messageId: UUID) async throws -> Data
@@ -698,6 +768,7 @@ public protocol BackendGatewayProtocol: Sendable {
     func updateProfileAvatar(mediaId: UUID?) async throws
     func updateCoupleCover(coupleId: UUID, mediaId: UUID?) async throws
     func fetchMessages(coupleId: UUID, afterSeq: Int64, limit: Int) async throws -> [ChatMessageItem]
+    func fetchLinkedMessage(coupleId: UUID, id: UUID) async throws -> ChatMessageItem?
     func sendMessage(coupleId: UUID, clientMessageId: String, kind: String, body: String?, mediaId: UUID?, replyTo: UUID?, stickerKey: String?, isOneTime: Bool, disappearSeconds: Int?, scheduledFor: Date?) async throws -> ChatMessageItem
     func markMessageReceived(messageId: UUID) async throws
     func markMessageRead(messageId: UUID) async throws
@@ -720,8 +791,11 @@ public protocol BackendGatewayProtocol: Sendable {
     func deleteJournalEntry(id: UUID) async throws
     func fetchMemoryPins(coupleId: UUID) async throws -> [MemoryPinItem]
     func addMemoryPin(coupleId: UUID, pin: MemoryPinItem) async throws
+    func updateMemoryPin(coupleId: UUID, pin: MemoryPinItem) async throws
+    func saveMemoryPinGallery(coupleId: UUID, pin: MemoryPinItem, expectedRevision: Int?, operationId: UUID) async throws -> MemoryPinItem
     func updateMemoryPinMedia(pinId: UUID, mediaId: UUID?) async throws
     func deleteMemoryPin(id: UUID) async throws
+    func deleteMemoryPin(id: UUID, expectedRevision: Int) async throws
     func fetchLetters(coupleId: UUID) async throws -> [LetterItem]
     func scheduleLetter(coupleId: UUID, letter: LetterItem, saveAsDraft: Bool) async throws -> UUID
     func cancelLetter(letterId: UUID) async throws
@@ -741,6 +815,9 @@ public protocol BackendGatewayProtocol: Sendable {
     func updateSavedPlace(coupleId: UUID, place: SavedPlaceItem) async throws
     func deleteSavedPlace(coupleId: UUID, id: UUID) async throws
     func fetchCalendarEvents(coupleId: UUID) async throws -> [CalendarEventItem]
+    func fetchAnniversaryMediaAttachments(coupleId: UUID, eventId: UUID?, counterDay: Int?) async throws -> [AnniversaryMediaAttachmentItem]
+    func addAnniversaryMediaAttachment(coupleId: UUID, eventId: UUID?, counterDay: Int?, mediaId: UUID) async throws
+    func removeAnniversaryMediaAttachment(coupleId: UUID, eventId: UUID?, counterDay: Int?, mediaId: UUID) async throws
     func addCalendarEvent(coupleId: UUID, event: CalendarEventItem) async throws
     func updateCalendarEvent(coupleId: UUID, event: CalendarEventItem) async throws
     func deleteCalendarEvent(id: UUID) async throws
@@ -771,6 +848,9 @@ public protocol BackendGatewayProtocol: Sendable {
 }
 
 public extension BackendGatewayProtocol {
+    func fetchLinkedMessage(coupleId: UUID, id: UUID) async throws -> ChatMessageItem? {
+        try await fetchMessages(coupleId: coupleId, afterSeq: 0, limit: 150).first { $0.id == id }
+    }
     func restoreAuthSession() async -> AuthSessionInfo? { nil }
     func fetchAlbumMomentsPage(coupleId: UUID, beforeCreatedAt: Date?, beforeId: UUID?, limit: Int) async throws -> MomentPageResult {
         let items = try await fetchMoments(coupleId: coupleId, limit: limit)
@@ -785,9 +865,6 @@ public extension BackendGatewayProtocol {
             filtered = items
         }
         return MomentPageResult(items: Array(filtered.prefix(limit)), hasMore: filtered.count > limit, unseenTotalCount: 0)
-    }
-    func updateMemoryPin(coupleId: UUID, pin: MemoryPinItem) async throws {
-        try await addMemoryPin(coupleId: coupleId, pin: pin)
     }
     func fetchPartnerMomentSummary(coupleId: UUID) async throws -> PartnerMomentSummary {
         PartnerMomentSummary(totalCount: 0, photoCount: 0, videoCount: 0)

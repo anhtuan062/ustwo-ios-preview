@@ -32,6 +32,14 @@ enable_signup = false
 double_confirm_changes = true
 enable_confirmations = false
 
+[auth.email.template.recovery]
+subject = "Đặt lại mật khẩu UsTwo"
+content_path = "./supabase/templates/recovery.html"
+
+[auth.email.template.invite]
+subject = "Lời mời dùng UsTwo"
+content_path = "./supabase/templates/invite.html"
+
 [storage]
 enabled = true
 file_size_limit = "25MiB"
@@ -54,3 +62,24 @@ allowed_mime_types = [
 [edge_runtime]
 enabled = true
 policy = "per_worker"
+
+[functions.widget-api]
+# Pair start/claim use local secrets; photo and revoke routes verify scoped grants in SQL.
+# The approve route verifies the user JWT and the active device session separately.
+verify_jwt = false
+
+[functions.auth-invitations]
+# The handler validates the user JWT and the primary device session.
+verify_jwt = false
+
+[functions.web-push-api]
+# This endpoint validates notify-scoped companion credentials.
+verify_jwt = false
+
+[functions.dispatch-notifications]
+# Accepts the worker's service credential or a verified JWT with active device session.
+verify_jwt = false
+
+[functions.deliver-due-items]
+# The handler requires the server worker credential.
+verify_jwt = false

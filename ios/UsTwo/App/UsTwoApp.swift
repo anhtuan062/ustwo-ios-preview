@@ -70,13 +70,20 @@ struct UsTwoApp: App {
                 }
                 .onChange(of: scenePhase) { _, newPhase in
                     switch newPhase {
-                    case .background, .inactive:
+                    case .inactive:
+                        env.appLock.coverForInactivity()
+                    case .background:
+                        if env.appLock.isLockEnabled && env.authRoute == .ready { env.awaitingUnlockValidation = true }
                         env.appLock.handleScenePhaseBackgrounded()
+                        env.voiceHaptic.stopAllPlayback()
                     case .active:
                         env.appLock.handleScenePhaseActive()
                         if env.appLock.isUnlocked {
-                            env.flushPendingDeepLinkAfterUnlock()
-                            Task { await env.refreshDelta() }
+                            Task {
+                                await env.finishUnlockOrBootstrap()
+                                await env.refreshOnboarding()
+                                await env.refreshDelta()
+                            }
                         }
                     @unknown default:
                         break

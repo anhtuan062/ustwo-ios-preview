@@ -1,5 +1,6 @@
 import Foundation
 import Supabase
+import CryptoKit
 
 /// Production backend adapter powered by the official `supabase-swift` SDK (v2.25.0).
 /// Automatically attaches `x-ustwo-device-session` on every PostgREST / RPC call so revoked devices fail immediately (AC03).
@@ -9,6 +10,7 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
     private let clientLock = NSLock()
     private var cachedClient: SupabaseClient?
     private var cachedClientKey: String?
+    private var temporaryAuthClient: SupabaseClient?
 
     public init(config: AppConfig, secureStore: SecureStoreProtocol) {
         self.config = config
@@ -29,7 +31,9 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
             return existing
         }
 
+        let originKey = SHA256.hash(data: Data(url.absoluteString.utf8)).map { String(format: "%02x", $0) }.joined()
         let options = SupabaseClientOptions(
+            auth: .init(storageKey: "ustwo.session." + originKey),
             global: .init(headers: deviceSessionId.isEmpty ? [:] : ["x-ustwo-device-session": deviceSessionId])
         )
         let client = SupabaseClient(supabaseURL: url, supabaseKey: effective.supabasePublishableKey, options: options)
@@ -46,6 +50,9 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
         if desc.contains("RATE_LIMITED") {
             return .rateLimited
         }
+        if desc.lowercased().contains("invalid login credentials") || desc.contains("invalid_credentials") {
+            return .unauthenticated
+        }
         if desc.contains("FORBIDDEN") || desc.contains("LOCKED") {
             return .forbidden(desc)
         }
@@ -59,13 +66,46 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
     }
 
     public func approveCompanionPairing(shortCode: String, expectedPurpose: String) async throws {
-        struct Params: Encodable { let p_short_code: String; let p_expected_purpose: String }
+        try await approveWidgetPairing(shortCode: shortCode, expectedPurpose: expectedPurpose, allowExtras: false)
+    }
+
+    public func approveWidgetPairing(shortCode: String, expectedPurpose: String, allowExtras: Bool) async throws {
+        struct Params: Encodable { let p_short_code: String; let p_expected_purpose: String; let p_widget_extras: Bool }
+        struct Response: Decodable { let status: String?; let error: String? }
         let supa = try client()
+        let result: Response
         do {
-            try await supa.rpc("approve_companion_pairing", params: Params(p_short_code: shortCode, p_expected_purpose: expectedPurpose)).execute()
+            result = try await supa.rpc("approve_companion_pairing", params: Params(
+                p_short_code: shortCode, p_expected_purpose: expectedPurpose, p_widget_extras: allowExtras
+            )).execute().value
         } catch {
             throw mapError(error)
         }
+        guard result.status == "approved" else {
+            if let error = result.error.flatMap(WidgetPairingError.init(rawValue:)) { throw error }
+            if result.error == "ACTIVE_DEVICE_SESSION_REQUIRED" { throw BackendError.deviceRevoked }
+            if result.error == "RATE_LIMITED" { throw BackendError.rateLimited }
+            throw BackendError.serverError("Chưa duyệt được kết nối.")
+        }
+    }
+
+    public func widgetVisibility(coupleId: UUID, update: WidgetVisibility?) async throws -> WidgetVisibility {
+        struct Params: Encodable {
+            let p_couple_id: UUID
+            let p_photos: Bool?
+            let p_caption: Bool?
+            let p_location: Bool?
+            let p_distance: Bool?
+        }
+        let supa = try client()
+        return try await supa.rpc("widget_visibility", params: Params(p_couple_id: coupleId, p_photos: update?.photos,
+            p_caption: update?.caption, p_location: update?.location, p_distance: update?.distance)).execute().value
+    }
+
+    public func canOpenWidgetMoment(coupleId: UUID, momentId: UUID) async throws -> Bool {
+        struct Params: Encodable { let p_couple_id: UUID; let p_moment_id: UUID }
+        let supa = try client()
+        return try await supa.rpc("can_open_widget_moment", params: Params(p_couple_id: coupleId, p_moment_id: momentId)).execute().value
     }
 
     public func listCompanionGrants() async throws -> [CompanionGrantDTO] {
@@ -74,7 +114,7 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
             let is_active: Bool; let last_used_at: Date?; let expires_at: Date
         }
         let supa = try client()
-        let rows: [Row] = (try? await supa.rpc("list_companion_grants").execute().value) ?? []
+        let rows: [Row] = try await supa.rpc("list_companion_grants").execute().value
         return rows.map {
             CompanionGrantDTO(
                 id: $0.id, companionType: $0.companion_type, deviceLabel: $0.device_label,
@@ -93,58 +133,14 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
     }
 
     public func restoreAuthSession() async -> AuthSessionInfo? {
-        guard let supa = try? client() else { return nil }
-        // 1. Prefer supabase-swift's managed session (automatically refreshes expired JWTs via refresh_token)
-        if let session = try? await supa.auth.session {
-            try? secureStore.setString(session.accessToken, forKey: KeychainStore.Key.accessToken)
-            try? secureStore.setString(session.refreshToken, forKey: KeychainStore.Key.refreshToken)
-            try? secureStore.setString(session.user.id.uuidString, forKey: KeychainStore.Key.userId)
-            return AuthSessionInfo(
-                userId: session.user.id,
-                email: session.user.email ?? "",
-                accessToken: session.accessToken,
-                refreshToken: session.refreshToken
-            )
-        }
-        // 2. Fallback: rehydrate SDK auth state from KeychainStore tokens (e.g. after reinstall / upgrade)
-        if let access = secureStore.getString(forKey: KeychainStore.Key.accessToken),
-           let refresh = secureStore.getString(forKey: KeychainStore.Key.refreshToken),
-           !access.isEmpty, !refresh.isEmpty,
-           let session = try? await supa.auth.setSession(accessToken: access, refreshToken: refresh) {
-            try? secureStore.setString(session.accessToken, forKey: KeychainStore.Key.accessToken)
-            try? secureStore.setString(session.refreshToken, forKey: KeychainStore.Key.refreshToken)
-            try? secureStore.setString(session.user.id.uuidString, forKey: KeychainStore.Key.userId)
-            return AuthSessionInfo(
-                userId: session.user.id,
-                email: session.user.email ?? "",
-                accessToken: session.accessToken,
-                refreshToken: session.refreshToken
-            )
-        }
-        // 3. Stale/expired session — clear local tokens so launch lands cleanly on Login instead of calling RPC as anon
-        secureStore.delete(forKey: KeychainStore.Key.accessToken)
-        secureStore.delete(forKey: KeychainStore.Key.refreshToken)
-        secureStore.delete(forKey: KeychainStore.Key.deviceSessionId)
-        clientLock.lock()
-        cachedClient = nil
-        cachedClientKey = nil
-        clientLock.unlock()
-        return nil
+        try? await verifiedSession()
     }
 
     public func signIn(email: String, password: String) async throws -> AuthSessionInfo {
         let supa = try client()
         do {
             let session = try await supa.auth.signIn(email: email, password: password)
-            try secureStore.setString(session.accessToken, forKey: KeychainStore.Key.accessToken)
-            try secureStore.setString(session.refreshToken, forKey: KeychainStore.Key.refreshToken)
-            try secureStore.setString(session.user.id.uuidString, forKey: KeychainStore.Key.userId)
-            return AuthSessionInfo(
-                userId: session.user.id,
-                email: session.user.email ?? email,
-                accessToken: session.accessToken,
-                refreshToken: session.refreshToken
-            )
+            return try rememberSession(session)
         } catch {
             throw mapError(error)
         }
@@ -161,11 +157,14 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
 
     public func signOut() async {
         if let supa = try? client() {
-            try? await supa.auth.signOut()
+            try? await supa.auth.signOut(scope: .local)
         }
         secureStore.delete(forKey: KeychainStore.Key.accessToken)
         secureStore.delete(forKey: KeychainStore.Key.refreshToken)
         secureStore.delete(forKey: KeychainStore.Key.deviceSessionId)
+        secureStore.delete(forKey: KeychainStore.Key.userId)
+        secureStore.delete(forKey: KeychainStore.Key.authOrigin)
+        secureStore.delete(forKey: KeychainStore.Key.pendingInvitation)
         clientLock.lock()
         cachedClient = nil
         cachedClientKey = nil
@@ -261,10 +260,14 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
             throw BackendError.unauthenticated
         }
         do {
-            let couples: [CoupleRow] = try await supa.from("couples").select().limit(1).execute().value
+            let ownMemberships: [MemberRow] = try await supa.from("couple_members").select("couple_id,user_id,confirmed_at")
+                .eq("user_id", value: uid.uuidString).limit(1).execute().value
+            guard let membership = ownMemberships.first else { throw BackendError.forbidden("Chưa được gán vào cặp đôi.") }
+            let couples: [CoupleRow] = try await supa.from("couples").select().eq("id", value: membership.couple_id.uuidString).limit(1).execute().value
             guard let c = couples.first else { throw BackendError.forbidden("Chưa được gán vào cặp đôi.") }
             let members: [MemberRow] = try await supa.from("couple_members").select().eq("couple_id", value: c.id.uuidString).execute().value
-            let profiles: [ProfileRow] = try await supa.from("profiles").select("id,display_name,avatar_media_id,birthday").execute().value
+            let memberIds = members.map { $0.user_id.uuidString }
+            let profiles: [ProfileRow] = try await supa.from("profiles").select("id,display_name,avatar_media_id,birthday").in("id", values: memberIds).execute().value
 
             let selfMember = members.first(where: { $0.user_id == uid })
             let partnerMember = members.first(where: { $0.user_id != uid })
@@ -274,6 +277,7 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
             let localCounterFallback = UserDefaults.standard.string(forKey: "ustwo.counterLabel.\(c.id.uuidString)")
             let resolvedCounterLabel = CoupleCalendarMath.normalizedCounterLabel(c.day_counter_label ?? localCounterFallback)
 
+            guard let partnerMember else { throw BackendError.forbidden("Chưa đủ hai thành viên.") }
             return CoupleSummary(
                 id: c.id,
                 status: c.status,
@@ -284,7 +288,7 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
                 timezone: c.timezone,
                 selfConfirmed: selfMember?.confirmed_at != nil,
                 partnerConfirmed: partnerMember?.confirmed_at != nil,
-                partnerId: partnerMember?.user_id ?? UUID(),
+                partnerId: partnerMember.user_id,
                 partnerDisplayName: partnerProfile?.display_name ?? "Người ấy",
                 selfDisplayName: selfProfile?.display_name ?? "Bạn",
                 selfAvatarMediaId: selfProfile?.avatar_media_id,
@@ -772,6 +776,78 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
         return res.media_id
     }
 
+    public func reserveMemoryPinPhoto(coupleId: UUID, byteCount: Int64) async throws -> UUID {
+        try await reserveMemoryPinMedia(coupleId: coupleId, mediaKind: "photo", mimeType: "image/jpeg", byteCount: byteCount, durationSeconds: nil)
+    }
+
+    public func reserveMemoryPinMedia(coupleId: UUID, mediaKind: String, mimeType: String, byteCount: Int64, durationSeconds: Double?) async throws -> UUID {
+        struct Params: Encodable {
+            let p_couple_id: UUID
+            let p_media_kind: String
+            let p_mime_type: String
+            let p_byte_size: Int64
+            let p_duration_seconds: Double?
+            let p_width: Int? = nil
+            let p_height: Int? = nil
+            let p_is_one_time: Bool = false
+            let p_unlock_at: Date? = nil
+        }
+        struct Result: Decodable { let media_id: UUID }
+        guard ["photo", "video"].contains(mediaKind), byteCount > 0 else {
+            throw BackendError.forbidden("Tệp ảnh hoặc video không hợp lệ.")
+        }
+        let supa = try client()
+        let result: Result = try await supa.rpc("reserve_media", params: Params(
+            p_couple_id: coupleId, p_media_kind: mediaKind, p_mime_type: mimeType,
+            p_byte_size: byteCount, p_duration_seconds: durationSeconds
+        )).execute().value
+        return result.media_id
+    }
+
+    public func uploadMemoryPinPhoto(coupleId: UUID, mediaId: UUID, data: Data, thumbnailData: Data) async throws {
+        try await uploadMemoryPinMedia(coupleId: coupleId, mediaId: mediaId, mediaKind: "photo", mimeType: "image/jpeg", data: data, thumbnailData: thumbnailData)
+    }
+
+    public func uploadMemoryPinMedia(coupleId: UUID, mediaId: UUID, mediaKind: String, mimeType: String, data: Data, thumbnailData: Data) async throws {
+        struct Params: Encodable { let p_couple_id: UUID; let p_media_id: UUID }
+        struct UploadState: Decodable {
+            let status: String
+            let media_kind: String
+            let storage_path: String
+            let thumbnail_path: String?
+            let original_exists: Bool
+            let thumbnail_exists: Bool
+        }
+        guard ["photo", "video"].contains(mediaKind), !data.isEmpty, !thumbnailData.isEmpty else {
+            throw BackendError.forbidden("Tệp ảnh/video hoặc ảnh xem trước đang trống.")
+        }
+        let supa = try client()
+        let state: UploadState = try await supa.rpc("inspect_memory_pin_photo_upload", params: Params(
+            p_couple_id: coupleId, p_media_id: mediaId
+        )).execute().value
+        guard state.media_kind == mediaKind else { throw BackendError.forbidden("Reservation media không khớp loại tệp.") }
+        if state.status == "ready" {
+            guard state.original_exists, state.thumbnail_exists else {
+                throw BackendError.serverError("MEMORY_PIN_MEDIA_UPLOAD_INCOMPLETE")
+            }
+            return
+        }
+        guard state.status == "reserved", !state.storage_path.isEmpty,
+              let thumbnailPath = state.thumbnail_path, !thumbnailPath.isEmpty else {
+            throw BackendError.forbidden("Reservation ảnh/video không còn khả dụng.")
+        }
+        if !state.original_exists {
+            try await supa.storage.from("ustwo-media").upload(
+                state.storage_path, data: data, options: FileOptions(contentType: mimeType, upsert: false)
+            )
+        }
+        if !state.thumbnail_exists {
+            try await supa.storage.from("ustwo-media").upload(
+                thumbnailPath, data: thumbnailData, options: FileOptions(contentType: "image/jpeg", upsert: false)
+            )
+        }
+    }
+
     public func fetchMediaData(mediaId: UUID) async throws -> Data {
         struct MediaRow: Decodable { let storage_path: String; let is_one_time: Bool }
         let supa = try client()
@@ -787,16 +863,26 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
     }
 
     public func fetchMediaThumbnailData(mediaId: UUID) async throws -> Data {
-        struct MediaRow: Decodable { let storage_path: String; let thumbnail_path: String?; let is_one_time: Bool }
+        struct MediaRow: Decodable { let storage_path: String; let thumbnail_path: String?; let media_kind: String; let is_one_time: Bool }
         let supa = try client()
         let rows: [MediaRow] = try await supa.from("media")
-            .select("storage_path,thumbnail_path,is_one_time")
+            .select("storage_path,thumbnail_path,media_kind,is_one_time")
             .eq("id", value: mediaId.uuidString)
             .limit(1).execute().value
         guard let row = rows.first else { throw BackendError.forbidden("Nội dung không còn khả dụng.") }
         guard !row.is_one_time else { throw BackendError.forbidden("Nội dung chỉ xem 1 lần phải mở bằng xác nhận riêng.") }
-        let path = row.thumbnail_path.flatMap { $0.isEmpty ? nil : $0 } ?? row.storage_path
-        return try await supa.storage.from("ustwo-media").download(path: path)
+        if let thumbnailPath = row.thumbnail_path?.trimmingCharacters(in: .whitespacesAndNewlines), !thumbnailPath.isEmpty {
+            return try await supa.storage.from("ustwo-media").download(path: thumbnailPath)
+        }
+        guard !row.storage_path.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            throw BackendError.forbidden("Tệp media gốc không còn khả dụng.")
+        }
+        let original = try await supa.storage.from("ustwo-media").download(path: row.storage_path)
+        guard row.media_kind == "video" else { return original }
+        guard let poster = await Task.detached(priority: .utility, operation: {
+            CameraMediaProcessor.extractVideoThumbnailData(fromMP4Data: original, maxDimension: 720, preserveAspectRatio: true)
+        }).value else { throw BackendError.serverError("VIDEO_POSTER_UNAVAILABLE") }
+        return poster
     }
 
     public func openOneTimeMedia(messageId: UUID) async throws -> Data {
@@ -862,6 +948,7 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
     private func triggerNotificationDispatch() {
         let effective = config.applyingRuntimeOverride(from: secureStore)
         guard effective.isConfigured, let baseURL = effective.supabaseURL,
+              let device = secureStore.getString(forKey: KeychainStore.Key.deviceSessionId),
               let token = secureStore.getString(forKey: KeychainStore.Key.accessToken), !token.isEmpty else {
             return
         }
@@ -872,6 +959,7 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
             req.httpMethod = "POST"
             req.timeoutInterval = 8
             req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+            req.setValue(device, forHTTPHeaderField: "x-ustwo-device-session")
             if !apiKey.isEmpty {
                 req.setValue(apiKey, forHTTPHeaderField: "apikey")
             }
@@ -1039,11 +1127,13 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
         }
         let supa = try client()
         let rows: [Row] = try await supa.from("moments")
-            .select("id,couple_id,sender_id,media_id,caption,allow_widget,recalled_at,created_at,media(media_kind,duration_seconds)")
+            .select("id,couple_id,sender_id,media_id,caption,allow_widget,recalled_at,created_at,media!inner(media_kind,duration_seconds)")
             .eq("couple_id", value: coupleId.uuidString)
             .eq("id", value: momentId.uuidString)
+            .eq("media.status", value: "ready")
+            .eq("media.is_one_time", value: false)
             .limit(1).execute().value
-        guard let r = rows.first, r.recalled_at == nil else { return nil }
+        guard let r = rows.first, r.recalled_at == nil, r.media != nil else { return nil }
         return MomentItem(id: r.id, coupleId: r.couple_id, senderId: r.sender_id, mediaId: r.media_id,
                           mediaKind: r.media?.media_kind, durationSeconds: r.media?.duration_seconds,
                           caption: r.caption, allowWidget: r.allow_widget, recalledAt: r.recalled_at, createdAt: r.created_at)
@@ -1122,6 +1212,14 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
     }
 
     public func fetchMessages(coupleId: UUID, afterSeq: Int64, limit: Int) async throws -> [ChatMessageItem] {
+        try await fetchMessages(coupleId: coupleId, afterSeq: afterSeq, limit: limit, linkedID: nil)
+    }
+
+    public func fetchLinkedMessage(coupleId: UUID, id: UUID) async throws -> ChatMessageItem? {
+        try await fetchMessages(coupleId: coupleId, afterSeq: 0, limit: 1, linkedID: id).first
+    }
+
+    private func fetchMessages(coupleId: UUID, afterSeq: Int64, limit: Int, linkedID: UUID?) async throws -> [ChatMessageItem] {
         struct Row: Decodable {
             let id: UUID; let seq: Int64; let client_message_id: String; let couple_id: UUID; let sender_id: UUID
             let kind: String; let body: String?; let media_id: UUID?; let moment_id: UUID?; let reply_to_message_id: UUID?
@@ -1137,7 +1235,11 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
         let supa = try client()
         let currentUid = secureStore.getString(forKey: KeychainStore.Key.userId).flatMap(UUID.init(uuidString:))
         let rows: [Row]
-        if afterSeq == 0 {
+        if let linkedID {
+            rows = try await supa.from("messages").select()
+                .eq("couple_id", value: coupleId.uuidString).eq("id", value: linkedID.uuidString)
+                .limit(1).execute().value
+        } else if afterSeq == 0 {
             let latestDesc: [Row] = try await supa.from("messages").select()
                 .eq("couple_id", value: coupleId.uuidString)
                 .order("seq", ascending: false)
@@ -1359,57 +1461,139 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
         struct Row: Decodable {
             let id: UUID; let title: String; let note: String?; let status: String
             let latitude: Double; let longitude: Double; let visited_date: Date?; let media_id: UUID?
+            let address_text: String?; let revision: Int?
         }
+        struct PhotoRow: Decodable {
+            let pin_id: UUID
+            let media_id: UUID
+            let position: Int
+        }
+        struct MediaKindRow: Decodable { let id: UUID; let media_kind: String }
         let supa = try client()
         let rows: [Row] = try await supa.from("memory_pins").select().eq("couple_id", value: coupleId.uuidString).order("created_at", ascending: false).execute().value
-        return rows.map {
+        var photosByPin: [UUID: [PhotoRow]] = [:]
+        if !rows.isEmpty {
+            do {
+                let photos: [PhotoRow] = try await supa.from("memory_pin_photos")
+                    .select("pin_id,media_id,position")
+                    .in("pin_id", values: rows.map { $0.id.uuidString })
+                    .order("position", ascending: true)
+                    .execute().value
+                for photo in photos { photosByPin[photo.pin_id, default: []].append(photo) }
+            } catch {
+                // Fall back only when the additive relation is genuinely absent. Network,
+                // auth and RLS failures must remain visible instead of looking like a 1-photo gallery.
+                let description = String(describing: error).lowercased()
+                let relationMissing = description.contains("memory_pin_photos")
+                    && (description.contains("pgrst205") || description.contains("does not exist") || description.contains("schema cache"))
+                guard relationMissing else { throw mapError(error) }
+                photosByPin = [:]
+            }
+        }
+        let allMediaIds = Array(Set(photosByPin.values.flatMap { $0.map(\.media_id) }))
+        var mediaKindsById: [String: String] = [:]
+        if !allMediaIds.isEmpty {
+            let mediaRows: [MediaKindRow] = try await supa.from("media")
+                .select("id,media_kind")
+                .in("id", values: allMediaIds.map(\.uuidString))
+                .eq("couple_id", value: coupleId.uuidString)
+                .execute().value
+            mediaKindsById = Dictionary(uniqueKeysWithValues: mediaRows.map { ($0.id.uuidString, $0.media_kind) })
+        }
+        return rows.map { row in
+            let ordered = photosByPin[row.id]?.sorted { $0.position < $1.position }.map(\.media_id)
+            let gallery = ordered?.isEmpty == false ? ordered : row.media_id.map { [$0] } ?? []
             MemoryPinItem(
-                id: $0.id, title: $0.title, note: $0.note, status: $0.status,
-                latitude: $0.latitude, longitude: $0.longitude, visitedDate: $0.visited_date, mediaId: $0.media_id
+                id: row.id, title: row.title, note: row.note, status: row.status,
+                latitude: row.latitude, longitude: row.longitude, visitedDate: row.visited_date,
+                mediaId: row.media_id, photoMediaIds: gallery,
+                mediaKindsById: Dictionary(uniqueKeysWithValues: gallery.compactMap { id in mediaKindsById[id.uuidString].map { (id.uuidString, $0) } }),
+                addressText: row.address_text, revision: row.revision ?? 0
             )
         }
     }
 
     public func addMemoryPin(coupleId: UUID, pin: MemoryPinItem) async throws {
-        struct Row: Encodable {
-            let id: UUID; let couple_id: UUID; let created_by: UUID; let title: String; let note: String?
-            let status: String; let latitude: Double; let longitude: Double; let visited_date: Date?; let media_id: UUID?
-        }
-        let supa = try client()
-        guard let uidStr = secureStore.getString(forKey: KeychainStore.Key.userId), let uid = UUID(uuidString: uidStr) else { throw BackendError.unauthenticated }
-        try await supa.from("memory_pins").insert(Row(
-            id: pin.id, couple_id: coupleId, created_by: uid, title: pin.title, note: pin.note,
-            status: pin.status, latitude: pin.latitude, longitude: pin.longitude,
-            visited_date: pin.visitedDate, media_id: pin.mediaId
-        )).execute()
+        _ = try await saveMemoryPinGallery(coupleId: coupleId, pin: pin, expectedRevision: nil, operationId: UUID())
     }
 
     public func updateMemoryPin(coupleId: UUID, pin: MemoryPinItem) async throws {
-        struct Patch: Encodable {
-            let title: String; let note: String?; let status: String
-            let latitude: Double; let longitude: Double; let visited_date: Date?; let media_id: UUID?
-            enum CodingKeys: String, CodingKey { case title, note, status, latitude, longitude, visited_date, media_id }
+        _ = try await saveMemoryPinGallery(coupleId: coupleId, pin: pin, expectedRevision: pin.revision, operationId: UUID())
+    }
+
+    public func saveMemoryPinGallery(coupleId: UUID, pin: MemoryPinItem, expectedRevision: Int?, operationId: UUID) async throws -> MemoryPinItem {
+        struct Params: Encodable {
+            let p_couple_id: UUID
+            let p_pin_id: UUID
+            let p_expected_revision: Int?
+            let p_operation_id: UUID
+            let p_title: String
+            let p_note: String?
+            let p_status: String
+            let p_latitude: Double
+            let p_longitude: Double
+            let p_visited_date: Date?
+            let p_address_text: String?
+            let p_media_ids: [UUID]
+
+            enum CodingKeys: String, CodingKey {
+                case p_couple_id, p_pin_id, p_expected_revision, p_operation_id
+                case p_title, p_note, p_status, p_latitude, p_longitude
+                case p_visited_date, p_address_text, p_media_ids
+            }
+
             func encode(to encoder: Encoder) throws {
-                var c = encoder.container(keyedBy: CodingKeys.self)
-                try c.encode(title, forKey: .title)
-                try c.encode(note, forKey: .note)
-                try c.encode(status, forKey: .status)
-                try c.encode(latitude, forKey: .latitude)
-                try c.encode(longitude, forKey: .longitude)
-                try c.encode(visited_date, forKey: .visited_date)
-                try c.encode(media_id, forKey: .media_id)
+                var container = encoder.container(keyedBy: CodingKeys.self)
+                try container.encode(p_couple_id, forKey: .p_couple_id)
+                try container.encode(p_pin_id, forKey: .p_pin_id)
+                if let p_expected_revision { try container.encode(p_expected_revision, forKey: .p_expected_revision) }
+                else { try container.encodeNil(forKey: .p_expected_revision) }
+                try container.encode(p_operation_id, forKey: .p_operation_id)
+                try container.encode(p_title, forKey: .p_title)
+                if let p_note { try container.encode(p_note, forKey: .p_note) }
+                else { try container.encodeNil(forKey: .p_note) }
+                try container.encode(p_status, forKey: .p_status)
+                try container.encode(p_latitude, forKey: .p_latitude)
+                try container.encode(p_longitude, forKey: .p_longitude)
+                if let p_visited_date { try container.encode(p_visited_date, forKey: .p_visited_date) }
+                else { try container.encodeNil(forKey: .p_visited_date) }
+                if let p_address_text { try container.encode(p_address_text, forKey: .p_address_text) }
+                else { try container.encodeNil(forKey: .p_address_text) }
+                try container.encode(p_media_ids, forKey: .p_media_ids)
             }
         }
+        struct ResultRow: Decodable {
+            let id: UUID
+            let title: String
+            let note: String?
+            let status: String
+            let latitude: Double
+            let longitude: Double
+            let visited_date: Date?
+            let media_id: UUID?
+            let address_text: String?
+            let revision: Int
+            let photo_media_ids: [UUID]
+        }
+        let title = pin.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let note = pin.note?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let address = pin.addressText?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let photoIds = pin.orderedPhotoMediaIds
         let supa = try client()
-        try await supa.from("memory_pins")
-            .update(Patch(
-                title: pin.title, note: pin.note, status: pin.status,
-                latitude: pin.latitude, longitude: pin.longitude,
-                visited_date: pin.visitedDate, media_id: pin.mediaId
-            ))
-            .eq("id", value: pin.id.uuidString)
-            .eq("couple_id", value: coupleId.uuidString)
-            .execute()
+        let row: ResultRow = try await supa.rpc("save_memory_pin_gallery", params: Params(
+            p_couple_id: coupleId, p_pin_id: pin.id, p_expected_revision: expectedRevision,
+            p_operation_id: operationId, p_title: title, p_note: note?.isEmpty == true ? nil : note,
+            p_status: pin.status, p_latitude: pin.latitude, p_longitude: pin.longitude,
+            p_visited_date: pin.visitedDate, p_address_text: address?.isEmpty == true ? nil : address,
+            p_media_ids: photoIds
+        )).execute().value
+        return MemoryPinItem(
+            id: row.id, title: row.title, note: row.note, status: row.status,
+            latitude: row.latitude, longitude: row.longitude, visitedDate: row.visited_date,
+            mediaId: row.media_id, photoMediaIds: row.photo_media_ids,
+            mediaKindsById: pin.mediaKindsById,
+            addressText: row.address_text, revision: row.revision
+        )
     }
 
     public func updateMemoryPinMedia(pinId: UUID, mediaId: UUID?) async throws {
@@ -1429,7 +1613,20 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
 
     public func deleteMemoryPin(id: UUID) async throws {
         let supa = try client()
-        try await supa.from("memory_pins").delete().eq("id", value: id.uuidString).execute()
+        struct PinRevision: Decodable { let revision: Int }
+        let rows: [PinRevision] = try await supa.from("memory_pins").select("revision").eq("id", value: id.uuidString).limit(1).execute().value
+        guard let row = rows.first else { throw BackendError.forbidden("Địa điểm này đã được gỡ.") }
+        try await deleteMemoryPin(id: id, expectedRevision: row.revision)
+    }
+
+    public func deleteMemoryPin(id: UUID, expectedRevision: Int) async throws {
+        struct Params: Encodable { let p_pin_id: UUID; let p_expected_revision: Int; let p_operation_id: UUID }
+        struct DeleteResult: Decodable { let deleted: Bool }
+        let supa = try client()
+        let result: DeleteResult = try await supa.rpc("delete_memory_pin", params: Params(
+            p_pin_id: id, p_expected_revision: expectedRevision, p_operation_id: UUID()
+        )).execute().value
+        guard result.deleted else { throw BackendError.forbidden("Địa điểm này đã được gỡ.") }
     }
 
     public func fetchLetters(coupleId: UUID) async throws -> [LetterItem] {
@@ -1637,6 +1834,57 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
         let supa = try client()
         let rows: [Row] = try await supa.from("calendar_events").select().eq("couple_id", value: coupleId.uuidString).order("starts_at").execute().value
         return rows.map { CalendarEventItem(id: $0.id, title: $0.title, notes: $0.notes, placeName: $0.place_name, startsAt: $0.starts_at, endsAt: $0.ends_at, eventKind: $0.event_kind, rsvpStatus: $0.rsvp_status, timeZoneIdentifier: $0.timezone) }
+    }
+
+    public func fetchAnniversaryMediaAttachments(coupleId: UUID, eventId: UUID?, counterDay: Int?) async throws -> [AnniversaryMediaAttachmentItem] {
+        struct Row: Decodable { let id: UUID; let media_id: UUID; let position: Int; let added_by: UUID }
+        struct MediaRow: Decodable { let id: UUID; let media_kind: String }
+        guard (eventId != nil) != (counterDay != nil), counterDay.map({ $0 > 0 }) ?? true else {
+            throw BackendError.forbidden("Không xác định được ngày kỷ niệm cần mở.")
+        }
+        let supa = try client()
+        let rows: [Row]
+        if let eventId {
+            rows = try await supa.from("anniversary_media_attachments").select("id,media_id,position,added_by")
+                .eq("couple_id", value: coupleId.uuidString).eq("calendar_event_id", value: eventId.uuidString)
+                .order("position").order("created_at").execute().value
+        } else if let counterDay {
+            rows = try await supa.from("anniversary_media_attachments").select("id,media_id,position,added_by")
+                .eq("couple_id", value: coupleId.uuidString).is("calendar_event_id", value: nil)
+                .eq("counter_day", value: counterDay).order("position").order("created_at").execute().value
+        } else {
+            return []
+        }
+        guard !rows.isEmpty else { return [] }
+        let mediaRows: [MediaRow] = try await supa.from("media").select("id,media_kind")
+            .eq("couple_id", value: coupleId.uuidString)
+            .in("id", values: rows.map { $0.media_id.uuidString }).execute().value
+        let kinds = Dictionary(uniqueKeysWithValues: mediaRows.map { ($0.id, $0.media_kind) })
+        return rows.compactMap { row in
+            guard let kind = kinds[row.media_id] else { return nil }
+            return AnniversaryMediaAttachmentItem(id: row.id, mediaId: row.media_id, mediaKind: kind, position: row.position, addedBy: row.added_by)
+        }
+    }
+
+    public func addAnniversaryMediaAttachment(coupleId: UUID, eventId: UUID?, counterDay: Int?, mediaId: UUID) async throws {
+        struct Params: Encodable { let p_couple_id: UUID; let p_calendar_event_id: UUID?; let p_counter_day: Int?; let p_media_id: UUID }
+        struct Response: Decodable { let attachment_id: UUID; let position: Int }
+        guard (eventId != nil) != (counterDay != nil) else { throw BackendError.forbidden("Không xác định được ngày kỷ niệm cần lưu.") }
+        let supa = try client()
+        let _: Response = try await supa.rpc("add_anniversary_media_attachment", params: Params(
+            p_couple_id: coupleId, p_calendar_event_id: eventId, p_counter_day: counterDay, p_media_id: mediaId
+        )).execute().value
+    }
+
+    public func removeAnniversaryMediaAttachment(coupleId: UUID, eventId: UUID?, counterDay: Int?, mediaId: UUID) async throws {
+        struct Params: Encodable { let p_couple_id: UUID; let p_calendar_event_id: UUID?; let p_counter_day: Int?; let p_media_id: UUID }
+        struct Response: Decodable { let deleted: Bool }
+        guard (eventId != nil) != (counterDay != nil) else { throw BackendError.forbidden("Không xác định được ngày kỷ niệm cần sửa.") }
+        let supa = try client()
+        let response: Response = try await supa.rpc("remove_anniversary_media_attachment", params: Params(
+            p_couple_id: coupleId, p_calendar_event_id: eventId, p_counter_day: counterDay, p_media_id: mediaId
+        )).execute().value
+        guard response.deleted else { throw BackendError.forbidden("Ảnh hoặc video đã được gỡ trước đó.") }
     }
 
     public func addCalendarEvent(coupleId: UUID, event: CalendarEventItem) async throws {
@@ -2052,5 +2300,246 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
         let partnerMove = rows.first(where: { $0.player_id != uid })?.move_payload
         let both = (selfMove != nil && partnerMove != nil)
         return GameRoundRevealDTO(revealed: both, selfPayload: selfMove, partnerPayload: both ? partnerMove : nil)
+    }
+}
+
+private final class TemporaryAuthStorage: AuthLocalStorage, @unchecked Sendable {
+    private let lock = NSLock()
+    private var values: [String: Data] = [:]
+
+    func store(key: String, value: Data) throws { lock.withLock { values[key] = value } }
+    func retrieve(key: String) throws -> Data? { lock.withLock { values[key] } }
+    func remove(key: String) throws { _ = lock.withLock { values.removeValue(forKey: key) } }
+}
+
+extension SupabaseBackendGateway: NotifySettingsGateway {
+    func notifyPreferences(update: [String: NotifySetting]?) async throws -> NotifyPreferences {
+        struct Params: Encodable { let p_patch: [String: NotifySetting]? }
+        let response = try await client().rpc("notify_preferences", params: Params(p_patch: update)).execute()
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        return try decoder.decode(NotifyPreferences.self, from: response.data)
+    }
+
+    func notifyDeviceStatus() async throws -> [NotifyDeviceStatus] {
+        try await client().rpc("notify_device_status").execute().value
+    }
+}
+
+extension SupabaseBackendGateway: PrivateOnboardingGateway {
+    private var effectiveAuthConfig: AppConfig { config.applyingRuntimeOverride(from: secureStore) }
+
+    private func rememberSession(_ session: Session) throws -> AuthSessionInfo {
+        guard let origin = effectiveAuthConfig.supabaseURL else { throw BackendError.notConfigured }
+        if secureStore.getString(forKey: KeychainStore.Key.userId) != session.user.id.uuidString {
+            secureStore.delete(forKey: KeychainStore.Key.deviceSessionId)
+        }
+        try secureStore.setString(session.accessToken, forKey: KeychainStore.Key.accessToken)
+        try secureStore.setString(session.refreshToken, forKey: KeychainStore.Key.refreshToken)
+        try secureStore.setString(session.user.id.uuidString, forKey: KeychainStore.Key.userId)
+        try secureStore.setString(origin.absoluteString, forKey: KeychainStore.Key.authOrigin)
+        return AuthSessionInfo(userId: session.user.id, email: session.user.email ?? "",
+            accessToken: session.accessToken, refreshToken: session.refreshToken)
+    }
+
+    private func registeredAuthOrigin(_ access: String, url: URL) -> Bool {
+        if let saved = secureStore.getString(forKey: KeychainStore.Key.authOrigin) { return saved == url.absoluteString }
+        // Older releases used unscoped Keychain keys. Read the untrusted issuer only to reject
+        // a mismatched host, and still verify the resulting session with Auth.
+        guard let part = access.split(separator: ".").dropFirst().first else { return false }
+        var encoded = part.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
+        encoded += String(repeating: "=", count: (4 - encoded.count % 4) % 4)
+        guard let data = Data(base64Encoded: encoded), let fields = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return false }
+        return fields["iss"] as? String == url.appendingPathComponent("auth/v1").absoluteString
+    }
+
+    public func verifiedSession() async throws -> AuthSessionInfo? {
+        let supa = try client()
+        guard let origin = effectiveAuthConfig.supabaseURL else { return nil }
+        do {
+            let session: Session
+            if supa.auth.currentSession != nil || secureStore.getString(forKey: KeychainStore.Key.authOrigin) == origin.absoluteString {
+                session = try await supa.auth.session
+            } else if let access = secureStore.getString(forKey: KeychainStore.Key.accessToken),
+                      let refresh = secureStore.getString(forKey: KeychainStore.Key.refreshToken),
+                      registeredAuthOrigin(access, url: origin) {
+                session = try await supa.auth.setSession(accessToken: access, refreshToken: refresh)
+            } else { return nil }
+            _ = try await supa.auth.user(jwt: session.accessToken)
+            guard effectiveAuthConfig.supabaseURL == origin else { throw CancellationError() }
+            return try rememberSession(session)
+        } catch let error as AuthError {
+            if case .sessionMissing = error { return nil }
+            let message = error.localizedDescription.lowercased()
+            if message.contains("invalid refresh token") || message.contains("refresh token not found") ||
+                message.contains("session not found") || message.contains("invalid jwt") {
+                await signOut()
+                return nil
+            }
+            throw mapError(error)
+        }
+    }
+
+    public func resolveAuthLink(token: String, invitation: UUID?, magicLink: Bool) async throws -> IncomingCoupleInvitation? {
+        let config = effectiveAuthConfig
+        guard let origin = config.supabaseURL, config.isConfigured else { throw BackendError.notConfigured }
+        let temporary = SupabaseClient(supabaseURL: origin, supabaseKey: config.supabasePublishableKey, options:
+            .init(auth: .init(storage: TemporaryAuthStorage(), autoRefreshToken: false)))
+        do {
+            let type: EmailOTPType = invitation == nil ? .recovery : (magicLink ? .magiclink : .invite)
+            let result = try await temporary.auth.verifyOTP(tokenHash: token, type: type)
+            guard result.session != nil, effectiveAuthConfig.supabaseURL == origin else { throw OnboardingError.linkUnavailable }
+            let verified: IncomingCoupleInvitation?
+            if let invitation {
+                verified = try await readIncomingInvitation(invitation, client: temporary)
+            } else {
+                verified = nil
+            }
+            clientLock.withLock { temporaryAuthClient = temporary }
+            return verified
+        } catch {
+            try? await temporary.auth.signOut(scope: .local)
+            if error is OnboardingError { throw error }
+            if (error as NSError).domain == NSURLErrorDomain { throw BackendError.networkUnavailable }
+            throw OnboardingError.linkUnavailable
+        }
+    }
+
+    public func finishRecovery(password: String) async throws {
+        guard let temporary = clientLock.withLock({ temporaryAuthClient }) else { throw OnboardingError.linkUnavailable }
+        _ = try await temporary.auth.update(user: UserAttributes(password: password))
+        try? await temporary.auth.signOut(scope: .others)
+        await discardTemporaryAuth()
+    }
+
+    public func discardTemporaryAuth() async {
+        let temporary = clientLock.withLock {
+            let value = temporaryAuthClient
+            temporaryAuthClient = nil
+            return value
+        }
+        try? await temporary?.auth.signOut(scope: .local)
+    }
+
+    public func finishInvitationAccount(id: UUID, name: String, password: String?) async throws -> AuthSessionInfo {
+        guard let temporary = clientLock.withLock({ temporaryAuthClient }) else { throw OnboardingError.linkUnavailable }
+        let invitation = try await readIncomingInvitation(id, client: temporary)
+        if invitation.requiresPassword {
+            guard let password, !password.isEmpty else { throw OnboardingError.linkUnavailable }
+            _ = try await temporary.auth.update(user: UserAttributes(password: password))
+        }
+        struct Params: Encodable { let p_id: UUID; let p_name: String }
+        let profile: Bool = try await temporary.rpc("prepare_invited_profile", params: Params(p_id: id, p_name: name)).execute().value
+        guard profile else { throw OnboardingError.retry }
+        let pending = try await temporary.auth.session
+        let primary = try client()
+        let adopted = try await primary.auth.setSession(accessToken: pending.accessToken, refreshToken: pending.refreshToken)
+        clientLock.withLock { temporaryAuthClient = nil }
+        return try rememberSession(adopted)
+    }
+
+    public func inspectInvitation(id: UUID) async throws -> IncomingCoupleInvitation {
+        try await readIncomingInvitation(id, client: client())
+    }
+
+    private func readIncomingInvitation(_ id: UUID, client: SupabaseClient) async throws -> IncomingCoupleInvitation {
+        let bytes = try await client.rpc("inspect_couple_invitation", params: ["p_id": id.uuidString]).execute().data
+        guard let result = try onboardingDecoder().decode(IncomingCoupleInvitation?.self, from: bytes) else {
+            throw OnboardingError.invitationUnavailable
+        }
+        return result
+    }
+
+    public func claimInvitation(id: UUID) async throws {
+        _ = try await client().rpc("claim_couple_invitation", params: ["p_id": id.uuidString]).execute()
+    }
+
+    public func onboardingSnapshot() async throws -> OnboardingSnapshot {
+        do {
+            let bytes = try await client().rpc("onboarding_snapshot").execute().data
+            return try onboardingDecoder().decode(OnboardingSnapshot.self, from: bytes)
+        } catch { throw mapError(error) }
+    }
+
+    private func onboardingDecoder() -> JSONDecoder {
+        let decoder = WidgetContract.decoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        return decoder
+    }
+
+    public func sendInvitation(email: String?, replacing: UUID?) async throws {
+        let effective = effectiveAuthConfig
+        guard let base = effective.supabaseURL, let device = secureStore.getString(forKey: KeychainStore.Key.deviceSessionId) else {
+            throw BackendError.deviceRevoked
+        }
+        let session = try await client().auth.session
+        var request = URLRequest(url: base.appendingPathComponent("functions/v1/auth-invitations"))
+        request.httpMethod = "POST"
+        request.timeoutInterval = 22
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("Bearer \(session.accessToken)", forHTTPHeaderField: "Authorization")
+        request.setValue(effective.supabasePublishableKey, forHTTPHeaderField: "apikey")
+        request.setValue(device, forHTTPHeaderField: "x-ustwo-device-session")
+        var payload: [String: String] = [:]
+        payload["email"] = email
+        payload["invitation_id"] = replacing?.uuidString
+        request.httpBody = try JSONEncoder().encode(payload)
+        let (_, response) = try await URLSession.shared.data(for: request)
+        switch (response as? HTTPURLResponse)?.statusCode {
+        case 200: return
+        case 401: throw BackendError.unauthenticated
+        case 429: throw BackendError.rateLimited
+        default: throw OnboardingError.deliveryUnavailable
+        }
+    }
+
+    public func revokeInvitation(id: UUID) async throws {
+        let result: Bool = try await client().rpc("revoke_couple_invitation", params: ["p_id": id.uuidString]).execute().value
+        guard result else { throw OnboardingError.invitationUnavailable }
+    }
+
+    public func confirmPairVersion(coupleId: UUID, version: Int, displayName: String, accept: Bool) async throws {
+        struct Params: Encodable {
+            let p_couple_id: UUID; let p_version: Int; let p_display_name: String; let p_accept: Bool
+        }
+        _ = try await client().rpc("confirm_pair_version", params: Params(
+            p_couple_id: coupleId, p_version: version, p_display_name: displayName, p_accept: accept)).execute()
+    }
+
+    public func finishCoupleSetup(coupleId: UUID, version: Int) async throws {
+        try await updateOnboardingState("finish_couple_setup", coupleId: coupleId, version: version)
+    }
+
+    public func saveFirstCoupleFields(_ previous: CoupleSummary, name: String, date: Date?, label: String) async throws {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let expected = ["name": previous.relationshipName, "label": previous.dayCounterLabel,
+            "date": previous.startDate.map(formatter.string(from:)) ?? ""]
+        let candidate = ["name": name, "label": CoupleCalendarMath.normalizedCounterLabel(label),
+            "date": date.map(formatter.string(from:)) ?? ""]
+        let changes = candidate.filter { expected[$0.key] != $0.value }
+        if changes.isEmpty { return }
+        struct Params: Encodable {
+            let p_couple_id: UUID; let p_version: Int; let p_expected: [String: String]; let p_patch: [String: String]
+        }
+        do {
+            _ = try await client().rpc("save_couple_setup_fields", params: Params(p_couple_id: previous.id,
+                p_version: previous.pairVersion, p_expected: expected, p_patch: changes)).execute()
+        } catch {
+            if error.localizedDescription.contains("SETUP_CONFLICT") {
+                throw BackendError.forbidden("Người ấy vừa thay đổi cùng mục. Hãy mở lại phần thiết lập để kiểm tra bản mới.")
+            }
+            throw mapError(error)
+        }
+    }
+
+    public func cancelInvitedPair(coupleId: UUID, version: Int) async throws {
+        try await updateOnboardingState("cancel_invited_pair", coupleId: coupleId, version: version)
+    }
+
+    private func updateOnboardingState(_ name: String, coupleId: UUID, version: Int) async throws {
+        struct Params: Encodable { let p_couple_id: UUID; let p_version: Int }
+        let result: Bool = try await client().rpc(name, params: Params(p_couple_id: coupleId, p_version: version)).execute().value
+        guard result else { throw OnboardingError.retry }
     }
 }

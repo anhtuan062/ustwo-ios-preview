@@ -1,88 +1,67 @@
-/* UsTwo Notify Service Worker — caches ONLY static UI shell, NEVER auth responses or chat content. */
-const SHELL_CACHE = "ustwo-notify-shell-v1";
-const STATIC_ASSETS = [
-  "./",
-  "./index.html",
-  "./styles.css",
-  "./app.js",
-  "./manifest.webmanifest",
-  "./icons/icon-192.png",
-  "./icons/apple-touch-icon.png",
-];
+"use strict";
+importScripts("./routes.js");
+const PREFIX = "ustwo-notify-shell:";
+const CACHE = PREFIX + self.registration.scope + ":v4";
+const REQUIRED = ["./index.html", "./styles.css", "./app.js", "./routes.js"];
+const OPTIONAL = ["./manifest.webmanifest", "./icons/apple-touch-icon.png", "./icons/icon-192.png", "./icons/icon-512.png",
+  "./art/notify-bell.png", "./art/notify-connected.png", "./art/notify-icon.png", "./art/notify-invitation.png", "./art/notify-letter.png"];
+const scope = new URL(self.registration.scope);
+const shell = new URL("./index.html", scope).href;
 
 self.addEventListener("install", (event) => {
-  event.waitUntil(
-    caches.open(SHELL_CACHE).then((cache) => cache.addAll(STATIC_ASSETS)).then(() => self.skipWaiting())
-  );
+  event.waitUntil((async () => {
+    const cache = await caches.open(CACHE);
+    await cache.addAll(REQUIRED.map((path) => new Request(new URL(path, scope), { cache: "reload" })));
+    await Promise.allSettled(OPTIONAL.map((path) => cache.add(new URL(path, scope))));
+    await self.skipWaiting();
+  })());
 });
-
 self.addEventListener("activate", (event) => {
-  event.waitUntil(
-    caches.keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== SHELL_CACHE).map((k) => caches.delete(k))))
-      .then(() => self.clients.claim())
-  );
+  event.waitUntil((async () => {
+    const names = await caches.keys();
+    await Promise.all(names.filter((name) => name.startsWith(PREFIX + self.registration.scope + ":") && name !== CACHE).map((name) => caches.delete(name)));
+    await self.clients.claim();
+  })());
 });
-
 self.addEventListener("fetch", (event) => {
-  const req = event.request;
-  if (req.method !== "GET") return;
-  const url = new URL(req.url);
-  // Only cache same-origin static UI shell files
-  if (url.origin !== self.location.origin) return;
-  event.respondWith(
-    caches.match(req).then((cached) => cached || fetch(req))
-  );
-});
-
-// Discreet Web Push handler: ALWAYS displays a visible notification via showNotification (no silent push)
-self.addEventListener("push", (event) => {
-  let payload = {
-    title: "UsTwo",
-    body: "Bạn có cập nhật mới",
-    tag: "ustwo-default",
-    deepLink: "ustwo://home",
-  };
-  if (event.data) {
-    try {
-      const parsed = event.data.json();
-      payload = {
-        title: typeof parsed.title === "string" && parsed.title.length <= 60 ? parsed.title : "UsTwo",
-        body: typeof parsed.body === "string" && parsed.body.length <= 140 ? parsed.body : "Bạn có cập nhật mới",
-        tag: typeof parsed.tag === "string" ? parsed.tag : "ustwo-default",
-        deepLink: typeof parsed.deepLink === "string" && parsed.deepLink.startsWith("ustwo://") ? parsed.deepLink : "ustwo://home",
-      };
-    } catch {
-      // Safe discreet fallback if payload is empty/malformed
+  const url = new URL(event.request.url);
+  if (event.request.method !== "GET" || url.origin !== scope.origin || !url.pathname.startsWith(scope.pathname)) return;
+  if (event.request.mode === "navigate") {
+    if (url.pathname === scope.pathname || url.href.split("?")[0] === shell) {
+      event.respondWith(fetch(event.request).catch(async () => (await caches.open(CACHE)).match(shell)));
     }
+    return;
   }
-
-  event.waitUntil(
-    self.registration.showNotification(payload.title, {
-      body: payload.body,
-      tag: payload.tag,
-      icon: "./icons/icon-192.png",
-      badge: "./icons/icon-192.png",
-      data: { deepLink: payload.deepLink },
-    })
-  );
+  const allowed = [...REQUIRED, ...OPTIONAL].some((path) => new URL(path, scope).href === url.href);
+  if (allowed) event.respondWith(caches.open(CACHE).then(async (cache) => (await cache.match(event.request)) || fetch(event.request)));
 });
-
-// Notification click opens/focuses same-origin bridge page so user taps "Mở UsTwo" explicitly (iOS Web Push safe pattern)
+self.addEventListener("push", (event) => {
+  let payload = {};
+  try { payload = event.data?.json() || {}; } catch { /* use discreet message */ }
+  const kind = String(payload.kind || "");
+  const tag = typeof payload.tag === "string" && /^[a-z0-9:_-]{1,100}$/i.test(payload.tag) ? payload.tag : new Date().toISOString();
+  const sender = typeof payload.sender === "string" ? payload.sender.replace(/[\p{C}]/gu, "").trim().slice(0, 60) : "";
+  const body = sender && (kind === "message" || kind === "moment")
+    ? sender + (kind === "moment" ? " đã gửi một khoảnh khắc" : payload.voice === true ? " đã gửi một tin nhắn thoại" : " đã gửi một tin nhắn")
+    : NotifyRoutes.title(kind);
+  event.waitUntil(self.registration.showNotification("UsTwo Notify", {
+    body, tag, icon: new URL("icons/icon-192.png", scope).href,
+    data: { kind, route: NotifyRoutes.destination(payload.deepLink) },
+  }));
+});
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
-  const deepLink = event.notification.data?.deepLink || "ustwo://home";
-  const targetUrl = new URL(`./index.html?open=${encodeURIComponent(deepLink)}`, self.location.origin).toString();
-
-  event.waitUntil(
-    self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((clients) => {
-      for (const client of clients) {
-        if (client.url.startsWith(self.location.origin) && "focus" in client) {
-          client.navigate(targetUrl);
-          return client.focus();
-        }
-      }
-      return self.clients.openWindow(targetUrl);
-    })
-  );
+  event.waitUntil((async () => {
+    const target = new URL("./index.html", scope);
+    target.searchParams.set("open", NotifyRoutes.destination(event.notification.data?.route));
+    target.searchParams.set("kind", event.notification.data?.kind || "");
+    const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+    for (const client of windows) {
+      const current = new URL(client.url);
+      if (current.origin !== scope.origin || ![scope.pathname, new URL(shell).pathname].includes(current.pathname)) continue;
+      const navigated = await client.navigate(target.href).catch(() => null);
+      if (navigated) { await navigated.focus(); return; }
+    }
+    await self.clients.openWindow(target.href);
+  })());
 });

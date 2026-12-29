@@ -47,6 +47,7 @@ public final class SyncEngine {
     public private(set) var pendingRevocationCount: Int = 0
     public private(set) var lastSyncError: String?
     public private(set) var itemOutcomes: [String: OutboxDeliveryOutcome] = [:]
+    public var onLocationRevocationSynced: ((UUID, Int64) -> Void)?
 
     private let gateway: BackendGatewayProtocol
     private let mediaStore: ProtectedMediaStore
@@ -61,6 +62,8 @@ public final class SyncEngine {
     private var pendingFollowUpFlush = false
     private var pendingFollowUpSenderId: UUID?
     private var activeSenderIdForReconnect: UUID?
+    private var locationRevocationRetryTask: Task<Void, Never>?
+    private var locationRevocationRetryDelay: TimeInterval = 5
 
     public init(
         gateway: BackendGatewayProtocol,
@@ -94,6 +97,13 @@ public final class SyncEngine {
 
     public func updateActiveSenderForReconnect(_ senderId: UUID?) {
         activeSenderIdForReconnect = senderId
+    }
+
+    public func pendingLocationRevocation(for coupleId: UUID) -> (minGrantVersion: Int64, revertToPrevious: Bool)? {
+        guard let revocation = fetchRevocations()
+            .filter({ $0.coupleId == coupleId })
+            .max(by: { $0.minGrantVersion < $1.minGrantVersion }) else { return nil }
+        return (revocation.minGrantVersion, revocation.revertToPrevious)
     }
 
     private func startPathMonitoring() {
@@ -322,6 +332,11 @@ public final class SyncEngine {
         defer {
             isSyncing = false
             refreshCounts()
+            if pendingRevocationCount == 0 {
+                locationRevocationRetryTask?.cancel()
+                locationRevocationRetryTask = nil
+                locationRevocationRetryDelay = 5
+            }
             if pendingFollowUpFlush {
                 let nextSender = pendingFollowUpSenderId ?? activeSenderId
                 pendingFollowUpFlush = false
@@ -343,8 +358,10 @@ public final class SyncEngine {
                         minGrantVersion: rev.minGrantVersion
                     )
                     deleteRevocation(rev)
+                    onLocationRevocationSynced?(rev.coupleId, rev.minGrantVersion)
                 } catch {
                     lastSyncError = error.localizedDescription
+                    scheduleLocationRevocationRetry(activeSenderId: activeSenderId)
                     return
                 }
             }
@@ -487,6 +504,9 @@ public final class SyncEngine {
     }
 
     public func purgeAllPendingForUserSwitchOrRevoke() {
+        locationRevocationRetryTask?.cancel()
+        locationRevocationRetryTask = nil
+        locationRevocationRetryDelay = 5
         activeSenderIdForReconnect = nil
         if let ctx = modelContext {
             if let items = try? ctx.fetch(FetchDescriptor<OutboxItem>()) {
@@ -560,6 +580,23 @@ public final class SyncEngine {
             try? ctx.save()
         } else {
             memoryRevocations.removeAll { $0.id == rev.id }
+        }
+    }
+
+    private func scheduleLocationRevocationRetry(activeSenderId: UUID?) {
+        guard locationRevocationRetryTask == nil else { return }
+        let delay = locationRevocationRetryDelay
+        locationRevocationRetryDelay = min(locationRevocationRetryDelay * 2, 300)
+        locationRevocationRetryTask = Task { @MainActor [weak self] in
+            do {
+                try await Task.sleep(for: .seconds(delay))
+            } catch {
+                return
+            }
+            guard let self, !Task.isCancelled else { return }
+            self.locationRevocationRetryTask = nil
+            guard self.isOnline else { return }
+            await self.flushAllPending(activeSenderId: activeSenderId)
         }
     }
 

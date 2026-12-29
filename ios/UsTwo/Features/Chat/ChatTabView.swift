@@ -908,6 +908,7 @@ public struct ChatTabView: View {
                             }
                             .contentShape(Rectangle())
                             .onTapGesture {
+                                env.chatOpenedFromLink = false
                                 if isComposerFocused || isSearchFocused {
                                     dismissChatKeyboard()
                                 }
@@ -928,7 +929,7 @@ public struct ChatTabView: View {
                                 }
                             }
                             .onChange(of: env.selectedTab) { _, tab in
-                                guard tab == .chat else { return }
+                                guard tab == .chat else { env.chatOpenedFromLink = false; return }
                                 Task { @MainActor in
                                     try? await Task.sleep(for: .milliseconds(60))
                                     if let focused = env.focusedMessageId, displayedMessages.contains(where: { $0.id == focused }) {
@@ -2420,9 +2421,14 @@ public struct ChatTabView: View {
 
             if let reply = env.replyingToMessage {
                 let isMomentReply = isMomentReplyTarget(reply)
+                let isTopicRef = reply.clientMessageId.hasPrefix("daily-q:")
+                    || reply.clientMessageId.hasPrefix("game-topic:")
                 let replyIsVideo = isVideoMomentReference(reply)
                 let senderLabel = reply.senderId == env.activeUserId ? env.selfDisplayLabel : env.partnerDisplayLabel
                 let replyHeader: String = {
+                    if isTopicRef {
+                        return "Nói tiếp về chủ đề này"
+                    }
                     if isMomentReply {
                         return reply.senderId == env.activeUserId
                             ? "Đang trả lời khoảnh khắc của bạn"
@@ -3124,6 +3130,7 @@ public struct ChatTabView: View {
 
     /// Strict U20 read-receipt gate: only marks read when active, unlocked, enabled in PrivacySettings, near bottom, and not searching.
     private func markLatestPartnerMessageReadIfPermitted() async {
+        guard !env.chatOpenedFromLink else { return }
         guard scenePhase == .active,
               env.appLock.isUnlocked,
               env.selectedTab == .chat,
@@ -3167,14 +3174,16 @@ public struct ChatTabView: View {
         let replyMsg = env.replyingToMessage
         env.replyingToMessage = nil
 
-        // Synthetic moment references ("moment-ref:...") have no row in public.messages -> avoid FK violation.
+        // Synthetic moment / topic references ("moment-ref:", "daily-q:", "game-topic:") have no row in public.messages -> avoid FK violation.
         // Also never attach a reply FK to an unconfirmed local optimistic/failed message.
         let isSyntheticMomentRef = replyMsg?.clientMessageId.hasPrefix("moment-ref:") == true
             || replyMsg?.clientMessageId.hasPrefix("moment-linked:") == true
+        let isSyntheticTopicRef = replyMsg?.clientMessageId.hasPrefix("daily-q:") == true
+            || replyMsg?.clientMessageId.hasPrefix("game-topic:") == true
         let isConfirmedReply = replyMsg.map {
             $0.deliveryState != .pending && $0.deliveryState != .sending && $0.deliveryState != .failed
         } ?? false
-        let replyId: UUID? = (isSyntheticMomentRef || !isConfirmedReply) ? nil : replyMsg?.id
+        let replyId: UUID? = (isSyntheticMomentRef || isSyntheticTopicRef || !isConfirmedReply) ? nil : replyMsg?.id
         let text: String = {
             if let ref = replyMsg,
                isMomentReplyTarget(ref),
@@ -3186,6 +3195,10 @@ public struct ChatTabView: View {
                     momentSenderId: ref.senderId,
                     replyText: rawText
                 )
+            }
+            if isSyntheticTopicRef, let ref = replyMsg,
+               let topic = ref.body?.trimmingCharacters(in: .whitespacesAndNewlines), !topic.isEmpty {
+                return "💬 \(topic)\n\(rawText)"
             }
             guard isSyntheticMomentRef, let ref = replyMsg else { return rawText }
             let cleanTitle = StyledCaption.parse(ref.body)?.text ?? ref.body ?? "Khoảnh khắc"
@@ -3303,8 +3316,11 @@ public struct ChatTabView: View {
 
     private func resolveReplyTarget(_ reply: ChatMessageItem?) -> (id: UUID?, error: String?) {
         guard let reply else { return (nil, nil) }
-        guard !reply.clientMessageId.hasPrefix("moment-ref:") else {
-            return (nil, "Hãy bỏ liên kết Khoảnh khắc trước khi gửi nhãn dán hoặc tin thoại.")
+        guard !reply.clientMessageId.hasPrefix("moment-ref:")
+                && !reply.clientMessageId.hasPrefix("moment-linked:")
+                && !reply.clientMessageId.hasPrefix("daily-q:")
+                && !reply.clientMessageId.hasPrefix("game-topic:") else {
+            return (nil, "Hãy bỏ liên kết chủ đề trước khi gửi nhãn dán hoặc tin thoại.")
         }
         guard let current = env.messages.first(where: { $0.id == reply.id }),
               current.clientMessageId == reply.clientMessageId,

@@ -31,6 +31,7 @@ struct CalendarEventEditorSheet: View {
     @State private var notes: String
     @State private var selectedDay: Date
     @State private var selectedTime: Date
+    @State private var selectedDurationSeconds: TimeInterval
     @State private var isAdditionalInfoExpanded: Bool
     @State private var isSaving = false
     @State private var titleWasTouched = false
@@ -50,7 +51,6 @@ struct CalendarEventEditorSheet: View {
     private let initialPlaceName: String
     private let initialNotes: String
     private let initialEvent: CalendarEventItem?
-    private let sourceListItemTitle: String?
     private let initialTime: Date
     private let initialDuration: TimeInterval
     private let initialRSVPStatus: String
@@ -69,7 +69,6 @@ struct CalendarEventEditorSheet: View {
         initialNotes: String = "",
         isAnniversary: Bool = false,
         initialEvent: CalendarEventItem? = nil,
-        sourceListItemTitle: String? = nil,
         onSave: @escaping (CalendarEventItem) async throws -> Bool,
         onSaved: @escaping (CalendarEventItem, Bool) -> Void
     ) {
@@ -87,7 +86,6 @@ struct CalendarEventEditorSheet: View {
         self.initialPlaceName = resolvedPlaceName
         self.initialNotes = resolvedNotes
         self.initialEvent = initialEvent
-        self.sourceListItemTitle = sourceListItemTitle
         self.initialDuration = existingDuration > 0 ? existingDuration : 3600
         self.initialRSVPStatus = initialEvent?.rsvpStatus ?? "accepted"
         self.timeZoneIdentifier = resolvedTimeZone
@@ -103,6 +101,7 @@ struct CalendarEventEditorSheet: View {
         _notes = State(initialValue: resolvedNotes)
         _selectedDay = State(initialValue: resolvedDate)
         _selectedTime = State(initialValue: defaultTime)
+        _selectedDurationSeconds = State(initialValue: existingDuration > 0 ? existingDuration : 3600)
         _isAdditionalInfoExpanded = State(initialValue: !resolvedPlaceName.isEmpty || !resolvedNotes.isEmpty)
     }
 
@@ -114,7 +113,6 @@ struct CalendarEventEditorSheet: View {
         if initialEvent != nil {
             return mode == .anniversary ? "Sửa kỷ niệm" : "Sửa sự kiện"
         }
-        if sourceListItemTitle != nil { return "Tạo lịch hẹn" }
         return mode == .anniversary ? "Thêm kỷ niệm" : "Thêm sự kiện"
     }
 
@@ -141,6 +139,7 @@ struct CalendarEventEditorSheet: View {
             || normalized(notes) != normalized(initialNotes)
             || !calendar.isDate(selectedDay, inSameDayAs: initialDate)
             || timeComponents(of: selectedTime) != timeComponents(of: initialTime)
+            || abs(selectedDurationSeconds - initialDuration) > 60
     }
 
     private var selectedStartDate: Date {
@@ -190,19 +189,6 @@ struct CalendarEventEditorSheet: View {
                         .fixedSize(horizontal: false, vertical: true)
                         .frame(maxWidth: .infinity, alignment: .leading)
 
-                    if let sourceListItemTitle {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text("Từ danh sách chung")
-                                .font(.body)
-                                .foregroundStyle(CalendarDesignTokens.textSecondary)
-                            Text(sourceListItemTitle)
-                                .font(.subheadline.weight(.medium))
-                                .foregroundStyle(CalendarDesignTokens.textPrimary)
-                                .lineLimit(2)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                    }
-
                     if initialEvent == nil {
                         CalendarSegmentedControl(
                             selection: Binding(
@@ -231,6 +217,7 @@ struct CalendarEventEditorSheet: View {
                         datePickerRow
                         if mode == .event {
                             timePickerRow
+                            durationPickerRow
                             placeField
                             notesField
                         } else {
@@ -444,6 +431,41 @@ struct CalendarEventEditorSheet: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Giờ, \(timeLabel(selectedTime))")
+    }
+
+    private var durationPickerRow: some View {
+        let presets: [(label: String, seconds: TimeInterval)] = [
+            ("1 giờ", 3600),
+            ("2 giờ", 7200),
+            ("3 giờ", 10800),
+            ("Nửa ngày", 21600)
+        ]
+        return HStack(spacing: 8) {
+            Text("Thời lượng")
+                .font(.caption.weight(.medium))
+                .foregroundStyle(CalendarDesignTokens.textSecondary)
+            Spacer(minLength: 4)
+            ForEach(presets, id: \.label) { preset in
+                let isSelected = abs(selectedDurationSeconds - preset.seconds) < 60
+                Button {
+                    UsTwoHaptics.light()
+                    selectedDurationSeconds = preset.seconds
+                    saveError = nil
+                } label: {
+                    Text(preset.label)
+                        .font(.caption.weight(isSelected ? .semibold : .medium))
+                        .foregroundStyle(isSelected ? CalendarDesignTokens.primary : CalendarDesignTokens.textPrimary)
+                        .padding(.horizontal, 10)
+                        .frame(minHeight: 32)
+                        .background(
+                            isSelected ? CalendarDesignTokens.primarySoft : CalendarDesignTokens.segmentedBackground,
+                            in: Capsule()
+                        )
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 4)
     }
 
     private var placeField: some View {
@@ -676,13 +698,7 @@ struct CalendarEventEditorSheet: View {
     }
 
     private var saveButton: some View {
-        VStack(spacing: sourceListItemTitle == nil ? 0 : 8) {
-            if sourceListItemTitle != nil {
-                Text("Mục gốc vẫn ở trong danh sách.")
-                    .font(.subheadline)
-                    .foregroundStyle(CalendarDesignTokens.textSecondary)
-                    .frame(maxWidth: .infinity, alignment: .center)
-            }
+        VStack(spacing: 0) {
             Button(action: save) {
                 HStack(spacing: 10) {
                     if isSaving { ProgressView().tint(.white) }
@@ -728,7 +744,6 @@ struct CalendarEventEditorSheet: View {
     }
 
     private var saveButtonTitle: String {
-        if sourceListItemTitle != nil { return "Tạo lịch hẹn" }
         if initialEvent != nil { return "Lưu thay đổi" }
         return mode == .anniversary ? "Lưu kỷ niệm" : "Lưu sự kiện"
     }
@@ -799,7 +814,7 @@ struct CalendarEventEditorSheet: View {
             notes: trimmedNotes.isEmpty ? nil : trimmedNotes,
             placeName: trimmedPlace.isEmpty ? nil : trimmedPlace,
             startsAt: start,
-            endsAt: start.addingTimeInterval(initialDuration),
+            endsAt: start.addingTimeInterval(mode == .anniversary ? 3600 : selectedDurationSeconds),
             eventKind: mode == .anniversary ? "anniversary" : "date",
             rsvpStatus: initialRSVPStatus,
             timeZoneIdentifier: timeZoneIdentifier
