@@ -250,8 +250,6 @@ public struct UsTwoHairlineRow: View {
 
 public enum UsTwoV6ArtworkKind: String, CaseIterable, Sendable {
     case album = "us_icon_album"
-    case journal = "us_icon_journal"
-    case letters = "us_icon_letters"
     case calendar = "us_icon_calendar"
     case fun = "us_icon_fun"
 }
@@ -398,56 +396,6 @@ private struct V6PaintedFallbackArtwork: View {
                         layer.fill(Path(ellipseIn: c), with: .color(isPink ? Color(red: 0.84, green: 0.24, blue: 0.45) : Color(red: 0.34, green: 0.52, blue: 0.32)))
                     }
                 }
-
-            case .journal:
-                // Olive clothbound hardcover book with gold leaf & burgundy ribbon
-                let bookRect = CGRect(x: w * 0.16, y: h * 0.14, width: w * 0.66, height: h * 0.72)
-                var ribbon = Path()
-                ribbon.move(to: CGPoint(x: w * 0.44, y: h * 0.80))
-                ribbon.addLine(to: CGPoint(x: w * 0.54, y: h * 0.80))
-                ribbon.addLine(to: CGPoint(x: w * 0.56, y: h * 0.96))
-                ribbon.addLine(to: CGPoint(x: w * 0.49, y: h * 0.91))
-                ribbon.addLine(to: CGPoint(x: w * 0.42, y: h * 0.96))
-                ribbon.closeSubpath()
-                ctx.fill(ribbon, with: .color(Color(red: 0.55, green: 0.08, blue: 0.15)))
-
-                // Cream page edge block
-                let pages = CGRect(x: bookRect.minX + 5, y: bookRect.maxY - 9, width: bookRect.width - 7, height: 8)
-                ctx.fill(Path(roundedRect: pages, cornerRadius: 2), with: .color(Color(red: 0.95, green: 0.91, blue: 0.83)))
-
-                // Olive cover
-                let cover = CGRect(x: bookRect.minX, y: bookRect.minY, width: bookRect.width, height: bookRect.height - 6)
-                ctx.fill(Path(roundedRect: cover, cornerRadius: 6), with: .color(Color(red: 0.39, green: 0.44, blue: 0.30)))
-                ctx.stroke(Path(roundedRect: cover, cornerRadius: 6), with: .color(Color(red: 0.25, green: 0.29, blue: 0.19)), lineWidth: 1.2)
-
-                // Spine ridge
-                let spine = CGRect(x: cover.minX, y: cover.minY, width: 9, height: cover.height)
-                ctx.fill(Path(roundedRect: spine, cornerRadius: 4), with: .color(Color(red: 0.30, green: 0.35, blue: 0.22)))
-
-                // Gold botanical sprig
-                var stem = Path()
-                stem.move(to: CGPoint(x: cover.midX + 2, y: cover.maxY - 12))
-                stem.addQuadCurve(to: CGPoint(x: cover.midX + 6, y: cover.minY + 11), control: CGPoint(x: cover.midX, y: cover.midY))
-                ctx.stroke(stem, with: .color(Color(red: 0.84, green: 0.74, blue: 0.47)), lineWidth: 1.4)
-                for (dx, dy) in [(-4.0, -4.0), (5.0, -6.0), (-5.0, 4.0), (5.0, 2.0)] {
-                    let leaf = CGRect(x: cover.midX + 3 + dx, y: cover.midY + dy, width: 6, height: 3.5)
-                    ctx.fill(Path(ellipseIn: leaf), with: .color(Color(red: 0.84, green: 0.74, blue: 0.47)))
-                }
-
-            case .letters:
-                // Cream textured paper envelope with burgundy wax seal
-                let envRect = CGRect(x: w * 0.08, y: h * 0.22, width: w * 0.84, height: h * 0.56)
-                ctx.fill(Path(roundedRect: envRect, cornerRadius: 4), with: .color(Color(red: 0.96, green: 0.91, blue: 0.82)))
-                ctx.stroke(Path(roundedRect: envRect, cornerRadius: 4), with: .color(Color(red: 0.76, green: 0.68, blue: 0.56)), lineWidth: 1.2)
-                var flap = Path()
-                flap.move(to: CGPoint(x: envRect.minX + 2, y: envRect.minY + 2))
-                flap.addLine(to: CGPoint(x: envRect.midX, y: envRect.midY + 6))
-                flap.addLine(to: CGPoint(x: envRect.maxX - 2, y: envRect.minY + 2))
-                ctx.stroke(flap, with: .color(Color(red: 0.74, green: 0.65, blue: 0.53)), lineWidth: 1.1)
-                // Burgundy wax seal
-                let seal = CGRect(x: envRect.midX - 8.5, y: envRect.midY - 3, width: 17, height: 17)
-                ctx.fill(Path(ellipseIn: seal), with: .color(Color(red: 0.55, green: 0.08, blue: 0.15)))
-                ctx.stroke(Path(ellipseIn: seal.insetBy(dx: 2.5, dy: 2.5)), with: .color(Color(red: 0.75, green: 0.30, blue: 0.35)), lineWidth: 0.8)
 
             case .calendar:
                 // Desk flip calendar with terracotta top band & 4 rings

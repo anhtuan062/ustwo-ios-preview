@@ -148,13 +148,4 @@ public final class AppLockManager {
         }
     }
 
-    /// Standalone check for biometric-gated letters/notes.
-    public func authenticateSensitiveContent(reason: String = "Xác nhận danh tính để mở nội dung riêng tư") async -> Bool {
-        let context = LAContext()
-        var error: NSError?
-        guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error) else {
-            return true // Graceful fallback on simulators without passcode
-        }
-        return (try? await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason)) ?? false
-    }
 }

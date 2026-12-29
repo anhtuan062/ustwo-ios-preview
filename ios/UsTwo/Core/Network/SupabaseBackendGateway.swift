@@ -1474,55 +1474,6 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
         return rows.map { DrawingStrokeItem(id: $0.id, seq: $0.seq, clientStrokeId: $0.client_stroke_id, authorId: $0.author_id, colorHex: $0.color_hex, lineWidth: $0.line_width, points: $0.points, undoneAt: $0.undone_at) }
     }
 
-    public func fetchJournal(coupleId: UUID) async throws -> [JournalEntryItem] {
-        struct Row: Decodable { let id: UUID; let author_id: UUID; let title: String; let entry_date: Date; let body: String; let media_id: UUID?; let place_name: String?; let is_reference: Bool }
-        let supa = try client()
-        let rows: [Row] = try await supa.from("journal_entries").select().eq("couple_id", value: coupleId.uuidString).order("entry_date", ascending: false).execute().value
-        return rows.map { JournalEntryItem(id: $0.id, authorId: $0.author_id, title: $0.title, entryDate: $0.entry_date, body: $0.body, mediaId: $0.media_id, placeName: $0.place_name, isReference: $0.is_reference) }
-    }
-
-    public func saveJournalEntry(coupleId: UUID, entry: JournalEntryItem) async throws {
-        struct Row: Encodable {
-            let id: UUID
-            let couple_id: UUID
-            let author_id: UUID
-            let title: String
-            let entry_date: Date
-            let body: String
-            let media_id: UUID?
-            let place_name: String?
-            let is_reference: Bool
-
-            enum CodingKeys: String, CodingKey {
-                case id, couple_id, author_id, title, entry_date, body, media_id, place_name, is_reference
-            }
-
-            func encode(to encoder: Encoder) throws {
-                var c = encoder.container(keyedBy: CodingKeys.self)
-                try c.encode(id, forKey: .id)
-                try c.encode(couple_id, forKey: .couple_id)
-                try c.encode(author_id, forKey: .author_id)
-                try c.encode(title, forKey: .title)
-                try c.encode(entry_date, forKey: .entry_date)
-                try c.encode(body, forKey: .body)
-                try c.encode(media_id, forKey: .media_id)
-                try c.encode(place_name, forKey: .place_name)
-                try c.encode(is_reference, forKey: .is_reference)
-            }
-        }
-        let supa = try client()
-        try await supa.from("journal_entries").upsert(Row(
-            id: entry.id, couple_id: coupleId, author_id: entry.authorId, title: entry.title,
-            entry_date: entry.entryDate, body: entry.body, media_id: entry.mediaId,
-            place_name: entry.placeName, is_reference: entry.isReference
-        )).execute()
-    }
-
-    public func deleteJournalEntry(id: UUID) async throws {
-        let supa = try client()
-        try await supa.from("journal_entries").delete().eq("id", value: id.uuidString).execute()
-    }
-
     public func fetchMemoryPins(coupleId: UUID) async throws -> [MemoryPinItem] {
         struct Row: Decodable {
             let id: UUID; let title: String; let note: String?; let status: String
@@ -1693,69 +1644,6 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
             p_pin_id: id, p_expected_revision: expectedRevision, p_operation_id: UUID()
         )).execute().value
         guard result.deleted else { throw BackendError.forbidden("Địa điểm này đã được gỡ.") }
-    }
-
-    public func fetchLetters(coupleId: UUID) async throws -> [LetterItem] {
-        struct Row: Decodable {
-            let id: UUID; let sender_id: UUID; let recipient_id: UUID; let letter_type: String; let status: String
-            let title: String; let open_when_prompt: String?; let body: String; let unlock_at: Date?; let display_timezone: String
-            let require_biometric: Bool; let is_one_time: Bool; let opened_at: Date?; let voucher_redeemed_at: Date?; let created_at: Date
-        }
-        let supa = try client()
-        let rows: [Row] = try await supa.from("letters").select().eq("couple_id", value: coupleId.uuidString).order("created_at", ascending: false).execute().value
-        return rows.map {
-            LetterItem(
-                id: $0.id, senderId: $0.sender_id, recipientId: $0.recipient_id, letterType: $0.letter_type,
-                status: $0.status, title: $0.title, openWhenPrompt: $0.open_when_prompt, body: $0.body,
-                unlockAt: $0.unlock_at, displayTimezone: $0.display_timezone, requireBiometric: $0.require_biometric,
-                isOneTime: $0.is_one_time, openedAt: $0.opened_at, voucherRedeemedAt: $0.voucher_redeemed_at, createdAt: $0.created_at
-            )
-        }
-    }
-
-    public func scheduleLetter(coupleId: UUID, letter: LetterItem, saveAsDraft: Bool) async throws -> UUID {
-        struct Params: Encodable {
-            let p_couple_id: UUID; let p_letter_type: String; let p_title: String; let p_body: String
-            let p_unlock_at: Date?; let p_display_timezone: String; let p_open_when_prompt: String?
-            let p_require_biometric: Bool; let p_is_one_time: Bool; let p_save_as_draft: Bool
-        }
-        struct Res: Decodable { let letter_id: UUID }
-        let supa = try client()
-        let res: Res = try await supa.rpc("schedule_letter", params: Params(
-            p_couple_id: coupleId, p_letter_type: letter.letterType, p_title: letter.title, p_body: letter.body,
-            p_unlock_at: letter.unlockAt, p_display_timezone: letter.displayTimezone, p_open_when_prompt: letter.openWhenPrompt,
-            p_require_biometric: letter.requireBiometric, p_is_one_time: letter.isOneTime, p_save_as_draft: saveAsDraft
-        )).execute().value
-        if !saveAsDraft && (letter.unlockAt == nil || letter.unlockAt! <= Date()) {
-            triggerNotificationDispatch()
-        }
-        return res.letter_id
-    }
-
-    public func cancelLetter(letterId: UUID) async throws {
-        let supa = try client()
-        try await supa.rpc("cancel_letter", params: ["p_letter_id": letterId.uuidString]).execute()
-    }
-
-    public func readLetter(letterId: UUID) async throws -> LetterItem {
-        struct Row: Decodable {
-            let id: UUID; let sender_id: UUID; let recipient_id: UUID; let letter_type: String; let status: String
-            let title: String; let open_when_prompt: String?; let body: String; let unlock_at: Date?; let display_timezone: String
-            let require_biometric: Bool; let is_one_time: Bool; let opened_at: Date?; let voucher_redeemed_at: Date?; let created_at: Date
-        }
-        let supa = try client()
-        let r: Row = try await supa.rpc("read_letter", params: ["p_letter_id": letterId.uuidString]).execute().value
-        return LetterItem(
-            id: r.id, senderId: r.sender_id, recipientId: r.recipient_id, letterType: r.letter_type, status: r.status,
-            title: r.title, openWhenPrompt: r.open_when_prompt, body: r.body, unlockAt: r.unlock_at,
-            displayTimezone: r.display_timezone, requireBiometric: r.require_biometric, isOneTime: r.is_one_time,
-            openedAt: r.opened_at, voucherRedeemedAt: r.voucher_redeemed_at, createdAt: r.created_at
-        )
-    }
-
-    public func redeemVoucher(letterId: UUID) async throws {
-        let supa = try client()
-        try await supa.rpc("redeem_voucher", params: ["p_letter_id": letterId.uuidString]).execute()
     }
 
     public func fetchActiveDuoSession(coupleId: UUID) async throws -> DuoSessionItem? {

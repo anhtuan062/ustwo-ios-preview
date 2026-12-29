@@ -6,7 +6,7 @@
 |---|---|---|---|
 | Đăng nhập, ghép đôi, đổi máy, Face ID | Đầy đủ | Đầy đủ | Keychain mặc định, Face ID Info.plist |
 | Chat 1-1, ảnh, voice, sticker, thu hồi, tìm kiếm | Đầy đủ | Đầy đủ | Camera, Mic, Photos |
-| Camera, PhotosPicker, Album, Nhật ký, Thư | Đầy đủ | Đầy đủ | Camera, Photos |
+| Camera, PhotosPicker, Album | Đầy đủ | Đầy đủ | Camera, Photos |
 | Bản đồ, 4 chế độ GPS, địa điểm quen thuộc | Đầy đủ (nền phụ thuộc cấp quyền iOS) | Đầy đủ | Location + `UIBackgroundModes: location` |
 | Tương tác V1.1, Hoạt động V1.3, Thế giới chung V2.0 | Đầy đủ | Đầy đủ | Không |
 | Widget màn hình chính & màn hình khóa (`UsTwoWidgets`) | Không nhúng extension (Core không tạo lỗi ký App Group) | Đầy đủ | App Group chung giữa App và Widget |

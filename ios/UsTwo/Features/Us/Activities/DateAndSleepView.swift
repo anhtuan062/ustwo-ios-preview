@@ -1,8 +1,7 @@
 import SwiftUI
 
 /// U40 / U41 — Buổi hẹn & Chế độ ngủ (Self-Reported, NO passive HealthKit tracking)
-/// - Cleanly separates Date Mode (invite / active / finished → review before saving to Journal)
-///   and Sleep Mode (goodnight wish + real checked local wake reminder with cancel & permission prompt).
+/// - Date Mode tracks a session and keeps its recap on screen; Sleep Mode schedules a local wake reminder.
 public struct DateAndSleepView: View {
     public enum Mode: Int, CaseIterable, Identifiable {
         case date = 0
@@ -82,7 +81,7 @@ public struct DateAndSleepView: View {
                 .font(UsTwoTheme.editorialTitle(22))
                 .foregroundStyle(UsTwoTheme.textPrimary)
 
-            Text("Đánh dấu lúc hai bạn bắt đầu buổi hẹn để gom ảnh và ghi nhanh vào Nhật ký khi kết thúc.")
+            Text("Đánh dấu lúc hai bạn bắt đầu buổi hẹn để theo dõi thời lượng và xem tóm tắt khi kết thúc.")
                 .font(.subheadline)
                 .foregroundStyle(UsTwoTheme.textSecondary)
 
@@ -138,11 +137,6 @@ public struct DateAndSleepView: View {
                     Text(summary)
                         .font(.footnote)
                         .foregroundStyle(UsTwoTheme.textSecondary)
-                    Button("Lưu vào Nhật ký chung") {
-                        Task { await saveFinishedDateToJournal(summary: summary) }
-                    }
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(UsTwoTheme.accent)
                 }
                 .padding(14)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -226,30 +220,7 @@ public struct DateAndSleepView: View {
         isDateActive = false
         let end = env.clock.now
         finishedDateNote = "\(dateTitle) · Từ \(started.formatted(date: .omitted, time: .shortened)) đến \(end.formatted(date: .omitted, time: .shortened))."
-        statusBanner = "Đã kết thúc buổi hẹn. Bạn có thể xem lại trước khi lưu vào Nhật ký."
-    }
-
-    private func saveFinishedDateToJournal(summary: String) async {
-        guard let cid = env.couple?.id, let uid = env.activeUserId else { return }
-        let entry = JournalEntryItem(
-            id: UUID(),
-            authorId: uid,
-            title: dateTitle,
-            entryDate: env.clock.now,
-            body: summary,
-            mediaId: nil,
-            placeName: nil,
-            isReference: false
-        )
-        do {
-            try await env.gateway.saveJournalEntry(coupleId: cid, entry: entry)
-            finishedDateNote = nil
-            errorBanner = nil
-            statusBanner = "Đã lưu buổi hẹn vào Nhật ký chung."
-            UsTwoHaptics.success()
-        } catch {
-            errorBanner = "Chưa lưu được buổi hẹn vào Nhật ký: \(error.localizedDescription)"
-        }
+        statusBanner = "Đã kết thúc buổi hẹn. Tóm tắt được giữ trên màn hình này."
     }
 
     private func startSleepingAndScheduleWake() async {

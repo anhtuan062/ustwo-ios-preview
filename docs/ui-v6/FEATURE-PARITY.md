@@ -4,6 +4,8 @@
 - **Phạm vi:** Bảo toàn 100% chức năng hiện có (`FP-01–FP-29`), 5 tab chính (`Trang chủ · Bản đồ · Chụp · Chat · Hai đứa`), 18 điểm đến (`R01–R18`), 67 mục kiểm tra (`U01–U67`), 8 trò chơi (`U60–U67`), 3 kênh Companion miễn phí (`WidgetKit`, `Scriptable`, `UsTwo Notify PWA`) và bổ sung đầy đủ tính năng/hợp đồng V6 (`V6-01–V6-22`).
 - **Quy ước phân loại:** `Hoạt động (Core+Full+Preview)` | `Chỉ Preview` | `Lỗi có trước (đã sửa trong V6)` | `Chưa kiểm chứng thiết bị thật`.
 
+> **Cập nhật 2026-12-29:** Nhật ký và Thư đã được gỡ khỏi luồng giao diện, route, thao tác Album, badge, Preview và cài đặt thông báo. Các dòng FP-09/FP-11/FP-12/FP-13/FP-18/FP-19 bên dưới là baseline lịch sử, không mô tả UI hiện hành; Tổng kết hiện chỉ mở từ Lịch chung và Buổi hẹn chỉ giữ tóm tắt trên màn hình. Bảng/RPC/dữ liệu Supabase cũ được giữ nguyên; liên kết thư cũ mở về Hôm nay với thông báo.**
+
 ---
 
 ## 1. Bảng ánh xạ đầy đủ điểm vào cũ → V6

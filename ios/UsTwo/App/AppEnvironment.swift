@@ -17,9 +17,6 @@ public enum MainTab: Int, Hashable, CaseIterable {
 /// Typed route registry for the available destinations + deep-linked details (U05 / B06).
 public enum UsRoute: Hashable {
     case albumAndMemoryMap       // R01
-    case journal                 // R02
-    case letters                 // R03
-    case letterDetail(UUID)      // R03 deep link target
     case milestones              // R04
     case sharedDrawing           // R06
     case duoPhoto                // R07
@@ -162,7 +159,6 @@ public final class AppEnvironment {
     public var focusedMessageId: UUID?
     public var focusedCalendarEventId: UUID?
     public var chatOpenedFromLink = false
-    public var focusedLetterId: UUID?
     public var lastSeq: Int64 = 0
     public var recentTouches: [TouchEventItem] = []
     /// Owner-only saved places used by the map and its editor; never used to label the partner.
@@ -170,7 +166,6 @@ public final class AppEnvironment {
     public var savedMomentIds: Set<UUID> = []
     public var momentReactions: [UUID: [UUID: String]] = [:]
     private var momentReactionRequestTokens: [UUID: UUID] = [:]
-    public var unreadLettersCount: Int = 0
     /// Distinguishes fully downloaded moment media from thumbnails cached with list pages.
     private var fullResolutionMediaIds: Set<UUID> = []
     @ObservationIgnored private var mediaCacheScope: MediaCacheScope?
@@ -663,13 +658,11 @@ public final class AppEnvironment {
         focusedMessageId = nil
         focusedCalendarEventId = nil
         chatOpenedFromLink = false
-        focusedLetterId = nil
         appLock.pendingDeepLink = nil
         pendingWidgetApproval = nil
         initializedPair = nil
         viewerOverrides = .default
         recentTouches = []
-        unreadLettersCount = 0
         couple?.selfConfirmed = false
         couple?.partnerConfirmed = false
         couple?.status = "disconnected"
@@ -740,7 +733,6 @@ public final class AppEnvironment {
         sharingSettings = .privacyDefault
         viewerOverrides = .default
         recentTouches = []
-        unreadLettersCount = 0
         selectedTab = .home
         pendingOpenCameraSheet = false
         syncEngine.updateActiveSenderForReconnect(nil)
@@ -750,7 +742,6 @@ public final class AppEnvironment {
         focusedMessageId = nil
         focusedCalendarEventId = nil
         chatOpenedFromLink = false
-        focusedLetterId = nil
         appLock.pendingDeepLink = nil
         pendingWidgetApproval = nil
         onboarding = nil
@@ -955,7 +946,6 @@ public final class AppEnvironment {
             async let oStatus = gateway.fetchOwnStatus(coupleId: couple.id)
             async let pStatus = gateway.fetchPartnerStatus(coupleId: couple.id)
             async let mReactions = gateway.fetchMomentReactions(coupleId: couple.id)
-            async let lettersList = gateway.fetchLetters(coupleId: couple.id)
             async let touchesList = gateway.fetchRecentTouches(coupleId: couple.id, limit: 30)
             async let calendarList = gateway.fetchCalendarEvents(coupleId: couple.id)
             async let savedPlacesList = gateway.fetchSavedPlaces(coupleId: couple.id)
@@ -966,7 +956,6 @@ public final class AppEnvironment {
             let ownStatusResult = try? await oStatus
             let fetchedStatus = try await pStatus
             let fetchedMomentReactions = (try? await mReactions) ?? [:]
-            let fetchedLetters = (try? await lettersList) ?? []
             let fetchedTouches = (try? await touchesList) ?? []
             let fetchedCalendarResult = try? await calendarList
             let fetchedPlaces = try? await savedPlacesList
@@ -1015,7 +1004,6 @@ public final class AppEnvironment {
             if !fetchedMomentReactions.isEmpty || momentReactions.isEmpty {
                 self.momentReactions = fetchedMomentReactions
             }
-            self.unreadLettersCount = fetchedLetters.filter { $0.recipientId == activeUserId && $0.openedAt == nil && $0.status != "draft" && $0.status != "cancelled" }.count
             processFetchedTouches(fetchedTouches)
             if let fetchedCalendarResult {
                 let fetchedCalendar = fetchedCalendarResult.sorted { $0.startsAt < $1.startsAt }
@@ -1626,9 +1614,10 @@ public final class AppEnvironment {
             // Older touch notifications can still open the app, but the touch UI has been removed.
             selectedTab = .home
         case .letter(let id):
-            focusedLetterId = id
-            selectedTab = .us
-            usPath = [.letterDetail(id)]
+            _ = id // Legacy notifications remain parseable; their destination has been retired.
+            usPath = []
+            selectedTab = .home
+            globalBannerMessage = "Mục Thư không còn trong ứng dụng này."
         case .dailyQuestion:
             selectedTab = .us
             usPath = [.funHub, .dailyQuestion]

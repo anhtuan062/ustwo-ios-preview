@@ -374,17 +374,6 @@ public struct NormalizedPoint: Codable, Equatable, Sendable {
     public let y: Double
 }
 
-public struct JournalEntryItem: Codable, Equatable, Sendable, Identifiable {
-    public let id: UUID
-    public let authorId: UUID
-    public var title: String
-    public var entryDate: Date
-    public var body: String
-    public var mediaId: UUID?
-    public var placeName: String?
-    public var isReference: Bool
-}
-
 public struct MemoryPinItem: Codable, Equatable, Sendable, Identifiable {
     public let id: UUID
     public var title: String
@@ -455,24 +444,6 @@ public struct AnniversaryMediaAttachmentItem: Codable, Equatable, Sendable, Iden
         self.position = position
         self.addedBy = addedBy
     }
-}
-
-public struct LetterItem: Codable, Equatable, Sendable, Identifiable {
-    public let id: UUID
-    public let senderId: UUID
-    public let recipientId: UUID
-    public let letterType: String
-    public var status: String
-    public var title: String
-    public var openWhenPrompt: String?
-    public var body: String
-    public let unlockAt: Date?
-    public let displayTimezone: String
-    public let requireBiometric: Bool
-    public let isOneTime: Bool
-    public var openedAt: Date?
-    public var voucherRedeemedAt: Date?
-    public let createdAt: Date
 }
 
 public struct DuoSessionItem: Codable, Equatable, Sendable, Identifiable {
@@ -785,10 +756,7 @@ public protocol BackendGatewayProtocol: Sendable {
     func undoDrawingStroke(strokeId: UUID) async throws
     func fetchDrawingStrokes(sessionId: UUID) async throws -> [DrawingStrokeItem]
 
-    // V1.2 Journal, Memory Map & Letters
-    func fetchJournal(coupleId: UUID) async throws -> [JournalEntryItem]
-    func saveJournalEntry(coupleId: UUID, entry: JournalEntryItem) async throws
-    func deleteJournalEntry(id: UUID) async throws
+    // V1.2 Memory Map
     func fetchMemoryPins(coupleId: UUID) async throws -> [MemoryPinItem]
     func addMemoryPin(coupleId: UUID, pin: MemoryPinItem) async throws
     func updateMemoryPin(coupleId: UUID, pin: MemoryPinItem) async throws
@@ -796,12 +764,6 @@ public protocol BackendGatewayProtocol: Sendable {
     func updateMemoryPinMedia(pinId: UUID, mediaId: UUID?) async throws
     func deleteMemoryPin(id: UUID) async throws
     func deleteMemoryPin(id: UUID, expectedRevision: Int) async throws
-    func fetchLetters(coupleId: UUID) async throws -> [LetterItem]
-    func scheduleLetter(coupleId: UUID, letter: LetterItem, saveAsDraft: Bool) async throws -> UUID
-    func cancelLetter(letterId: UUID) async throws
-    func readLetter(letterId: UUID) async throws -> LetterItem
-    func redeemVoucher(letterId: UUID) async throws
-
     // V1.3 Activities
     func fetchActiveDuoSession(coupleId: UUID) async throws -> DuoSessionItem?
     func createDuoSession(coupleId: UUID, prompt: String?) async throws -> DuoSessionItem

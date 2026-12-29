@@ -168,12 +168,6 @@ public struct UsTabView: View {
         switch route {
         case .albumAndMemoryMap:
             AlbumAndMemoryMapView()
-        case .journal:
-            JournalView()
-        case .letters:
-            LettersHubView()
-        case .letterDetail:
-            LettersHubView()
         case .milestones:
             CalendarAndListsView()
         case .sharedDrawing:
@@ -593,7 +587,7 @@ public struct SettingsHubView: View {
             }
             Button("Giữ kết nối", role: .cancel) {}
         } message: {
-            Text("Chia sẻ vị trí, tin nhắn mới, thư hẹn giờ, tiện ích và thông báo giữa hai máy sẽ dừng ngay lập tức. Dữ liệu lịch sử trên máy chủ không bị tự động xóa vĩnh viễn.")
+            Text("Chia sẻ vị trí, tin nhắn mới, tiện ích và thông báo giữa hai máy sẽ dừng ngay lập tức. Dữ liệu lịch sử trên máy chủ không bị tự động xóa vĩnh viễn.")
         }
     }
 
@@ -763,7 +757,7 @@ private struct DevicePermissionsSheet: View {
                             Divider().overlay(UsTwoPaperPalette.divider)
                             permissionRow(icon: "location", title: "Vị trí", detail: "Bản đồ hai đứa và thời tiết", status: locationLabel)
                             Divider().overlay(UsTwoPaperPalette.divider)
-                            permissionRow(icon: "photo.on.rectangle", title: "Thư viện ảnh", detail: "Chọn và lưu ảnh vào Album, Chat, Nhật ký", status: photoLabel)
+                            permissionRow(icon: "photo.on.rectangle", title: "Thư viện ảnh", detail: "Chọn và lưu ảnh vào Album, Chat, ảnh đại diện và ảnh bìa", status: photoLabel)
                             Divider().overlay(UsTwoPaperPalette.divider)
                             permissionRow(icon: "camera", title: "Máy ảnh", detail: "Chụp Khoảnh khắc và chụp ảnh trong Chat", status: avLabel(cameraStatus))
                             Divider().overlay(UsTwoPaperPalette.divider)

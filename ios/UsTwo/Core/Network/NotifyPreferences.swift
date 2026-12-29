@@ -5,7 +5,6 @@ struct NotifyPreferences: Codable, Equatable, Sendable {
     var webPushEnabled = true
     var notifyMessages = true
     var notifyMoments = true
-    var notifyLetters = true
     var notifyPlaces = true
     var notifyMilestones = true
     var notifyFun = true

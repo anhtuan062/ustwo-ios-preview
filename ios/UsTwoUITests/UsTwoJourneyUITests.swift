@@ -218,7 +218,7 @@ final class UsTwoJourneyUITests: XCTestCase {
     }
 
     @MainActor
-    func testM05UsTabFiveRowsAndSubScreens() throws {
+    func testM05UsTabThreeRowsAndSubScreens() throws {
         let app = XCUIApplication()
         app.launchArguments += ["--clean-screenshots"]
         app.launch()
@@ -228,38 +228,19 @@ final class UsTwoJourneyUITests: XCTestCase {
         tabBar.buttons["Hai đứa"].tap()
         settle(0.7)
 
-        for rowLabel in ["Album ảnh", "Nhật ký", "Thư", "Lịch chung", "Góc vui"] {
+        for rowLabel in ["Album ảnh", "Lịch chung", "Góc vui"] {
             XCTAssertTrue(
                 app.staticTexts[rowLabel].waitForExistence(timeout: 4),
-                "V6 Hai đứa row '\(rowLabel)' must be visible."
+                "Hai đứa row '\(rowLabel)' must be visible."
             )
         }
+        XCTAssertFalse(app.staticTexts["Nhật ký"].exists)
+        XCTAssertFalse(app.staticTexts["Thư"].exists)
 
         // M06 Album ảnh
         app.staticTexts["Album ảnh"].tap()
         settle(0.8)
         attachScreenshot(name: "V6-M06-Album")
-        tapBack(in: app)
-
-        // M10 Nhật ký
-        app.staticTexts["Nhật ký"].tap()
-        settle(0.8)
-        attachScreenshot(name: "V6-M10-Journal")
-        tapBack(in: app)
-
-        // M08 Thư & Editorial Letter Reader
-        app.staticTexts["Thư"].tap()
-        settle(0.8)
-        attachScreenshot(name: "V6-M08-Letters")
-        let loveLetterRow = app.staticTexts["Cảm ơn anh vì những buổi chiều thật yên"]
-        if loveLetterRow.waitForExistence(timeout: 3) {
-            loveLetterRow.tap()
-            settle(0.8)
-            attachScreenshot(name: "V6-M08-LetterReader")
-            let closeSheet = app.buttons["Đóng"]
-            if closeSheet.waitForExistence(timeout: 3) { closeSheet.tap() }
-            settle(0.4)
-        }
         tapBack(in: app)
 
         // M09 Widget Settings via gear icon

@@ -1,7 +1,7 @@
 # Quyền riêng tư, Bảo mật và Giới hạn thực tế (PRIVACY.md)
 
 ## 1. Dữ liệu lưu ở đâu?
-- **Trên máy chủ Supabase riêng của bạn:** Tài khoản A/B, trạng thái ghép đôi, phiên thiết bị, tin nhắn, khoảnh khắc, nhật ký, thư, cài đặt chia sẻ, điểm vị trí **mới nhất duy nhất** (khi bật chia sẻ, có hạn xem hữu hạn), dữ liệu Thế giới chung V2.0 và file media trong bucket riêng tư `ustwo-media`.
+- **Trên máy chủ Supabase riêng của bạn:** Tài khoản A/B, trạng thái ghép đôi, phiên thiết bị, tin nhắn, khoảnh khắc, bản ghi Nhật ký/Thư cũ (nếu có), cài đặt chia sẻ, điểm vị trí **mới nhất duy nhất** (khi bật chia sẻ, có hạn xem hữu hạn), dữ liệu Thế giới chung V2.0 và file media trong bucket riêng tư `ustwo-media`. Màn hình Nhật ký và Thư đã được gỡ khỏi ứng dụng; dữ liệu lịch sử và schema phía máy chủ chưa bị xóa.
 - **Trên iPhone cục bộ:** Token phiên trong Keychain (`ThisDeviceOnly`), hàng đợi gửi ngoại tuyến trong SwiftData, ảnh tạm được bảo vệ (`FileProtectionType.complete`) và snapshot tối thiểu cho Widget trong App Group (chỉ ở bản Full).
 
 ## 2. Cam kết bảo vệ riêng tư đã triển khai ở mã nguồn

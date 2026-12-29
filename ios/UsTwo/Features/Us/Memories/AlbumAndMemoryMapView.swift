@@ -1620,12 +1620,9 @@ private struct AlbumMomentDetailSheet: View {
     @State private var currentMomentId: UUID
     @State private var showDeleteConfirm = false
     @State private var isDeleting = false
-    @State private var isSavingToJournal = false
     @State private var isDownloadingToPhotos = false
     @State private var isPreparingShare = false
     @State private var shareActivityItems: [Any]?
-    @State private var savedJournalMomentIds: Set<UUID> = []
-    @State private var journalEntryIdByMoment: [UUID: UUID] = [:]
     @State private var actionNotice: String?
     @State private var actionError: String?
 
@@ -1792,21 +1789,6 @@ private struct AlbumMomentDetailSheet: View {
                                 .foregroundStyle(UsTwoTheme.statusDanger)
                         }
 
-                        if savedJournalMomentIds.contains(moment.id) {
-                            HStack {
-                                Text("Đã lưu vào Nhật ký chung.")
-                                    .font(.caption.weight(.medium))
-                                    .foregroundStyle(UsTwoTheme.sage)
-                                Spacer()
-                                Button("Mở Nhật ký") {
-                                    dismiss()
-                                    env.navigateToUs(.journal)
-                                }
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(UsTwoPaperPalette.wine)
-                            }
-                        }
-
                         VStack(spacing: 0) {
                             Divider().overlay(UsTwoPaperPalette.divider)
 
@@ -1833,37 +1815,6 @@ private struct AlbumMomentDetailSheet: View {
                                 .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
-
-                            Divider().overlay(UsTwoPaperPalette.divider)
-
-                            Button {
-                                Task { await saveToJournal(moment) }
-                            } label: {
-                                HStack(spacing: 14) {
-                                    Image(systemName: savedJournalMomentIds.contains(moment.id) ? "checkmark.circle" : "book.closed")
-                                        .font(.system(size: 19, weight: .regular))
-                                        .foregroundStyle(UsTwoPaperPalette.wine)
-                                        .frame(width: 26)
-                                    Text(isSavingToJournal
-                                         ? "Đang lưu vào Nhật ký…"
-                                         : (savedJournalMomentIds.contains(moment.id) ? "Đã lưu vào Nhật ký" : "Lưu vào Nhật ký"))
-                                        .font(.system(size: 16.5, weight: .medium))
-                                        .foregroundStyle(UsTwoPaperPalette.ink)
-                                    Spacer()
-                                    if isSavingToJournal {
-                                        ProgressView().tint(UsTwoPaperPalette.wine)
-                                    } else {
-                                        Image(systemName: "chevron.right")
-                                            .font(.system(size: 13.5, weight: .medium))
-                                            .foregroundStyle(UsTwoPaperPalette.secondary.opacity(0.75))
-                                    }
-                                }
-                                .padding(.vertical, 14)
-                                .frame(minHeight: 54)
-                                .contentShape(Rectangle())
-                            }
-                            .buttonStyle(.plain)
-                            .disabled(isSavingToJournal)
 
                             Divider().overlay(UsTwoPaperPalette.divider)
                         }
@@ -1982,38 +1933,6 @@ private struct AlbumMomentDetailSheet: View {
         return fmt.string(from: date)
     }
 
-    private func saveToJournal(_ moment: MomentItem) async {
-        guard !isSavingToJournal, let cid = env.couple?.id, let uid = env.activeUserId else { return }
-        if savedJournalMomentIds.contains(moment.id) {
-            dismiss()
-            env.navigateToUs(.journal)
-            return
-        }
-        isSavingToJournal = true
-        actionError = nil
-        defer { isSavingToJournal = false }
-
-        let entryId = journalEntryIdByMoment[moment.id] ?? UUID()
-        journalEntryIdByMoment[moment.id] = entryId
-        let cleanCaption = StyledCaption.parse(moment.caption)?.text
-        let entry = JournalEntryItem(
-            id: entryId,
-            authorId: uid,
-            title: (cleanCaption?.isEmpty == false) ? cleanCaption! : "Khoảnh khắc đáng nhớ",
-            entryDate: moment.createdAt,
-            body: (cleanCaption?.isEmpty == false) ? cleanCaption! : "Lưu từ Album ảnh của hai đứa.",
-            mediaId: moment.mediaId,
-            placeName: nil,
-            isReference: true
-        )
-        do {
-            try await env.gateway.saveJournalEntry(coupleId: cid, entry: entry)
-            savedJournalMomentIds.insert(moment.id)
-            UsTwoHaptics.success()
-        } catch {
-            actionError = "Chưa lưu được vào Nhật ký: \(error.localizedDescription)"
-        }
-    }
 }
 
 private struct AlbumDetailMediaPage: View {

@@ -285,13 +285,12 @@ def test_ios_swift_sources_structural_integrity_and_no_placeholders():
     us_tab_src = (ROOT / "ios" / "UsTwo" / "Features" / "Us" / "UsTabView.swift").read_text(encoding="utf-8")
     for row_title in ["Album ảnh", "Lịch chung", "Góc vui", "Cài đặt"]:
         assert f'"{row_title}"' in us_tab_src, f"Missing M05 hub label '{row_title}' in UsTabView.swift"
-    assert "NavigationLink(value: UsRoute.journal)" not in us_tab_src, "Journal row must stay out of the Hai đứa hub"
-    assert "NavigationLink(value: UsRoute.letters)" not in us_tab_src, "Letters row must stay out of the Hai đứa hub"
+
+    for retired_symbol in ["UsRoute.journal", "UsRoute.letters", "UsRoute.letterDetail", "JournalView", "LettersHubView"]:
+        assert retired_symbol not in combined_source, f"Retired Journal/Letters app route remains: {retired_symbol}"
 
     required_feature_views = [
         "AlbumAndMemoryMapView",
-        "JournalView",
-        "LettersHubView",
         "SharedDrawingView",
         "DuoPhotoView",
         "SavedPlacesView",
@@ -340,7 +339,7 @@ def test_ios_swift_sources_structural_integrity_and_no_placeholders():
     assert "quickInteractions" not in touch_route, "Removed touch notifications must not open deleted quick-touch UI"
 
     icons_root = ROOT / "ios" / "UsTwo" / "Resources" / "V6Icons.xcassets"
-    for icon_name in ["us_icon_album", "us_icon_journal", "us_icon_letters", "us_icon_calendar", "us_icon_fun"]:
+    for icon_name in ["us_icon_album", "us_icon_calendar", "us_icon_fun"]:
         png = icons_root / f"{icon_name}.imageset" / f"{icon_name}.png"
         assert png.is_file() and png.read_bytes().startswith(b"\x89PNG\r\n\x1a\n"), f"Missing bespoke V6 artwork PNG: {icon_name}"
 

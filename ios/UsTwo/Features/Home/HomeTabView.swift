@@ -2,7 +2,6 @@ import AVFoundation
 import AVKit
 import CoreFoundation
 import CoreLocation
-import CryptoKit
 import ImageIO
 import Photos
 import PhotosUI
@@ -2339,7 +2338,7 @@ public struct MomentImageView: View {
     }
 }
 
-/// Full-screen zoomable photo / native video viewer separating View vs Reply vs Save to Journal (U02 / U28 / V6-07).
+/// Full-screen zoomable photo / native video viewer separating View vs Reply vs Save to Photos (U02 / U28 / V6-07).
 public struct MomentFullScreenView: View {
     @Environment(AppEnvironment.self) private var env
     @Environment(\.dismiss) private var dismiss
@@ -2349,8 +2348,6 @@ public struct MomentFullScreenView: View {
     let navigationMoments: [MomentItem]
     let onMomentChange: ((MomentItem) -> Void)?
     @State private var activeMomentId: UUID?
-    @State private var savedToJournal = false
-    @State private var isSavingToJournal = false
     @State private var savedToPhotos = false
     @State private var isSavingToPhotos = false
     @State private var actionNotice: String?
@@ -2725,10 +2722,6 @@ public struct MomentFullScreenView: View {
                                 dismiss()
                             }
                         }
-                        viewerAction(isSavingToJournal ? "Đang lưu" : (savedToJournal ? "Đã lưu" : "Nhật ký"), icon: savedToJournal ? "checkmark" : "book") {
-                            Task { await saveAsJournal() }
-                        }
-                        .disabled(savedToJournal || isSavingToJournal)
                         viewerAction(isSavingToPhotos ? "Đang lưu" : (savedToPhotos ? "Đã lưu" : "Lưu máy"), icon: savedToPhotos ? "checkmark" : "arrow.down.to.line") {
                             Task { await saveToPhotoLibrary() }
                         }
@@ -2759,8 +2752,6 @@ public struct MomentFullScreenView: View {
             zoomScale = 1
             pinchBaseScale = 1
             zoomOffset = .zero
-            savedToJournal = false
-            isSavingToJournal = false
             savedToPhotos = false
             isSavingToPhotos = false
             showDeleteConfirm = false
@@ -2862,7 +2853,7 @@ public struct MomentFullScreenView: View {
     }
 
     private func stepMoment(direction: Int) {
-        guard !showDeleteConfirm, !isDeleting, !isSavingToJournal, !isSavingToPhotos,
+        guard !showDeleteConfirm, !isDeleting, !isSavingToPhotos,
               !navigationMoments.isEmpty,
               let index = navigationMoments.firstIndex(where: { $0.id == moment.id }) else { return }
         let next = index + direction
@@ -2933,45 +2924,9 @@ public struct MomentFullScreenView: View {
         }
     }
 
-    private func saveAsJournal() async {
-        guard !savedToJournal, !isSavingToJournal,
-              let cid = env.couple?.id, let uid = env.activeUserId else { return }
-        let targetId = moment.id
-        isSavingToJournal = true
-        defer {
-            if activeMomentId == targetId { isSavingToJournal = false }
-        }
-        let cleanCaption = StyledCaption.parse(moment.caption)?.text ?? ""
-        let entry = JournalEntryItem(
-            id: journalReferenceId(coupleId: cid, authorId: uid, momentId: moment.id), authorId: uid,
-            title: cleanCaption.isEmpty ? "Khoảnh khắc đáng nhớ" : cleanCaption,
-            entryDate: moment.createdAt, body: cleanCaption,
-            mediaId: moment.mediaId, placeName: nil, isReference: true
-        )
-        do {
-            try await env.gateway.saveJournalEntry(coupleId: cid, entry: entry)
-            if activeMomentId == targetId {
-                savedToJournal = true
-                actionNotice = "Đã lưu vào Nhật ký."
-            }
-        } catch {
-            setActionNotice("Chưa lưu được vào Nhật ký: \(error.localizedDescription)", for: targetId)
-        }
-    }
-
     private func setActionNotice(_ message: String, for targetId: UUID) {
         guard activeMomentId == targetId else { return }
         actionNotice = message
-    }
-
-    private func journalReferenceId(coupleId: UUID, authorId: UUID, momentId: UUID) -> UUID {
-        var bytes = Array(SHA256.hash(data: Data("\(coupleId.uuidString)|\(authorId.uuidString)|\(momentId.uuidString)".utf8)).prefix(16))
-        bytes[6] = (bytes[6] & 0x0F) | 0x50
-        bytes[8] = (bytes[8] & 0x3F) | 0x80
-        return UUID(uuid: (
-            bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
-            bytes[8], bytes[9], bytes[10], bytes[11], bytes[12], bytes[13], bytes[14], bytes[15]
-        ))
     }
 
     private func deleteOwnMoment() async {

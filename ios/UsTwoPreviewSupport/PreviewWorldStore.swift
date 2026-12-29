@@ -173,14 +173,12 @@ public actor PreviewWorldStore {
     public var touchPresenceExpiryByRole: [PreviewRole: Date] = [:]
 
     public var strokes: [DrawingStrokeItem] = []
-    public var journal: [JournalEntryItem] = []
     public var memoryPins: [MemoryPinItem] = []
     var memoryPinWriteReceipts: [String: (payload: String, snapshot: MemoryPinItem)] = [:]
     var memoryPinPhotoReservations: Set<UUID> = []
     var memoryPinUploadedPhotoIds: Set<UUID> = []
     var memoryPinMediaKindsById: [UUID: String] = [:]
     var anniversaryMediaRecords: [PreviewAnniversaryMediaRecord] = []
-    public var letters: [LetterItem] = []
     public var savedPlacesByRole: [PreviewRole: [SavedPlaceItem]] = [:]
     public var savedPlaces: [SavedPlaceItem] = []
     public var calendarEvents: [CalendarEventItem] = []
@@ -481,37 +479,6 @@ public actor PreviewWorldStore {
             MemoryPinItem(id: UUID(), title: "Quán cà phê góc phố cổ", note: "Buổi sáng hoa giấy nở rực", status: "visited", latitude: 21.0458, longitude: 105.8422, visitedDate: startDate, photoMediaIds: [], addressText: "Phố cổ Hà Nội", revision: 1),
             MemoryPinItem(id: UUID(), title: "Hoàng hôn Hồ Tây", note: "Chiều ngồi cạnh nhau nhìn mặt trời lặn", status: "visited", latitude: 21.0520, longitude: 105.8260, visitedDate: base.addingTimeInterval(-86400 * 14), mediaId: memoryGalleryMediaIds.first, photoMediaIds: memoryGalleryMediaIds, addressText: "Đường Thanh Niên, Tây Hồ, Hà Nội", revision: 3),
             MemoryPinItem(id: UUID(), title: "Đà Lạt kỷ niệm 1 năm", note: "Dự định tháng sau đi cùng nhau", status: "planned", latitude: 11.9404, longitude: 108.4583, visitedDate: nil, photoMediaIds: [], addressText: "Đà Lạt", revision: 1)
-        ]
-
-        // Seed 5 journal memories
-        var seededJournal: [JournalEntryItem] = []
-        let journalTitles = [
-            "Quán cũ, bàn cạnh cửa sổ",
-            "Chiều hoàng hôn bên Hồ Tây",
-            "Góc phố vàng và giàn hoa giấy",
-            "Buổi sáng cuối tuần không vội",
-            "Lần đầu gặp con mèo cam ở ngõ nhỏ"
-        ]
-        for i in 0..<journalTitles.count {
-            let author: PreviewRole = (i % 2 == 0) ? .binh : .an
-            let entryDate = base.addingTimeInterval(Double(-(i + 1)) * 86400.0 * 9.0)
-            let mediaId: UUID? = moments.indices.contains(i) ? moments[i].mediaId : nil
-            let place: String? = savedPlaces.isEmpty ? nil : savedPlaces[i % savedPlaces.count].name
-            seededJournal.append(JournalEntryItem(
-                id: UUID(), authorId: author.userId, title: journalTitles[i],
-                entryDate: entryDate,
-                body: "Hai đứa cùng đi dạo, uống cà phê sữa đá và chụp lại vài khung hình thật bình yên để cất vào UsTwo.",
-                mediaId: mediaId, placeName: place, isReference: true
-            ))
-        }
-        journal = seededJournal
-
-        // Seed 4 letters (2 unread incoming for An -> badge "2" on Tab 5 Hai đứa!)
-        letters = [
-            LetterItem(id: UUID(), senderId: PreviewRole.binh.userId, recipientId: PreviewRole.an.userId, letterType: "love_letter", status: "delivered", title: "Cảm ơn anh vì những buổi chiều thật yên", openWhenPrompt: nil, body: "Anh An ơi,\n\nCó những ngày bận rộn đến quên cả giờ ăn, nhưng chỉ cần thấy một tấm ảnh nhỏ anh gửi hay dòng tin nhắn hỏi han ngắn gọn là lòng em lại dịu xuống ngay.\n\nCảm ơn anh vì luôn kiên nhẫn và luôn chờ em ở bàn quen cạnh cửa sổ. Mình cứ đi thật chậm và thật bền bên nhau như thế này nhé.", unlockAt: nil, displayTimezone: timezone, requireBiometric: false, isOneTime: false, openedAt: nil, voucherRedeemedAt: nil, createdAt: base.addingTimeInterval(-14400)),
-            LetterItem(id: UUID(), senderId: PreviewRole.an.userId, recipientId: PreviewRole.binh.userId, letterType: "love_letter", status: "draft", title: "Nháp thư kỷ niệm 1 năm (chỉ An thấy)", openWhenPrompt: nil, body: "Bản nháp riêng của An, Bình không bao giờ thấy trước khi gửi.", unlockAt: nil, displayTimezone: timezone, requireBiometric: false, isOneTime: false, openedAt: nil, voucherRedeemedAt: nil, createdAt: base.addingTimeInterval(-3600)),
-            LetterItem(id: UUID(), senderId: PreviewRole.an.userId, recipientId: PreviewRole.binh.userId, letterType: "time_capsule", status: "scheduled", title: "Hộp thời gian mở sau 2 giờ nữa", openWhenPrompt: nil, body: "Chúc mừng em đã vượt qua tuần thi thật xuất sắc! Tua thời gian +2 giờ trong Bảng điều khiển để mở thử.", unlockAt: base.addingTimeInterval(7200), displayTimezone: timezone, requireBiometric: false, isOneTime: false, openedAt: nil, voucherRedeemedAt: nil, createdAt: base.addingTimeInterval(-1800)),
-            LetterItem(id: UUID(), senderId: PreviewRole.binh.userId, recipientId: PreviewRole.an.userId, letterType: "voucher", status: "delivered", title: "Phiếu mời 1 chầu cà phê sữa đá & bánh ngọt", openWhenPrompt: nil, body: "Đổi 1 lần duy nhất bất cứ khi nào anh thấy mệt!", unlockAt: nil, displayTimezone: timezone, requireBiometric: false, isOneTime: false, openedAt: nil, voucherRedeemedAt: nil, createdAt: base.addingTimeInterval(-86400))
         ]
 
         // Calendar, Lists & Fund

@@ -149,7 +149,6 @@ struct NotifySettingsSection: View {
         VStack(alignment: .leading, spacing: 10) {
             setting("Tin nhắn và tin thoại", key: "notify_messages", value: preferences?.notifyMessages)
             setting("Khoảnh khắc", key: "notify_moments", value: preferences?.notifyMoments)
-            setting("Thư và quà", key: "notify_letters", value: preferences?.notifyLetters)
             setting("Địa điểm quen thuộc", key: "notify_places", value: preferences?.notifyPlaces)
             setting("Lịch và kỷ niệm", key: "notify_milestones", value: preferences?.notifyMilestones)
             setting("Ảnh đôi và trò chơi", key: "notify_fun", value: preferences?.notifyFun)

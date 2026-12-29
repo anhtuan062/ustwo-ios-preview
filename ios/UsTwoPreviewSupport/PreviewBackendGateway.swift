@@ -2,7 +2,7 @@
 import Foundation
 
 /// Zero-network preview implementation of BackendGatewayProtocol backed by PreviewWorldStore (Section 2.3/2.4).
-/// Enforces offline simulation, slow network, one-time send failure, blind daily answers, future letter locking, and per-role privacy!
+/// Enforces offline simulation, slow network, one-time send failure, blind daily answers, and per-role privacy.
 public final class PreviewBackendGateway: BackendGatewayProtocol, @unchecked Sendable {
     public let store: PreviewWorldStore
 
@@ -363,12 +363,6 @@ public final class PreviewBackendGateway: BackendGatewayProtocol, @unchecked Sen
         await store.strokes
     }
 
-    public func fetchJournal(coupleId: UUID) async throws -> [JournalEntryItem] { await store.journal }
-    public func saveJournalEntry(coupleId: UUID, entry: JournalEntryItem) async throws { await store.addJournal(entry) }
-    public func deleteJournalEntry(id: UUID) async throws {
-        try await simulateNetworkChecks(isWrite: true)
-        await store.removeJournal(id: id)
-    }
     public func fetchMemoryPins(coupleId: UUID) async throws -> [MemoryPinItem] { await store.memoryPins }
     public func addMemoryPin(coupleId: UUID, pin: MemoryPinItem) async throws {
         _ = try await saveMemoryPinGallery(coupleId: coupleId, pin: pin, expectedRevision: nil, operationId: UUID())
@@ -397,27 +391,6 @@ public final class PreviewBackendGateway: BackendGatewayProtocol, @unchecked Sen
         }
         guard current.revision == expectedRevision else { throw BackendError.serverError("MEMORY_PIN_CONFLICT") }
         await store.removePin(id: id)
-    }
-
-    public func fetchLetters(coupleId: UUID) async throws -> [LetterItem] {
-        await store.visibleLettersForActiveRole()
-    }
-
-    public func scheduleLetter(coupleId: UUID, letter: LetterItem, saveAsDraft: Bool) async throws -> UUID {
-        try await simulateNetworkChecks(isWrite: true)
-        return await store.addLetter(letter, asDraft: saveAsDraft)
-    }
-
-    public func cancelLetter(letterId: UUID) async throws {
-        await store.cancelPreviewLetter(id: letterId)
-    }
-
-    public func readLetter(letterId: UUID) async throws -> LetterItem {
-        try await store.readPreviewLetter(id: letterId)
-    }
-
-    public func redeemVoucher(letterId: UUID) async throws {
-        try await store.redeemPreviewVoucher(id: letterId)
     }
 
     public func fetchActiveDuoSession(coupleId: UUID) async throws -> DuoSessionItem? {
@@ -981,14 +954,6 @@ extension PreviewWorldStore {
         }
     }
 
-    func addJournal(_ entry: JournalEntryItem) {
-        if let idx = journal.firstIndex(where: { $0.id == entry.id }) {
-            journal[idx] = entry
-        } else {
-            journal.insert(entry, at: 0)
-        }
-    }
-    func removeJournal(id: UUID) { journal.removeAll { $0.id == id } }
     func addPin(_ pin: MemoryPinItem) {
         if let idx = memoryPins.firstIndex(where: { $0.id == pin.id }) {
             memoryPins[idx] = pin
@@ -1065,47 +1030,6 @@ extension PreviewWorldStore {
             messages[idx].body = nil
             messages[idx].isPinned = false
         }
-    }
-
-    func visibleLettersForActiveRole() -> [LetterItem] {
-        let uid = activeRole.userId
-        let now = clock.now
-        // Strict server-equivalent lock: hides drafts of partner AND future letters before clock.now >= unlockAt (PV04/PV07)
-        return letters.filter { l in
-            if l.senderId == uid { return true }
-            if l.status == "draft" || l.status == "cancelled" { return false }
-            if let unlock = l.unlockAt, now < unlock { return false }
-            return true
-        }
-    }
-
-    func addLetter(_ letter: LetterItem, asDraft: Bool) -> UUID {
-        letters.insert(letter, at: 0)
-        return letter.id
-    }
-
-    func cancelPreviewLetter(id: UUID) {
-        if let idx = letters.firstIndex(where: { $0.id == id && $0.senderId == activeRole.userId }) {
-            letters[idx].status = "cancelled"
-        }
-    }
-
-    func readPreviewLetter(id: UUID) throws -> LetterItem {
-        guard let idx = letters.firstIndex(where: { $0.id == id }) else { throw BackendError.forbidden("Không tìm thấy thư.") }
-        let l = letters[idx]
-        if l.senderId != activeRole.userId {
-            if l.status == "draft" || l.status == "cancelled" { throw BackendError.forbidden("Thư không khả dụng.") }
-            if let unlock = l.unlockAt, clock.now < unlock { throw BackendError.forbidden("Chưa đến thời gian mở thư.") }
-            if l.isOneTime && l.openedAt != nil { throw BackendError.forbidden("Thư xem 1 lần đã được mở.") }
-            letters[idx].openedAt = clock.now
-        }
-        return letters[idx]
-    }
-
-    func redeemPreviewVoucher(id: UUID) throws {
-        guard let idx = letters.firstIndex(where: { $0.id == id }) else { throw BackendError.forbidden("Không tìm thấy phiếu.") }
-        if letters[idx].voucherRedeemedAt != nil { throw BackendError.forbidden("Phiếu này đã được đổi 1 lần rồi.") }
-        letters[idx].voucherRedeemedAt = clock.now
     }
 
     func addSavedPlace(_ place: SavedPlaceItem) {

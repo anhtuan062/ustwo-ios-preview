@@ -173,8 +173,6 @@ private struct PreviewControlPanelSheet: View {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 8) {
                             usRouteChip("Album", .albumAndMemoryMap)
-                            usRouteChip("Nhật ký", .journal)
-                            usRouteChip("Thư", .letters)
                             usRouteChip("Widget", .widgetAndNotify)
                             usRouteChip("Câu hỏi", .dailyQuestion)
                             usRouteChip("Trò chơi", .miniGames)

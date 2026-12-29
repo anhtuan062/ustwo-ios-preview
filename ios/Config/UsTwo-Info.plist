@@ -56,7 +56,7 @@
 	<key>NSPhotoLibraryAddUsageDescription</key>
 	<string>UsTwo chỉ lưu ảnh hoặc video tổng kết vào Thư viện ảnh khi bạn bấm lưu.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
-	<string>UsTwo cần quyền truy cập thư viện ảnh khi bạn chọn ảnh để gửi khoảnh khắc, ảnh bìa hoặc nhật ký.</string>
+	<string>UsTwo cần quyền truy cập thư viện ảnh khi bạn chọn ảnh để gửi khoảnh khắc, ảnh đại diện hoặc ảnh bìa.</string>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>location</string>
