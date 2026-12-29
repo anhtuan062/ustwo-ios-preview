@@ -2194,7 +2194,7 @@ public struct MomentFullScreenView: View {
         moment: MomentItem,
         navigationMoments: [MomentItem] = [],
         onMomentChange: ((MomentItem) -> Void)? = nil,
-        videoSession: MomentVideoPlaybackSession = MomentVideoPlaybackSession()
+        videoSession: MomentVideoPlaybackSession
     ) {
         self.moment = moment
         self.navigationMoments = navigationMoments

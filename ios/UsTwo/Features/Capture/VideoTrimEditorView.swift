@@ -383,7 +383,7 @@ public struct VideoTrimEditorView: View {
         let newPlayer = AVPlayer(playerItem: AVPlayerItem(asset: asset))
         newPlayer.isMuted = isMuted
         player = newPlayer
-        newPlayer.seek(to: CMTime(seconds: selection.startTime, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+        await newPlayer.seek(to: CMTime(seconds: selection.startTime, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
         timeObserver = newPlayer.addPeriodicTimeObserver(
             forInterval: CMTime(seconds: 0.15, preferredTimescale: 600),
             queue: .main

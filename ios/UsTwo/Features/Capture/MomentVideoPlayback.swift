@@ -319,7 +319,6 @@ public final class MomentVideoPlaybackSession: ObservableObject {
     }
 
     deinit {
-        if let timeObserver, let player { player.removeTimeObserver(timeObserver) }
         if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
         if let interruptionObserver { NotificationCenter.default.removeObserver(interruptionObserver) }
         if let tempURL { try? FileManager.default.removeItem(at: tempURL) }

@@ -1006,10 +1006,12 @@ public struct ChatTabView: View {
             }
             .sheet(isPresented: Binding(
                 get: {
-                    pendingPhotoData != nil || pendingVideoURL != nil || isProcessingChatVideo
-                        || chatMediaPreparationError != nil
+                    let shouldPresent = pendingPhotoData != nil || pendingVideoURL != nil
+                        || isProcessingChatVideo || chatMediaPreparationError != nil
 #if USTWO_PREVIEW
-                        || showPreviewMediaPicker
+                    return shouldPresent || showPreviewMediaPicker
+#else
+                    return shouldPresent
 #endif
                 },
                 set: {

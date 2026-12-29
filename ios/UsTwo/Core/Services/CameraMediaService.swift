@@ -102,7 +102,9 @@ public enum CameraMediaProcessor {
         guard let duration = try? await asset.load(.duration),
               let track = (try? await asset.loadTracks(withMediaType: .video))?.first else { return nil }
         let seconds = duration.seconds
-        return seconds.isFinite && seconds > 0 && (try? await track.load(.timeRange)) != nil ? seconds : nil
+        guard seconds.isFinite, seconds > 0 else { return nil }
+        guard (try? await track.load(.timeRange)) != nil else { return nil }
+        return seconds
     }
 
     /// Generates distinct, low-resolution timeline frames from the imported source.

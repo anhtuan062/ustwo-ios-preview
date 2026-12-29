@@ -1233,67 +1233,7 @@ public struct CaptureTabView: View {
 
                                     LazyVGrid(columns: cols, spacing: 6) {
                                         ForEach(section.moments) { item in
-                                            let isUnseen = item.senderId != env.activeUserId && !env.seenMomentIds.contains(item.id)
-                                            Button {
-                                                UsTwoHaptics.light()
-                                                env.selectedHomeMomentId = item.id
-                                                withAnimation(UsTwoTheme.quickAnimation) {
-                                                    isGridMode = false
-                                                }
-                                            } label: {
-                                                ZStack(alignment: .topTrailing) {
-                                                    MomentImageView(moment: item, contentMode: .fill, autoplayVideo: false)
-                                                        .frame(maxWidth: .infinity)
-                                                        .aspectRatio(1, contentMode: .fill)
-                                                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                                                    if item.mediaKind == "video" {
-                                                        HStack(spacing: 4) {
-                                                            Image(systemName: "video.fill")
-                                                                .font(.system(size: 9, weight: .bold))
-                                                            if let duration = item.durationSeconds {
-                                                                Text(videoDurationLabel(duration))
-                                                                    .font(.system(size: 10, weight: .semibold).monospacedDigit())
-                                                            }
-                                                        }
-                                                        .foregroundStyle(.white)
-                                                        .padding(6)
-                                                        .background(.black.opacity(0.55), in: Capsule())
-                                                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
-                                                        .padding(6)
-                                                    }
-                                                    if isUnseen {
-                                                        Circle()
-                                                            .fill(UsTwoTheme.accent)
-                                                            .frame(width: 9, height: 9)
-                                                            .overlay(Circle().stroke(.white, lineWidth: 1.5))
-                                                            .padding(6)
-                                                    }
-                                                    if item.id == env.selectedHomeMomentId {
-                                                        RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                                            .stroke(UsTwoTheme.accent, lineWidth: 2)
-                                                            .padding(1)
-                                                            .allowsHitTesting(false)
-                                                    }
-                                                }
-                                            }
-                                            .buttonStyle(.plain)
-                                            .id(item.id)
-                                            .accessibilityLabel("Khoảnh khắc, \(momentTimestamp(item.createdAt))\(isUnseen ? ", chưa xem" : "")")
-                                            .onAppear {
-                                                if filter != .mine,
-                                                   item.id == env.partnerMoments.last?.id,
-                                                   env.hasMorePartnerMoments,
-                                                   !env.isLoadingPartnerMomentsPage,
-                                                   env.partnerMomentHistoryLoadError == nil {
-                                                    Task { await env.loadMorePartnerMoments() }
-                                                }
-                                                if item.id == oldestLoadedOwnMomentId,
-                                                   env.hasMoreOwnMoments,
-                                                   !env.isLoadingOwnMomentsPage,
-                                                   env.ownMomentHistoryLoadError == nil {
-                                                    Task { await env.loadMoreOwnMoments() }
-                                                }
-                                            }
+                                            locketHistoryMomentTile(item)
                                         }
                                     }
                                 }
@@ -1355,6 +1295,69 @@ public struct CaptureTabView: View {
             // Floating Locket Capture Button over History Grid
             locketCaptureButton(size: 64)
                 .padding(.bottom, 16)
+        }
+    }
+
+    private func locketHistoryMomentTile(_ item: MomentItem) -> some View {
+        let isUnseen = item.senderId != env.activeUserId && !env.seenMomentIds.contains(item.id)
+        return Button {
+            UsTwoHaptics.light()
+            env.selectedHomeMomentId = item.id
+            withAnimation(UsTwoTheme.quickAnimation) { isGridMode = false }
+        } label: {
+            ZStack(alignment: .topTrailing) {
+                MomentImageView(moment: item, contentMode: .fill, autoplayVideo: false)
+                    .frame(maxWidth: .infinity)
+                    .aspectRatio(1, contentMode: .fill)
+                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+
+                if item.mediaKind == "video" {
+                    HStack(spacing: 4) {
+                        Image(systemName: "video.fill")
+                            .font(.system(size: 9, weight: .bold))
+                        if let duration = item.durationSeconds {
+                            Text(videoDurationLabel(duration))
+                                .font(.system(size: 10, weight: .semibold).monospacedDigit())
+                        }
+                    }
+                    .foregroundStyle(.white)
+                    .padding(6)
+                    .background(.black.opacity(0.55), in: Capsule())
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+                    .padding(6)
+                }
+                if isUnseen {
+                    Circle()
+                        .fill(UsTwoTheme.accent)
+                        .frame(width: 9, height: 9)
+                        .overlay(Circle().stroke(.white, lineWidth: 1.5))
+                        .padding(6)
+                }
+                if item.id == env.selectedHomeMomentId {
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .stroke(UsTwoTheme.accent, lineWidth: 2)
+                        .padding(1)
+                        .allowsHitTesting(false)
+                }
+            }
+        }
+        .buttonStyle(.plain)
+        .id(item.id)
+        .accessibilityLabel("Khoảnh khắc, \(momentTimestamp(item.createdAt))\(isUnseen ? ", chưa xem" : "")")
+        .onAppear {
+            if filter != .mine,
+               item.id == env.partnerMoments.last?.id,
+               env.hasMorePartnerMoments,
+               !env.isLoadingPartnerMomentsPage,
+               env.partnerMomentHistoryLoadError == nil {
+                Task { await env.loadMorePartnerMoments() }
+            }
+            if item.id == oldestLoadedOwnMomentId,
+               env.hasMoreOwnMoments,
+               !env.isLoadingOwnMomentsPage,
+               env.ownMomentHistoryLoadError == nil {
+                Task { await env.loadMoreOwnMoments() }
+            }
         }
     }
 
