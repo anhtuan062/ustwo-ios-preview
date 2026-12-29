@@ -44,6 +44,11 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
 
     private func mapError(_ error: Error) -> BackendError {
         let desc = error.localizedDescription
+        let normalizedDescription = desc.lowercased()
+        if normalizedDescription.contains("onboarding_snapshot")
+            && (normalizedDescription.contains("pgrst202") || normalizedDescription.contains("could not find the function") || normalizedDescription.contains("schema cache")) {
+            return .serverError("Supabase chưa nhận diện RPC đăng nhập onboarding. Hãy áp dụng migration 20261229000004_private_auth_onboarding.sql và nạp lại schema PostgREST rồi thử lại.")
+        }
         if desc.contains("ACTIVE_DEVICE_SESSION_REQUIRED") || desc.contains("device_session") {
             return .deviceRevoked
         }

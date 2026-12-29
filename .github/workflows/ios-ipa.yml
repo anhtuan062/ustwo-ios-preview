@@ -94,6 +94,17 @@ jobs:
           swift --version
           xcodebuild -showsdks | grep -E "iphoneos|iphonesimulator" || true
 
+      - name: Check embedded Supabase configuration
+        env:
+          USTWO_SUPABASE_URL: ${{ secrets.USTWO_SUPABASE_URL }}
+          USTWO_SUPABASE_PUBLISHABLE_KEY: ${{ secrets.USTWO_SUPABASE_PUBLISHABLE_KEY }}
+        run: |
+          if [[ -z "$USTWO_SUPABASE_URL" || -z "$USTWO_SUPABASE_PUBLISHABLE_KEY" || "$USTWO_SUPABASE_URL" == *127.0.0.1* || "$USTWO_SUPABASE_URL" == *localhost* ]]; then
+            echo "::warning::IPA will need the Supabase Project URL and Publishable/anon key entered in the on-device server settings before login."
+            echo "### Supabase runtime setup required" >> "$GITHUB_STEP_SUMMARY"
+            echo "This IPA has no production Supabase configuration embedded; set the Project URL and Publishable/anon key in UsTwo before signing in." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
       - name: Install XcodeGen
         run: brew install xcodegen
 
