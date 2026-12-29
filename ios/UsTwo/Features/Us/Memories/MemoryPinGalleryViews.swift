@@ -877,7 +877,7 @@ private struct MemoryPinSelectPhotosSheet: View {
             if let index = draft.photos.firstIndex(where: { $0.mediaId == mediaId }) {
                 if !originalPhotoIDs.contains(mediaId) { draft.photos.remove(at: index) }
             } else if draft.photos.count < 10 {
-                draft.photos.append(PinDraftPhoto(mediaId: mediaId, mediaKind: moment.mediaKind))
+                draft.photos.append(PinDraftPhoto(mediaId: mediaId, mediaKind: moment.mediaKind ?? (moment.isVideoMedia ? "video" : "photo")))
             }
         } label: {
             MomentImageView(moment: moment, contentMode: .fill, autoplayVideo: false)
@@ -1362,62 +1362,97 @@ struct MemoryPinDetailSheet: View {
             || draft.photos.contains { photo in pin.mediaKind(for: photo.mediaId ?? UUID()) != photo.mediaKind }
     }
 
+    private var sheetRouteBinding: Binding<PinGalleryRoute?> {
+        Binding(
+            get: { route.flatMap { $0.isViewer ? nil : $0 } },
+            set: { if $0 == nil && route?.isViewer == false { route = nil } }
+        )
+    }
+
+    private var viewerRouteBinding: Binding<PinGalleryRoute?> {
+        Binding(
+            get: { route.flatMap { $0.isViewer ? $0 : nil } },
+            set: { if $0 == nil && route?.isViewer == true { route = nil } }
+        )
+    }
+
+    private var checkpointTaskId: String {
+        "\(env.activeUserId?.uuidString ?? "")-\(env.couple?.id.uuidString ?? "")-\(pin.id.uuidString)"
+    }
+
+    private func handlePinRevisionChange() {
+        guard !isEditing, route == nil || route?.isViewer == true else { return }
+        let previouslySelected = selectedPhotoId
+        draft = PinEditDraft(pin: pin)
+        selectedPhotoId = previouslySelected.flatMap { oldId in draft.photos.first(where: { $0.id == oldId })?.id }
+            ?? draft.photos.first?.id
+        if draft.photos.isEmpty, route?.isViewer == true { route = nil }
+        displayedData = nil
+        displayedPhotoId = nil
+    }
+
+    private func loadPendingCheckpointIfNeeded() {
+        guard let userId = env.activeUserId, let coupleId = env.couple?.id, let checkpointKey,
+              let checkpoint = PinDraftCheckpointStore.load(key: checkpointKey, userId: userId, coupleId: coupleId, from: env.secureStore),
+              checkpoint.pin.id == pin.id else { return }
+        pendingCheckpoint = checkpoint
+        showRestoreCheckpoint = true
+    }
+
+    private func detailViewerCoverContent(_ active: PinGalleryRoute) -> some View {
+        Group {
+            if case .viewer(let id) = active {
+                MemoryPinPhotoViewer(
+                    draft: $draft,
+                    photoId: Binding(get: { selectedPhotoId ?? id }, set: { selectedPhotoId = $0 }),
+                    canEdit: true
+                )
+            }
+        }
+    }
+
+    private var detailMainView: some View {
+        ZStack {
+            UsTwoPaperPalette.background.ignoresSafeArea()
+            detailScrollContent
+        }
+        .navigationTitle(isEditing ? "Sửa địa điểm" : "Địa điểm kỷ niệm")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar { detailToolbarContent }
+        .confirmationDialog("Gỡ \(draft.pin.title) khỏi bản đồ?", isPresented: $showDeleteConfirm, titleVisibility: .visible) {
+            Button("Gỡ địa điểm", role: .destructive) { Task { await deletePin() } }
+            Button("Hủy", role: .cancel) {}
+        } message: {
+            Text("Media gốc trong Album và thư viện iPhone vẫn được giữ lại.")
+        }
+        .sheet(item: sheetRouteBinding) { active in
+            detailSheetContent(active)
+        }
+        .fullScreenCover(item: viewerRouteBinding) { active in
+            detailViewerCoverContent(active)
+        }
+    }
+
     var body: some View {
         NavigationStack {
-            ZStack {
-                UsTwoPaperPalette.background.ignoresSafeArea()
-                detailScrollContent
-            }
-            .navigationTitle(isEditing ? "Sửa địa điểm" : "Địa điểm kỷ niệm")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar { detailToolbarContent }
-            .confirmationDialog("Gỡ \(draft.pin.title) khỏi bản đồ?", isPresented: $showDeleteConfirm, titleVisibility: .visible) {
-                Button("Gỡ địa điểm", role: .destructive) { Task { await deletePin() } }
-                Button("Hủy", role: .cancel) {}
-            } message: {
-                Text("Media gốc trong Album và thư viện iPhone vẫn được giữ lại.")
-            }
-            .sheet(item: Binding(
-                get: { route.flatMap { $0.isViewer ? nil : $0 } },
-                set: { if $0 == nil && route?.isViewer == false { route = nil } }
-            )) { active in
-                detailSheetContent(active)
-            }
-            .fullScreenCover(item: Binding(
-                get: { route.flatMap { $0.isViewer ? $0 : nil } },
-                set: { if $0 == nil && route?.isViewer == true { route = nil } }
-            )) { active in
-                if case .viewer(let id) = active {
-                    MemoryPinPhotoViewer(draft: $draft, photoId: Binding(get: { selectedPhotoId ?? id }, set: { selectedPhotoId = $0 }), canEdit: true)
+            detailMainView
+                .task(id: currentPhoto?.id) {
+                    if let currentPhoto { await loadPhoto(currentPhoto) }
                 }
-            }
-            .task(id: currentPhoto?.id) { if let currentPhoto { await loadPhoto(currentPhoto) } }
-            .task(id: "\(env.activeUserId?.uuidString ?? "")-\(env.couple?.id.uuidString ?? "")-\(pin.id.uuidString)") {
-                guard let userId = env.activeUserId, let coupleId = env.couple?.id, let checkpointKey,
-                      let checkpoint = PinDraftCheckpointStore.load(key: checkpointKey, userId: userId, coupleId: coupleId, from: env.secureStore),
-                      checkpoint.pin.id == pin.id else { return }
-                pendingCheckpoint = checkpoint
-                showRestoreCheckpoint = true
-            }
-            .onChange(of: draft.pin) { _, _ in scheduleCheckpointPersistence() }
-            .onChange(of: draft.photos.map(\.id)) { _, _ in scheduleCheckpointPersistence() }
-            .onChange(of: draft.selectedMediaIds) { _, _ in scheduleCheckpointPersistence() }
-            .onChange(of: pin.revision) { _, _ in
-                guard !isEditing, route == nil || route?.isViewer == true else { return }
-                let previouslySelected = selectedPhotoId
-                draft = PinEditDraft(pin: pin)
-                selectedPhotoId = previouslySelected.flatMap { oldId in draft.photos.first(where: { $0.id == oldId })?.id }
-                    ?? draft.photos.first?.id
-                if draft.photos.isEmpty, route?.isViewer == true { route = nil }
-                displayedData = nil; displayedPhotoId = nil
-            }
-            .alert("Có bản nháp chưa lưu", isPresented: $showRestoreCheckpoint) {
-                Button("Khôi phục bản nháp") { restoreCheckpoint() }
-                Button("Bỏ bản nháp", role: .destructive) { clearCheckpoint(); pendingCheckpoint = nil }
-            } message: {
-                Text("Bản nháp chỉ lưu trên thiết bị này. Ảnh iPhone chưa tải lên cần được chọn lại; ảnh đã tải lên sẽ được giữ trong bản nháp.")
-            }
-            .interactiveDismissDisabled(isDeleting)
+                .task(id: checkpointTaskId) {
+                    loadPendingCheckpointIfNeeded()
+                }
+                .onChange(of: draft.pin) { _, _ in scheduleCheckpointPersistence() }
+                .onChange(of: draft.photos.map(\.id)) { _, _ in scheduleCheckpointPersistence() }
+                .onChange(of: draft.selectedMediaIds) { _, _ in scheduleCheckpointPersistence() }
+                .onChange(of: pin.revision) { _, _ in handlePinRevisionChange() }
+                .alert("Có bản nháp chưa lưu", isPresented: $showRestoreCheckpoint) {
+                    Button("Khôi phục bản nháp") { restoreCheckpoint() }
+                    Button("Bỏ bản nháp", role: .destructive) { clearCheckpoint(); pendingCheckpoint = nil }
+                } message: {
+                    Text("Bản nháp chỉ lưu trên thiết bị này. Ảnh iPhone chưa tải lên cần được chọn lại; ảnh đã tải lên sẽ được giữ trong bản nháp.")
+                }
+                .interactiveDismissDisabled(isDeleting)
         }
         .preferredColorScheme(.light)
     }
