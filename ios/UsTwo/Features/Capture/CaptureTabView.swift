@@ -1285,16 +1285,15 @@ public struct CaptureTabView: View {
                     .refreshable { await env.refreshDelta() }
                 }
             }
-            .task(id: filter) {
-                guard filter != .partner,
-                      !filteredMoments.contains(where: { $0.senderId == env.activeUserId }),
-                      env.hasMoreOwnMoments else { return }
-                await env.loadMoreOwnMoments()
-            }
-
             // Floating Locket Capture Button over History Grid
             locketCaptureButton(size: 64)
                 .padding(.bottom, 16)
+        }
+        .task(id: filter) {
+            guard filter != .partner,
+                  !filteredMoments.contains(where: { $0.senderId == env.activeUserId }),
+                  env.hasMoreOwnMoments else { return }
+            await env.loadMoreOwnMoments()
         }
     }
 
