@@ -2987,7 +2987,7 @@ struct HomeCalendarEventDetailSheet: View {
 
     var body: some View {
         NavigationStack {
-            ScrollView {
+            ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 18) {
                     Text(title)
                         .font(UsTwoTheme.editorialTitle(28))
@@ -3012,24 +3012,30 @@ struct HomeCalendarEventDetailSheet: View {
                                 .foregroundStyle(UsTwoTheme.textSecondary)
                         }
                         if let place = placeName?.trimmingCharacters(in: .whitespacesAndNewlines), !place.isEmpty {
-                            var webDirectionsComponents = URLComponents(string: "https://www.google.com/maps/dir/")
-                            webDirectionsComponents?.queryItems = [
-                                URLQueryItem(name: "api", value: "1"),
-                                URLQueryItem(name: "destination", value: place),
-                                URLQueryItem(name: "travelmode", value: "driving")
-                            ]
-                            var appDirectionsComponents = URLComponents(string: "comgooglemaps://")
-                            appDirectionsComponents?.queryItems = [
-                                URLQueryItem(name: "daddr", value: place),
-                                URLQueryItem(name: "directionsmode", value: "driving")
-                            ]
+                            let mapsURL: URL? = {
+                                var components = URLComponents(string: "https://www.google.com/maps/dir/")
+                                components?.queryItems = [
+                                    URLQueryItem(name: "api", value: "1"),
+                                    URLQueryItem(name: "destination", value: place),
+                                    URLQueryItem(name: "travelmode", value: "driving")
+                                ]
+                                return components?.url
+                            }()
+                            let appURL: URL? = {
+                                var components = URLComponents(string: "comgooglemaps://")
+                                components?.queryItems = [
+                                    URLQueryItem(name: "daddr", value: place),
+                                    URLQueryItem(name: "directionsmode", value: "driving")
+                                ]
+                                return components?.url
+                            }()
                             HStack(alignment: .top, spacing: 8) {
                                 Label(place, systemImage: "mappin.and.ellipse")
                                     .fixedSize(horizontal: false, vertical: true)
                                 Spacer(minLength: 6)
-                                if let mapsURL = webDirectionsComponents?.url {
+                                if let mapsURL {
                                     Button {
-                                        if let appURL = appDirectionsComponents?.url,
+                                        if let appURL,
                                            UIApplication.shared.canOpenURL(appURL) {
                                             UIApplication.shared.open(appURL)
                                         } else {
