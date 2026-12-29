@@ -200,37 +200,60 @@ public struct VietnamWebMapView: UIViewRepresentable {
             ownAvatarChanged: ownAvatarChanged,
             partnerAvatarChanged: partnerAvatarChanged
         )
-        context.coordinator.hasAvatarSnapshot = true
-        context.coordinator.lastOwnPinPresent = ownPin != nil
-        context.coordinator.lastPartnerPinPresent = partnerPin != nil
-        context.coordinator.lastOwnAvatar = ownPin?.avatarBase64
-        context.coordinator.lastPartnerAvatar = partnerPin?.avatarBase64
-        context.coordinator.lastRecenterToken = recenterToken
         let js = "window.ustwoRender && window.ustwoRender(\(payload));"
+        let snapshot = Coordinator.DeliveredSnapshot(
+            ownPinPresent: ownPin != nil,
+            partnerPinPresent: partnerPin != nil,
+            ownAvatar: ownPin?.avatarBase64,
+            partnerAvatar: partnerPin?.avatarBase64,
+            recenterToken: recenterToken
+        )
         if payload != context.coordinator.lastPayload {
             context.coordinator.lastPayload = payload
             context.coordinator.pendingScript = js
+            context.coordinator.pendingSnapshot = snapshot
         }
 
         if context.coordinator.isReady, let pending = context.coordinator.pendingScript {
             webView.evaluateJavaScript(pending, completionHandler: nil)
+            context.coordinator.commitPendingSnapshot()
             context.coordinator.pendingScript = nil
         }
     }
 
     public final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
+        struct DeliveredSnapshot {
+            let ownPinPresent: Bool
+            let partnerPinPresent: Bool
+            let ownAvatar: String?
+            let partnerAvatar: String?
+            let recenterToken: Int
+        }
+
         var isReady = false
         var loadedKey = ""
         var lastRecenterToken = -1
         var lastReloadToken = -1
         var lastPayload: String?
         var pendingScript: String?
+        var pendingSnapshot: DeliveredSnapshot?
         var hasAvatarSnapshot = false
         var lastOwnPinPresent = false
         var lastPartnerPinPresent = false
         var lastOwnAvatar: String?
         var lastPartnerAvatar: String?
         var didAutoRecoverAfterTermination = false
+
+        func commitPendingSnapshot() {
+            guard let snap = pendingSnapshot else { return }
+            hasAvatarSnapshot = true
+            lastOwnPinPresent = snap.ownPinPresent
+            lastPartnerPinPresent = snap.partnerPinPresent
+            lastOwnAvatar = snap.ownAvatar
+            lastPartnerAvatar = snap.partnerAvatar
+            lastRecenterToken = snap.recenterToken
+            pendingSnapshot = nil
+        }
         var lastCameraSnapshot: [String: Double]?
         var hasUserInteractedWithMap = false
         var onPinSelected: ((FocusTarget) -> Void)?
@@ -269,6 +292,7 @@ public struct VietnamWebMapView: UIViewRepresentable {
             case "rendererError":
                 DispatchQueue.main.async { self.onRendererUnavailable?(true) }
             case "ready":
+                didAutoRecoverAfterTermination = false
                 DispatchQueue.main.async { self.onRendererUnavailable?(false) }
             case "camera":
                 guard let latitude = payload["latitude"] as? Double,
@@ -285,9 +309,9 @@ public struct VietnamWebMapView: UIViewRepresentable {
 
         public func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             isReady = true
-            onRendererUnavailable?(false)
             if let js = pendingScript {
                 webView.evaluateJavaScript(js, completionHandler: nil)
+                commitPendingSnapshot()
                 pendingScript = nil
             }
         }
@@ -706,19 +730,19 @@ public struct VietnamWebMapView: UIViewRepresentable {
           <style>
             html,body,#map { margin:0; padding:0; width:100%; height:100%; background:#f5f2ed; font-family:-apple-system,BlinkMacSystemFont,sans-serif; }
             .leaflet-control-attribution { font-size:9px !important; opacity:0.65; }
-            .pin-root { position:relative; width:116px; height:88px; pointer-events:auto; }
-            .pin-wrap { position:absolute; left:58px; bottom:0; display:flex; flex-direction:column; align-items:center; transform:translateX(calc(-50% + var(--shift))); }
+            .pin-root { position:relative; width:176px; height:88px; pointer-events:auto; }
+            .pin-wrap { position:absolute; left:88px; bottom:0; display:flex; flex-direction:column; align-items:center; transform:translateX(calc(-50% + var(--shift))); }
             .pin-avatar { width:50px; height:50px; border-radius:50%; border:3px solid #fff; box-shadow:0 4px 12px rgba(0,0,0,0.22); background:#F9E9ED; color:#800F2F; font-weight:700; font-size:18px; display:flex; align-items:center; justify-content:center; overflow:hidden; box-sizing:border-box; }
             .pin-avatar.selected { width:56px; height:56px; border-color:#800F2F !important; }
             .pin-avatar img { width:100%; height:100%; object-fit:cover; }
             .pin-tip { width:0; height:0; border-left:6px solid transparent; border-right:6px solid transparent; border-top:8px solid #fff; margin-top:-1px; }
-            .pin-label { margin-top:2px; max-width:112px; overflow:hidden; text-overflow:ellipsis; background:rgba(255,252,250,0.98); color:#211B1D; border:1px solid rgba(33,27,29,0.12); border-radius:999px; padding:3px 8px; font-size:11.5px; font-weight:600; white-space:nowrap; box-shadow:0 2px 6px rgba(0,0,0,0.10); }
+            .pin-label { margin-top:2px; max-width:170px; overflow:hidden; text-overflow:ellipsis; background:rgba(255,252,250,0.98); color:#211B1D; border:1px solid rgba(33,27,29,0.12); border-radius:999px; padding:3px 9px; font-size:11.5px; font-weight:600; white-space:nowrap; box-shadow:0 2px 6px rgba(0,0,0,0.10); }
             .pin-leader { position:absolute; bottom:3px; height:1.5px; background:rgba(255,255,255,0.95); box-shadow:0 0 1px rgba(33,27,29,0.35); pointer-events:none; }
             .place-pill { display:inline-flex; align-items:center; gap:4px; background:rgba(255,255,255,0.95); color:#301A16; border:1.5px solid #800F2F; border-radius:999px; padding:3px 8px; font-size:10.5px; font-weight:700; white-space:nowrap; box-shadow:0 2px 8px rgba(0,0,0,0.14); transform:translate(-50%,-50%); }
             .place-dot { width:7px; height:7px; border-radius:50%; background:#800F2F; display:inline-block; }
-            .place-marker { display:flex; flex-direction:column; align-items:center; pointer-events:auto; transform:translate(-50%,-50%); }
-            .place-marker-disc { width:34px; height:34px; display:flex; align-items:center; justify-content:center; color:#800F2F; border:1.4px solid rgba(128,15,47,0.72); border-radius:50%; background:rgba(255,252,250,0.98); box-shadow:0 2px 7px rgba(0,0,0,0.16); box-sizing:border-box; }
-            .place-marker.selected .place-marker-disc { width:39px; height:39px; border-width:2px; }
+            .place-marker { width:44px; display:flex; flex-direction:column; align-items:center; pointer-events:auto; }
+            .place-marker-disc { width:34px; height:34px; margin-top:5px; display:flex; align-items:center; justify-content:center; color:#800F2F; border:1.4px solid rgba(128,15,47,0.72); border-radius:50%; background:rgba(255,252,250,0.98); box-shadow:0 2px 7px rgba(0,0,0,0.16); box-sizing:border-box; }
+            .place-marker.selected .place-marker-disc { width:39px; height:39px; margin-top:2.5px; border-width:2px; }
             .place-marker-disc svg { width:20px; height:20px; fill:none; stroke:#800F2F; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
             .place-name { max-width:140px; margin-top:2px; padding:2px 7px; border-radius:99px; color:#211B1D; background:rgba(255,252,250,0.96); border:1px solid rgba(128,15,47,0.25); font-size:10px; font-weight:600; line-height:1.25; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; box-shadow:0 1px 4px rgba(0,0,0,0.12); }
             .vn-island-tag { display:inline-flex; align-items:center; gap:5px; background:rgba(255,255,255,0.94); color:#8B1125; border:1px solid rgba(139,17,37,0.35); border-radius:999px; padding:3px 9px; font-size:11px; font-weight:700; white-space:nowrap; box-shadow:0 2px 6px rgba(0,0,0,0.12); transform:translate(-50%,-50%); }
@@ -729,6 +753,11 @@ public struct VietnamWebMapView: UIViewRepresentable {
           <div id="map"></div>
           <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" onerror="window.webkit.messageHandlers.ustwoMap.postMessage({type:'rendererError'})"></script>
           <script>
+            (function() {
+            if (typeof L === 'undefined') {
+              try { window.webkit.messageHandlers.ustwoMap.postMessage({ type: 'rendererError' }); } catch (_) {}
+              return;
+            }
             const map = L.map('map', { zoomControl: false, attributionControl: true }).setView([14.0583, 108.2772], 6);
 
             const streetLayer = L.tileLayer(
@@ -821,13 +850,13 @@ public struct VietnamWebMapView: UIViewRepresentable {
                 ? '<img src="data:image/jpeg;base64,' + person.avatar + '" />'
                 : escapeHTML((person.initials || '?').slice(0, 1));
               const label = escapeHTML(person.label || '');
-              const start = Math.min(58, 58 + shiftPx);
+              const start = Math.min(88, 88 + shiftPx);
               const leader = shiftPx ? '<span class="pin-leader" style="left:' + start + 'px;width:' + Math.abs(shiftPx) + 'px;"></span>' : '';
               const selected = person.selected ? ' selected' : '';
               const html = '<div class="pin-root">' + leader +
                 '<div class="pin-wrap" style="--shift:' + shiftPx + 'px;"><div class="pin-avatar' + selected + '">' + inner +
                 '</div><div class="pin-tip"></div><div class="pin-label">' + label + '</div></div></div>';
-              return L.divIcon({ className: '', html: html, iconSize: [116, 88], iconAnchor: [58, 88] });
+              return L.divIcon({ className: '', html: html, iconSize: [176, 88], iconAnchor: [88, 88] });
             }
             function setPerson(target, person, shiftPx) {
               let marker = personMarkers[target];
@@ -896,7 +925,7 @@ public struct VietnamWebMapView: UIViewRepresentable {
                 const radius = Number.isFinite(Number(place.radius)) && Number(place.radius) > 0 ? Number(place.radius) : 150;
                 let layer = placeLayers.get(id);
                 if (!layer) {
-                  const icon = L.divIcon({ className: '', html: placeMarkerMarkup(place.symbol, !!place.selected, place.name), iconSize: [44, 48], iconAnchor: [22, 24] });
+                  const icon = L.divIcon({ className: '', html: placeMarkerMarkup(place.symbol, !!place.selected, place.name), iconSize: [44, 44], iconAnchor: [22, 22] });
                   layer = {
                     circle: null,
                     marker: L.marker([place.lat, place.lng], { icon: icon, interactive: true, bubblingMouseEvents: false, zIndexOffset: place.selected ? 180 : 120 }).addTo(map),
@@ -906,7 +935,7 @@ public struct VietnamWebMapView: UIViewRepresentable {
                   placeLayers.set(id, layer);
                 }
                 if (layer.signature !== signature) {
-                  const icon = L.divIcon({ className: '', html: placeMarkerMarkup(place.symbol, !!place.selected, place.name), iconSize: [44, 48], iconAnchor: [22, 24] });
+                  const icon = L.divIcon({ className: '', html: placeMarkerMarkup(place.symbol, !!place.selected, place.name), iconSize: [44, 44], iconAnchor: [22, 22] });
                   layer.marker.setLatLng([place.lat, place.lng]);
                   layer.marker.setIcon(icon);
                   layer.marker.setZIndexOffset(place.selected ? 180 : 120);
@@ -974,6 +1003,7 @@ public struct VietnamWebMapView: UIViewRepresentable {
               notify('camera', { latitude: center.lat, longitude: center.lng, zoom: map.getZoom() });
             });
             notify('ready');
+            })();
           </script>
         </body>
         </html>

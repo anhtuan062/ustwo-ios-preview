@@ -384,14 +384,18 @@ public final class SyncEngine {
                         guard CameraMediaProcessor.isMP4VideoData(data) else {
                             throw BackendError.serverError("Tệp video trong hàng đợi bị lỗi. Hãy chọn lại video.")
                         }
-                        compactThumb = CameraMediaProcessor.extractVideoThumbnailData(fromMP4Data: data, maxDimension: 720)
+                        compactThumb = CameraMediaProcessor.extractVideoThumbnailData(
+                            fromMP4Data: data,
+                            maxDimension: item.itemKind == "moment" ? 1080 : 1440,
+                            preserveAspectRatio: item.itemKind != "moment"
+                        )
                     } else if item.itemKind == "moment" {
-                        guard let processed = CameraMediaProcessor.sanitizeAndCompress(imageData: data, maxDimension: 420, quality: 0.72) else {
+                        guard let processed = CameraMediaProcessor.sanitizeAndCompress(imageData: data, maxDimension: 720, quality: 0.86) else {
                             throw BackendError.serverError("Tệp ảnh trong hàng đợi bị lỗi. Hãy chọn lại ảnh.")
                         }
                         compactThumb = processed.thumbnailJpegData
                     } else {
-                        compactThumb = CameraMediaProcessor.sanitizeAndCompress(imageData: data, maxDimension: 420, quality: 0.72)?.thumbnailJpegData ?? data
+                        compactThumb = CameraMediaProcessor.sanitizeAndCompress(imageData: data, maxDimension: 720, quality: 0.86)?.thumbnailJpegData ?? data
                     }
                     let durationSeconds: Double?
                     if isVoice {

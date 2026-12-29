@@ -1,113 +1,206 @@
 import SwiftUI
 
-/// U51 — Quyền riêng tư, Khóa ứng dụng & Thiết bị
-/// - Split clearly into 3 human-readable groups: "<Partner> có thể thấy", "Khóa ứng dụng", "Thiết bị & Kết nối".
-/// - Inline live location status with one-tap "Dừng ngay" when sharing.
-/// - Honest pending/retry error handling when saving privacy changes fails.
+/// S10 — Quyền riêng tư & Khóa ứng dụng
+/// - Biên nhận Đã xem và Phần trăm pin/đang sạc đồng bộ độc lập kèm hoàn tác khi lỗi máy chủ.
+/// - Tắt khóa ứng dụng yêu cầu xác thực Face ID / Touch ID / mật mã thật.
+/// - Không còn tùy chọn Phòng chung / Thú cưng hay hộp thoại đăng xuất trùng lặp (hợp nhất về S06/S07).
 public struct PrivacySettingsView: View {
     @Environment(AppEnvironment.self) private var env
-    @State private var showDisconnectConfirm = false
-    @State private var showSignOutConfirm = false
     @State private var syncError: String?
+    @State private var isSavingSharing = false
+    @State private var isUpdatingLock = false
 
     public var body: some View {
-        @Bindable var bindableEnv = env
         let partner = env.partnerDisplayLabel
 
         ZStack {
-            UsTwoTheme.background.ignoresSafeArea()
+            UsTwoPaperPalette.background.ignoresSafeArea()
 
-            Form {
-                if let syncError {
-                    Section {
-                        HStack {
-                            Text(syncError)
-                                .font(.caption)
+            ScrollView(showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 24) {
+                    if let syncError {
+                        HStack(spacing: 10) {
+                            Image(systemName: "exclamationmark.triangle.fill")
                                 .foregroundStyle(UsTwoTheme.statusDanger)
-                            Spacer()
+                            Text(syncError)
+                                .font(.footnote)
+                                .foregroundStyle(UsTwoTheme.statusDanger)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Spacer(minLength: 6)
                             Button("Thử lại") {
-                                Task { await persistSharingSettings(env.sharingSettings) }
+                                Task { await retrySharingSync() }
                             }
                             .font(.caption.weight(.semibold))
-                            .foregroundStyle(UsTwoTheme.accent)
+                            .foregroundStyle(UsTwoPaperPalette.wine)
                         }
+                        .padding(12)
+                        .background(UsTwoPaperPalette.controlSurface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                     }
-                }
 
-                // Group 1: Streamlined partner visibility (removed duplicates already in Widget & Notify)
-                Section("\(partner) có thể thấy") {
-                    Toggle("Trạng thái Đã xem tin nhắn", isOn: $bindableEnv.sharingSettings.shareReadReceipts)
-                        .tint(UsTwoTheme.accent)
-                    Toggle("Phần trăm pin & đang sạc", isOn: Binding(
-                        get: { env.sharingSettings.shareBattery },
-                        set: { enabled in
-                            env.sharingSettings.shareBattery = enabled
-                            env.sharingSettings.shareCharging = enabled
+                    if let lockError = env.appLock.lastAuthError {
+                        HStack(spacing: 10) {
+                            Image(systemName: "lock.slash")
+                                .foregroundStyle(UsTwoTheme.statusDanger)
+                            Text(lockError)
+                                .font(.footnote)
+                                .foregroundStyle(UsTwoTheme.statusDanger)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Spacer()
                         }
-                    ))
-                    .tint(UsTwoTheme.accent)
-                    Toggle("Ẩn góc Phòng chung & Thú cưng", isOn: $bindableEnv.viewerOverrides.hideV2World)
-                        .tint(UsTwoTheme.accent)
-                }
-                .onChange(of: env.sharingSettings) { _, updated in
-                    Task { await persistSharingSettings(updated) }
-                }
-                .onChange(of: env.viewerOverrides.hideV2World) { _, _ in
-                    if let cid = env.couple?.id {
-                        Task {
-                            do {
-                                try await env.gateway.saveViewerOverrides(coupleId: cid, overrides: env.viewerOverrides)
-                                syncError = nil
-                            } catch {
-                                syncError = "Chưa lưu tùy chọn hiển thị: \(error.localizedDescription)"
+                        .padding(12)
+                        .background(UsTwoPaperPalette.controlSurface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    }
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("\(partner) có thể thấy")
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundStyle(UsTwoPaperPalette.secondary)
+                            .textCase(.uppercase)
+
+                        VStack(spacing: 0) {
+                            Divider().overlay(UsTwoPaperPalette.divider)
+
+                            Toggle(isOn: Binding(
+                                get: { env.sharingSettings.shareReadReceipts },
+                                set: { next in
+                                    Task {
+                                        await updateSharingField(
+                                            previous: env.sharingSettings,
+                                            mutate: { $0.shareReadReceipts = next }
+                                        )
+                                    }
+                                }
+                            )) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("Trạng thái Đã xem tin nhắn")
+                                        .font(.system(size: 16.5, weight: .medium))
+                                        .foregroundStyle(UsTwoPaperPalette.ink)
+                                    Text("Cho \(partner) biết khi bạn đã đọc tin nhắn mới nhất")
+                                        .font(.system(size: 13))
+                                        .foregroundStyle(UsTwoPaperPalette.secondary)
+                                }
                             }
+                            .tint(UsTwoPaperPalette.wine)
+                            .disabled(isSavingSharing)
+                            .padding(.vertical, 12)
+                            .frame(minHeight: 62)
+
+                            Divider().overlay(UsTwoPaperPalette.divider)
+
+                            Toggle(isOn: Binding(
+                                get: { env.sharingSettings.shareBattery },
+                                set: { next in
+                                    Task {
+                                        await updateSharingField(
+                                            previous: env.sharingSettings,
+                                            mutate: {
+                                                $0.shareBattery = next
+                                                $0.shareCharging = next
+                                            }
+                                        )
+                                    }
+                                }
+                            )) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("Phần trăm pin & đang sạc")
+                                        .font(.system(size: 16.5, weight: .medium))
+                                        .foregroundStyle(UsTwoPaperPalette.ink)
+                                    Text("Hiển thị mức pin hiện tại trên thẻ Bản đồ")
+                                        .font(.system(size: 13))
+                                        .foregroundStyle(UsTwoPaperPalette.secondary)
+                                }
+                            }
+                            .tint(UsTwoPaperPalette.wine)
+                            .disabled(isSavingSharing)
+                            .padding(.vertical, 12)
+                            .frame(minHeight: 62)
+
+                            Divider().overlay(UsTwoPaperPalette.divider)
+                        }
+                    }
+
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Khóa ứng dụng")
+                            .font(.system(size: 12.5, weight: .semibold))
+                            .foregroundStyle(UsTwoPaperPalette.secondary)
+                            .textCase(.uppercase)
+
+                        VStack(spacing: 0) {
+                            Divider().overlay(UsTwoPaperPalette.divider)
+
+                            Toggle(isOn: Binding(
+                                get: { env.appLock.isLockEnabled },
+                                set: { next in
+                                    guard !isUpdatingLock else { return }
+                                    isUpdatingLock = true
+                                    Task {
+                                        _ = await env.appLock.setLockEnabledWithAuthentication(next)
+                                        isUpdatingLock = false
+                                    }
+                                }
+                            )) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text("Khóa bằng \(env.appLock.biometryDisplayName) / mật mã")
+                                        .font(.system(size: 16.5, weight: .medium))
+                                        .foregroundStyle(UsTwoPaperPalette.ink)
+                                    Text("Yêu cầu xác thực mỗi khi mở lại UsTwo; tắt khóa cần xác nhận danh tính.")
+                                        .font(.system(size: 13))
+                                        .foregroundStyle(UsTwoPaperPalette.secondary)
+                                }
+                            }
+                            .tint(UsTwoPaperPalette.wine)
+                            .disabled(isUpdatingLock)
+                            .padding(.vertical, 12)
+                            .frame(minHeight: 66)
+
+                            Divider().overlay(UsTwoPaperPalette.divider)
                         }
                     }
                 }
-
-                // Group 2: App Lock
-                Section(
-                    header: Text("Khóa ứng dụng"),
-                    footer: Text("Khi bật, UsTwo yêu cầu Face ID hoặc mật mã mỗi khi mở lại ứng dụng.")
-                ) {
-                    Toggle("Khóa bằng Face ID / mật mã", isOn: Binding(
-                        get: { env.appLock.isLockEnabled },
-                        set: { env.appLock.setLockEnabled($0) }
-                    ))
-                    .tint(UsTwoTheme.accent)
-                }
+                .padding(.horizontal, 18)
+                .padding(.top, 12)
+                .padding(.bottom, 32)
             }
-            .scrollContentBackground(.hidden)
         }
         .navigationTitle("Quyền riêng tư")
         .navigationBarTitleDisplayMode(.large)
-        .confirmationDialog("Đăng xuất tài khoản?", isPresented: $showSignOutConfirm, titleVisibility: .visible) {
-            Button("Đăng xuất & xóa dữ liệu tạm máy này", role: .destructive) {
-                Task { await env.signOut() }
-            }
-            Button("Hủy", role: .cancel) {}
-        } message: {
-            Text("Phiên đăng nhập và ảnh tạm của widget trên iPhone này sẽ bị xóa ngay.")
-        }
-        .confirmationDialog("Ngắt kết nối cặp đôi?", isPresented: $showDisconnectConfirm, titleVisibility: .visible) {
-            Button("Xác nhận ngắt kết nối", role: .destructive) {
-                Task { try? await env.disconnectPair() }
-            }
-            Button("Giữ kết nối", role: .cancel) {}
-        } message: {
-            Text("Chia sẻ vị trí, tin nhắn mới, thư hẹn giờ và thông báo sẽ dừng ngay. Kỷ niệm cũ không bị xóa tự động.")
-        }
+        .preferredColorScheme(.light)
     }
 
-    private func persistSharingSettings(_ updated: SharingSettingsDTO) async {
+    private func updateSharingField(
+        previous: SharingSettingsDTO,
+        mutate: (inout SharingSettingsDTO) -> Void
+    ) async {
         guard let cid = env.couple?.id else { return }
+        var next = env.sharingSettings
+        mutate(&next)
+        env.sharingSettings = next
+        isSavingSharing = true
+        defer { isSavingSharing = false }
         do {
-            _ = try await env.gateway.updateSharingSettings(coupleId: cid, settings: updated)
+            _ = try await env.gateway.updateSharingSettings(coupleId: cid, settings: next)
             syncError = nil
-            if !updated.allowWidgetPhotos {
+            if !next.allowWidgetPhotos {
                 env.widgetStore.wipeAll()
             }
             env.updateWidgetSnapshot()
+            UsTwoHaptics.light()
+        } catch {
+            // Rollback cleanly to the server-confirmed value when save fails
+            env.sharingSettings = previous
+            syncError = "Chưa đồng bộ thay đổi quyền riêng tư: \(error.localizedDescription)"
+        }
+    }
+
+    private func retrySharingSync() async {
+        guard let cid = env.couple?.id else { return }
+        isSavingSharing = true
+        defer { isSavingSharing = false }
+        do {
+            _ = try await env.gateway.updateSharingSettings(coupleId: cid, settings: env.sharingSettings)
+            syncError = nil
+            env.updateWidgetSnapshot()
+            UsTwoHaptics.light()
         } catch {
             syncError = "Chưa đồng bộ thay đổi quyền riêng tư: \(error.localizedDescription)"
         }

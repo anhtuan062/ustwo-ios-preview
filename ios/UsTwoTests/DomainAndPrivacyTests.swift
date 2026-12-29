@@ -233,10 +233,19 @@ final class DomainAndPrivacyTests: XCTestCase {
         let stalePartner = PartnerLocationDTO(
             shared: true, hasFix: true, mode: .smart, precisionLevel: .precise,
             latitude: 10.7800, longitude: 106.7050, accuracyMeters: 20, speedMps: nil, headingDeg: nil,
-            placeLabel: nil, measuredAt: now.addingTimeInterval(-3600), receivedAt: now, expiresAt: now.addingTimeInterval(600), liveExpiresAt: nil
+            placeLabel: nil, measuredAt: now.addingTimeInterval(-3600), receivedAt: now, expiresAt: now.addingTimeInterval(-600), liveExpiresAt: nil
         )
+        XCTAssertTrue(LocationPrivacyService.isPartnerFixAuthorized(stalePartner, now: now))
+        XCTAssertFalse(LocationPrivacyService.isPartnerFixFresh(stalePartner, now: now))
         XCTAssertNil(LocationPrivacyService.safeDistanceMeters(ownLocation: own, partner: stalePartner, now: now))
         XCTAssertFalse(LocationPrivacyService.canOpenDirectDirections(partner: stalePartner, now: now))
+
+        let privatePartner = PartnerLocationDTO(
+            shared: true, hasFix: true, mode: .private, precisionLevel: .precise,
+            latitude: 10.7800, longitude: 106.7050, accuracyMeters: 20, speedMps: nil, headingDeg: nil,
+            placeLabel: nil, measuredAt: now.addingTimeInterval(-60), receivedAt: now, expiresAt: now.addingTimeInterval(600), liveExpiresAt: nil
+        )
+        XCTAssertFalse(LocationPrivacyService.isPartnerFixAuthorized(privatePartner, now: now))
 
         let expiredLivePartner = PartnerLocationDTO(
             shared: true, hasFix: true, mode: .live, precisionLevel: .precise,
@@ -617,5 +626,124 @@ final class DomainAndPrivacyTests: XCTestCase {
             XCTAssertEqual(error as? ProtectedMediaReadError, .missing)
         }
         store.purgeAll()
+    }
+
+    // B02-01: AlbumFilterState 3D AND matrix (videoOnly x sender x widgetOnly = 12 combinations) + nil activeUserId safety
+    func testAlbumFilterStateAllTwelveCombinationsAndNilUserSafety() {
+        let selfId = UUID()
+        let partnerId = UUID()
+        let coupleId = UUID()
+        let now = Date(timeIntervalSince1970: 1_765_000_000)
+
+        func makeMoment(senderId: UUID, isVideo: Bool, allowWidget: Bool, recalled: Bool = false, useMimeOnly: Bool = false) -> MomentItem {
+            MomentItem(
+                id: UUID(),
+                coupleId: coupleId,
+                senderId: senderId,
+                mediaId: UUID(),
+                caption: nil,
+                allowWidget: allowWidget,
+                recalledAt: recalled ? now : nil,
+                createdAt: now,
+                mediaKind: useMimeOnly ? nil : (isVideo ? "video" : "photo"),
+                mimeType: useMimeOnly ? (isVideo ? "video/mp4" : "image/jpeg") : nil
+            )
+        }
+
+        let catalog: [(item: MomentItem, isSelf: Bool, isVideo: Bool, widget: Bool)] = [
+            (makeMoment(senderId: selfId, isVideo: false, allowWidget: false), true, false, false),
+            (makeMoment(senderId: selfId, isVideo: false, allowWidget: true), true, false, true),
+            (makeMoment(senderId: selfId, isVideo: true, allowWidget: false), true, true, false),
+            (makeMoment(senderId: selfId, isVideo: true, allowWidget: true, useMimeOnly: true), true, true, true),
+            (makeMoment(senderId: partnerId, isVideo: false, allowWidget: false), false, false, false),
+            (makeMoment(senderId: partnerId, isVideo: false, allowWidget: true), false, false, true),
+            (makeMoment(senderId: partnerId, isVideo: true, allowWidget: false), false, true, false),
+            (makeMoment(senderId: partnerId, isVideo: true, allowWidget: true), false, true, true)
+        ]
+
+        let senders: [AlbumFilterState.SenderFilter] = [.any, .fromSelf, .fromPartner]
+        for videoOnly in [false, true] {
+            for sender in senders {
+                for widgetOnly in [false, true] {
+                    let filter = AlbumFilterState(videoOnly: videoOnly, sender: sender, widgetOnly: widgetOnly)
+                    for entry in catalog {
+                        let expectedSender: Bool = {
+                            switch sender {
+                            case .any: return true
+                            case .fromSelf: return entry.isSelf
+                            case .fromPartner: return !entry.isSelf
+                            }
+                        }()
+                        let expected = (!videoOnly || entry.isVideo) && expectedSender && (!widgetOnly || entry.widget)
+                        XCTAssertEqual(
+                            filter.matches(entry.item, activeUserId: selfId),
+                            expected,
+                            "Failed for videoOnly=\(videoOnly), sender=\(sender), widgetOnly=\(widgetOnly)"
+                        )
+                    }
+                }
+            }
+        }
+
+        // Recalled items are never matched
+        let recalled = makeMoment(senderId: selfId, isVideo: false, allowWidget: true, recalled: true)
+        XCTAssertFalse(AlbumFilterState.default.matches(recalled, activeUserId: selfId))
+
+        // Nil activeUserId must not leak partner items into fromSelf or vice versa
+        let fromSelfFilter = AlbumFilterState(sender: .fromSelf)
+        let fromPartnerFilter = AlbumFilterState(sender: .fromPartner)
+        XCTAssertFalse(fromSelfFilter.matches(catalog[0].item, activeUserId: nil))
+        XCTAssertFalse(fromPartnerFilter.matches(catalog[4].item, activeUserId: nil))
+        XCTAssertEqual(AlbumFilterState(videoOnly: true, sender: .fromPartner, widgetOnly: true).secondaryActiveCount, 2)
+        XCTAssertEqual(AlbumFilterState(videoOnly: true, sender: .any, widgetOnly: false).secondaryActiveCount, 0)
+    }
+
+    // B01-02: AlbumSearchMatcher diacritics, đ/Đ, date formats, invalid date hint, exact month/year, and couple timezone
+    func testAlbumSearchMatcherVietnameseDatesAndTimezone() throws {
+        let selfId = UUID()
+        let partnerId = UUID()
+        let coupleId = UUID()
+        let vnTz = try XCTUnwrap(TimeZone(identifier: "Asia/Ho_Chi_Minh"))
+        var vnCal = Calendar(identifier: .gregorian)
+        vnCal.timeZone = vnTz
+
+        // 2024-02-29 00:30 in Vietnam (+07) = 2024-02-28 17:30 UTC
+        let leapMorningVN = try XCTUnwrap(vnCal.date(from: DateComponents(year: 2024, month: 2, day: 29, hour: 0, minute: 30)))
+        let decMomentDate = try XCTUnwrap(vnCal.date(from: DateComponents(year: 2026, month: 12, day: 5, hour: 10, minute: 0)))
+
+        let m1 = MomentItem(
+            id: UUID(), coupleId: coupleId, senderId: selfId, mediaId: UUID(),
+            caption: "Đà Lạt chiều mưa cà phê sữa đá", allowWidget: true, recalledAt: nil, createdAt: leapMorningVN
+        )
+        let m2 = MomentItem(
+            id: UUID(), coupleId: coupleId, senderId: partnerId, mediaId: UUID(),
+            caption: "Hoàng hôn Hồ Tây", allowWidget: false, recalledAt: nil, createdAt: decMomentDate
+        )
+
+        // Diacritics & đ/Đ normalization
+        XCTAssertTrue(AlbumSearchMatcher.matches(moment: m1, rawQuery: "da lat ca phe sua da", activeUserId: selfId, selfDisplayName: "An", partnerDisplayName: "Đức", timeZone: vnTz))
+        XCTAssertTrue(AlbumSearchMatcher.matches(moment: m2, rawQuery: "duc", activeUserId: selfId, selfDisplayName: "An", partnerDisplayName: "Đức", timeZone: vnTz))
+
+        // Leap day date query in Vietnam timezone (00:30 VN is still Feb 29, NOT Feb 28!)
+        XCTAssertTrue(AlbumSearchMatcher.matches(moment: m1, rawQuery: "29/02/2024", activeUserId: selfId, selfDisplayName: "An", partnerDisplayName: "Đức", timeZone: vnTz))
+        XCTAssertTrue(AlbumSearchMatcher.matches(moment: m1, rawQuery: "29/2", activeUserId: selfId, selfDisplayName: "An", partnerDisplayName: "Đức", timeZone: vnTz))
+        XCTAssertFalse(AlbumSearchMatcher.matches(moment: m1, rawQuery: "28/02/2024", activeUserId: selfId, selfDisplayName: "An", partnerDisplayName: "Đức", timeZone: vnTz))
+
+        // Exact month/year: "2/2026" must NOT accidentally match "12/2026"
+        XCTAssertFalse(AlbumSearchMatcher.matches(moment: m2, rawQuery: "2/2026", activeUserId: selfId, selfDisplayName: "An", partnerDisplayName: "Đức", timeZone: vnTz))
+        XCTAssertTrue(AlbumSearchMatcher.matches(moment: m2, rawQuery: "12/2026", activeUserId: selfId, selfDisplayName: "An", partnerDisplayName: "Đức", timeZone: vnTz))
+        XCTAssertTrue(AlbumSearchMatcher.matches(moment: m2, rawQuery: "tháng 12 2026", activeUserId: selfId, selfDisplayName: "An", partnerDisplayName: "Đức", timeZone: vnTz))
+
+        // Invalid date produces explicit .invalid hint instead of silent false match
+        if case .invalid = AlbumSearchMatcher.parseDateQuery("31/02") {
+            // expected
+        } else {
+            XCTFail("Expected .invalid date query for 31/02")
+        }
+        if case .invalid = AlbumSearchMatcher.parseDateQuery("29/02/2025") {
+            // expected (2025 is not a leap year)
+        } else {
+            XCTFail("Expected .invalid date query for 29/02/2025")
+        }
     }
 }

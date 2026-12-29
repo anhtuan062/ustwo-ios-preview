@@ -180,9 +180,9 @@ public final class MomentVideoPlaybackSession: ObservableObject {
 
     public func setMuted(_ muted: Bool) {
         guard muted != isMuted else { return }
+        if muted { deactivateAudioSession() }
         isMuted = muted
         player?.isMuted = muted || !hasAudioTrack
-        if muted { deactivateAudioSession() }
         if !muted, hasAudioTrack {
             let audio = AVAudioSession.sharedInstance()
             try? audio.setCategory(.playback, mode: .moviePlayback, options: [.mixWithOthers])
@@ -203,7 +203,7 @@ public final class MomentVideoPlaybackSession: ObservableObject {
     }
 
     public func updateScrubbing(to seconds: Double) {
-        guard duration.isFinite, duration > 0 else { return }
+        guard isScrubbing, duration.isFinite, duration > 0 else { return }
         let target = min(max(seconds, 0), duration)
         currentTime = target
         let now = ProcessInfo.processInfo.systemUptime
@@ -257,6 +257,11 @@ public final class MomentVideoPlaybackSession: ObservableObject {
                 self.syncPlayback()
             }
         }
+    }
+
+    public func resumeForFullScreen() {
+        wantsPlayback = true
+        syncPlayback()
     }
 
     public func stop() {
@@ -391,7 +396,7 @@ public struct MomentInlineVideoView: View {
                     .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: reportedReadyFor)
                     .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: hasPlaybackError)
 
-                if session.momentId == moment.id, let player = session.player, session.loadState != .failed {
+                if isActive, session.momentId == moment.id, let player = session.player, session.loadState != .failed {
                     MomentPlayerLayerView(player: player, gravity: .aspectFill) {
                         guard reportedReadyFor != moment.id else { return }
                         withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) { reportedReadyFor = moment.id }
@@ -426,6 +431,10 @@ public struct MomentInlineVideoView: View {
                                 onSwipe?(value.translation.width < 0 ? 1 : -1)
                             }
                     )
+                } else if !isActive, session.momentId == moment.id {
+                    Color.clear
+                        .contentShape(Rectangle())
+                        .onTapGesture { onOpenFullScreen?() }
                 } else if showLoadingIndicator, poster == nil {
                     ProgressView().tint(.white)
                 }
@@ -524,10 +533,11 @@ public struct MomentInlineVideoView: View {
                                 session.seek(to: min(max(session.currentTime + step, 0), max(session.duration, 0)), resumePlayback: session.wantsPlayback)
                             }
                             .onChange(of: scrubTime) { _, value in
-                                if session.duration > 0 { session.updateScrubbing(to: value) }
+                                guard isScrubbingGesture, session.duration > 0 else { return }
+                                session.updateScrubbing(to: value)
                             }
                             .onChange(of: session.currentTime) { _, value in
-                                if !session.wantsPlayback || !isScrubbingGesture { scrubTime = value }
+                                if !isScrubbingGesture { scrubTime = value }
                             }
 
                             Button {
@@ -564,20 +574,32 @@ public struct MomentInlineVideoView: View {
         }
         .task(id: "\(moment.id.uuidString)-\(moment.mediaId.uuidString)-\(retry)") { await loadMedia() }
         .accessibilityAction(named: Text("Xem toàn màn hình")) { onOpenFullScreen?() }
-        .task(id: "\(moment.id.uuidString)-\(moment.mediaId.uuidString)-\(retry)-\(session.loadState)-\(readyToken)") {
-            guard session.momentId == moment.id, session.loadState == .ready,
+        .task(id: "\(moment.id.uuidString)-\(moment.mediaId.uuidString)-\(retry)-\(session.loadState)-\(readyToken)-\(isActive)") {
+            guard isActive, session.momentId == moment.id, session.loadState == .ready,
                   reportedReadyFor != moment.id else { return }
             try? await Task.sleep(for: .seconds(5))
-            guard !Task.isCancelled, session.momentId == moment.id,
+            guard !Task.isCancelled, isActive, session.momentId == moment.id,
                   session.loadState == .ready, reportedReadyFor != moment.id else { return }
             loadFailed = true
             session.setSurfaceActive(false, owner: owner)
         }
-        .onAppear { scheduleControlsHide() }
+        .onAppear {
+            if isActive && scenePhase == .active && session.momentId == moment.id {
+                session.setSurfaceActive(true, owner: owner)
+            }
+            scheduleControlsHide()
+        }
         .onChange(of: isActive) { _, active in
             session.setSurfaceActive(active && scenePhase == .active, owner: owner)
-            if active { controlsAreVisible = true; scheduleControlsHide() }
-            else { hideControlsTask?.cancel() }
+            if active {
+                if session.momentId != moment.id || session.loadState != .ready {
+                    reportedReadyFor = nil
+                }
+                controlsAreVisible = true
+                scheduleControlsHide()
+            } else {
+                hideControlsTask?.cancel()
+            }
         }
         .onChange(of: scenePhase) { _, phase in
             session.setSurfaceActive(isActive && phase == .active, owner: owner)
@@ -622,7 +644,10 @@ public struct MomentInlineVideoView: View {
             showLoadingIndicator = false
         }
         loadFailed = false
-        reportedReadyFor = nil
+        let alreadyReady = session.momentId == expectedId && session.mediaId == moment.mediaId && session.loadState == .ready
+        if !alreadyReady {
+            reportedReadyFor = nil
+        }
         session.setSurfaceActive(isActive && scenePhase == .active, owner: owner)
 
         var posterData = moment.localThumbnailData ?? env.mediaThumbnailCache[moment.mediaId]
@@ -640,6 +665,7 @@ public struct MomentInlineVideoView: View {
         }
 
         if session.momentId == expectedId, session.mediaId == moment.mediaId, session.loadState == .ready {
+            session.setSurfaceActive(isActive && scenePhase == .active, owner: owner)
             isLoading = false
             return
         }
@@ -710,6 +736,18 @@ public struct MomentPlayerLayerView: UIViewRepresentable {
         }
         uiView.playerLayer.videoGravity = gravity == .aspectFill ? .resizeAspectFill : .resizeAspect
         uiView.onReady = onReadyForDisplay
+        if uiView.playerLayer.isReadyForDisplay {
+            DispatchQueue.main.async { [weak uiView] in
+                guard let uiView, uiView.playerLayer.player === player,
+                      uiView.playerLayer.isReadyForDisplay else { return }
+                uiView.onReady?()
+            }
+        }
+    }
+
+    public static func dismantleUIView(_ uiView: PlayerContainer, coordinator: ()) {
+        uiView.onReady = nil
+        uiView.playerLayer.player = nil
     }
 
     public final class PlayerContainer: UIView {

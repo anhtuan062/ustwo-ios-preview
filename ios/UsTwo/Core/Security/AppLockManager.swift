@@ -22,6 +22,18 @@ public final class AppLockManager {
         self.isUnlocked = !enabled
     }
 
+    public var biometryDisplayName: String {
+        let context = LAContext()
+        var error: NSError?
+        _ = context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &error)
+        switch context.biometryType {
+        case .faceID: return "Face ID"
+        case .touchID: return "Touch ID"
+        case .opticID: return "Optic ID"
+        default: return "mật mã"
+        }
+    }
+
     public func setLockEnabled(_ enabled: Bool) {
         if enabled {
             let context = LAContext()
@@ -29,7 +41,7 @@ public final class AppLockManager {
             guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &authError) else {
                 isLockEnabled = false
                 isUnlocked = true
-                lastAuthError = "iPhone chưa bật Face ID hoặc mật mã màn hình nên không thể bật khóa ứng dụng."
+                lastAuthError = "iPhone chưa bật \(biometryDisplayName) hoặc mật mã màn hình nên không thể bật khóa ứng dụng."
                 return
             }
         }
@@ -38,6 +50,40 @@ public final class AppLockManager {
         try? store.setString(enabled ? "true" : "false", forKey: KeychainStore.Key.appLockEnabled)
         if !enabled {
             isUnlocked = true
+        }
+    }
+
+    /// Requires real biometric/passcode verification when turning OFF an active app lock (S10).
+    public func setLockEnabledWithAuthentication(_ enabled: Bool) async -> Bool {
+        if enabled {
+            setLockEnabled(true)
+            return isLockEnabled
+        }
+        guard isLockEnabled else { return true }
+        let context = LAContext()
+        context.localizedFallbackTitle = "Dùng mật mã iPhone"
+        var authError: NSError?
+        guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &authError) else {
+            setLockEnabled(false)
+            return true
+        }
+        do {
+            let verified = try await context.evaluatePolicy(
+                .deviceOwnerAuthentication,
+                localizedReason: "Xác nhận danh tính để tắt khóa ứng dụng UsTwo"
+            )
+            if verified {
+                setLockEnabled(false)
+                return true
+            }
+            lastAuthError = "Xác thực không thành công."
+            return false
+        } catch let laError as LAError where laError.code == .userCancel || laError.code == .systemCancel || laError.code == .appCancel {
+            lastAuthError = nil
+            return false
+        } catch {
+            lastAuthError = "Chưa xác thực được danh tính. Khóa ứng dụng vẫn đang bật."
+            return false
         }
     }
 

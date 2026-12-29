@@ -28,9 +28,11 @@ public struct SavedPlacesView: View {
     @State private var didOpenInitialEdit = false
 
     private let initialEditPlaceID: UUID?
+    private let showCloseButton: Bool
 
-    public init(initialEditPlaceID: UUID? = nil) {
+    public init(initialEditPlaceID: UUID? = nil, showCloseButton: Bool = true) {
         self.initialEditPlaceID = initialEditPlaceID
+        self.showCloseButton = showCloseButton
     }
 
     private var places: [SavedPlaceItem] { env.savedPlaces }
@@ -223,11 +225,13 @@ public struct SavedPlacesView: View {
 
     private var header: some View {
         HStack {
-            Button("Đóng") { dismiss() }
-                .font(.system(size: 17, weight: .medium))
-                .foregroundStyle(MapDesignTokens.primary)
-                .frame(minWidth: 52, minHeight: 44, alignment: .leading)
-                .accessibilityLabel("Đóng địa điểm quen thuộc")
+            if showCloseButton {
+                Button("Đóng") { dismiss() }
+                    .font(.system(size: 17, weight: .medium))
+                    .foregroundStyle(MapDesignTokens.primary)
+                    .frame(minWidth: 52, minHeight: 44, alignment: .leading)
+                    .accessibilityLabel("Đóng địa điểm quen thuộc")
+            }
             Spacer()
             Button { editorRoute = SavedPlaceEditorRoute(existing: nil) } label: {
                 Image(systemName: "plus")
@@ -329,6 +333,7 @@ public struct SavedPlacesView: View {
             let fetched = try await env.gateway.fetchSavedPlaces(coupleId: coupleID)
             guard env.couple?.id == coupleID else { return }
             env.savedPlaces = fetched
+            env.locationService.updateOwnSavedPlaces(fetched, republishIfChanged: true)
             hasLoaded = true
             loadError = nil
             isLoading = false
@@ -414,6 +419,7 @@ public struct SavedPlacesView: View {
         } else {
             env.savedPlaces.append(item)
         }
+        env.locationService.updateOwnSavedPlaces(env.savedPlaces, republishIfChanged: true)
         resolveAddresses(for: env.savedPlaces)
         showToast(isEditing ? "Đã lưu thay đổi" : "Đã lưu địa điểm")
     }
@@ -427,6 +433,7 @@ public struct SavedPlacesView: View {
             try await env.gateway.deleteSavedPlace(coupleId: coupleID, id: place.id)
             guard env.couple?.id == coupleID else { return false }
             env.savedPlaces.removeAll { $0.id == place.id }
+            env.locationService.updateOwnSavedPlaces(env.savedPlaces, republishIfChanged: true)
             addressByID.removeValue(forKey: place.id)
             addressKeyByID.removeValue(forKey: place.id)
             resolvingAddressIDs.remove(place.id)
@@ -796,6 +803,7 @@ private struct SavedPlaceEditorSheet: View {
         }
         .background(MapDesignTokens.surface.ignoresSafeArea())
         .scrollDismissesKeyboard(.interactively)
+        .usTwoKeyboardDismissToolbar(label: "Ẩn")
         .safeAreaInset(edge: .bottom, spacing: 0) {
             HStack(spacing: 10) {
                 if isEditing {

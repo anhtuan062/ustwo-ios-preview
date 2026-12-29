@@ -128,7 +128,7 @@ public enum CameraMediaProcessor {
     }
 
     /// Center-crops raw photo bytes to an exact 1:1 square matching the Locket-style square camera viewfinder.
-    public static func cropToSquare(imageData: Data, maxDimension: CGFloat = 1440) -> Data? {
+    public static func cropToSquare(imageData: Data, maxDimension: CGFloat = 2160) -> Data? {
         guard let uiImage = UIImage(data: imageData) else { return nil }
         let normalized = normalizeOrientation(uiImage, maxDimension: max(uiImage.size.width, uiImage.size.height))
         let side = min(normalized.size.width, normalized.size.height)
@@ -149,21 +149,24 @@ public enum CameraMediaProcessor {
             ))
         }
         guard let cg = squared.cgImage else { return nil }
-        return encodeCleanJPEG(cgImage: cg, quality: 0.90)
+        return encodeCleanJPEG(cgImage: cg, quality: 0.95)
     }
 
     /// Crops a photo exactly as framed by the user inside a square interactive cropper (`viewportSize x viewportSize`).
+    /// Supports both fill (`zoomScale >= 1.0`) and fit (`zoomScale < 1.0`) so uploaded output matches preview 1:1.
     public static func cropSquareInteractive(
         image: UIImage,
         zoomScale: CGFloat,
         offset: CGSize,
         viewportSize: CGFloat,
-        outputDimension: CGFloat = 1440
+        outputDimension: CGFloat = 2160
     ) -> Data? {
         guard viewportSize > 0, image.size.width > 0, image.size.height > 0 else { return nil }
         let normalized = normalizeOrientation(image, maxDimension: max(image.size.width, image.size.height))
         let baseScale = max(viewportSize / normalized.size.width, viewportSize / normalized.size.height)
-        let effectiveScale = baseScale * max(1.0, zoomScale)
+        let fitScale = min(viewportSize / normalized.size.width, viewportSize / normalized.size.height)
+        let minZoom = max(0.01, fitScale / baseScale)
+        let effectiveScale = baseScale * max(minZoom, zoomScale)
         let ratioToOutput = outputDimension / viewportSize
         let drawW = normalized.size.width * effectiveScale * ratioToOutput
         let drawH = normalized.size.height * effectiveScale * ratioToOutput
@@ -179,11 +182,83 @@ public enum CameraMediaProcessor {
             normalized.draw(in: CGRect(x: originX, y: originY, width: drawW, height: drawH))
         }
         guard let cg = cropped.cgImage else { return nil }
-        return encodeCleanJPEG(cgImage: cg, quality: 0.90)
+        return encodeCleanJPEG(cgImage: cg, quality: 0.95)
     }
 
-    /// Extracts a crisp square JPEG poster frame from an MP4 file URL (used for Widget, Album & film-strip thumbnails).
-    public static func extractVideoThumbnailData(from fileURL: URL, maxDimension: CGFloat = 1080) -> Data? {
+    /// Crops a photo to an arbitrary normalized rectangle `(0...1, 0...1)` in oriented image coordinates (used by Chat freeform cropper).
+    public static func cropNormalizedRect(
+        imageData: Data,
+        normalizedRect: CGRect,
+        maxDimension: CGFloat = 3072,
+        quality: CGFloat = 0.94
+    ) -> Data? {
+        guard let uiImage = UIImage(data: imageData) else { return nil }
+        let normalized = normalizeOrientation(uiImage, maxDimension: max(uiImage.size.width, uiImage.size.height))
+        guard let cg = normalized.cgImage, cg.width > 0, cg.height > 0 else { return nil }
+
+        let clampedX = min(max(normalizedRect.origin.x, 0), 0.98)
+        let clampedY = min(max(normalizedRect.origin.y, 0), 0.98)
+        let clampedW = min(max(normalizedRect.size.width, 0.02), 1.0 - clampedX)
+        let clampedH = min(max(normalizedRect.size.height, 0.02), 1.0 - clampedY)
+
+        let pixelRect = CGRect(
+            x: floor(clampedX * CGFloat(cg.width)),
+            y: floor(clampedY * CGFloat(cg.height)),
+            width: max(1, round(clampedW * CGFloat(cg.width))),
+            height: max(1, round(clampedH * CGFloat(cg.height)))
+        ).intersection(CGRect(x: 0, y: 0, width: CGFloat(cg.width), height: CGFloat(cg.height)))
+
+        guard pixelRect.width >= 1, pixelRect.height >= 1,
+              let croppedCG = cg.cropping(to: pixelRect) else { return nil }
+
+        let longest = max(CGFloat(croppedCG.width), CGFloat(croppedCG.height))
+        if longest <= maxDimension {
+            return encodeCleanJPEG(cgImage: croppedCG, quality: quality)
+        }
+        let scale = maxDimension / longest
+        let outSize = CGSize(
+            width: max(1, floor(CGFloat(croppedCG.width) * scale)),
+            height: max(1, floor(CGFloat(croppedCG.height) * scale))
+        )
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1.0
+        let renderer = UIGraphicsImageRenderer(size: outSize, format: format)
+        let resized = renderer.image { _ in
+            UIImage(cgImage: croppedCG).draw(in: CGRect(origin: .zero, size: outSize))
+        }
+        guard let finalCG = resized.cgImage else { return nil }
+        return encodeCleanJPEG(cgImage: finalCG, quality: quality)
+    }
+
+    /// Rotates a photo 90 degrees clockwise at 1x pixel scale without stripping quality or bloating dimensions.
+    public static func rotate90Clockwise(imageData: Data, quality: CGFloat = 0.95) -> Data? {
+        guard let image = UIImage(data: imageData) else { return nil }
+        let normalized = normalizeOrientation(image, maxDimension: max(image.size.width, image.size.height))
+        let newSize = CGSize(width: normalized.size.height, height: normalized.size.width)
+        guard newSize.width > 0, newSize.height > 0 else { return nil }
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1.0
+        let renderer = UIGraphicsImageRenderer(size: newSize, format: format)
+        let rotated = renderer.image { ctx in
+            ctx.cgContext.translateBy(x: newSize.width / 2, y: newSize.height / 2)
+            ctx.cgContext.rotate(by: .pi / 2)
+            normalized.draw(in: CGRect(
+                x: -normalized.size.width / 2,
+                y: -normalized.size.height / 2,
+                width: normalized.size.width,
+                height: normalized.size.height
+            ))
+        }
+        guard let cg = rotated.cgImage else { return nil }
+        return encodeCleanJPEG(cgImage: cg, quality: quality)
+    }
+
+    /// Extracts a crisp JPEG poster frame from an MP4 file URL (square for Moments/Widget, or full natural aspect ratio for Chat).
+    public static func extractVideoThumbnailData(
+        from fileURL: URL,
+        maxDimension: CGFloat = 1440,
+        preserveAspectRatio: Bool = false
+    ) -> Data? {
         let asset = AVURLAsset(url: fileURL)
         let generator = AVAssetImageGenerator(asset: asset)
         generator.appliesPreferredTrackTransform = true
@@ -206,30 +281,42 @@ public enum CameraMediaProcessor {
         for seconds in candidateSeconds where seconds.isFinite && seconds >= 0 {
             let time = CMTime(seconds: seconds, preferredTimescale: 600)
             guard let cgImage = try? generator.copyCGImage(at: time, actualTime: nil) else { continue }
+            if preserveAspectRatio {
+                if let clean = encodeCleanJPEG(cgImage: cgImage, quality: 0.94) {
+                    return clean
+                }
+            }
             let image = UIImage(cgImage: cgImage)
-            guard let jpeg = image.jpegData(compressionQuality: 0.92) else { continue }
+            guard let jpeg = image.jpegData(compressionQuality: 0.95) else { continue }
+            if preserveAspectRatio {
+                return jpeg
+            }
             return cropToSquare(imageData: jpeg, maxDimension: maxDimension) ?? jpeg
         }
         return nil
     }
 
     /// Extracts a thumbnail from in-memory MP4 bytes by writing a temporary file.
-    public static func extractVideoThumbnailData(fromMP4Data data: Data, maxDimension: CGFloat = 1080) -> Data? {
+    public static func extractVideoThumbnailData(
+        fromMP4Data data: Data,
+        maxDimension: CGFloat = 1440,
+        preserveAspectRatio: Bool = false
+    ) -> Data? {
         let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("ustwo_thumb_\(UUID().uuidString).mp4")
         do {
             try data.write(to: tmp, options: .atomic)
             defer { try? FileManager.default.removeItem(at: tmp) }
-            return extractVideoThumbnailData(from: tmp, maxDimension: maxDimension)
+            return extractVideoThumbnailData(from: tmp, maxDimension: maxDimension, preserveAspectRatio: preserveAspectRatio)
         } catch {
             return nil
         }
     }
 
-    /// Remuxes or transcodes a recorded/library video to maximum-sharpness MP4 (max 15s, <= 24.5 MB) + crisp 1080px JPEG poster.
-    /// Order: Zero-loss Passthrough (preserves native 4K/1080p HEVC) -> 4K HEVC -> 1080p HEVC -> HighestQuality -> 1080p H.264 -> 720p fallback.
+    /// Remuxes or transcodes a recorded/library video to maximum-sharpness MP4 (<= 24.5 MB) + crisp 1080px JPEG poster.
+    /// Pass `maxDurationSeconds: nil` for unlimited duration (e.g., Chat videos bounded only by file size).
     public static func processVideo(
         inputURL: URL,
-        maxDurationSeconds: Double = 15.0,
+        maxDurationSeconds: Double? = 15.0,
         preserveAspectRatio: Bool = false
     ) async -> ProcessedVideo? {
         await processVideo(
@@ -244,7 +331,7 @@ public enum CameraMediaProcessor {
     public static func processVideo(
         inputURL: URL,
         selectedTimeRange: CMTimeRange?,
-        maxDurationSeconds: Double = 15.0,
+        maxDurationSeconds: Double? = 15.0,
         preserveAspectRatio: Bool = false
     ) async -> ProcessedVideo? {
         let asset = AVURLAsset(url: inputURL)
@@ -253,16 +340,22 @@ public enum CameraMediaProcessor {
               let naturalSize = try? await videoTrack.load(.naturalSize),
               let preferredTransform = try? await videoTrack.load(.preferredTransform) else { return nil }
         let rawSeconds = CMTimeGetSeconds(durationCM)
-        guard rawSeconds.isFinite, rawSeconds >= 0.2,
-              maxDurationSeconds.isFinite, maxDurationSeconds >= 0.2 else { return nil }
+        guard rawSeconds.isFinite, rawSeconds >= 0.2 else { return nil }
+        let effectiveMaxDuration: Double
+        if let maxDurationSeconds {
+            guard maxDurationSeconds.isFinite, maxDurationSeconds >= 0.2 else { return nil }
+            effectiveMaxDuration = maxDurationSeconds
+        } else {
+            effectiveMaxDuration = rawSeconds
+        }
         let sourceStart = selectedTimeRange.map { CMTimeGetSeconds($0.start) } ?? 0
-        let requestedDuration = selectedTimeRange.map { CMTimeGetSeconds($0.duration) } ?? min(rawSeconds, maxDurationSeconds)
+        let requestedDuration = selectedTimeRange.map { CMTimeGetSeconds($0.duration) } ?? min(rawSeconds, effectiveMaxDuration)
         guard sourceStart.isFinite, requestedDuration.isFinite,
               sourceStart >= 0, requestedDuration >= 0.2,
-              requestedDuration <= maxDurationSeconds + 0.001,
+              requestedDuration <= effectiveMaxDuration + 0.05,
               sourceStart + requestedDuration <= rawSeconds + 0.05 else { return nil }
         let exportStart = min(sourceStart, max(0, rawSeconds - 0.2))
-        let clampedSeconds = min(requestedDuration, rawSeconds - exportStart, maxDurationSeconds)
+        let clampedSeconds = min(requestedDuration, rawSeconds - exportStart, effectiveMaxDuration)
         guard clampedSeconds >= 0.2 else { return nil }
         let exportRange = CMTimeRange(
             start: CMTime(seconds: exportStart, preferredTimescale: 600),
@@ -274,8 +367,9 @@ public enum CameraMediaProcessor {
             .applying(preferredTransform)
             .standardized
         guard orientedBounds.width > 0, orientedBounds.height > 0 else { return nil }
-        let renderSide: CGFloat = 1080
-        let scale = renderSide / min(orientedBounds.width, orientedBounds.height)
+        let sourceShortEdge = min(orientedBounds.width, orientedBounds.height)
+        let renderSide: CGFloat = sourceShortEdge >= 1440 ? 1440 : 1080
+        let scale = renderSide / sourceShortEdge
         let offsetX = (renderSide - orientedBounds.width * scale) / 2
         let offsetY = (renderSide - orientedBounds.height * scale) / 2
         let squareTransform = CGAffineTransform(
@@ -289,22 +383,32 @@ public enum CameraMediaProcessor {
         let layerInstruction = AVMutableVideoCompositionLayerInstruction(assetTrack: videoTrack)
         layerInstruction.setTransform(squareTransform, at: .zero)
         let instruction = AVMutableVideoCompositionInstruction()
-        instruction.timeRange = exportRange
+        instruction.timeRange = CMTimeRange(start: .zero, duration: durationCM)
         instruction.layerInstructions = [layerInstruction]
+        let rawNominalFPS = (try? await videoTrack.load(.nominalFrameRate)) ?? 30
+        let safeNominalFPS = (rawNominalFPS.isFinite && rawNominalFPS > 0) ? rawNominalFPS : 30
+        let targetFPS = Int32(min(max(Int(safeNominalFPS.rounded()), 30), 60))
         let squareComposition = AVMutableVideoComposition()
         squareComposition.renderSize = CGSize(width: renderSide, height: renderSide)
-        squareComposition.frameDuration = CMTime(value: 1, timescale: 30)
+        squareComposition.frameDuration = CMTime(value: 1, timescale: targetFPS)
         squareComposition.instructions = [instruction]
 
         let compatible = AVAssetExportSession.exportPresets(compatibleWith: asset)
-        let candidatePresets: [String] = [
+        var rawPresets: [String] = []
+        if preserveAspectRatio {
+            // Zero-loss Passthrough preserves native 4K/1080p HEVC sharpness when within the 24.8 MB limit.
+            rawPresets.append(AVAssetExportPresetPassthrough)
+        }
+        rawPresets.append(contentsOf: [
             AVAssetExportPresetHEVC3840x2160,
             AVAssetExportPresetHEVC1920x1080,
             AVAssetExportPresetHighestQuality,
             AVAssetExportPreset1920x1080,
             AVAssetExportPreset1280x720,
-            AVAssetExportPresetMediumQuality
-        ].filter { compatible.contains($0) }
+            AVAssetExportPresetMediumQuality,
+            AVAssetExportPresetLowQuality
+        ])
+        let candidatePresets = rawPresets.filter { compatible.contains($0) }
 
         let maxBytes = 24_800_000
         for preset in candidatePresets {
@@ -328,11 +432,11 @@ public enum CameraMediaProcessor {
                let mp4Data = try? Data(contentsOf: outURL),
                !mp4Data.isEmpty,
                mp4Data.count <= maxBytes {
-                let thumbData = extractVideoThumbnailData(from: outURL, maxDimension: 1080) ?? Data()
+                let thumbData = extractVideoThumbnailData(from: outURL, maxDimension: 1440, preserveAspectRatio: preserveAspectRatio) ?? Data()
                 let actualDuration = await videoDurationSeconds(inputURL: outURL) ?? clampedSeconds
                 try? FileManager.default.removeItem(at: outURL)
                 guard actualDuration.isFinite, actualDuration > 0,
-                      actualDuration <= maxDurationSeconds + 0.05 else { continue }
+                      actualDuration <= effectiveMaxDuration + 0.25 else { continue }
                 return ProcessedVideo(mp4Data: mp4Data, thumbnailJpegData: thumbData, durationSeconds: actualDuration)
             }
             try? FileManager.default.removeItem(at: outURL)
@@ -398,11 +502,11 @@ public enum CameraMediaProcessor {
         guard let uiImage = UIImage(data: imageData) else { return imageData }
         let filtered = applyFilter(preset, to: uiImage)
         guard let cg = filtered.cgImage else { return imageData }
-        return encodeCleanJPEG(cgImage: cg, quality: 0.90) ?? imageData
+        return encodeCleanJPEG(cgImage: cg, quality: 0.95) ?? imageData
     }
 
     /// Normalizes orientation, resizes max edge to `maxDimension`, and writes clean JPEG WITHOUT GPS/EXIF dictionaries.
-    public static func sanitizeAndCompress(imageData: Data, maxDimension: CGFloat = 1600, quality: CGFloat = 0.82) -> ProcessedPhoto? {
+    public static func sanitizeAndCompress(imageData: Data, maxDimension: CGFloat = 2560, quality: CGFloat = 0.93) -> ProcessedPhoto? {
         guard !imageData.isEmpty,
               maxDimension.isFinite, maxDimension >= 1,
               let source = CGImageSourceCreateWithData(imageData as CFData, nil) else { return nil }
@@ -421,12 +525,12 @@ public enum CameraMediaProcessor {
         let thumbOptions: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceThumbnailMaxPixelSize: 420,
+            kCGImageSourceThumbnailMaxPixelSize: 720,
             kCGImageSourceShouldCacheImmediately: true,
             kCGImageSourceShouldCache: false
         ]
         let cleanThumb = CGImageSourceCreateThumbnailAtIndex(source, 0, thumbOptions as CFDictionary)
-            .flatMap { encodeCleanJPEG(cgImage: $0, quality: 0.72) } ?? cleanFull
+            .flatMap { encodeCleanJPEG(cgImage: $0, quality: 0.86) } ?? cleanFull
 
         return ProcessedPhoto(
             fullJpegData: cleanFull,
@@ -439,28 +543,28 @@ public enum CameraMediaProcessor {
     /// On-device Duo photo compositor (V1.3): blends two photos into one warm framed collage.
     public static func composeDuoPhoto(leftData: Data, rightData: Data, dateCaption: String) -> Data? {
         guard let left = UIImage(data: leftData), let right = UIImage(data: rightData) else { return nil }
-        let canvasSize = CGSize(width: 1200, height: 900)
+        let canvasSize = CGSize(width: 1800, height: 1350)
         let renderer = UIGraphicsImageRenderer(size: canvasSize)
         let image = renderer.image { ctx in
             UIColor(red: 0.98, green: 0.965, blue: 0.945, alpha: 1).setFill()
             ctx.fill(CGRect(origin: .zero, size: canvasSize))
 
-            let leftRect = CGRect(x: 36, y: 40, width: 546, height: 740)
-            let rightRect = CGRect(x: 618, y: 40, width: 546, height: 740)
+            let leftRect = CGRect(x: 54, y: 60, width: 819, height: 1110)
+            let rightRect = CGRect(x: 927, y: 60, width: 819, height: 1110)
 
-            drawAspectFill(left, in: leftRect, cornerRadius: 24)
-            drawAspectFill(right, in: rightRect, cornerRadius: 24)
+            drawAspectFill(left, in: leftRect, cornerRadius: 36)
+            drawAspectFill(right, in: rightRect, cornerRadius: 36)
 
             let attrs: [NSAttributedString.Key: Any] = [
-                .font: UIFont.systemFont(ofSize: 28, weight: .semibold),
+                .font: UIFont.systemFont(ofSize: 42, weight: .semibold),
                 .foregroundColor: UIColor(red: 0.45, green: 0.35, blue: 0.36, alpha: 1)
             ]
             let text = "UsTwo • \(dateCaption)"
             let size = text.size(withAttributes: attrs)
-            text.draw(at: CGPoint(x: (canvasSize.width - size.width) / 2, y: 816), withAttributes: attrs)
+            text.draw(at: CGPoint(x: (canvasSize.width - size.width) / 2, y: 1224), withAttributes: attrs)
         }
         guard let cg = image.cgImage else { return nil }
-        return encodeCleanJPEG(cgImage: cg, quality: 0.85)
+        return encodeCleanJPEG(cgImage: cg, quality: 0.93)
     }
 
     private static func drawAspectFill(_ image: UIImage, in rect: CGRect, cornerRadius: CGFloat) {
@@ -544,7 +648,7 @@ public final class LiveCameraController: NSObject, ObservableObject {
     private var videoRecordingStart: Date?
     private var videoStopRequested = false
     private var sessionObservers: [NSObjectProtocol] = []
-    public let maxVideoDurationSeconds: Double = 15.0
+    public var maxVideoDurationSeconds: Double = 15.0
 
     public override init() {
         super.init()
@@ -794,6 +898,7 @@ public final class LiveCameraController: NSObject, ObservableObject {
         return await withCheckedContinuation { cont in
             self.captureContinuation = cont
             let settings = AVCapturePhotoSettings()
+            settings.photoQualityPrioritization = photoOutput.maxPhotoQualityPrioritization
             if !isUsingFrontCamera && photoOutput.supportedFlashModes.contains(flashMode) {
                 settings.flashMode = flashMode
             }
@@ -953,6 +1058,7 @@ public final class LiveCameraController: NSObject, ObservableObject {
             }
             if !session.outputs.contains(photoOutput), session.canAddOutput(photoOutput) {
                 session.addOutput(photoOutput)
+                photoOutput.maxPhotoQualityPrioritization = .quality
             }
             if !session.outputs.contains(movieOutput), session.canAddOutput(movieOutput) {
                 session.addOutput(movieOutput)

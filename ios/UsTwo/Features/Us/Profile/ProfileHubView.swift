@@ -2,12 +2,16 @@ import PhotosUI
 import SwiftUI
 import UIKit
 
-/// V11 Editorial Hồ sơ — Ảnh bìa, Avatar đôi, Bộ đếm ngày tùy chỉnh, Ngày sinh & Ghi chú riêng.
+/// S02–S05 — Hồ sơ hai đứa
+/// - Independent "Đổi ảnh bìa" + "Đổi ảnh của mình" pickers with clear load/decode error handling.
+/// - Save buttons enabled only when dirty; 2-line couple display name; birthday bounded to `...env.clock.now`.
+/// - Private Notes vault (`S05`): "Chỉ mình bạn xem được", delete confirmation + rollback, whitespace trimming, save lock.
 public struct ProfileHubView: View {
     @Environment(AppEnvironment.self) private var env
     @State private var privateNotes: [PrivateNoteItem] = []
     @State private var showPrivateNotesSheet = false
     @State private var avatarPickerItem: PhotosPickerItem?
+    @State private var coverPickerItem: PhotosPickerItem?
     @State private var isUploadingMedia = false
     @State private var isSavingCouple = false
     @State private var isSavingBirthday = false
@@ -31,9 +35,30 @@ public struct ProfileHubView: View {
         return CoupleCalendarMath.loveDayCount(startDate: startDate, now: env.clock.now, timeZoneIdentifier: timezone)
     }
 
+    private var isCoupleDirty: Bool {
+        guard let couple = env.couple else { return false }
+        let trimmedName = coupleName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let currentName = couple.relationshipName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let normalizedLabel = CoupleCalendarMath.normalizedCounterLabel(dayCounterLabel)
+        let currentLabel = CoupleCalendarMath.normalizedCounterLabel(couple.dayCounterLabel)
+        let dateChanged: Bool = {
+            if hasStartDate != (couple.startDate != nil) { return true }
+            guard hasStartDate, let existing = couple.startDate else { return false }
+            return !Calendar.current.isDate(startDate, inSameDayAs: existing)
+        }()
+        return trimmedName != currentName || normalizedLabel != currentLabel || dateChanged
+    }
+
+    private var isBirthdayDirty: Bool {
+        let existing = env.couple?.selfBirthday
+        if hasSelfBirthday != (existing != nil) { return true }
+        guard hasSelfBirthday, let existing else { return false }
+        return !Calendar.current.isDate(selfBirthday, inSameDayAs: existing)
+    }
+
     public var body: some View {
         ZStack {
-            UsTwoTheme.background.ignoresSafeArea()
+            UsTwoPaperPalette.background.ignoresSafeArea()
 
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 18) {
@@ -48,10 +73,10 @@ public struct ProfileHubView: View {
                             Spacer()
                             Button("Thử lại") { Task { await loadAll() } }
                                 .font(.caption.weight(.semibold))
-                                .foregroundStyle(UsTwoTheme.accent)
+                                .foregroundStyle(UsTwoPaperPalette.wine)
                         }
                         .padding(12)
-                        .background(UsTwoTheme.surface)
+                        .background(Color.white)
                         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                         .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(UsTwoTheme.statusDanger.opacity(0.3), lineWidth: 1))
                     }
@@ -63,7 +88,7 @@ public struct ProfileHubView: View {
                                 .foregroundStyle(UsTwoTheme.sage)
                             Text(statusBanner)
                                 .font(.caption.weight(.medium))
-                                .foregroundStyle(UsTwoTheme.textPrimary)
+                                .foregroundStyle(UsTwoPaperPalette.textPrimary)
                             Spacer()
                         }
                         .padding(12)
@@ -72,11 +97,8 @@ public struct ProfileHubView: View {
                     }
 
                     profileHeroCard
-
                     coupleInfoCard
-
                     birthdayCard
-
                     privateNotesCard
                 }
                 .padding(.horizontal, 16)
@@ -93,25 +115,16 @@ public struct ProfileHubView: View {
         }
         .onChange(of: avatarPickerItem) { _, item in
             guard let item else { return }
-            Task {
-                isUploadingMedia = true
-                defer { isUploadingMedia = false; avatarPickerItem = nil }
-                if let data = try? await item.loadTransferable(type: Data.self) {
-                    do {
-                        try await env.updateSelfAvatarMedia(imageData: data)
-                        showTransientStatus("Đã cập nhật ảnh đại diện.")
-                        errorBanner = nil
-                        UsTwoHaptics.success()
-                    } catch {
-                        errorBanner = error.localizedDescription
-                    }
-                }
-            }
+            Task { await handlePickedAvatar(item) }
+        }
+        .onChange(of: coverPickerItem) { _, item in
+            guard let item else { return }
+            Task { await handlePickedCover(item) }
         }
         .task { await loadAll() }
     }
 
-    // MARK: - 1. Editorial Couple Cover & Twin Avatar Hero Card
+    // MARK: - 1. Editorial Couple Cover & Twin Avatar Hero Card (S03)
 
     private var profileHeroCard: some View {
         let displayCoupleName = coupleName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
@@ -123,7 +136,7 @@ public struct ProfileHubView: View {
             ZStack(alignment: .topTrailing) {
                 Color.clear
                     .frame(maxWidth: .infinity)
-                    .frame(height: 152)
+                    .frame(height: 156)
                     .overlay {
                         if let coverData = env.resolvedCoupleCoverData, let uiImg = UIImage(data: coverData) {
                             Image(uiImage: uiImg)
@@ -132,8 +145,8 @@ public struct ProfileHubView: View {
                         } else {
                             LinearGradient(
                                 colors: [
-                                    Color(red: 0.42, green: 0.14, blue: 0.19),
-                                    Color(red: 0.25, green: 0.11, blue: 0.13)
+                                    Color(red: 0.50, green: 0.06, blue: 0.18),
+                                    Color(red: 0.28, green: 0.09, blue: 0.13)
                                 ],
                                 startPoint: .topLeading,
                                 endPoint: .bottomTrailing
@@ -149,10 +162,28 @@ public struct ProfileHubView: View {
                         )
                     )
 
+                PhotosPicker(selection: $coverPickerItem, matching: .images) {
+                    HStack(spacing: 5) {
+                        if isUploadingMedia {
+                            ProgressView().controlSize(.mini).tint(.white)
+                        } else {
+                            Image(systemName: "photo")
+                                .font(.caption2.weight(.semibold))
+                        }
+                        Text("Đổi ảnh bìa")
+                            .font(.caption.weight(.semibold))
+                    }
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 7)
+                    .background(Color.black.opacity(0.46), in: Capsule())
+                }
+                .disabled(isUploadingMedia)
+                .padding(12)
+                .accessibilityLabel("Đổi ảnh bìa của hai đứa")
             }
 
             VStack(spacing: 10) {
-                // Overlapping Twin Avatars with 1-tap Self Avatar Picker
                 HStack(spacing: -14) {
                     PhotosPicker(selection: $avatarPickerItem, matching: .images) {
                         ZStack(alignment: .bottomTrailing) {
@@ -160,17 +191,17 @@ public struct ProfileHubView: View {
                                 initials: String(env.selfDisplayLabel.prefix(1)),
                                 imageData: env.resolvedSelfAvatarData,
                                 size: 74,
-                                accent: UsTwoTheme.accent,
-                                borderColor: UsTwoTheme.surface,
+                                accent: UsTwoPaperPalette.wine,
+                                borderColor: .white,
                                 borderWidth: 3.5
                             )
                             Image(systemName: "camera.fill")
                                 .font(.system(size: 10.5, weight: .bold))
                                 .foregroundStyle(.white)
                                 .frame(width: 24, height: 24)
-                                .background(UsTwoTheme.accent)
+                                .background(UsTwoPaperPalette.wine)
                                 .clipShape(Circle())
-                                .overlay(Circle().stroke(UsTwoTheme.surface, lineWidth: 2))
+                                .overlay(Circle().stroke(Color.white, lineWidth: 2))
                         }
                     }
                     .disabled(isUploadingMedia)
@@ -182,7 +213,7 @@ public struct ProfileHubView: View {
                         imageData: env.resolvedPartnerAvatarData,
                         size: 74,
                         accent: UsTwoTheme.sage,
-                        borderColor: UsTwoTheme.surface,
+                        borderColor: .white,
                         borderWidth: 3.5
                     )
                     .zIndex(1)
@@ -192,79 +223,79 @@ public struct ProfileHubView: View {
 
                 Text(displayCoupleName)
                     .font(UsTwoTheme.editorialDisplay(25))
-                    .foregroundStyle(UsTwoTheme.textPrimary)
+                    .foregroundStyle(UsTwoPaperPalette.textPrimary)
                     .multilineTextAlignment(.center)
-                    .lineLimit(1)
+                    .lineLimit(2)
                     .minimumScaleFactor(0.85)
 
                 if let days = previewLoveDays {
                     HStack(spacing: 5) {
                         Image(systemName: "heart.fill")
                             .font(.caption2)
-                            .foregroundStyle(UsTwoTheme.accent)
+                            .foregroundStyle(UsTwoPaperPalette.wine)
                         Text("\(days) \(displayLabel)")
                             .font(.caption.weight(.semibold))
                             .monospacedDigit()
-                            .foregroundStyle(UsTwoTheme.accent)
+                            .foregroundStyle(UsTwoPaperPalette.wine)
                             .lineLimit(1)
                             .minimumScaleFactor(0.85)
                     }
                     .padding(.horizontal, 12)
                     .padding(.vertical, 5)
-                    .background(UsTwoTheme.accentSoft)
+                    .background(UsTwoPaperPalette.wineSoft)
                     .clipShape(Capsule())
                 }
             }
             .padding(.horizontal, 16)
             .padding(.bottom, 16)
             .frame(maxWidth: .infinity)
-            .background(UsTwoTheme.surface)
+            .background(Color.white)
         }
         .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .stroke(UsTwoTheme.divider, lineWidth: 1)
+                .stroke(UsTwoPaperPalette.divider, lineWidth: 1)
         )
-        .shadow(color: Color.black.opacity(0.05), radius: 10, y: 4)
+        .shadow(color: Color.black.opacity(0.04), radius: 8, y: 3)
     }
 
-    // MARK: - 2. Thông tin hai đứa Card
+    // MARK: - 2. Thông tin hai đứa Card (S02)
 
     private var coupleInfoCard: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 8) {
                 Image(systemName: "heart.text.square.fill")
                     .font(.subheadline)
-                    .foregroundStyle(UsTwoTheme.accent)
+                    .foregroundStyle(UsTwoPaperPalette.wine)
                 Text("Thông tin hai đứa")
                     .font(UsTwoTheme.editorialTitle(19))
-                    .foregroundStyle(UsTwoTheme.textPrimary)
+                    .foregroundStyle(UsTwoPaperPalette.textPrimary)
             }
 
             VStack(alignment: .leading, spacing: 6) {
                 Text("Tên hiển thị")
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(UsTwoTheme.textSecondary)
+                    .foregroundStyle(UsTwoPaperPalette.textSecondary)
                 TextField("VD: An & Bình", text: $coupleName)
                     .font(.body)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 10)
-                    .background(UsTwoTheme.background)
+                    .background(UsTwoPaperPalette.background)
                     .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).stroke(UsTwoTheme.divider, lineWidth: 1))
+                    .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).stroke(UsTwoPaperPalette.divider, lineWidth: 1))
             }
 
             VStack(alignment: .leading, spacing: 8) {
                 Text("Nhãn bộ đếm ngày")
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(UsTwoTheme.textSecondary)
+                    .foregroundStyle(UsTwoPaperPalette.textSecondary)
                 TextField("VD: ngày quen nhau", text: $dayCounterLabel)
                     .font(.body)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 10)
-                    .background(UsTwoTheme.background)
+                    .background(UsTwoPaperPalette.background)
                     .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).stroke(UsTwoTheme.divider, lineWidth: 1))
+                    .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).stroke(UsTwoPaperPalette.divider, lineWidth: 1))
 
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 7) {
@@ -276,10 +307,10 @@ public struct ProfileHubView: View {
                             } label: {
                                 Text(suggestion)
                                     .font(.caption.weight(.semibold))
-                                    .foregroundStyle(selected ? UsTwoTheme.onAccent : UsTwoTheme.textPrimary)
+                                    .foregroundStyle(selected ? .white : UsTwoPaperPalette.textPrimary)
                                     .padding(.horizontal, 11)
                                     .padding(.vertical, 6)
-                                    .background(selected ? UsTwoTheme.accent : UsTwoTheme.surfaceElevated)
+                                    .background(selected ? UsTwoPaperPalette.wine : UsTwoPaperPalette.controlFill)
                                     .clipShape(Capsule())
                             }
                             .buttonStyle(.plain)
@@ -288,50 +319,56 @@ public struct ProfileHubView: View {
                 }
             }
 
-            Divider().overlay(UsTwoTheme.divider)
+            Divider().overlay(UsTwoPaperPalette.divider)
 
             Toggle("Đếm từ ngày bắt đầu", isOn: $hasStartDate)
                 .font(.subheadline.weight(.medium))
-                .tint(UsTwoTheme.accent)
+                .tint(UsTwoPaperPalette.wine)
 
             if hasStartDate {
                 DatePicker("Ngày bắt đầu", selection: $startDate, displayedComponents: .date)
                     .font(.subheadline)
-                    .tint(UsTwoTheme.accent)
+                    .tint(UsTwoPaperPalette.wine)
             }
 
             UsTwoPrimaryButton("Lưu thông tin hai đứa", isLoading: isSavingCouple) {
                 Task { await saveCoupleProfile() }
             }
+            .disabled(isSavingCouple || !isCoupleDirty)
         }
         .usTwoCard(cornerRadius: 18, padding: 16)
     }
 
-    // MARK: - 3. Sinh nhật hai bạn Card
+    // MARK: - 3. Sinh nhật hai bạn Card (S04)
 
     private var birthdayCard: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 8) {
                 Image(systemName: "birthday.cake.fill")
                     .font(.subheadline)
-                    .foregroundStyle(UsTwoTheme.accent)
+                    .foregroundStyle(UsTwoPaperPalette.wine)
                 Text("Ngày sinh")
                     .font(UsTwoTheme.editorialTitle(19))
-                    .foregroundStyle(UsTwoTheme.textPrimary)
+                    .foregroundStyle(UsTwoPaperPalette.textPrimary)
                 Spacer()
                 Text("Tự thêm vào Lịch chung")
                     .font(.caption2)
-                    .foregroundStyle(UsTwoTheme.textSecondary)
+                    .foregroundStyle(UsTwoPaperPalette.textSecondary)
             }
 
             Toggle("Đặt ngày sinh của bạn", isOn: $hasSelfBirthday)
                 .font(.subheadline.weight(.medium))
-                .tint(UsTwoTheme.accent)
+                .tint(UsTwoPaperPalette.wine)
 
             if hasSelfBirthday {
-                DatePicker("Ngày sinh của \(env.selfDisplayLabel)", selection: $selfBirthday, displayedComponents: .date)
-                    .font(.subheadline)
-                    .tint(UsTwoTheme.accent)
+                DatePicker(
+                    "Ngày sinh của \(env.selfDisplayLabel)",
+                    selection: $selfBirthday,
+                    in: ...env.clock.now,
+                    displayedComponents: .date
+                )
+                .font(.subheadline)
+                .tint(UsTwoPaperPalette.wine)
             }
 
             Button {
@@ -339,19 +376,20 @@ public struct ProfileHubView: View {
             } label: {
                 HStack(spacing: 6) {
                     if isSavingBirthday {
-                        ProgressView().controlSize(.small).tint(UsTwoTheme.accent)
+                        ProgressView().controlSize(.small).tint(UsTwoPaperPalette.wine)
                     }
                     Text("Lưu ngày sinh")
                         .font(.subheadline.weight(.semibold))
                 }
-                .foregroundStyle(UsTwoTheme.accent)
+                .foregroundStyle(UsTwoPaperPalette.wine)
                 .frame(maxWidth: .infinity, minHeight: 42)
-                .background(UsTwoTheme.accentSoft)
+                .background(UsTwoPaperPalette.wineSoft)
                 .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
             }
-            .disabled(isSavingBirthday)
+            .disabled(isSavingBirthday || !isBirthdayDirty)
+            .opacity(isBirthdayDirty ? 1 : 0.5)
 
-            Divider().overlay(UsTwoTheme.divider)
+            Divider().overlay(UsTwoPaperPalette.divider)
 
             HStack(spacing: 10) {
                 AvatarBadgeView(
@@ -363,10 +401,10 @@ public struct ProfileHubView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Sinh nhật \(env.partnerDisplayLabel)")
                         .font(.subheadline.weight(.medium))
-                        .foregroundStyle(UsTwoTheme.textPrimary)
+                        .foregroundStyle(UsTwoPaperPalette.textPrimary)
                     Text(env.couple?.partnerBirthday?.formatted(date: .long, time: .omitted) ?? "Chưa cập nhật")
                         .font(.caption)
-                        .foregroundStyle(UsTwoTheme.textSecondary)
+                        .foregroundStyle(UsTwoPaperPalette.textSecondary)
                 }
                 Spacer()
                 if env.couple?.partnerBirthday != nil {
@@ -379,7 +417,7 @@ public struct ProfileHubView: View {
         .usTwoCard(cornerRadius: 18, padding: 16)
     }
 
-    // MARK: - 4. Ghi chú riêng Card
+    // MARK: - 4. Ghi chú riêng Card (S05)
 
     private var privateNotesCard: some View {
         Button {
@@ -389,27 +427,27 @@ public struct ProfileHubView: View {
             HStack(spacing: 14) {
                 ZStack {
                     RoundedRectangle(cornerRadius: 13, style: .continuous)
-                        .fill(UsTwoTheme.accentSoft)
+                        .fill(UsTwoPaperPalette.wineSoft)
                         .frame(width: 46, height: 46)
                     Image(systemName: "lock.fill")
                         .font(.title3)
-                        .foregroundStyle(UsTwoTheme.accent)
+                        .foregroundStyle(UsTwoPaperPalette.wine)
                 }
 
                 VStack(alignment: .leading, spacing: 3) {
                     Text("Ghi chú riêng")
                         .font(UsTwoTheme.editorialTitle(18))
-                        .foregroundStyle(UsTwoTheme.textPrimary)
-                    Text("Chỉ mình bạn thấy · \(privateNotes.count) ghi chú")
+                        .foregroundStyle(UsTwoPaperPalette.textPrimary)
+                    Text("Chỉ mình bạn xem được · \(privateNotes.count) ghi chú")
                         .font(.caption)
-                        .foregroundStyle(UsTwoTheme.textSecondary)
+                        .foregroundStyle(UsTwoPaperPalette.textSecondary)
                 }
 
                 Spacer()
 
                 Image(systemName: "chevron.right")
                     .font(.caption.weight(.bold))
-                    .foregroundStyle(UsTwoTheme.textSecondary)
+                    .foregroundStyle(UsTwoPaperPalette.textSecondary)
             }
             .usTwoCard(cornerRadius: 18, padding: 15)
         }
@@ -417,6 +455,42 @@ public struct ProfileHubView: View {
     }
 
     // MARK: - Data Actions
+
+    private func handlePickedAvatar(_ item: PhotosPickerItem) async {
+        isUploadingMedia = true
+        defer { isUploadingMedia = false; avatarPickerItem = nil }
+        do {
+            guard let data = try await item.loadTransferable(type: Data.self),
+                  UIImage(data: data) != nil else {
+                errorBanner = "Không đọc được ảnh đại diện từ thư viện (có thể ảnh chưa tải xong từ iCloud)."
+                return
+            }
+            try await env.updateSelfAvatarMedia(imageData: data)
+            showTransientStatus("Đã cập nhật ảnh đại diện.")
+            errorBanner = nil
+            UsTwoHaptics.success()
+        } catch {
+            errorBanner = "Chưa cập nhật được ảnh đại diện: \(error.localizedDescription)"
+        }
+    }
+
+    private func handlePickedCover(_ item: PhotosPickerItem) async {
+        isUploadingMedia = true
+        defer { isUploadingMedia = false; coverPickerItem = nil }
+        do {
+            guard let data = try await item.loadTransferable(type: Data.self),
+                  UIImage(data: data) != nil else {
+                errorBanner = "Không đọc được ảnh bìa từ thư viện (có thể ảnh chưa tải xong từ iCloud)."
+                return
+            }
+            try await env.updateCoupleCoverMedia(imageData: data)
+            showTransientStatus("Đã cập nhật ảnh bìa của hai đứa.")
+            errorBanner = nil
+            UsTwoHaptics.success()
+        } catch {
+            errorBanner = "Chưa cập nhật được ảnh bìa: \(error.localizedDescription)"
+        }
+    }
 
     private func showTransientStatus(_ msg: String) {
         withAnimation(UsTwoTheme.quickAnimation) {
@@ -452,6 +526,7 @@ public struct ProfileHubView: View {
 
     private func saveSelfBirthday() async {
         UsTwoKeyboard.dismiss()
+        guard !isSavingBirthday else { return }
         isSavingBirthday = true
         defer { isSavingBirthday = false }
         let chosen = hasSelfBirthday ? selfBirthday : nil
@@ -467,7 +542,7 @@ public struct ProfileHubView: View {
 
     private func saveCoupleProfile() async {
         UsTwoKeyboard.dismiss()
-        guard let cid = env.couple?.id else { return }
+        guard let cid = env.couple?.id, !isSavingCouple else { return }
         isSavingCouple = true
         defer { isSavingCouple = false }
         let chosenDate = hasStartDate ? startDate : nil
@@ -486,6 +561,7 @@ public struct ProfileHubView: View {
             env.couple?.startDate = chosenDate
             env.couple?.dayCounterLabel = resolvedLabel
             env.couple?.timezone = timezone
+            coupleName = finalName
             dayCounterLabel = resolvedLabel
             env.updateWidgetSnapshot()
             showTransientStatus("Đã lưu thông tin hai đứa.")
@@ -497,7 +573,7 @@ public struct ProfileHubView: View {
     }
 }
 
-/// Separate Private Notes sheet ("Chỉ mình bạn thấy", full Add, Edit & Delete).
+/// S05 — Separate Private Notes sheet ("Chỉ mình bạn xem được", confirm delete + error rollback + save lock).
 private struct PrivateNotesVaultSheet: View {
     @Environment(AppEnvironment.self) private var env
     @Environment(\.dismiss) private var dismiss
@@ -506,6 +582,8 @@ private struct PrivateNotesVaultSheet: View {
     @State private var editingNoteId: UUID?
     @State private var newTitle = ""
     @State private var newBody = ""
+    @State private var isSavingNote = false
+    @State private var pendingDeleteNote: PrivateNoteItem?
     @State private var saveError: String?
 
     var body: some View {
@@ -513,7 +591,7 @@ private struct PrivateNotesVaultSheet: View {
             Form {
                 Section(
                     header: Text(editingNoteId == nil ? "Thêm ghi chú riêng" : "Chỉnh sửa ghi chú"),
-                    footer: Text("Ghi chú tại đây luôn giữ riêng cho tài khoản của bạn. \(env.partnerDisplayLabel) không thể xem hay tìm thấy.")
+                    footer: Text("Chỉ mình bạn xem được. \(env.partnerDisplayLabel) không thể xem hay tìm thấy ghi chú tại đây.")
                 ) {
                     TextField("Tiêu đề ghi chú", text: $newTitle)
                     TextField("Nội dung ghi chú", text: $newBody, axis: .vertical)
@@ -522,11 +600,11 @@ private struct PrivateNotesVaultSheet: View {
                         Text(saveError).font(.caption).foregroundStyle(UsTwoTheme.statusDanger)
                     }
                     HStack {
-                        Button(editingNoteId == nil ? "Lưu ghi chú riêng" : "Cập nhật ghi chú") {
+                        Button(isSavingNote ? "Đang lưu…" : (editingNoteId == nil ? "Lưu ghi chú riêng" : "Cập nhật ghi chú")) {
                             Task { await saveNote() }
                         }
-                        .foregroundStyle(UsTwoTheme.accent)
-                        .disabled(newTitle.trimmingCharacters(in: .whitespaces).isEmpty)
+                        .foregroundStyle(UsTwoPaperPalette.wine)
+                        .disabled(isSavingNote || newTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
 
                         if editingNoteId != nil {
                             Spacer()
@@ -536,7 +614,7 @@ private struct PrivateNotesVaultSheet: View {
                                 newBody = ""
                                 saveError = nil
                             }
-                            .foregroundStyle(UsTwoTheme.textSecondary)
+                            .foregroundStyle(UsTwoPaperPalette.textSecondary)
                         }
                     }
                 }
@@ -544,14 +622,14 @@ private struct PrivateNotesVaultSheet: View {
                 Section("Ghi chú riêng của bạn · \(notes.count)") {
                     if notes.isEmpty {
                         Text("Chưa có ghi chú riêng nào.")
-                            .foregroundStyle(UsTwoTheme.textSecondary)
+                            .foregroundStyle(UsTwoPaperPalette.textSecondary)
                     } else {
                         ForEach(notes) { note in
                             HStack(alignment: .top, spacing: 10) {
                                 VStack(alignment: .leading, spacing: 4) {
                                     Text(note.title).font(.headline)
                                     if !note.body.isEmpty {
-                                        Text(note.body).font(.subheadline).foregroundStyle(UsTwoTheme.textSecondary)
+                                        Text(note.body).font(.subheadline).foregroundStyle(UsTwoPaperPalette.textSecondary)
                                     }
                                 }
                                 Spacer()
@@ -563,20 +641,20 @@ private struct PrivateNotesVaultSheet: View {
                                 } label: {
                                     Image(systemName: "pencil")
                                         .font(.caption.weight(.semibold))
-                                        .foregroundStyle(UsTwoTheme.accent)
-                                        .frame(width: 28, height: 28)
+                                        .foregroundStyle(UsTwoPaperPalette.wine)
+                                        .frame(width: 34, height: 34)
                                 }
                                 .buttonStyle(.plain)
                                 .accessibilityLabel("Sửa \(note.title)")
 
                                 Button {
                                     UsTwoHaptics.light()
-                                    deleteNote(note)
+                                    pendingDeleteNote = note
                                 } label: {
                                     Image(systemName: "trash")
                                         .font(.caption.weight(.semibold))
                                         .foregroundStyle(UsTwoTheme.statusDanger)
-                                        .frame(width: 28, height: 28)
+                                        .frame(width: 34, height: 34)
                                 }
                                 .buttonStyle(.plain)
                                 .accessibilityLabel("Xóa \(note.title)")
@@ -584,8 +662,8 @@ private struct PrivateNotesVaultSheet: View {
                             .padding(.vertical, 2)
                         }
                         .onDelete { offsets in
-                            for idx in offsets {
-                                deleteNote(notes[idx])
+                            if let first = offsets.first {
+                                pendingDeleteNote = notes[first]
                             }
                         }
                     }
@@ -593,28 +671,64 @@ private struct PrivateNotesVaultSheet: View {
             }
             .navigationTitle("Ghi chú riêng")
             .navigationBarTitleDisplayMode(.inline)
+            .usTwoKeyboardDismissToolbar(label: "Ẩn")
+            .confirmationDialog(
+                "Xóa ghi chú riêng này?",
+                isPresented: Binding(
+                    get: { pendingDeleteNote != nil },
+                    set: { if !$0 { pendingDeleteNote = nil } }
+                ),
+                titleVisibility: .visible
+            ) {
+                Button("Xóa ghi chú", role: .destructive) {
+                    if let target = pendingDeleteNote {
+                        pendingDeleteNote = nil
+                        Task { await performDeleteNote(target) }
+                    }
+                }
+                Button("Hủy", role: .cancel) { pendingDeleteNote = nil }
+            } message: {
+                if let target = pendingDeleteNote {
+                    Text("\"\(target.title)\" sẽ bị xóa vĩnh viễn.")
+                }
+            }
             .toolbar {
-                ToolbarItem(placement: .confirmationAction) { Button("Xong") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Xong") { dismiss() }
+                        .foregroundStyle(UsTwoPaperPalette.wine)
+                }
             }
         }
     }
 
-    private func deleteNote(_ note: PrivateNoteItem) {
+    private func performDeleteNote(_ note: PrivateNoteItem) async {
+        let backup = notes
         if editingNoteId == note.id {
             editingNoteId = nil
             newTitle = ""
             newBody = ""
         }
         notes.removeAll { $0.id == note.id }
-        Task { try? await env.gateway.deletePrivateNote(id: note.id) }
+        do {
+            try await env.gateway.deletePrivateNote(id: note.id)
+            saveError = nil
+            UsTwoHaptics.light()
+        } catch {
+            notes = backup
+            saveError = "Chưa xóa được ghi chú: \(error.localizedDescription)"
+        }
     }
 
     private func saveNote() async {
-        guard let uid = env.activeUserId else { return }
+        guard let uid = env.activeUserId, !isSavingNote else { return }
+        let trimmedTitle = newTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedTitle.isEmpty else { return }
+        isSavingNote = true
+        defer { isSavingNote = false }
         let note = PrivateNoteItem(
             id: editingNoteId ?? UUID(),
             ownerId: uid,
-            title: newTitle.trimmingCharacters(in: .whitespaces),
+            title: trimmedTitle,
             body: newBody.trimmingCharacters(in: .whitespacesAndNewlines),
             updatedAt: env.clock.now
         )

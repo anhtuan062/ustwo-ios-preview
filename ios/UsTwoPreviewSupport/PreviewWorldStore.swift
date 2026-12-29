@@ -134,6 +134,7 @@ public actor PreviewWorldStore {
     public var timezone: String = "Asia/Ho_Chi_Minh"
     public var confirmedRoles: Set<PreviewRole> = [.an, .binh]
     public var avatarMediaByRole: [PreviewRole: UUID] = [:]
+    public var birthdaysByRole: [PreviewRole: Date] = [:]
     public var coupleCoverMediaId: UUID?
 
     public var sharingByRole: [PreviewRole: SharingSettingsDTO] = [:]
@@ -174,14 +175,6 @@ public actor PreviewWorldStore {
     public var sharedLists: [SharedListItem] = []
     public var fundEntries: [SharedFundEntryItem] = []
 
-    public var coinBalance: Int = 160
-    public var coinLedgerKeys: Set<String> = []
-    public var coinLedgerEntries: [CoinLedgerEntryItem] = []
-    public var roomPlacements: [RoomPlacementItem] = []
-    public var roomFramedMomentId: UUID?
-    public var roomOwned: Set<String> = ["bed_linen", "sofa_cream", "table_oak", "frame_wall"]
-    public var pet = VirtualPetState(species: "cat", name: "Mơ", stage: 2, xp: 145, happiness: 88, fullness: 82, cleanliness: 90, isSleeping: true, equippedOutfit: "outfit_scarf")
-    public var loveTree = LoveTreeState(level: 3, growthPoints: 240, isBlooming: true, attachedMomentIds: [])
     public var dailyAnswers: [PreviewRole: String] = [:]
     public var secretGameChoices: [String: [PreviewRole: String]] = [:]
     public var gamePayloadsByRound: [String: [PreviewRole: [String: String]]] = [:]
@@ -292,6 +285,7 @@ public actor PreviewWorldStore {
         // Seed real avatars & independent sunset couple cover
         mediaBlobs = [:]
         avatarMediaByRole = [:]
+        birthdaysByRole = [:]
         if let anData = PreviewAssetFactory.avatarData(for: .an) {
             let id = UUID(uuidString: "a0000001-0000-0000-0000-000000000001")!
             mediaBlobs[id] = anData
@@ -522,20 +516,6 @@ public actor PreviewWorldStore {
             SharedFundEntryItem(id: UUID(), recordedBy: PreviewRole.an.userId, entryType: "expense", amountVnd: 145_000, category: "Hẹn hò", note: "Cà phê sáng & bánh croissant", entryDate: base.addingTimeInterval(-86400 * 2))
         ]
 
-        roomPlacements = [
-            RoomPlacementItem(itemCode: "bed_linen", x: 0.76, y: 0.68),
-            RoomPlacementItem(itemCode: "sofa_cream", x: 0.30, y: 0.68),
-            RoomPlacementItem(itemCode: "table_oak", x: 0.54, y: 0.88),
-            RoomPlacementItem(itemCode: "frame_wall", x: 0.80, y: 0.30)
-        ]
-        roomFramedMomentId = moments.first?.id
-        coinBalance = 160
-        coinLedgerKeys = []
-        coinLedgerEntries = [
-            CoinLedgerEntryItem(id: UUID(), delta: 100, reason: "Khởi đầu thế giới chung", createdAt: base.addingTimeInterval(-86400 * 3)),
-            CoinLedgerEntryItem(id: UUID(), delta: 35, reason: "Hoàn thành câu hỏi ngày", createdAt: base.addingTimeInterval(-86400)),
-            CoinLedgerEntryItem(id: UUID(), delta: 25, reason: "Tưới cây tình yêu", createdAt: base.addingTimeInterval(-3600 * 12))
-        ]
         dailyAnswers = [:]
         secretGameChoices = [:]
         gamePayloadsByRound = [:]

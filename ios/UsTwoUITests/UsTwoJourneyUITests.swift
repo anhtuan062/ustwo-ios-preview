@@ -125,9 +125,7 @@ final class UsTwoJourneyUITests: XCTestCase {
         XCTAssertTrue(photoChoice.waitForExistence(timeout: 5))
         photoChoice.tap()
         XCTAssertTrue(app.staticTexts["Gửi ảnh"].waitForExistence(timeout: 5))
-        let oneTimeToggle = app.switches["Chỉ xem 1 lần"]
-        XCTAssertTrue(oneTimeToggle.exists)
-        XCTAssertEqual(oneTimeToggle.value as? String, "0", "A new photo draft must start with one-time viewing disabled.")
+        XCTAssertFalse(app.switches["Chỉ xem 1 lần"].exists, "One-time viewing toggle was removed from Chat photo composer.")
         app.buttons["Hủy"].tap()
 
         app.buttons["preview_control_pill"].tap()
@@ -141,7 +139,7 @@ final class UsTwoJourneyUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Bật tiếng xem trước"].exists)
         XCTAssertTrue(app.buttons["Phát video xem trước"].exists)
         XCTAssertTrue(app.sliders["Vị trí phát video"].exists)
-        XCTAssertTrue(app.staticTexts["Đã chọn 12 giây"].exists)
+        XCTAssertTrue(app.staticTexts["Đã chọn 0:12 / 0:12"].exists)
     }
 
     @MainActor
@@ -247,7 +245,7 @@ final class UsTwoJourneyUITests: XCTestCase {
         XCTAssertTrue(gearBtn.waitForExistence(timeout: 4))
         gearBtn.tap()
         settle(0.6)
-        let widgetRow = app.staticTexts["Ảnh trên widget & Thông báo"]
+        let widgetRow = app.staticTexts["Widget & Thông báo"]
         if widgetRow.waitForExistence(timeout: 3) {
             widgetRow.tap()
             settle(0.8)
@@ -256,25 +254,22 @@ final class UsTwoJourneyUITests: XCTestCase {
         }
         tapBack(in: app)
 
-        // Góc vui -> M11 Câu hỏi hôm nay, M12 Phòng chung & R05 Tương tác & Chạm đồng thời
+        // Góc vui -> F01 4 tính năng (không còn Phòng chung / Thú cưng / Cây tình yêu)
         app.staticTexts["Góc vui"].tap()
         settle(0.6)
+        XCTAssertFalse(app.staticTexts["Phòng chung"].exists)
+        XCTAssertFalse(app.staticTexts["Thú cưng"].exists)
+        XCTAssertFalse(app.staticTexts["Cây tình yêu"].exists)
         if app.staticTexts["Câu hỏi hôm nay"].waitForExistence(timeout: 4) {
             app.staticTexts["Câu hỏi hôm nay"].tap()
             settle(0.8)
             attachScreenshot(name: "V6-M11-DailyQuestion")
             tapBack(in: app)
         }
-        if app.staticTexts["Phòng chung"].waitForExistence(timeout: 4) {
-            app.staticTexts["Phòng chung"].tap()
+        if app.staticTexts["Trò chơi hai người"].waitForExistence(timeout: 4) {
+            app.staticTexts["Trò chơi hai người"].tap()
             settle(0.8)
-            attachScreenshot(name: "V6-M12-SharedRoom")
-            tapBack(in: app)
-        }
-        if app.staticTexts["Tương tác & Chạm đồng thời"].waitForExistence(timeout: 4) {
-            app.staticTexts["Tương tác & Chạm đồng thời"].tap()
-            settle(0.8)
-            attachScreenshot(name: "V6-R05-QuickInteractions")
+            attachScreenshot(name: "V6-G01-MiniGames")
             tapBack(in: app)
         }
     }

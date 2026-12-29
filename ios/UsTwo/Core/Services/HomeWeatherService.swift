@@ -31,9 +31,29 @@ public final class HomeWeatherService {
 
     public init() {}
 
+    public func reset() {
+        current = nil
+        partnerCurrent = nil
+        lastFetchAt = nil
+        lastCoordinate = nil
+        lastPartnerFetchAt = nil
+        lastPartnerCoordinate = nil
+        ownRequestID = UUID()
+        partnerRequestID = UUID()
+        ownPendingCoordinate = nil
+        partnerPendingCoordinate = nil
+    }
+
     public func refreshIfNeeded(coordinate: CLLocationCoordinate2D?, force: Bool = false) async {
-        guard let coordinate,
-              coordinate.latitude.isFinite, coordinate.longitude.isFinite,
+        guard let coordinate else {
+            current = nil
+            lastCoordinate = nil
+            lastFetchAt = nil
+            ownRequestID = UUID()
+            ownPendingCoordinate = nil
+            return
+        }
+        guard coordinate.latitude.isFinite, coordinate.longitude.isFinite,
               (-90...90).contains(coordinate.latitude), (-180...180).contains(coordinate.longitude) else { return }
         if let pending = ownPendingCoordinate, !force,
            CLLocation(latitude: pending.latitude, longitude: pending.longitude)

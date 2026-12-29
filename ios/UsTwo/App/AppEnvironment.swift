@@ -25,17 +25,14 @@ public enum UsRoute: Hashable {
     case duoPhoto                // R07
     case savedPlaces             // R08
     case dateAndSleep            // R09
-    case calendarAndLists        // R10
-    case sharedRoom              // R11
-    case virtualPet              // R12
-    case loveTree                // R13
-    case dailyQuestion           // R14
-    case miniGames               // R15
-    case profileHub              // R16
-    case widgetAndNotify         // R17
-    case privacySettings         // R18
-    case settingsHub             // Gear from Hai đứa (contains R08, R16, R17, R18)
-    case funHub                  // Góc vui (contains R06, R11, R12, R13, R14, R15)
+    case calendarAndLists        // K01–K11
+    case dailyQuestion           // F02–F03
+    case miniGames               // G01–G14
+    case profileHub              // S02–S05
+    case widgetAndNotify         // N01–N07
+    case privacySettings         // S10
+    case settingsHub             // S01 Gear from Hai đứa
+    case funHub                  // F01 Góc vui (4 features: DailyQuestion, MiniGames, SharedDrawing, DuoPhoto)
 }
 
 public enum AppAuthRoute: Equatable {
@@ -413,7 +410,7 @@ public final class AppEnvironment {
             guard let data = try? await gateway.fetchMediaThumbnailData(mediaId: mediaId) else { return nil }
             if CameraMediaProcessor.isMP4VideoData(data) {
                 return await Task.detached(priority: .utility, operation: {
-                    CameraMediaProcessor.extractVideoThumbnailData(fromMP4Data: data, maxDimension: 420)
+                    CameraMediaProcessor.extractVideoThumbnailData(fromMP4Data: data, maxDimension: 960)
                 }).value
             }
             return data
@@ -546,12 +543,34 @@ public final class AppEnvironment {
         guard let coupleId = couple?.id else { return }
         try await gateway.disconnectPair(coupleId: coupleId)
         voiceHaptic.stopAllPlayback()
+        voiceHaptic.cancelRecording()
+        autoStatus.stopMonitoring()
         await locationService.stopSharingImmediately(revertToPrevious: false)
         locationService.clearPartnerState()
+        weatherService.reset()
         realtime.detach()
+        syncEngine.purgeAllPendingForUserSwitchOrRevoke()
+        mediaStore.purgeAll()
         clearMediaCache()
         widgetStore.wipeAll()
         reloadWidgetsIfEnabled()
+        notificationService.cancelAllCalendarReminders()
+        moments = []
+        partnerMoments = []
+        savedMomentIds = []
+        seenMomentIds = []
+        momentReactions = [:]
+        messages = []
+        savedPlaces = []
+        calendarEventsSnapshot = nil
+        sharedListsSnapshot = nil
+        activitySnapshotCoupleId = nil
+        usPath = []
+        replyingToMessage = nil
+        focusedMomentId = nil
+        focusedMessageId = nil
+        focusedLetterId = nil
+        appLock.pendingDeepLink = nil
         couple?.status = "disconnected"
         authRoute = .disconnected
     }
@@ -579,11 +598,13 @@ public final class AppEnvironment {
         realtime.detach()
         await locationService.stopSharingImmediately(revertToPrevious: false)
         locationService.clearPartnerState()
+        weatherService.reset()
         syncEngine.purgeAllPendingForUserSwitchOrRevoke()
         mediaStore.purgeAll()
         clearMediaCache()
         widgetStore.wipeAll()
         reloadWidgetsIfEnabled()
+        notificationService.cancelAllCalendarReminders()
         moments = []
         partnerMoments = []
         hasMoreOwnMoments = false
@@ -600,6 +621,10 @@ public final class AppEnvironment {
         draftRepliesByMomentId = [:]
         pendingIncomingPartnerCountBanner = 0
         messages = []
+        savedPlaces = []
+        calendarEventsSnapshot = nil
+        sharedListsSnapshot = nil
+        activitySnapshotCoupleId = nil
         usPath = []
         couple = nil
         activeUserId = nil
@@ -608,6 +633,7 @@ public final class AppEnvironment {
         focusedMomentId = nil
         focusedMessageId = nil
         focusedLetterId = nil
+        appLock.pendingDeepLink = nil
         lastSeq = 0
     }
 
@@ -703,6 +729,7 @@ public final class AppEnvironment {
             savedPlacesSnapshotCoupleId = couple.id
             savedPlacesSnapshotOwnerId = savedPlacesOwnerId
             autoStatus.updateSavedPlaces([])
+            locationService.updateOwnSavedPlaces([])
         }
         sharedListsSnapshotGeneration &+= 1
         let sharedListsRequestGeneration = sharedListsSnapshotGeneration
@@ -773,9 +800,19 @@ public final class AppEnvironment {
                 savedPlaces = fetchedPlaces
                 savedPlacesSnapshotCoupleId = couple.id
                 self.savedPlacesSnapshotOwnerId = savedPlacesOwnerId
+                autoStatus.updateSavedPlaces(fetchedPlaces)
+                locationService.updateOwnSavedPlaces(fetchedPlaces, republishIfChanged: true)
             }
             await flushPendingShortcutStatusIfAny()
             await locationService.refreshPartnerLocation()
+            let missingIdentityMedia = [
+                couple.coverMediaId,
+                couple.selfAvatarMediaId,
+                resolvedPartnerAvatarMediaId
+            ].compactMap { $0 }.contains { mediaCache[$0] == nil }
+            if missingIdentityMedia {
+                await preloadIdentityMedia(for: couple)
+            }
             updateWidgetSnapshot()
         } catch BackendError.deviceRevoked {
             await handleSessionRevoked()
@@ -817,6 +854,9 @@ public final class AppEnvironment {
             throw BackendError.forbidden("Chỉ người đăng mới có thể thu hồi khoảnh khắc này.")
         }
         try await gateway.deleteMoment(momentId: moment.id)
+        if let uid = activeUserId, let couple {
+            seenStore.setSaved(false, momentId: moment.id, viewerId: uid, coupleId: couple.id, pairVersion: couple.pairVersion)
+        }
         moments.removeAll { $0.id == moment.id }
         partnerMoments.removeAll { $0.id == moment.id }
         momentReactions.removeValue(forKey: moment.id)
@@ -842,6 +882,15 @@ public final class AppEnvironment {
             messages[idx].isPinned = false
         }
         updateWidgetSnapshot()
+    }
+
+    /// Batch-persists saved state (B03) as true for every ID in `ids` without toggling already-saved items off.
+    public func saveMomentsBatch(_ ids: Set<UUID>) {
+        guard !ids.isEmpty, let uid = activeUserId, let couple else { return }
+        for momentId in ids {
+            savedMomentIds.insert(momentId)
+            seenStore.setSaved(true, momentId: momentId, viewerId: uid, coupleId: couple.id, pairVersion: couple.pairVersion)
+        }
     }
 
     public func updateSelfBirthday(_ birthday: Date?) async throws {
@@ -953,12 +1002,14 @@ public final class AppEnvironment {
         }
 
         let previousNewestId = partnerMoments.first?.id
+        let momentsMetaById = Dictionary(uniqueKeysWithValues: moments.map { ($0.id, $0) })
         var byId = Dictionary(uniqueKeysWithValues: partnerMoments.map { ($0.id, $0) })
         for item in page.items where item.recalledAt == nil {
             if let d = item.localThumbnailData {
                 mediaThumbnailCache[item.mediaId] = d
             }
-            byId[item.id] = item
+            let fallback = byId[item.id] ?? momentsMetaById[item.id]
+            byId[item.id] = item.mergingMediaMetadata(from: fallback)
         }
         // Remove any recalled moments reported missing only when explicitly recalled
         let merged = byId.values
@@ -1150,7 +1201,7 @@ public final class AppEnvironment {
     /// Updates self profile avatar & persists across relaunch.
     public func updateSelfAvatarMedia(imageData: Data) async throws {
         guard let couple else { return }
-        guard let processed = CameraMediaProcessor.sanitizeAndCompress(imageData: imageData, maxDimension: 600) else {
+        guard let processed = CameraMediaProcessor.sanitizeAndCompress(imageData: imageData, maxDimension: 1024, quality: 0.92) else {
             throw BackendError.serverError("Không thể xử lý ảnh đại diện.")
         }
         let mediaId = try await gateway.reserveAndUploadMedia(
@@ -1165,16 +1216,30 @@ public final class AppEnvironment {
         fullResolutionMediaIds.insert(mediaId)
     }
 
+    /// Returns a monotonic `(seq, createdAt)` for optimistic outgoing Chat messages so local
+    /// clock drift never causes a new message or reply to jump above earlier messages.
+    public func nextOptimisticMessagePosition() -> (seq: Int64, createdAt: Date) {
+        let highestSeq = max(lastSeq, messages.map(\.seq).max() ?? 0)
+        let latestTimestamp = messages.last?.createdAt ?? .distantPast
+        let safeCreatedAt = max(clock.now, latestTimestamp.addingTimeInterval(0.001))
+        return (seq: highestSeq + 1, createdAt: safeCreatedAt)
+    }
+
     public func mergeMessages(_ incoming: [ChatMessageItem]) {
         guard !incoming.isEmpty else { return }
         var map = Dictionary(uniqueKeysWithValues: messages.map { ($0.clientMessageId, $0) })
         for msg in incoming {
             map[msg.clientMessageId] = msg
-            if msg.seq > lastSeq {
+            if msg.seq > lastSeq,
+               msg.deliveryState == .sent || msg.deliveryState == .delivered || msg.deliveryState == .read {
                 lastSeq = msg.seq
             }
         }
-        messages = map.values.sorted { ($0.createdAt, $0.seq) < ($1.createdAt, $1.seq) }
+        messages = map.values.sorted {
+            if $0.seq != $1.seq { return $0.seq < $1.seq }
+            if $0.createdAt != $1.createdAt { return $0.createdAt < $1.createdAt }
+            return $0.clientMessageId < $1.clientMessageId
+        }
     }
 
     /// Rebuilds minimal WidgetSnapshot honoring the strict two-gate privacy rule (AC05/AC06/AC08/B05).
@@ -1231,7 +1296,7 @@ public final class AppEnvironment {
             partnerMoodEmoji: activeSt?.moodEmoji,
             partnerBatteryPercent: activeSt?.batteryLevel,
             partnerIsCharging: activeSt?.isCharging,
-            partnerLocationLabel: locationService.partnerLocation?.placeLabel,
+            partnerLocationLabel: locationService.partnerLocation?.matchedPlaceName ?? locationService.partnerLocation?.placeLabel,
             approximateDistanceText: distText,
             latestTouchKind: recentPartnerTouch?.kind,
             latestTouchNote: recentPartnerTouch?.note,
@@ -1323,13 +1388,14 @@ public final class AppEnvironment {
         case .letter(let id):
             focusedLetterId = id
             selectedTab = .us
-            usPath = [.letters, .letterDetail(id)]
+            usPath = [.letterDetail(id)]
         case .dailyQuestion:
             selectedTab = .us
             usPath = [.funHub, .dailyQuestion]
         case .pet:
+            // Legacy ustwo://pet link routes once to Góc vui without triggering any removed R01–R11 requests.
             selectedTab = .us
-            usPath = [.funHub, .sharedRoom, .virtualPet]
+            usPath = [.funHub]
         case .widgetSettings:
             selectedTab = .us
             usPath = [.settingsHub, .widgetAndNotify]

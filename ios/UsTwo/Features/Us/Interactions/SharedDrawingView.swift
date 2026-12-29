@@ -1,23 +1,28 @@
 import SwiftUI
 import UIKit
 
-/// U39 / B07 — Bảng vẽ chung
-/// - Uses canonical `env.sharedDrawingSessionId` so BOTH phones join the exact same board (fixes random UUID B07!).
-/// - Full-bleed paper canvas, bottom color palette with selected ring + Vietnamese accessibility labels,
-///   undo own strokes only, reconnect/sync indicator, and save-to-Album opening confirmation.
+/// F04–F05 — Bảng vẽ chung
+/// - Uses canonical `env.sharedDrawingSessionId` so both devices draw on the same canvas.
+/// - 44pt accessible color swatches, double-tap save lock, empty-canvas guard,
+///   unsynced-stroke tracking + retry, and confirmation when leaving with unsynced strokes.
 public struct SharedDrawingView: View {
     @Environment(AppEnvironment.self) private var env
+    @Environment(\.dismiss) private var dismiss
     @State private var strokes: [DrawingStrokeItem] = []
     @State private var activePoints: [NormalizedPoint] = []
-    @State private var selectedColorHex = "#953747"
+    @State private var unsyncedStrokeIds: Set<String> = []
+    @State private var selectedColorHex = "#800F2F"
     @State private var lineWidth: Double = 4.0
     @State private var isSyncing = false
+    @State private var isSaving = false
     @State private var statusMessage: String?
+    @State private var errorMessage: String?
     @State private var savedToAlbum = false
+    @State private var showLeaveConfirm = false
 
     private let palette: [(hex: String, name: String)] = [
-        ("#953747", "Đỏ rượu"),
-        ("#22211F", "Đen than"),
+        ("#800F2F", "Đỏ rượu"),
+        ("#261B19", "Đen than"),
         ("#B87D2A", "Vàng mật"),
         ("#3F7D5C", "Xanh lá"),
         ("#3C6EA5", "Xanh lam"),
@@ -28,23 +33,28 @@ public struct SharedDrawingView: View {
         env.sharedDrawingSessionId
     }
 
+    private var visibleStrokes: [DrawingStrokeItem] {
+        strokes.filter { $0.undoneAt == nil }
+    }
+
     public var body: some View {
         ZStack {
-            UsTwoTheme.background.ignoresSafeArea()
+            UsTwoPaperPalette.background.ignoresSafeArea()
 
             VStack(spacing: 12) {
-                // Subtle connection/sync header
                 HStack {
-                    Text(env.syncEngine.isOnline ? "Cùng vẽ với \(env.partnerDisplayLabel)" : "Đang ngoại tuyến — nét vẽ lưu tạm")
+                    Text(env.syncEngine.isOnline
+                         ? (unsyncedStrokeIds.isEmpty ? "Cùng vẽ với \(env.partnerDisplayLabel)" : "Còn \(unsyncedStrokeIds.count) nét chưa đồng bộ")
+                         : "Đang ngoại tuyến — nét vẽ lưu tạm")
                         .font(.caption)
-                        .foregroundStyle(UsTwoTheme.textSecondary)
+                        .foregroundStyle(UsTwoPaperPalette.textSecondary)
                     Spacer()
                     Button {
-                        Task { await refreshStrokes() }
+                        Task { await retryUnsyncedAndRefresh() }
                     } label: {
                         HStack(spacing: 4) {
                             if isSyncing {
-                                ProgressView().controlSize(.mini)
+                                ProgressView().controlSize(.mini).tint(UsTwoPaperPalette.wine)
                             } else {
                                 Image(systemName: "arrow.clockwise")
                                     .font(.caption)
@@ -52,24 +62,25 @@ public struct SharedDrawingView: View {
                             Text("Đồng bộ")
                                 .font(.caption.weight(.medium))
                         }
-                        .foregroundStyle(UsTwoTheme.accent)
+                        .foregroundStyle(UsTwoPaperPalette.wine)
+                        .frame(minHeight: 36)
                     }
+                    .disabled(isSyncing)
                 }
                 .padding(.horizontal, 16)
                 .padding(.top, 4)
 
-                // Full-bleed paper drawing canvas
                 GeometryReader { geo in
                     ZStack {
                         RoundedRectangle(cornerRadius: 16, style: .continuous)
-                            .fill(UsTwoTheme.surface)
+                            .fill(Color.white)
                             .overlay(
                                 RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                    .stroke(UsTwoTheme.divider, lineWidth: 1)
+                                    .stroke(UsTwoPaperPalette.divider, lineWidth: 1)
                             )
 
                         Canvas { ctx, size in
-                            for stroke in strokes where stroke.undoneAt == nil {
+                            for stroke in visibleStrokes {
                                 drawStroke(points: stroke.points, colorHex: stroke.colorHex, width: stroke.lineWidth, in: &ctx, size: size)
                             }
                             if !activePoints.isEmpty {
@@ -93,10 +104,11 @@ public struct SharedDrawingView: View {
                 }
                 .padding(.horizontal, 16)
 
-                // Color palette with selected ring + accessible Vietnamese names
-                HStack(spacing: 14) {
+                // Color palette with full 44×44 touch targets
+                HStack(spacing: 8) {
                     ForEach(palette, id: \.hex) { item in
                         Button {
+                            UsTwoHaptics.light()
                             selectedColorHex = item.hex
                         } label: {
                             ZStack {
@@ -105,11 +117,12 @@ public struct SharedDrawingView: View {
                                     .frame(width: 26, height: 26)
                                 if selectedColorHex == item.hex {
                                     Circle()
-                                        .stroke(UsTwoTheme.textPrimary, lineWidth: 2)
+                                        .stroke(UsTwoPaperPalette.textPrimary, lineWidth: 2)
                                         .frame(width: 34, height: 34)
                                 }
                             }
-                            .frame(width: 38, height: UsTwoTheme.minTouchSize)
+                            .frame(width: UsTwoTheme.minTouchSize, height: UsTwoTheme.minTouchSize)
+                            .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel("Màu \(item.name)")
@@ -120,7 +133,7 @@ public struct SharedDrawingView: View {
                 // Brush size + Undo own + Save to Album
                 HStack(spacing: 12) {
                     Slider(value: $lineWidth, in: 2...14)
-                        .tint(UsTwoTheme.accent)
+                        .tint(UsTwoPaperPalette.wine)
                         .frame(maxWidth: 110)
                         .accessibilityLabel("Độ dày nét vẽ")
 
@@ -129,10 +142,10 @@ public struct SharedDrawingView: View {
                     } label: {
                         Text("Hoàn tác")
                             .font(.subheadline.weight(.medium))
-                            .foregroundStyle(UsTwoTheme.textPrimary)
+                            .foregroundStyle(UsTwoPaperPalette.textPrimary)
                             .padding(.horizontal, 14)
                             .frame(minHeight: UsTwoTheme.minTouchSize)
-                            .background(UsTwoTheme.surfaceElevated)
+                            .background(UsTwoPaperPalette.controlFill)
                             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                     }
                     .accessibilityHint("Chỉ hoàn tác nét vẽ gần nhất của bạn")
@@ -140,16 +153,36 @@ public struct SharedDrawingView: View {
                     Button {
                         Task { await saveDrawingToAlbum() }
                     } label: {
-                        Text("Lưu Album")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(UsTwoTheme.onAccent)
-                            .padding(.horizontal, 16)
-                            .frame(minHeight: UsTwoTheme.minTouchSize)
-                            .background(UsTwoTheme.accent)
-                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        HStack(spacing: 6) {
+                            if isSaving {
+                                ProgressView().controlSize(.small).tint(.white)
+                            }
+                            Text(isSaving ? "Đang lưu…" : "Lưu Album")
+                                .font(.subheadline.weight(.semibold))
+                        }
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 16)
+                        .frame(minHeight: UsTwoTheme.minTouchSize)
+                        .background(visibleStrokes.isEmpty ? UsTwoPaperPalette.wine.opacity(0.42) : UsTwoPaperPalette.wine)
+                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                     }
+                    .disabled(isSaving || visibleStrokes.isEmpty)
                 }
                 .padding(.horizontal, 16)
+
+                if let errorMessage {
+                    HStack(spacing: 10) {
+                        Text(errorMessage)
+                            .font(.caption)
+                            .foregroundStyle(UsTwoTheme.statusDanger)
+                        Button("Thử lại") {
+                            Task { await retryUnsyncedAndRefresh() }
+                        }
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(UsTwoPaperPalette.wine)
+                    }
+                    .padding(.horizontal, 16)
+                }
 
                 if let statusMessage {
                     HStack(spacing: 10) {
@@ -161,15 +194,47 @@ public struct SharedDrawingView: View {
                                 env.navigateToUs(.albumAndMemoryMap)
                             }
                             .font(.caption.weight(.semibold))
-                            .foregroundStyle(UsTwoTheme.accent)
+                            .foregroundStyle(UsTwoPaperPalette.wine)
                         }
                     }
+                    .padding(.horizontal, 16)
                 }
             }
             .padding(.bottom, 12)
         }
         .navigationTitle("Bảng vẽ chung")
         .navigationBarTitleDisplayMode(.inline)
+        .navigationBarBackButtonHidden(!unsyncedStrokeIds.isEmpty)
+        .toolbar {
+            if !unsyncedStrokeIds.isEmpty {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button {
+                        showLeaveConfirm = true
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "chevron.left")
+                            Text("Quay lại")
+                        }
+                        .foregroundStyle(UsTwoPaperPalette.wine)
+                    }
+                }
+            }
+        }
+        .confirmationDialog(
+            "Rời khỏi Bảng vẽ chung?",
+            isPresented: $showLeaveConfirm,
+            titleVisibility: .visible
+        ) {
+            Button("Đồng bộ lại trước") {
+                Task { await retryUnsyncedAndRefresh() }
+            }
+            Button("Vẫn rời khỏi", role: .destructive) {
+                dismiss()
+            }
+            Button("Ở lại", role: .cancel) {}
+        } message: {
+            Text("Một số nét vẽ mới chưa kịp đồng bộ lên máy chủ.")
+        }
         .task {
             await refreshStrokes()
             while !Task.isCancelled {
@@ -181,11 +246,32 @@ public struct SharedDrawingView: View {
         }
     }
 
+    private func retryUnsyncedAndRefresh() async {
+        errorMessage = nil
+        let pending = strokes.filter { unsyncedStrokeIds.contains($0.clientStrokeId) && $0.undoneAt == nil }
+        for stroke in pending {
+            do {
+                _ = try await env.gateway.submitDrawingStroke(sessionId: sessionId, stroke: stroke)
+                unsyncedStrokeIds.remove(stroke.clientStrokeId)
+            } catch {
+                errorMessage = "Chưa đồng bộ được nét vẽ: \(error.localizedDescription)"
+            }
+        }
+        await refreshStrokes()
+    }
+
     private func refreshStrokes() async {
         isSyncing = true
         defer { isSyncing = false }
-        if let remote = try? await env.gateway.fetchDrawingStrokes(sessionId: sessionId) {
+        do {
+            let remote = try await env.gateway.fetchDrawingStrokes(sessionId: sessionId)
             mergeStrokes(remote)
+            for s in remote { unsyncedStrokeIds.remove(s.clientStrokeId) }
+            if unsyncedStrokeIds.isEmpty { errorMessage = nil }
+        } catch {
+            if strokes.isEmpty {
+                errorMessage = "Chưa tải được bảng vẽ: \(error.localizedDescription)"
+            }
         }
     }
 
@@ -215,13 +301,17 @@ public struct SharedDrawingView: View {
             undoneAt: nil
         )
         activePoints = []
+        unsyncedStrokeIds.insert(stroke.clientStrokeId)
         mergeStrokes([stroke])
+        savedToAlbum = false
         Task {
             do {
                 _ = try await env.gateway.submitDrawingStroke(sessionId: sessionId, stroke: stroke)
+                unsyncedStrokeIds.remove(stroke.clientStrokeId)
+                errorMessage = nil
                 await refreshStrokes()
             } catch {
-                statusMessage = "Chưa đồng bộ được nét vẽ: \(error.localizedDescription)"
+                errorMessage = "Chưa đồng bộ được nét vẽ: \(error.localizedDescription)"
             }
         }
     }
@@ -241,23 +331,29 @@ public struct SharedDrawingView: View {
         }
         let target = strokes[idx]
         strokes[idx].undoneAt = env.clock.now
+        unsyncedStrokeIds.remove(target.clientStrokeId)
         do {
             try await env.gateway.undoDrawingStroke(strokeId: target.id)
+            errorMessage = nil
         } catch {
             if let revertIdx = strokes.firstIndex(where: { $0.clientStrokeId == target.clientStrokeId }) {
                 strokes[revertIdx].undoneAt = nil
             }
-            statusMessage = "Chưa hoàn tác được nét vẽ: \(error.localizedDescription)"
+            errorMessage = "Chưa hoàn tác được nét vẽ: \(error.localizedDescription)"
         }
     }
 
     private func saveDrawingToAlbum() async {
-        guard let couple = env.couple, let uid = env.activeUserId else { return }
+        guard !isSaving, !visibleStrokes.isEmpty, let couple = env.couple, let uid = env.activeUserId else { return }
+        isSaving = true
+        errorMessage = nil
+        defer { isSaving = false }
+
         let renderer = UIGraphicsImageRenderer(size: CGSize(width: 900, height: 900))
         let img = renderer.image { ctx in
-            UIColor(red: 0.988, green: 0.980, blue: 0.969, alpha: 1).setFill()
+            UIColor(red: 1.0, green: 0.988, blue: 0.980, alpha: 1).setFill()
             ctx.fill(CGRect(x: 0, y: 0, width: 900, height: 900))
-            for stroke in strokes where stroke.undoneAt == nil {
+            for stroke in visibleStrokes {
                 guard let first = stroke.points.first else { continue }
                 let bez = UIBezierPath()
                 bez.lineWidth = stroke.lineWidth * 2
@@ -270,9 +366,17 @@ public struct SharedDrawingView: View {
                 bez.stroke()
             }
         }
-        guard let jpeg = img.jpegData(compressionQuality: 0.88) else { return }
+        guard let jpeg = img.jpegData(compressionQuality: 0.88) else {
+            errorMessage = "Chưa xuất được ảnh bản vẽ."
+            return
+        }
         let name = "drawing_\(UUID().uuidString.lowercased()).jpg"
-        _ = try? env.mediaStore.writeProtectedData(jpeg, filename: name)
+        do {
+            _ = try env.mediaStore.writeProtectedData(jpeg, filename: name)
+        } catch {
+            errorMessage = "Chưa lưu được tệp bản vẽ trên máy: \(error.localizedDescription)"
+            return
+        }
         let outbox = env.syncEngine.enqueueMoment(
             coupleId: couple.id,
             senderId: uid,
@@ -285,6 +389,7 @@ public struct SharedDrawingView: View {
             await env.refreshDelta()
             savedToAlbum = true
             statusMessage = "Đã lưu bản vẽ vào Album ảnh."
+            UsTwoHaptics.success()
         } else {
             savedToAlbum = false
             statusMessage = "Đã lưu bản vẽ trên máy — sẽ đồng bộ lên Album khi có mạng."
@@ -293,7 +398,7 @@ public struct SharedDrawingView: View {
 
     private func colorFromHex(_ hex: String) -> Color {
         let cleaned = hex.replacingOccurrences(of: "#", with: "")
-        guard let val = UInt64(cleaned, radix: 16) else { return UsTwoTheme.accent }
+        guard let val = UInt64(cleaned, radix: 16) else { return UsTwoPaperPalette.wine }
         return Color(
             red: Double((val >> 16) & 0xFF) / 255.0,
             green: Double((val >> 8) & 0xFF) / 255.0,

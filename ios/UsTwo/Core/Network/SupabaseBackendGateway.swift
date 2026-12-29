@@ -553,14 +553,15 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
     }
 
     public func saveViewerOverrides(coupleId: UUID, overrides: ViewerOverrideItem) async throws {
+        // Omit legacy `hide_v2_world` on upsert so we never overwrite an existing server value (Section C.6).
         struct Row: Encodable {
             let viewer_id: UUID; let couple_id: UUID; let partner_nickname: String?; let self_pronoun: String?
             let partner_pronoun: String?; let partner_accent_hex: String?; let home_card_order: [String]
-            let hidden_home_cards: [String]; let hide_v2_world: Bool; let custom_partner_avatar_media_id: UUID?
+            let hidden_home_cards: [String]; let custom_partner_avatar_media_id: UUID?
 
             enum CodingKeys: String, CodingKey {
                 case viewer_id, couple_id, partner_nickname, self_pronoun, partner_pronoun
-                case partner_accent_hex, home_card_order, hidden_home_cards, hide_v2_world, custom_partner_avatar_media_id
+                case partner_accent_hex, home_card_order, hidden_home_cards, custom_partner_avatar_media_id
             }
 
             func encode(to encoder: Encoder) throws {
@@ -573,7 +574,6 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
                 try c.encode(partner_accent_hex, forKey: .partner_accent_hex)
                 try c.encode(home_card_order, forKey: .home_card_order)
                 try c.encode(hidden_home_cards, forKey: .hidden_home_cards)
-                try c.encode(hide_v2_world, forKey: .hide_v2_world)
                 try c.encode(custom_partner_avatar_media_id, forKey: .custom_partner_avatar_media_id)
             }
         }
@@ -585,7 +585,7 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
             viewer_id: uid, couple_id: coupleId, partner_nickname: overrides.partnerNickname,
             self_pronoun: overrides.selfPronoun, partner_pronoun: overrides.partnerPronoun,
             partner_accent_hex: overrides.partnerAccentHex, home_card_order: overrides.homeCardOrder,
-            hidden_home_cards: overrides.hiddenHomeCards, hide_v2_world: overrides.hideV2World,
+            hidden_home_cards: overrides.hiddenHomeCards,
             custom_partner_avatar_media_id: overrides.customPartnerAvatarMediaId
         )).execute()
     }
@@ -891,7 +891,7 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
     }
 
     public func fetchMoments(coupleId: UUID, limit: Int) async throws -> [MomentItem] {
-        struct MediaMeta: Decodable { let media_kind: String; let duration_seconds: Double? }
+        struct MediaMeta: Decodable { let media_kind: String; let mime_type: String?; let duration_seconds: Double? }
         struct Row: Decodable {
             let id: UUID; let couple_id: UUID; let sender_id: UUID; let media_id: UUID
             let caption: String?; let allow_widget: Bool; let recalled_at: Date?; let created_at: Date
@@ -899,15 +899,54 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
         }
         let supa = try client()
         let rows: [Row] = try await supa.from("moments")
-            .select("id,couple_id,sender_id,media_id,caption,allow_widget,recalled_at,created_at,media(media_kind,duration_seconds)")
+            .select("id,couple_id,sender_id,media_id,caption,allow_widget,recalled_at,created_at,media(media_kind,mime_type,duration_seconds)")
             .eq("couple_id", value: coupleId.uuidString)
+            .is("recalled_at", value: nil)
             .order("created_at", ascending: false)
+            .order("id", ascending: false)
             .limit(limit).execute().value
         return rows.map {
             MomentItem(id: $0.id, coupleId: $0.couple_id, senderId: $0.sender_id, mediaId: $0.media_id,
-                       mediaKind: $0.media?.media_kind, durationSeconds: $0.media?.duration_seconds,
+                       mediaKind: $0.media?.media_kind, mimeType: $0.media?.mime_type, durationSeconds: $0.media?.duration_seconds,
                        caption: $0.caption, allowWidget: $0.allow_widget, recalledAt: $0.recalled_at, createdAt: $0.created_at)
         }
+    }
+
+    /// Paginated Album query for both couple members ordered by (created_at DESC, id DESC), excluding recalled rows.
+    public func fetchAlbumMomentsPage(coupleId: UUID, beforeCreatedAt: Date?, beforeId: UUID?, limit: Int) async throws -> MomentPageResult {
+        struct MediaMeta: Decodable { let media_kind: String; let mime_type: String?; let duration_seconds: Double? }
+        struct Row: Decodable {
+            let id: UUID; let couple_id: UUID; let sender_id: UUID; let media_id: UUID
+            let caption: String?; let allow_widget: Bool; let recalled_at: Date?; let created_at: Date
+            let media: MediaMeta?
+        }
+        let supa = try client()
+        var query = supa.from("moments")
+            .select("id,couple_id,sender_id,media_id,caption,allow_widget,recalled_at,created_at,media(media_kind,mime_type,duration_seconds)")
+            .eq("couple_id", value: coupleId.uuidString)
+            .is("recalled_at", value: nil)
+        if let beforeCreatedAt {
+            let iso = ISO8601DateFormatter()
+            iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+            let ts = iso.string(from: beforeCreatedAt)
+            if let beforeId {
+                query = query.or("created_at.lt.\(ts),and(created_at.eq.\(ts),id.lt.\(beforeId.uuidString))")
+            } else {
+                query = query.lt("created_at", value: ts)
+            }
+        }
+        let rows: [Row] = try await query
+            .order("created_at", ascending: false)
+            .order("id", ascending: false)
+            .limit(limit + 1)
+            .execute().value
+        let hasMore = rows.count > limit
+        let mapped = rows.prefix(limit).map {
+            MomentItem(id: $0.id, coupleId: $0.couple_id, senderId: $0.sender_id, mediaId: $0.media_id,
+                       mediaKind: $0.media?.media_kind, mimeType: $0.media?.mime_type, durationSeconds: $0.media?.duration_seconds,
+                       caption: $0.caption, allowWidget: $0.allow_widget, recalledAt: $0.recalled_at, createdAt: $0.created_at)
+        }
+        return MomentPageResult(items: mapped, hasMore: hasMore)
     }
 
     public func fetchPartnerMomentsPage(coupleId: UUID, beforeCreatedAt: Date?, beforeId: UUID?, limit: Int) async throws -> MomentPageResult {
@@ -1092,7 +1131,11 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
         struct ReactionRow: Decodable {
             let message_id: UUID; let user_id: UUID; let emoji: String
         }
+        struct ReceiptRow: Decodable {
+            let message_id: UUID; let user_id: UUID; let received_at: Date?; let read_at: Date?
+        }
         let supa = try client()
+        let currentUid = secureStore.getString(forKey: KeychainStore.Key.userId).flatMap(UUID.init(uuidString:))
         let rows: [Row]
         if afterSeq == 0 {
             let latestDesc: [Row] = try await supa.from("messages").select()
@@ -1119,14 +1162,34 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
             reactionsByMsg[r.message_id, default: [:]][r.user_id] = r.emoji
         }
 
+        let receiptRows: [ReceiptRow] = (try? await supa.from("message_receipts")
+            .select("message_id,user_id,received_at,read_at")
+            .eq("couple_id", value: coupleId.uuidString)
+            .execute().value) ?? []
+        var deliveryByMsg: [UUID: MessageDeliveryState] = [:]
+        for r in receiptRows {
+            if let currentUid, r.user_id == currentUid { continue }
+            if r.read_at != nil {
+                deliveryByMsg[r.message_id] = .read
+            } else if r.received_at != nil, deliveryByMsg[r.message_id] != .read {
+                deliveryByMsg[r.message_id] = .delivered
+            }
+        }
+
         return rows.map {
-            ChatMessageItem(
+            let state: MessageDeliveryState = {
+                if let currentUid, $0.sender_id == currentUid {
+                    return deliveryByMsg[$0.id] ?? .sent
+                }
+                return .sent
+            }()
+            return ChatMessageItem(
                 id: $0.id, seq: $0.seq, clientMessageId: $0.client_message_id, coupleId: $0.couple_id,
                 senderId: $0.sender_id, kind: $0.kind, body: $0.body, mediaId: $0.media_id, momentId: $0.moment_id,
                 replyToMessageId: $0.reply_to_message_id, stickerKey: $0.sticker_key, isPinned: $0.is_pinned,
                 isFavorite: false, isOneTime: $0.is_one_time, disappearAfterSeconds: $0.disappear_after_seconds,
                 expiresAt: $0.expires_at, scheduledFor: $0.scheduled_for, editedAt: $0.edited_at,
-                recalledAt: $0.recalled_at, reactions: reactionsByMsg[$0.id] ?? [:], deliveryState: .sent, createdAt: $0.created_at
+                recalledAt: $0.recalled_at, reactions: reactionsByMsg[$0.id] ?? [:], deliveryState: state, createdAt: $0.created_at
             )
         }
     }
@@ -1314,11 +1377,39 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
         }
         let supa = try client()
         guard let uidStr = secureStore.getString(forKey: KeychainStore.Key.userId), let uid = UUID(uuidString: uidStr) else { throw BackendError.unauthenticated }
-        try await supa.from("memory_pins").upsert(Row(
+        try await supa.from("memory_pins").insert(Row(
             id: pin.id, couple_id: coupleId, created_by: uid, title: pin.title, note: pin.note,
             status: pin.status, latitude: pin.latitude, longitude: pin.longitude,
             visited_date: pin.visitedDate, media_id: pin.mediaId
         )).execute()
+    }
+
+    public func updateMemoryPin(coupleId: UUID, pin: MemoryPinItem) async throws {
+        struct Patch: Encodable {
+            let title: String; let note: String?; let status: String
+            let latitude: Double; let longitude: Double; let visited_date: Date?; let media_id: UUID?
+            enum CodingKeys: String, CodingKey { case title, note, status, latitude, longitude, visited_date, media_id }
+            func encode(to encoder: Encoder) throws {
+                var c = encoder.container(keyedBy: CodingKeys.self)
+                try c.encode(title, forKey: .title)
+                try c.encode(note, forKey: .note)
+                try c.encode(status, forKey: .status)
+                try c.encode(latitude, forKey: .latitude)
+                try c.encode(longitude, forKey: .longitude)
+                try c.encode(visited_date, forKey: .visited_date)
+                try c.encode(media_id, forKey: .media_id)
+            }
+        }
+        let supa = try client()
+        try await supa.from("memory_pins")
+            .update(Patch(
+                title: pin.title, note: pin.note, status: pin.status,
+                latitude: pin.latitude, longitude: pin.longitude,
+                visited_date: pin.visitedDate, media_id: pin.mediaId
+            ))
+            .eq("id", value: pin.id.uuidString)
+            .eq("couple_id", value: coupleId.uuidString)
+            .execute()
     }
 
     public func updateMemoryPinMedia(pinId: UUID, mediaId: UUID?) async throws {
@@ -1801,126 +1892,13 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
         )).execute()
     }
 
-    public func fetchCoinBalance(coupleId: UUID) async throws -> Int {
-        struct Row: Decodable { let balance: Int }
-        let supa = try client()
-        let rows: [Row] = (try? await supa.from("coin_wallets").select("balance").eq("couple_id", value: coupleId.uuidString).execute().value) ?? []
-        return rows.first?.balance ?? 100
-    }
-
-    public func fetchCoinLedger(coupleId: UUID) async throws -> [CoinLedgerEntryItem] {
-        struct Row: Decodable { let id: UUID; let actor_id: UUID?; let delta: Int; let reason: String; let created_at: Date }
-        let supa = try client()
-        let rows: [Row] = (try? await supa.from("coin_ledger").select("id,actor_id,delta,reason,created_at").eq("couple_id", value: coupleId.uuidString).order("created_at", ascending: false).limit(30).execute().value) ?? []
-        return rows.map { CoinLedgerEntryItem(id: $0.id, actorId: $0.actor_id, delta: $0.delta, reason: $0.reason, createdAt: $0.created_at) }
-    }
-
-    public func awardCoins(coupleId: UUID, idempotencyKey: String, amount: Int, reason: String) async throws -> Int {
-        struct Params: Encodable { let p_couple_id: UUID; let p_idempotency_key: String; let p_amount: Int; let p_reason: String }
-        struct Res: Decodable { let balance: Int }
-        let supa = try client()
-        let res: Res = try await supa.rpc("award_coins", params: Params(p_couple_id: coupleId, p_idempotency_key: idempotencyKey, p_amount: amount, p_reason: reason)).execute().value
-        return res.balance
-    }
-
-    public func spendCoins(coupleId: UUID, idempotencyKey: String, itemCode: String) async throws -> Int {
-        struct Params: Encodable { let p_couple_id: UUID; let p_idempotency_key: String; let p_item_code: String }
-        struct Res: Decodable { let balance: Int }
-        let supa = try client()
-        let res: Res = try await supa.rpc("spend_coins", params: Params(p_couple_id: coupleId, p_idempotency_key: idempotencyKey, p_item_code: itemCode)).execute().value
-        return res.balance
-    }
-
-    public func fetchRoomState(coupleId: UUID) async throws -> (placements: [RoomPlacementItem], framedMomentId: UUID?, ownedCodes: Set<String>, catalog: [RoomCatalogItem], isInitialized: Bool) {
-        struct RoomRow: Decodable { let placements: [RoomPlacementItem]; let framed_moment_id: UUID? }
-        struct InvRow: Decodable { let item_code: String }
-        struct CatRow: Decodable { let item_code: String; let title_vi: String; let category: String; let price_coins: Int }
-        let supa = try client()
-        let rooms: [RoomRow] = try await supa.from("rooms").select("placements,framed_moment_id").eq("couple_id", value: coupleId.uuidString).execute().value
-        let inv: [InvRow] = (try? await supa.from("room_inventory").select("item_code").eq("couple_id", value: coupleId.uuidString).execute().value) ?? []
-        let cat: [CatRow] = (try? await supa.from("room_catalog").select().execute().value) ?? []
-        return (
-            rooms.first?.placements ?? [],
-            rooms.first?.framed_moment_id,
-            Set(inv.map(\.item_code)),
-            cat.map { RoomCatalogItem(itemCode: $0.item_code, titleVi: $0.title_vi, category: $0.category, priceCoins: $0.price_coins) },
-            rooms.first != nil
-        )
-    }
-
-    public func saveRoomPlacements(coupleId: UUID, placements: [RoomPlacementItem], framedMomentId: UUID?) async throws {
-        struct Params: Encodable { let p_couple_id: UUID; let p_framed_moment_id: UUID?; let p_placements: [RoomPlacementItem] }
-        let supa = try client()
-        try await supa.rpc("apply_room_action", params: Params(p_couple_id: coupleId, p_framed_moment_id: framedMomentId, p_placements: placements)).execute()
-    }
-
-    public func fetchPet(coupleId: UUID) async throws -> VirtualPetState {
-        struct Row: Decodable { let species: String; let name: String; let stage: Int; let xp: Int; let happiness: Int; let fullness: Int; let cleanliness: Int; let is_sleeping: Bool; let equipped_outfit: String? }
-        let supa = try client()
-        let rows: [Row] = (try? await supa.from("pets").select().eq("couple_id", value: coupleId.uuidString).execute().value) ?? []
-        guard let r = rows.first else {
-            return VirtualPetState(species: "cat", name: "Mochi", stage: 1, xp: 0, happiness: 85, fullness: 80, cleanliness: 85, isSleeping: false, equippedOutfit: nil)
-        }
-        return VirtualPetState(species: r.species, name: r.name, stage: r.stage, xp: r.xp, happiness: r.happiness, fullness: r.fullness, cleanliness: r.cleanliness, isSleeping: r.is_sleeping, equippedOutfit: r.equipped_outfit)
-    }
-
-    public func updatePet(coupleId: UUID, pet: VirtualPetState) async throws {
-        struct Row: Encodable {
-            let couple_id: UUID; let species: String; let name: String; let stage: Int; let xp: Int
-            let happiness: Int; let fullness: Int; let cleanliness: Int; let is_sleeping: Bool; let equipped_outfit: String?
-
-            enum CodingKeys: String, CodingKey {
-                case couple_id, species, name, stage, xp, happiness, fullness, cleanliness, is_sleeping, equipped_outfit
-            }
-
-            func encode(to encoder: Encoder) throws {
-                var c = encoder.container(keyedBy: CodingKeys.self)
-                try c.encode(couple_id, forKey: .couple_id)
-                try c.encode(species, forKey: .species)
-                try c.encode(name, forKey: .name)
-                try c.encode(stage, forKey: .stage)
-                try c.encode(xp, forKey: .xp)
-                try c.encode(happiness, forKey: .happiness)
-                try c.encode(fullness, forKey: .fullness)
-                try c.encode(cleanliness, forKey: .cleanliness)
-                try c.encode(is_sleeping, forKey: .is_sleeping)
-                try c.encode(equipped_outfit, forKey: .equipped_outfit)
-            }
-        }
-        let supa = try client()
-        try await supa.from("pets").upsert(Row(
-            couple_id: coupleId, species: pet.species, name: pet.name, stage: pet.stage, xp: pet.xp,
-            happiness: pet.happiness, fullness: pet.fullness, cleanliness: pet.cleanliness,
-            is_sleeping: pet.isSleeping, equipped_outfit: pet.equippedOutfit
-        )).execute()
-    }
-
-    public func fetchLoveTree(coupleId: UUID) async throws -> LoveTreeState {
-        struct Row: Decodable { let level: Int; let growth_points: Int; let is_blooming: Bool; let attached_moment_ids: [UUID] }
-        let supa = try client()
-        let rows: [Row] = (try? await supa.from("love_trees").select().eq("couple_id", value: coupleId.uuidString).execute().value) ?? []
-        guard let r = rows.first else { return LoveTreeState(level: 1, growthPoints: 0, isBlooming: false, attachedMomentIds: []) }
-        return LoveTreeState(level: r.level, growthPoints: r.growth_points, isBlooming: r.is_blooming, attachedMomentIds: r.attached_moment_ids)
-    }
-
-    public func waterLoveTree(coupleId: UUID, idempotencyKey: String) async throws -> (balance: Int, tree: LoveTreeState, alreadyWatered: Bool) {
-        struct Params: Encodable { let p_couple_id: UUID; let p_idempotency_key: String }
-        struct Res: Decodable {
-            let balance: Int; let level: Int; let growth_points: Int
-            let is_blooming: Bool; let attached_moment_ids: [UUID]?; let idempotent_replay: Bool
-        }
-        let supa = try client()
-        let res: Res = try await supa.rpc(
-            "water_love_tree",
-            params: Params(p_couple_id: coupleId, p_idempotency_key: idempotencyKey)
-        ).execute().value
-        let state = LoveTreeState(
-            level: res.level,
-            growthPoints: res.growth_points,
-            isBlooming: res.is_blooming,
-            attachedMomentIds: res.attached_moment_ids ?? []
-        )
-        return (balance: res.balance, tree: state, alreadyWatered: res.idempotent_replay)
+    private func dailyQuestionDateString(for date: Date) -> String {
+        let fmt = DateFormatter()
+        fmt.calendar = Calendar(identifier: .gregorian)
+        fmt.locale = Locale(identifier: "en_US_POSIX")
+        fmt.timeZone = TimeZone(identifier: "Asia/Ho_Chi_Minh") ?? .current
+        fmt.dateFormat = "yyyy-MM-dd"
+        return fmt.string(from: date)
     }
 
     public func fetchDailyQuestion(coupleId: UUID, date: Date) async throws -> DailyQuestionReveal {
@@ -1929,12 +1907,12 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
         struct RevealRes: Decodable { let revealed: Bool; let self_answer: String?; let answers: [RevealAns]? }
         let supa = try client()
         let questions: [QRow] = try await supa.from("daily_questions").select().order("id").execute().value
-        let dayIndex = Calendar(identifier: .gregorian).ordinality(of: .day, in: .year, for: date) ?? 1
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(identifier: "Asia/Ho_Chi_Minh") ?? .current
+        let dayIndex = cal.ordinality(of: .day, in: .year, for: date) ?? 1
         let q = questions.isEmpty ? QRow(id: 1, prompt_vi: "Điều nhỏ xíu nào hôm nay khiến bạn nhớ người ấy?") : questions[(dayIndex - 1) % questions.count]
 
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withFullDate]
-        let dateStr = formatter.string(from: date)
+        let dateStr = dailyQuestionDateString(for: date)
 
         struct Params: Encodable { let p_couple_id: UUID; let p_question_id: Int; let p_answer_date: String }
         let res: RevealRes = try await supa.rpc("reveal_answers", params: Params(p_couple_id: coupleId, p_question_id: q.id, p_answer_date: dateStr)).execute().value
@@ -1945,9 +1923,7 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
     }
 
     public func submitDailyAnswer(coupleId: UUID, questionId: Int, date: Date, answer: String) async throws -> DailyQuestionReveal {
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withFullDate]
-        let dateStr = formatter.string(from: date)
+        let dateStr = dailyQuestionDateString(for: date)
         struct Params: Encodable { let p_couple_id: UUID; let p_question_id: Int; let p_answer_date: String; let p_answer_text: String }
         let supa = try client()
         try await supa.rpc("submit_daily_answer", params: Params(p_couple_id: coupleId, p_question_id: questionId, p_answer_date: dateStr, p_answer_text: answer)).execute()

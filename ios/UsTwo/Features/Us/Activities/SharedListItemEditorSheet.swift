@@ -105,13 +105,7 @@ struct SharedListItemEditorSheet: View {
         editorShell
         .background(CalendarDesignTokens.background.ignoresSafeArea())
         .safeAreaInset(edge: .bottom, spacing: 0) { saveButton }
-        .toolbar {
-            ToolbarItemGroup(placement: .keyboard) {
-                Spacer()
-                Button("Ẩn") { focusedField = nil }
-                    .foregroundStyle(CalendarDesignTokens.primary)
-            }
-        }
+        .usTwoKeyboardDismissToolbar(label: "Ẩn")
         .onChange(of: draft.title) { _, _ in
             titleWasTouched = true
             clearSaveErrorIfEditing()

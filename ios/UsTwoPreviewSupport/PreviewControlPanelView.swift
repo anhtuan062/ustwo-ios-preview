@@ -158,7 +158,8 @@ private struct PreviewControlPanelSheet: View {
                             usRouteChip("Thư", .letters)
                             usRouteChip("Widget", .widgetAndNotify)
                             usRouteChip("Câu hỏi", .dailyQuestion)
-                            usRouteChip("Phòng chung", .sharedRoom)
+                            usRouteChip("Trò chơi", .miniGames)
+                            usRouteChip("Góc vui", .funHub)
                         }
                     }
                 }

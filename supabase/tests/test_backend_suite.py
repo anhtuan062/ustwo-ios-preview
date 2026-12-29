@@ -214,9 +214,6 @@ def test_ios_swift_sources_structural_integrity_and_no_placeholders():
         "SavedPlacesView",
         "DateAndSleepView",
         "CalendarAndListsView",
-        "SharedRoomView",
-        "VirtualPetView",
-        "LoveTreeView",
         "DailyQuestionView",
         "MiniGamesHubView",
         "ProfileHubView",
@@ -224,8 +221,12 @@ def test_ios_swift_sources_structural_integrity_and_no_placeholders():
         "PrivacySettingsView",
     ]
     for view_name in required_feature_views:
-        assert f"{view_name}()" in us_tab_src, f"Destination route missing in UsTabView.swift: {view_name}"
+        assert f"{view_name}(" in us_tab_src, f"Destination route missing in UsTabView.swift: {view_name}"
         assert f"struct {view_name}:" in combined_source, f"Feature view struct missing: {view_name}"
+
+    for removed_view in ["SharedRoomView", "VirtualPetView", "LoveTreeView", "Interactive3DCompanionView"]:
+        assert removed_view not in combined_source, f"Removed R01-R11 view still referenced: {removed_view}"
+    assert not (ROOT / "ios" / "UsTwo" / "Resources" / "RealityKit").exists(), "Removed R01-R11 RealityKit USDZ resources must not exist"
 
     # Capture defaults to moments-only with widget enabled (approved user preference)
     capture_src = (ROOT / "ios" / "UsTwo" / "Features" / "Capture" / "CaptureTabView.swift").read_text(encoding="utf-8")

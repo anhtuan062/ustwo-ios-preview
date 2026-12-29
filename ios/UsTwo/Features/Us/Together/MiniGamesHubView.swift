@@ -5,7 +5,11 @@ import SwiftUI
 ///   thanh cảm xúc thả trực tiếp (🔥 😂 ❤️ 😮 👏 👀), bảng điểm và phản hồi rung tức thì.
 public struct MiniGamesHubView: View {
     @Environment(AppEnvironment.self) private var env
-    @AppStorage("ustwo.last_game_key") private var lastGameKey: String = ""
+    @State private var lastGameKey: String = ""
+
+    private var lastGameStorageKey: String {
+        "ustwo.last_game_key.\(env.couple?.id.uuidString ?? "local")"
+    }
 
     private struct GameCardMeta: Identifiable {
         let id: String
@@ -37,21 +41,19 @@ public struct MiniGamesHubView: View {
                         continueLastGameCard
                     }
 
-                    HStack(spacing: 6) {
-                        Circle()
-                            .fill(UsTwoTheme.sage)
-                            .frame(width: 7, height: 7)
-                        Text("Chơi trực tiếp cùng \(env.partnerDisplayLabel)")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(UsTwoTheme.textSecondary)
-                            .textCase(.uppercase)
-                    }
+                    Text("Chơi cùng \(env.partnerDisplayLabel)")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(UsTwoPaperPalette.textSecondary)
+                        .textCase(.uppercase)
 
                     LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
                         ForEach(games) { game in
                             NavigationLink {
                                 destinationForKey(game.id)
-                                    .onAppear { lastGameKey = game.id }
+                                    .onAppear {
+                                        lastGameKey = game.id
+                                        UserDefaults.standard.set(game.id, forKey: lastGameStorageKey)
+                                    }
                             } label: {
                                 VStack(alignment: .leading, spacing: 10) {
                                     HStack {
@@ -95,6 +97,9 @@ public struct MiniGamesHubView: View {
         }
         .navigationTitle("Trò chơi")
         .navigationBarTitleDisplayMode(.large)
+        .onAppear {
+            lastGameKey = UserDefaults.standard.string(forKey: lastGameStorageKey) ?? ""
+        }
     }
 
     @ViewBuilder
@@ -227,39 +232,30 @@ private struct GameLivePresencePill: View {
     let partnerOnline: Bool
     let liveToast: String?
 
-    @State private var pulse = false
-
     var body: some View {
         VStack(spacing: 6) {
-            HStack(spacing: 7) {
-                Circle()
-                    .fill(partnerOnline ? UsTwoTheme.sage : UsTwoTheme.accent.opacity(0.6))
-                    .frame(width: 7, height: 7)
-                    .scaleEffect(pulse ? 1.25 : 0.9)
-                    .opacity(pulse ? 0.65 : 1.0)
-                Text(partnerOnline ? "\(partnerName) đang trong phòng · Trực tiếp" : "Đang đồng bộ trực tiếp · Chờ \(partnerName)")
+            HStack(spacing: 6) {
+                Image(systemName: "arrow.triangle.2.circlepath")
                     .font(.caption2.weight(.semibold))
-                    .foregroundStyle(partnerOnline ? UsTwoTheme.sage : UsTwoTheme.textSecondary)
+                    .foregroundStyle(UsTwoPaperPalette.textSecondary)
+                Text("Đồng bộ trực tiếp cùng \(partnerName)")
+                    .font(.caption2.weight(.medium))
+                    .foregroundStyle(UsTwoPaperPalette.textSecondary)
             }
             .padding(.horizontal, 11)
             .padding(.vertical, 5)
-            .background(partnerOnline ? UsTwoTheme.sage.opacity(0.12) : UsTwoTheme.surfaceElevated)
+            .background(UsTwoPaperPalette.controlFill)
             .clipShape(Capsule())
-            .onAppear {
-                withAnimation(.easeInOut(duration: 1.1).repeatForever(autoreverses: true)) {
-                    pulse = true
-                }
-            }
 
             if let liveToast {
                 Text(liveToast)
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(UsTwoTheme.onAccent)
+                    .foregroundStyle(.white)
                     .padding(.horizontal, 13)
                     .padding(.vertical, 6)
-                    .background(UsTwoTheme.accent)
+                    .background(UsTwoPaperPalette.wine)
                     .clipShape(Capsule())
-                    .shadow(color: Color.black.opacity(0.12), radius: 6, y: 2)
+                    .shadow(color: Color.black.opacity(0.10), radius: 5, y: 2)
                     .transition(.scale(scale: 0.88).combined(with: .opacity))
             }
         }
@@ -917,7 +913,12 @@ private struct RockPaperScissorsGameView: View {
         guard let cid = env.couple?.id else { return }
         if let s = try? await env.gateway.getOrCreateGameSession(coupleId: cid, gameType: "rps") {
             session = s
-            if s.roundNumber > round {
+            // G04: Server increments round_number as soon as 2nd player submits.
+            // Check current round's reveal FIRST so player 1 never misses the reveal result!
+            if reveal?.revealed != true {
+                await refreshReveal(isInitial: false)
+            }
+            if reveal?.revealed != true && myChoice == nil && s.roundNumber > round {
                 round = s.roundNumber
                 myChoice = nil
                 reveal = nil
@@ -934,20 +935,18 @@ private struct RockPaperScissorsGameView: View {
                 }
             }
         }
-        if reveal?.revealed != true {
-            await refreshReveal(isInitial: false)
-        }
     }
 
     private func advanceToNextRound() async {
         guard let s = session else { return }
-        let nextRound = round + 1
+        let nextRound = max(round + 1, s.roundNumber)
         round = nextRound
         myChoice = nil
         reveal = nil
-        if let updated = try? await env.gateway.updateGameState(
-            sessionId: s.id, publicState: nil, nextTurnUserId: nil, roundNumber: nextRound, winnerUserId: nil, status: nil
-        ) {
+        if nextRound > s.roundNumber,
+           let updated = try? await env.gateway.updateGameState(
+               sessionId: s.id, publicState: nil, nextTurnUserId: nil, roundNumber: nextRound, winnerUserId: nil, status: nil
+           ) {
             session = updated
         }
         UsTwoHaptics.light()
@@ -1371,13 +1370,23 @@ private struct DrawAndGuessGameView: View {
         await syncFromServer(isInitial: false)
     }
 
+    private func normalizeGuess(_ text: String) -> String {
+        text
+            .replacingOccurrences(of: "đ", with: "d")
+            .replacingOccurrences(of: "Đ", with: "D")
+            .folding(options: [.diacriticInsensitive, .caseInsensitive], locale: Locale(identifier: "vi_VN"))
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     private func checkGuess() async {
         guard let s = session else { return }
         UsTwoKeyboard.dismiss()
         let rawGuess = guessInput.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !rawGuess.isEmpty else { return }
         let ts = "\(Int(env.clock.now.timeIntervalSince1970 * 1000))"
-        if rawGuess.lowercased() == currentWord.lowercased() {
+        let normGuess = normalizeGuess(rawGuess)
+        let normTarget = normalizeGuess(currentWord)
+        if normGuess == normTarget {
             roundResult = "Chính xác! Từ bí mật là \"\(currentWord)\"."
             UsTwoHaptics.success()
             let merged = GameLiveSyncHelper.mergedState(from: s, updates: [
@@ -1389,7 +1398,11 @@ private struct DrawAndGuessGameView: View {
                 session = updated
             }
         } else {
-            roundResult = "Chưa đúng rồi — thử đoán lại nhé!"
+            let guessTokens = Set(normGuess.split(separator: " ").map(String.init))
+            let targetTokens = Set(normTarget.split(separator: " ").map(String.init))
+            let isNearMatch = !guessTokens.isDisjoint(with: targetTokens)
+                || (normGuess.count >= 3 && (normTarget.contains(normGuess) || normGuess.contains(normTarget)))
+            roundResult = isNearMatch ? "Gần đúng rồi! Thử đoán thêm chút nữa nhé." : "Chưa đúng rồi — thử đoán lại nhé!"
             UsTwoHaptics.light()
             let merged = GameLiveSyncHelper.mergedState(from: s, updates: [
                 "last_guess": rawGuess, "last_guess_ts": ts
@@ -1451,6 +1464,7 @@ private struct KnowEachOtherGameView: View {
     @State private var round = 1
     @State private var guess = ""
     @State private var reveal: GameRoundRevealDTO?
+    @State private var isSubmitting = false
     @State private var submittedLocalNote: String?
     @State private var lastSeenEmoteId = ""
     @State private var liveToast: String?
@@ -1518,10 +1532,10 @@ private struct KnowEachOtherGameView: View {
                             .padding(.vertical, 8)
                         Divider().overlay(UsTwoTheme.divider)
 
-                        UsTwoPrimaryButton("Gửi câu trả lời") {
+                        UsTwoPrimaryButton("Gửi câu trả lời", isLoading: isSubmitting) {
                             Task { await submitGuess() }
                         }
-                        .disabled(guess.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || session == nil)
+                        .disabled(isSubmitting || guess.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || session == nil)
 
                         if let submittedLocalNote {
                             Text(submittedLocalNote)
@@ -1602,7 +1616,17 @@ private struct KnowEachOtherGameView: View {
         let wasRevealed = reveal?.revealed == true
         if let s = try? await env.gateway.getOrCreateGameSession(coupleId: cid, gameType: "know_each_other") {
             session = s
-            if reveal?.revealed != true && s.roundNumber > round {
+            // G07: Fetch reveal for current `round` FIRST before jumping to s.roundNumber
+            // so the 1st player sees the revealed answers before tapping "Câu tiếp theo".
+            if reveal?.revealed != true {
+                await refreshReveal()
+                if !wasRevealed && reveal?.revealed == true {
+                    UsTwoHaptics.success()
+                    showLiveToast("Cả hai đã mở câu trả lời!")
+                }
+            }
+            let hasOwnGuess = !(reveal?.selfPayload?["guess"] ?? "").isEmpty
+            if reveal?.revealed != true && !hasOwnGuess && s.roundNumber > round {
                 round = s.roundNumber
                 guess = ""
                 submittedLocalNote = nil
@@ -1619,13 +1643,6 @@ private struct KnowEachOtherGameView: View {
                 }
             }
         }
-        if reveal?.revealed != true {
-            await refreshReveal()
-            if !wasRevealed && reveal?.revealed == true {
-                UsTwoHaptics.success()
-                showLiveToast("Cả hai đã mở câu trả lời!")
-            }
-        }
     }
 
     private func refreshReveal() async {
@@ -1634,10 +1651,12 @@ private struct KnowEachOtherGameView: View {
     }
 
     private func submitGuess() async {
-        guard let s = session else { return }
+        guard let s = session, !isSubmitting else { return }
         UsTwoKeyboard.dismiss()
         let trimmed = guess.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
+        isSubmitting = true
+        defer { isSubmitting = false }
         do {
             _ = try await env.gateway.submitGameMove(sessionId: s.id, round: round, moveIndex: 1, payload: ["guess": trimmed])
             UsTwoHaptics.medium()
@@ -1649,12 +1668,12 @@ private struct KnowEachOtherGameView: View {
     }
 
     private func nextQuestion() {
-        let nextRound = round + 1
+        let nextRound = max(round + 1, session?.roundNumber ?? (round + 1))
         round = nextRound
         guess = ""
         reveal = nil
         submittedLocalNote = nil
-        if let s = session {
+        if let s = session, nextRound > s.roundNumber {
             Task {
                 if let updated = try? await env.gateway.updateGameState(
                     sessionId: s.id, publicState: nil, nextTurnUserId: nil, roundNumber: nextRound, winnerUserId: nil, status: nil
@@ -1683,6 +1702,7 @@ private struct TruthOrDareGameView: View {
         "Gửi một bức ảnh selfie cười thật tươi ngay bây giờ."
     ]
     @State private var session: GameSessionDTO?
+    @State private var isUpdatingTurn = false
     @State private var lastSeenEmoteId = ""
     @State private var liveToast: String?
     @State private var pingTick = 0
@@ -1846,7 +1866,9 @@ private struct TruthOrDareGameView: View {
     }
 
     private func pickPrompt(kind: String, text: String) async {
-        guard let s = session else { return }
+        guard let s = session, !isUpdatingTurn else { return }
+        isUpdatingTurn = true
+        defer { isUpdatingTurn = false }
         UsTwoHaptics.light()
         let merged = GameLiveSyncHelper.mergedState(from: s, updates: ["kind": kind, "prompt": text])
         if let updated = try? await env.gateway.updateGameState(
@@ -1857,7 +1879,9 @@ private struct TruthOrDareGameView: View {
     }
 
     private func passTurnToPartner() async {
-        guard let s = session, let couple = env.couple else { return }
+        guard let s = session, let couple = env.couple, !isUpdatingTurn else { return }
+        isUpdatingTurn = true
+        defer { isUpdatingTurn = false }
         UsTwoHaptics.success()
         let merged = GameLiveSyncHelper.mergedState(from: s, updates: [
             "kind": "",
@@ -1894,6 +1918,8 @@ private struct AnniversaryQuizView: View {
 
     @State private var draftQ = ""
     @State private var draftA = ""
+    @State private var pendingDeleteQuizItem: QuizItem?
+    @State private var quizSyncError: String?
 
     var body: some View {
         ZStack {
@@ -1992,11 +2018,16 @@ private struct AnniversaryQuizView: View {
     private var authorView: some View {
         Form {
             Section("Thêm câu đố mới · tự đồng bộ hai máy") {
+                if let quizSyncError {
+                    Text(quizSyncError)
+                        .font(.caption)
+                        .foregroundStyle(UsTwoTheme.statusDanger)
+                }
                 TextField("Câu hỏi", text: $draftQ)
                 TextField("Đáp án đúng", text: $draftA)
                 Button("Thêm vào bộ câu đố") {
-                    let q = draftQ.trimmingCharacters(in: .whitespaces)
-                    let a = draftA.trimmingCharacters(in: .whitespaces)
+                    let q = draftQ.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let a = draftA.trimmingCharacters(in: .whitespacesAndNewlines)
                     guard !q.isEmpty, !a.isEmpty else { return }
                     items.insert(QuizItem(id: UUID(), question: q, answer: a), at: 0)
                     draftQ = ""
@@ -2017,12 +2048,35 @@ private struct AnniversaryQuizView: View {
                     }
                 }
                 .onDelete { offsets in
-                    items.remove(atOffsets: offsets)
-                    Task { await saveToServer() }
+                    if let first = offsets.first {
+                        pendingDeleteQuizItem = items[first]
+                    }
                 }
             }
         }
         .scrollContentBackground(.hidden)
+        .confirmationDialog(
+            "Xóa câu đố này?",
+            isPresented: Binding(
+                get: { pendingDeleteQuizItem != nil },
+                set: { if !$0 { pendingDeleteQuizItem = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            Button("Xóa câu đố", role: .destructive) {
+                if let target = pendingDeleteQuizItem {
+                    pendingDeleteQuizItem = nil
+                    let backup = items
+                    items.removeAll { $0.id == target.id }
+                    Task { await saveToServer(rollbackOnError: backup) }
+                }
+            }
+            Button("Hủy", role: .cancel) { pendingDeleteQuizItem = nil }
+        } message: {
+            if let target = pendingDeleteQuizItem {
+                Text("\"\(target.question)\" sẽ bị xóa khỏi bộ câu đố chung.")
+            }
+        }
     }
 
     private func loadFromServer() async {
@@ -2030,20 +2084,26 @@ private struct AnniversaryQuizView: View {
         if let s = try? await env.gateway.getOrCreateGameSession(coupleId: cid, gameType: "anniversary_quiz") {
             session = s
             if let raw = s.publicState["quiz_json"], let data = raw.data(using: .utf8),
-               let decoded = try? JSONDecoder().decode([QuizItem].self, from: data), !decoded.isEmpty {
+               let decoded = try? JSONDecoder().decode([QuizItem].self, from: data) {
                 items = decoded
             }
         }
     }
 
-    private func saveToServer() async {
+    private func saveToServer(rollbackOnError backup: [QuizItem]? = nil) async {
         guard let s = session,
               let data = try? JSONEncoder().encode(items),
               let str = String(data: data, encoding: .utf8) else { return }
         let merged = GameLiveSyncHelper.mergedState(from: s, updates: ["quiz_json": str])
-        _ = try? await env.gateway.updateGameState(
-            sessionId: s.id, publicState: merged, nextTurnUserId: nil, roundNumber: nil, winnerUserId: nil, status: nil
-        )
+        do {
+            session = try await env.gateway.updateGameState(
+                sessionId: s.id, publicState: merged, nextTurnUserId: nil, roundNumber: nil, winnerUserId: nil, status: nil
+            )
+            quizSyncError = nil
+        } catch {
+            if let backup { items = backup }
+            quizSyncError = "Chưa lưu được bộ câu đố: \(error.localizedDescription)"
+        }
     }
 }
 
@@ -2059,6 +2119,8 @@ private struct DecisionWheelView: View {
     @State private var showEditSheet = false
     @State private var newOption = ""
     @State private var scheduledNotice: String?
+    @State private var pendingScheduleTitle: String?
+    @State private var isScheduling = false
     @State private var lastSpinTs = ""
     @State private var lastSeenEmoteId = ""
     @State private var liveToast: String?
@@ -2099,16 +2161,20 @@ private struct DecisionWheelView: View {
 
                     if let picked, !isSpinning {
                         Button {
-                            Task { await schedulePickedOption(picked) }
+                            pendingScheduleTitle = picked
                         } label: {
-                            Text("Chốt lịch \"\(picked)\" vào Lịch chung")
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(UsTwoTheme.accent)
-                                .frame(maxWidth: .infinity, minHeight: UsTwoTheme.minTouchSize)
-                                .background(UsTwoTheme.surface)
-                                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(UsTwoTheme.divider, lineWidth: 1))
+                            HStack(spacing: 6) {
+                                if isScheduling { ProgressView().controlSize(.small).tint(UsTwoTheme.accent) }
+                                Text(isScheduling ? "Đang thêm vào lịch…" : "Chốt lịch \"\(picked)\" vào Lịch chung")
+                                    .font(.subheadline.weight(.semibold))
+                            }
+                            .foregroundStyle(UsTwoTheme.accent)
+                            .frame(maxWidth: .infinity, minHeight: UsTwoTheme.minTouchSize)
+                            .background(UsTwoTheme.surface)
+                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(UsTwoTheme.divider, lineWidth: 1))
                         }
+                        .disabled(isScheduling)
                     }
 
                     if let scheduledNotice {
@@ -2132,6 +2198,26 @@ private struct DecisionWheelView: View {
         }
         .navigationTitle("Vòng quay hẹn hò")
         .navigationBarTitleDisplayMode(.inline)
+        .confirmationDialog(
+            "Chốt vào Lịch chung?",
+            isPresented: Binding(
+                get: { pendingScheduleTitle != nil },
+                set: { if !$0 { pendingScheduleTitle = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            Button("Thêm vào Lịch chung") {
+                if let target = pendingScheduleTitle {
+                    pendingScheduleTitle = nil
+                    Task { await schedulePickedOption(target) }
+                }
+            }
+            Button("Hủy", role: .cancel) { pendingScheduleTitle = nil }
+        } message: {
+            if let target = pendingScheduleTitle {
+                Text("Sẽ tạo sự kiện \"\(target)\" trong Lịch chung sau 4 giờ nữa kèm nhắc nhở.")
+            }
+        }
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button("Sửa lựa chọn") { showEditSheet = true }
@@ -2183,6 +2269,7 @@ private struct DecisionWheelView: View {
                 }
                 .navigationTitle("Sửa lựa chọn")
                 .navigationBarTitleDisplayMode(.inline)
+                .usTwoKeyboardDismissToolbar(label: "Ẩn")
                 .toolbar {
                     ToolbarItem(placement: .confirmationAction) { Button("Xong") { showEditSheet = false } }
                 }
@@ -2279,7 +2366,9 @@ private struct DecisionWheelView: View {
     }
 
     private func schedulePickedOption(_ title: String) async {
-        guard let cid = env.couple?.id else { return }
+        guard let cid = env.couple?.id, !isScheduling else { return }
+        isScheduling = true
+        defer { isScheduling = false }
         let start = env.clock.now.addingTimeInterval(3600 * 4)
         let ev = CalendarEventItem(
             id: UUID(),
@@ -2312,6 +2401,7 @@ private struct CoupleChallengeView: View {
     @State private var pendingSwitchMode: Int?
     @State private var completed7: Set<Int> = []
     @State private var completed30: Set<Int> = []
+    @State private var challengeError: String?
     @State private var lastSeenEmoteId = ""
     @State private var liveToast: String?
 
@@ -2345,6 +2435,12 @@ private struct CoupleChallengeView: View {
                     HStack(spacing: 10) {
                         modePill(days: 7, label: "7 ngày · \(completed7.count)/7")
                         modePill(days: 30, label: "30 ngày · \(completed30.count)/30")
+                    }
+
+                    if let challengeError {
+                        Text(challengeError)
+                            .font(.caption)
+                            .foregroundStyle(UsTwoTheme.statusDanger)
                     }
 
                     VStack(alignment: .leading, spacing: 10) {
@@ -2462,13 +2558,15 @@ private struct CoupleChallengeView: View {
     }
 
     private func toggleDay(_ day: Int) {
+        let backup7 = completed7
+        let backup30 = completed30
         UsTwoHaptics.success()
         if modeDays == 7 {
             if completed7.contains(day) { completed7.remove(day) } else { completed7.insert(day) }
         } else {
             if completed30.contains(day) { completed30.remove(day) } else { completed30.insert(day) }
         }
-        Task { await saveProgress() }
+        Task { await saveProgress(backup7: backup7, backup30: backup30) }
     }
 
     private func loadProgress(isInitial: Bool) async {
@@ -2499,13 +2597,20 @@ private struct CoupleChallengeView: View {
         }
     }
 
-    private func saveProgress() async {
+    private func saveProgress(backup7: Set<Int>, backup30: Set<Int>) async {
         guard let s = session else { return }
         let d7 = completed7.sorted().map(String.init).joined(separator: ",")
         let d30 = completed30.sorted().map(String.init).joined(separator: ",")
         let merged = GameLiveSyncHelper.mergedState(from: s, updates: ["done_7": d7, "done_30": d30])
-        _ = try? await env.gateway.updateGameState(
-            sessionId: s.id, publicState: merged, nextTurnUserId: nil, roundNumber: nil, winnerUserId: nil, status: nil
-        )
+        do {
+            session = try await env.gateway.updateGameState(
+                sessionId: s.id, publicState: merged, nextTurnUserId: nil, roundNumber: nil, winnerUserId: nil, status: nil
+            )
+            challengeError = nil
+        } catch {
+            completed7 = backup7
+            completed30 = backup30
+            challengeError = "Chưa lưu được tiến độ thử thách: \(error.localizedDescription)"
+        }
     }
 }

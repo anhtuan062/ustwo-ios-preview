@@ -203,14 +203,23 @@ struct CalendarEventEditorSheet: View {
                         }
                     }
 
-                    CalendarSegmentedControl(
-                        selection: Binding(
-                            get: { mode.rawValue },
-                            set: { mode = CalendarEditorMode(rawValue: $0) ?? .event }
-                        ),
-                        options: ["Sự kiện", "Kỷ niệm"],
-                        reduceMotion: reduceMotion
-                    )
+                    if initialEvent == nil {
+                        CalendarSegmentedControl(
+                            selection: Binding(
+                                get: { mode.rawValue },
+                                set: { mode = CalendarEditorMode(rawValue: $0) ?? .event }
+                            ),
+                            options: ["Sự kiện", "Kỷ niệm"],
+                            reduceMotion: reduceMotion
+                        )
+                    } else {
+                        Text(mode == .anniversary ? "Ngày kỷ niệm (lặp hằng năm)" : "Sự kiện hẹn hò")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(CalendarDesignTokens.primary)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .background(CalendarDesignTokens.primarySoft, in: Capsule())
+                    }
 
                     nameField
 
@@ -250,13 +259,7 @@ struct CalendarEventEditorSheet: View {
         .safeAreaInset(edge: .bottom, spacing: 0) {
             saveButton
         }
-        .toolbar {
-            ToolbarItemGroup(placement: .keyboard) {
-                Spacer()
-                Button("Ẩn") { focusedField = nil }
-                    .foregroundStyle(CalendarDesignTokens.primary)
-            }
-        }
+        .usTwoKeyboardDismissToolbar(label: "Ẩn")
         .toolbar(.hidden, for: .navigationBar)
         .sheet(item: $activePicker) { picker in
             CalendarNativeDatePickerSheet(
@@ -399,7 +402,7 @@ struct CalendarEventEditorSheet: View {
             .frame(minHeight: 56)
             .background(CalendarDesignTokens.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(
-                placeName.count > 120 ? CalendarDesignTokens.danger : CalendarDesignTokens.inputBorder,
+                CalendarDesignTokens.inputBorder,
                 lineWidth: 1
             ))
             .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
@@ -434,7 +437,7 @@ struct CalendarEventEditorSheet: View {
             .frame(minHeight: 56)
             .background(CalendarDesignTokens.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(
-                notes.count > 1000 ? CalendarDesignTokens.danger : CalendarDesignTokens.inputBorder,
+                CalendarDesignTokens.inputBorder,
                 lineWidth: 1
             ))
             .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
@@ -470,7 +473,10 @@ struct CalendarEventEditorSheet: View {
             .padding(.horizontal, 14)
             .frame(minHeight: 56)
             .background(CalendarDesignTokens.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(CalendarDesignTokens.inputBorder, lineWidth: 1))
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(
+                placeName.count > 120 ? CalendarDesignTokens.danger : (focusedField == .place ? CalendarDesignTokens.primary : CalendarDesignTokens.inputBorder),
+                lineWidth: 1
+            ))
 
             if isSearchingPlace {
                 HStack(spacing: 8) {
@@ -552,9 +558,9 @@ struct CalendarEventEditorSheet: View {
             let request = MKLocalSearch.Request()
             request.naturalLanguageQuery = query
             request.resultTypes = [.address, .pointOfInterest]
-            let center = env.locationService.lastOwnFix?.coordinate
-                ?? CLLocationCoordinate2D(latitude: 16.0, longitude: 106.0)
-            request.region = MKCoordinateRegion(center: center, span: MKCoordinateSpan(latitudeDelta: 0.18, longitudeDelta: 0.18))
+            if let center = env.locationService.lastOwnFix?.coordinate {
+                request.region = MKCoordinateRegion(center: center, span: MKCoordinateSpan(latitudeDelta: 0.18, longitudeDelta: 0.18))
+            }
             do {
                 let response = try await MKLocalSearch(request: request).start()
                 guard !Task.isCancelled,
@@ -602,7 +608,10 @@ struct CalendarEventEditorSheet: View {
             .padding(14)
             .frame(minHeight: 112, alignment: .topLeading)
             .background(CalendarDesignTokens.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(CalendarDesignTokens.inputBorder, lineWidth: 1))
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(
+                notes.count > 1000 ? CalendarDesignTokens.danger : (focusedField == .notes ? CalendarDesignTokens.primary : CalendarDesignTokens.inputBorder),
+                lineWidth: 1
+            ))
 
             if notes.count > 1000 {
                 Text("Ghi chú không được dài quá 1.000 ký tự.")

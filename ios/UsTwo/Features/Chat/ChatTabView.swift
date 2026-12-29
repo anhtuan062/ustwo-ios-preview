@@ -51,6 +51,7 @@ private struct ChatMediaVideoPreview: View {
     let url: URL
     let startTime: Double
     let endTime: Double
+    let externalScrubTime: Double?
     @Environment(\.scenePhase) private var scenePhase
     @State private var player: AVPlayer?
     @State private var timeObserver: Any?
@@ -63,6 +64,7 @@ private struct ChatMediaVideoPreview: View {
     @State private var isPlaying = false
     @State private var isSeeking = false
     @State private var resumesAfterSeek = false
+    @State private var lastLiveSeekUptime: TimeInterval = 0
 
     var body: some View {
         ZStack {
@@ -105,7 +107,7 @@ private struct ChatMediaVideoPreview: View {
                     Slider(value: $currentTime, in: sliderRange, onEditingChanged: seekEditingChanged)
                         .tint(UsTwoTheme.accent)
                         .accessibilityLabel("Vị trí phát video")
-                        .accessibilityValue("\(mediaTime(currentTime)) / \(mediaTime(rangeEnd - rangeStart))")
+                        .accessibilityValue("\(mediaTime(max(0, currentTime - rangeStart))) / \(mediaTime(rangeEnd - rangeStart))")
                         .disabled(player == nil)
 
                     Text(mediaTime(max(0, currentTime - rangeStart)) + " / " + mediaTime(rangeEnd - rangeStart))
@@ -152,20 +154,19 @@ private struct ChatMediaVideoPreview: View {
                 queue: .main
             ) { time in
                 let seconds = time.seconds
-                if seconds.isFinite && seconds < validStart - 0.04 {
-                    next.seek(to: CMTime(seconds: validStart, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
-                } else if seconds.isFinite && seconds >= validEnd {
-                    next.pause()
-                    next.seek(to: CMTime(seconds: validStart, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
-                    Task { @MainActor in
-                        currentTime = validStart
+                guard seconds.isFinite else { return }
+                Task { @MainActor in
+                    guard !isSeeking else { return }
+                    if seconds < rangeStart - 0.04 {
+                        next.seek(to: CMTime(seconds: rangeStart, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+                    } else if seconds >= rangeEnd {
+                        next.pause()
+                        next.seek(to: CMTime(seconds: rangeStart, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
+                        currentTime = rangeStart
                         isPlaying = false
-                    }
-                } else if seconds.isFinite {
-                    let currentlyPlaying = next.rate > 0
-                    Task { @MainActor in
-                        if !isSeeking { currentTime = min(max(seconds, validStart), validEnd) }
-                        isPlaying = currentlyPlaying
+                    } else {
+                        currentTime = min(max(seconds, rangeStart), rangeEnd)
+                        isPlaying = next.rate > 0
                     }
                 }
             }
@@ -179,6 +180,47 @@ private struct ChatMediaVideoPreview: View {
         }
         .onChange(of: startTime) { _, _ in updatePlaybackRange() }
         .onChange(of: endTime) { _, _ in updatePlaybackRange() }
+        .onChange(of: currentTime) { _, value in
+            guard isSeeking, let player else { return }
+            let now = ProcessInfo.processInfo.systemUptime
+            guard now - lastLiveSeekUptime >= 0.06 else { return }
+            lastLiveSeekUptime = now
+            let target = min(max(value, rangeStart), rangeEnd)
+            player.seek(
+                to: CMTime(seconds: target, preferredTimescale: 600),
+                toleranceBefore: CMTime(seconds: 0.08, preferredTimescale: 600),
+                toleranceAfter: CMTime(seconds: 0.08, preferredTimescale: 600)
+            )
+        }
+        .onChange(of: externalScrubTime) { oldTarget, target in
+            guard let player else { return }
+            guard let target, target.isFinite else {
+                if let finalTarget = oldTarget, finalTarget.isFinite {
+                    let clamped = min(max(finalTarget, 0), max(sourceDuration, rangeEnd))
+                    currentTime = min(max(clamped, rangeStart), rangeEnd)
+                    player.seek(
+                        to: CMTime(seconds: clamped, preferredTimescale: 600),
+                        toleranceBefore: .zero,
+                        toleranceAfter: .zero
+                    )
+                }
+                return
+            }
+            if isPlaying {
+                player.pause()
+                isPlaying = false
+            }
+            let clamped = min(max(target, 0), max(sourceDuration, rangeEnd))
+            currentTime = min(max(clamped, rangeStart), rangeEnd)
+            let now = ProcessInfo.processInfo.systemUptime
+            guard now - lastLiveSeekUptime >= 0.05 else { return }
+            lastLiveSeekUptime = now
+            player.seek(
+                to: CMTime(seconds: clamped, preferredTimescale: 600),
+                toleranceBefore: CMTime(seconds: 0.08, preferredTimescale: 600),
+                toleranceAfter: CMTime(seconds: 0.08, preferredTimescale: 600)
+            )
+        }
         .onChange(of: scenePhase) { _, phase in
             guard phase == .active else {
                 player?.pause()
@@ -287,26 +329,17 @@ private struct ChatVideoPlayerLayer: UIViewRepresentable {
     }
 }
 
-private enum ChatTimelineDragTarget {
-    case start
-    case end
-    case move
-}
-
 private struct ChatVideoTimelineControl: View {
     let sourceURL: URL
     let duration: Double
     @Binding var startTime: Double
     @Binding var endTime: Double
     @Binding var wasEdited: Bool
+    let onScrubFrame: (Double) -> Void
     let onSelectionChanged: () -> Void
     @State private var thumbnails: [UIImage] = []
-    @State private var dragTarget: ChatTimelineDragTarget?
-    @State private var dragOriginTime = 0.0
-    @State private var originalStart = 0.0
-    @State private var originalEnd = 0.0
-
-    private let maximumSelection = 15.0
+    @State private var dragBaseStart: Double?
+    @State private var dragBaseEnd: Double?
 
     var body: some View {
         VStack(spacing: 7) {
@@ -315,11 +348,11 @@ private struct ChatVideoTimelineControl: View {
                 let validDuration = max(duration, 0.2)
                 let left = CGFloat(min(max(startTime / validDuration, 0), 1)) * width
                 let right = CGFloat(min(max(endTime / validDuration, 0), 1)) * width
-                let selectionWidth = max(20, right - left)
-                let frameWidth = max(1, (width - CGFloat(max(0, thumbnails.count - 1) * 2)) / CGFloat(max(1, thumbnails.count)))
+                let selectionWidth = max(24, right - left)
+                let frameWidth = max(1, (width - CGFloat(max(0, thumbnails.count - 1))) / CGFloat(max(1, thumbnails.count)))
 
                 ZStack(alignment: .leading) {
-                    HStack(spacing: 2) {
+                    HStack(spacing: 1) {
                         if thumbnails.isEmpty {
                             UsTwoTheme.surfaceElevated
                         } else {
@@ -327,114 +360,128 @@ private struct ChatVideoTimelineControl: View {
                                 Image(uiImage: entry.element)
                                     .resizable()
                                     .scaledToFill()
-                                    .frame(width: frameWidth, height: 62)
+                                    .frame(width: frameWidth, height: 66)
                                     .clipped()
                             }
                         }
                     }
-                    .frame(width: width, height: 62)
-                    .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                    .frame(width: width, height: 66)
+                    .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
 
-                    HStack(spacing: 0) {
-                        Rectangle().fill(Color.black.opacity(0.38)).frame(width: left)
-                        Color.clear.frame(width: selectionWidth)
-                        Rectangle().fill(Color.black.opacity(0.38))
-                    }
-                    .frame(width: width, height: 62)
-                    .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                    // Dimmed outside regions
+                    Rectangle()
+                        .fill(Color.black.opacity(0.42))
+                        .frame(width: max(0, left), height: 66)
+                    Rectangle()
+                        .fill(Color.black.opacity(0.42))
+                        .frame(width: max(0, width - right), height: 66)
+                        .offset(x: right)
 
+                    // Draggable middle selected window (slide entire trim window smoothly like Moments)
                     RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .stroke(UsTwoTheme.accent, lineWidth: 2)
-                        .frame(width: selectionWidth, height: 62)
+                        .stroke(UsTwoTheme.accent, lineWidth: 2.5)
+                        .frame(width: selectionWidth, height: 66)
                         .offset(x: min(left, max(0, width - selectionWidth)))
-                        .allowsHitTesting(false)
+                        .contentShape(Rectangle())
+                        .gesture(
+                            DragGesture(minimumDistance: 3)
+                                .onChanged { value in
+                                    guard duration.isFinite, duration >= 0.2 else { return }
+                                    if dragBaseStart == nil {
+                                        dragBaseStart = startTime
+                                        dragBaseEnd = endTime
+                                    }
+                                    let baseS = dragBaseStart ?? startTime
+                                    let baseE = dragBaseEnd ?? endTime
+                                    let length = max(0.2, baseE - baseS)
+                                    let delta = Double(value.translation.width / width) * duration
+                                    let movedStart = min(max(0, baseS + delta), max(0, duration - length))
+                                    startTime = movedStart
+                                    endTime = movedStart + length
+                                    onScrubFrame(movedStart)
+                                }
+                                .onEnded { _ in
+                                    let changed = abs(startTime - (dragBaseStart ?? startTime)) > 0.02
+                                        || abs(endTime - (dragBaseEnd ?? endTime)) > 0.02
+                                    dragBaseStart = nil
+                                    dragBaseEnd = nil
+                                    wasEdited = abs(startTime) > 0.02 || abs(endTime - duration) > 0.02
+                                    if changed { onSelectionChanged() }
+                                }
+                        )
+                        .accessibilityLabel("Di chuyển đoạn video đã chọn")
 
-                    Capsule()
-                        .fill(UsTwoTheme.accent)
-                        .frame(width: 15, height: 62)
-                        .overlay(Capsule().stroke(UsTwoTheme.background, lineWidth: 1.5).padding(.horizontal, 4))
-                        .offset(x: min(max(0, left - 7.5), width - 15))
-                        .allowsHitTesting(false)
-                    Capsule()
-                        .fill(UsTwoTheme.accent)
-                        .frame(width: 15, height: 62)
-                        .overlay(Capsule().stroke(UsTwoTheme.background, lineWidth: 1.5).padding(.horizontal, 4))
-                        .offset(x: min(max(0, right - 7.5), width - 15))
-                        .allowsHitTesting(false)
+                    // Dedicated 44pt left trim handle
+                    chatTrimHandle
+                        .offset(x: min(max(0, left - 22), max(0, width - 44)))
+                        .gesture(
+                            DragGesture(minimumDistance: 0)
+                                .onChanged { value in
+                                    guard duration.isFinite, duration >= 0.2 else { return }
+                                    if dragBaseStart == nil {
+                                        dragBaseStart = startTime
+                                        dragBaseEnd = endTime
+                                    }
+                                    let baseS = dragBaseStart ?? startTime
+                                    let delta = Double(value.translation.width / width) * duration
+                                    let nextStart = min(max(0, baseS + delta), max(0, endTime - 0.2))
+                                    startTime = nextStart
+                                    onScrubFrame(nextStart)
+                                }
+                                .onEnded { _ in
+                                    let changed = abs(startTime - (dragBaseStart ?? startTime)) > 0.02
+                                    dragBaseStart = nil
+                                    dragBaseEnd = nil
+                                    wasEdited = abs(startTime) > 0.02 || abs(endTime - duration) > 0.02
+                                    if changed { onSelectionChanged() }
+                                }
+                        )
+                        .accessibilityLabel("Điểm bắt đầu đoạn cắt")
+
+                    // Dedicated 44pt right trim handle
+                    chatTrimHandle
+                        .offset(x: min(max(0, right - 22), max(0, width - 44)))
+                        .gesture(
+                            DragGesture(minimumDistance: 0)
+                                .onChanged { value in
+                                    guard duration.isFinite, duration >= 0.2 else { return }
+                                    if dragBaseEnd == nil {
+                                        dragBaseStart = startTime
+                                        dragBaseEnd = endTime
+                                    }
+                                    let baseE = dragBaseEnd ?? endTime
+                                    let delta = Double(value.translation.width / width) * duration
+                                    let nextEnd = min(max(startTime + 0.2, baseE + delta), duration)
+                                    endTime = nextEnd
+                                    onScrubFrame(nextEnd)
+                                }
+                                .onEnded { _ in
+                                    let changed = abs(endTime - (dragBaseEnd ?? endTime)) > 0.02
+                                    dragBaseStart = nil
+                                    dragBaseEnd = nil
+                                    wasEdited = abs(startTime) > 0.02 || abs(endTime - duration) > 0.02
+                                    if changed { onSelectionChanged() }
+                                }
+                        )
+                        .accessibilityLabel("Điểm kết thúc đoạn cắt")
                 }
-                .contentShape(Rectangle())
-                .gesture(DragGesture(minimumDistance: 0)
-                    .onChanged { value in
-                        guard duration.isFinite, duration >= 0.2 else { return }
-                        let point = min(max(Double(value.location.x / width) * duration, 0), duration)
-                        if dragTarget == nil {
-                            dragOriginTime = point
-                            originalStart = startTime
-                            originalEnd = endTime
-                            let handleTolerance = max(1.0, duration * 0.045)
-                            if abs(point - startTime) <= handleTolerance {
-                                dragTarget = .start
-                            } else if abs(point - endTime) <= handleTolerance {
-                                dragTarget = .end
-                            } else {
-                                dragTarget = .move
-                            }
-                        }
-                        switch dragTarget {
-                        case .start:
-                            startTime = min(max(0, point), max(0, endTime - 0.2))
-                            if endTime - startTime > maximumSelection { startTime = endTime - maximumSelection }
-                        case .end:
-                            endTime = min(max(startTime + 0.2, point), min(duration, startTime + maximumSelection))
-                        case .move:
-                            let length = originalEnd - originalStart
-                            let moved = min(max(0, originalStart + point - dragOriginTime), max(0, duration - length))
-                            startTime = moved
-                            endTime = moved + length
-                        case nil:
-                            break
-                        }
-                    }
-                    .onEnded { _ in
-                        let changed = abs(startTime - originalStart) > 0.02 || abs(endTime - originalEnd) > 0.02
-                        wasEdited = abs(startTime) > 0.02 || abs(endTime - min(duration, maximumSelection)) > 0.02
-                        dragTarget = nil
-                        if changed { onSelectionChanged() }
-                    })
+                .frame(width: width, height: 66)
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             }
-            .frame(height: 62)
-            .accessibilityElement()
-            .accessibilityLabel("Đoạn video được chọn")
-            .accessibilityValue("Từ \(timeString(startTime)) đến \(timeString(endTime)), \(timeString(endTime - startTime))")
-            .accessibilityHint("Vuốt lên hoặc xuống để di chuyển đoạn đã chọn. Dùng nút Chỉnh đoạn để thay riêng điểm đầu và cuối.")
-            .accessibilityAdjustableAction { direction in
-                let oldStart = startTime
-                let oldEnd = endTime
-                let step = max(1, duration / 100)
-                let length = min(maximumSelection, max(0.2, endTime - startTime))
-                switch direction {
-                case .increment:
-                    let next = min(max(0, startTime + step), max(0, duration - length))
-                    startTime = next
-                    endTime = next + length
-                case .decrement:
-                    let next = max(0, startTime - step)
-                    startTime = next
-                    endTime = next + length
-                @unknown default:
-                    break
-                }
-                wasEdited = abs(startTime) > 0.02 || abs(endTime - min(duration, maximumSelection)) > 0.02
-                if abs(startTime - oldStart) > 0.02 || abs(endTime - oldEnd) > 0.02 { onSelectionChanged() }
-            }
+            .frame(height: 66)
+            .accessibilityElement(children: .contain)
 
             HStack {
-                Text("Đã chọn \(max(0, Int((endTime - startTime).rounded()))) giây")
+                Text(timeString(startTime))
+                    .foregroundStyle(UsTwoTheme.accent)
                 Spacer()
-                Text("Tối đa 15 giây")
+                Text("Đã chọn \(timeString(max(0, endTime - startTime))) / \(timeString(duration))")
+                    .foregroundStyle(UsTwoTheme.textSecondary)
+                Spacer()
+                Text(timeString(endTime))
+                    .foregroundStyle(UsTwoTheme.accent)
             }
-            .font(.caption.weight(.medium))
-            .foregroundStyle(UsTwoTheme.textSecondary)
+            .font(.caption.weight(.semibold))
             .monospacedDigit()
         }
         .task(id: sourceURL) {
@@ -442,6 +489,20 @@ private struct ChatVideoTimelineControl: View {
             guard !Task.isCancelled else { return }
             thumbnails = data.compactMap { UIImage(data: $0) }
         }
+    }
+
+    private var chatTrimHandle: some View {
+        RoundedRectangle(cornerRadius: 8, style: .continuous)
+            .fill(UsTwoTheme.accent)
+            .frame(width: 18, height: 66)
+            .overlay {
+                HStack(spacing: 3) {
+                    Capsule().fill(.white.opacity(0.95)).frame(width: 2, height: 18)
+                    Capsule().fill(.white.opacity(0.95)).frame(width: 2, height: 18)
+                }
+            }
+            .frame(width: 44, height: 66)
+            .contentShape(Rectangle())
     }
 
     private func timeString(_ seconds: Double) -> String {
@@ -466,6 +527,7 @@ private struct ChatCaptionEditor: UIViewRepresentable {
         view.textContainer.lineFragmentPadding = 0
         view.isScrollEnabled = true
         view.accessibilityLabel = "Lời nhắn cho media"
+        view.inputAccessoryView = UsTwoKeyboard.makeDismissAccessoryToolbar(label: "Ẩn")
         view.delegate = context.coordinator
         view.text = text
         DispatchQueue.main.async { editor = view }
@@ -629,6 +691,8 @@ public struct ChatTabView: View {
     @State private var previewingSticker: ChatStickerDescriptor?
     @State private var previewStickerColumn = 1
     @State private var showChatInfoSheet = false
+    @State private var pendingChatInfoLightboxData: Data?
+    @State private var showChatCamera = false
     @State private var selectedPhoto: PhotosPickerItem?
     @State private var pendingSelectedPhoto: PhotosPickerItem?
 #if USTWO_PREVIEW
@@ -637,6 +701,9 @@ public struct ChatTabView: View {
     @State private var chatMediaPreparationError: String?
     @State private var selectedChatMediaRequestId = UUID()
     @State private var pendingPhotoData: Data?
+    @State private var originalPendingPhotoData: Data?
+    @State private var showChatPhotoCropper = false
+    @State private var chatPhotoWasCropped = false
     @State private var pendingVideoURL: URL?
     @State private var pendingVideoData: Data?
     @State private var chatVideoSourceURL: URL?
@@ -645,11 +712,11 @@ public struct ChatTabView: View {
     @State private var chatVideoTrimEnd = 0.0
     @State private var chatVideoDefaultTrimEnd = 0.0
     @State private var chatVideoTrimWasEdited = false
+    @State private var chatVideoScrubPreviewTime: Double?
     @State private var showChatVideoTrim = false
     @State private var pendingPhotoCaption = ""
     @State private var isSendingPhoto = false
     @State private var isProcessingChatVideo = false
-    @State private var isOneTimePhotoSend = false
     @State private var showDiscardChatMediaConfirmation = false
     @State private var showChatCaptionEmojiPicker = false
     @State private var chatCaptionEditor: UITextView?
@@ -731,7 +798,10 @@ public struct ChatTabView: View {
                 VStack(spacing: 0) {
                     // V6 Fixed Top Conversation Header (04-Chat.png)
                     v6ChatHeader
+                        .background(UsTwoTheme.background)
+                        .zIndex(2)
                     Divider().overlay(UsTwoTheme.divider)
+                        .zIndex(2)
 
                     if !env.syncEngine.isOnline {
                         OfflineStatusBanner(
@@ -779,7 +849,7 @@ public struct ChatTabView: View {
                                             )
                                             .padding(.top, 48)
                                         } else {
-                                            ForEach(Array(displayedMessages.enumerated()), id: \.element.id) { idx, msg in
+                                            ForEach(Array(displayedMessages.enumerated()), id: \.element.clientMessageId) { idx, msg in
                                                 let prev = idx > 0 ? displayedMessages[idx - 1] : nil
                                                 let next = idx + 1 < displayedMessages.count ? displayedMessages[idx + 1] : nil
                                                 let showTimeHeader = shouldShowTimeDivider(prev: prev, current: msg)
@@ -820,9 +890,9 @@ public struct ChatTabView: View {
                                 .padding(.horizontal, 12)
                                 .padding(.vertical, 8)
                             }
-                            // Keep the newest message attached to the composer as the keyboard changes viewport height.
+                            // Keep the newest message attached cleanly on initial load & short threads
+                            // without yanking scrolled-up reply sessions during keyboard transitions.
                             .defaultScrollAnchor(.bottom, for: .initialOffset)
-                            .defaultScrollAnchor(.bottom, for: .sizeChanges)
                             .defaultScrollAnchor(.bottom, for: .alignment)
                             .scrollDismissesKeyboard(.interactively)
                             .onScrollGeometryChange(for: Bool.self) { geo in
@@ -883,6 +953,25 @@ public struct ChatTabView: View {
                             .onChange(of: isComposerFocused) { _, focused in
                                 if focused {
                                     showExpandedComposerActions = false
+                                    if isNearBottom {
+                                        Task { @MainActor in
+                                            try? await Task.sleep(for: .milliseconds(120))
+                                            withAnimation(.easeOut(duration: 0.18)) {
+                                                proxy.scrollTo("chat_bottom_anchor", anchor: .bottom)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            .onChange(of: env.replyingToMessage?.id) { _, replyId in
+                                guard replyId != nil else { return }
+                                if isNearBottom {
+                                    Task { @MainActor in
+                                        try? await Task.sleep(for: .milliseconds(140))
+                                        withAnimation(.easeOut(duration: 0.18)) {
+                                            proxy.scrollTo("chat_bottom_anchor", anchor: .bottom)
+                                        }
+                                    }
                                 }
                             }
                             .onChange(of: env.focusedMessageId) { _, targetId in
@@ -957,8 +1046,12 @@ public struct ChatTabView: View {
                             .accessibilityLabel("Cuộn xuống tin nhắn mới nhất")
                         }
                     }
+                    .clipped()
+                    .zIndex(0)
 
                     composerArea
+                        .background(UsTwoTheme.background)
+                        .zIndex(2)
                 }
                 .blur(radius: actionOverlayMessage != nil ? 12 : 0)
                 .scaleEffect(actionOverlayMessage != nil ? 0.985 : 1.0)
@@ -1056,8 +1149,33 @@ public struct ChatTabView: View {
                 }
                 env.voiceHaptic.stopAllPlayback()
             }
-            .sheet(isPresented: $showChatInfoSheet) {
+            .sheet(isPresented: $showChatInfoSheet, onDismiss: {
+                if let pending = pendingChatInfoLightboxData {
+                    pendingChatInfoLightboxData = nil
+                    fullScreenImageData = pending
+                }
+            }) {
                 chatInfoSheet
+            }
+            .fullScreenCover(isPresented: $showChatCamera) {
+                ChatCameraModalView(
+                    partnerName: env.partnerDisplayLabel,
+                    onClose: { showChatCamera = false },
+                    onCapturePhoto: { rawData in
+                        showChatCamera = false
+                        Task { @MainActor in
+                            try? await Task.sleep(for: .milliseconds(360))
+                            await installCapturedChatPhoto(rawData: rawData)
+                        }
+                    },
+                    onCaptureVideo: { videoURL, duration in
+                        showChatCamera = false
+                        Task { @MainActor in
+                            try? await Task.sleep(for: .milliseconds(360))
+                            await installCapturedChatVideo(sourceURL: videoURL, duration: duration)
+                        }
+                    }
+                )
             }
             .fullScreenCover(isPresented: Binding(
                 get: { fullScreenImageData != nil },
@@ -1072,6 +1190,28 @@ public struct ChatTabView: View {
                         simplePhotoLightbox(image: img, isOneTime: false) {
                             fullScreenImageData = nil
                         }
+                    } else {
+                        ZStack(alignment: .topTrailing) {
+                            Color.black.ignoresSafeArea()
+                            VStack(spacing: 12) {
+                                Image(systemName: "exclamationmark.triangle")
+                                    .font(.largeTitle)
+                                    .foregroundStyle(.white.opacity(0.8))
+                                Text("Không thể mở tệp media này.")
+                                    .font(.subheadline)
+                                    .foregroundStyle(.white.opacity(0.85))
+                            }
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            Button {
+                                fullScreenImageData = nil
+                            } label: {
+                                Image(systemName: "xmark.circle.fill")
+                                    .font(.title)
+                                    .foregroundStyle(.white.opacity(0.9))
+                                    .padding(18)
+                            }
+                            .accessibilityLabel("Đóng")
+                        }
                     }
                 }
             }
@@ -1082,6 +1222,18 @@ public struct ChatTabView: View {
                 if let data = openedOneTimeImageData, let img = UIImage(data: data) {
                     simplePhotoLightbox(image: img, isOneTime: true) {
                         openedOneTimeImageData = nil
+                    }
+                } else {
+                    ZStack(alignment: .topTrailing) {
+                        Color.black.ignoresSafeArea()
+                        Button {
+                            openedOneTimeImageData = nil
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.title)
+                                .foregroundStyle(.white.opacity(0.9))
+                                .padding(18)
+                        }
                     }
                 }
             }
@@ -1407,7 +1559,9 @@ public struct ChatTabView: View {
                         Group {
                             if let target = replyTarget {
                                 let isBorderlessSticker = msg.kind == "sticker" && msg.recalledAt == nil && !msg.isOneTime
-                                VStack(alignment: .leading, spacing: 0) {
+                                let isReplyMediaCard = (msg.kind == "photo" || msg.kind == "moment" || msg.kind == "video")
+                                    && msg.recalledAt == nil && !msg.isOneTime && msg.mediaId != nil
+                                VStack(alignment: isSelf ? .trailing : .leading, spacing: 4) {
                                     Button {
                                         onTapQuote(target.id)
                                     } label: {
@@ -1417,11 +1571,12 @@ public struct ChatTabView: View {
 
                                     if isBorderlessSticker {
                                         stickerContent(msg)
+                                    } else if isReplyMediaCard {
+                                        bubbleContainer(msg, isSelf: isSelf, isLastInGroup: isLastInGroup)
                                     } else {
                                         bubbleInnerContent(msg, isSelf: isSelf)
                                             .padding(.horizontal, 14)
                                             .padding(.vertical, 10)
-                                            .frame(maxWidth: .infinity, alignment: .leading)
                                             .background(isSelf ? UsTwoTheme.accent : UsTwoTheme.bubbleIncoming)
                                             .foregroundStyle(isSelf ? UsTwoTheme.onAccent : UsTwoTheme.textPrimary)
                                             .clipShape(
@@ -1435,7 +1590,7 @@ public struct ChatTabView: View {
                                             )
                                     }
                                 }
-                                .frame(maxWidth: 252, alignment: .leading)
+                                .frame(maxWidth: 256, alignment: isSelf ? .trailing : .leading)
                             } else {
                                 bubbleContainer(msg, isSelf: isSelf, isLastInGroup: isLastInGroup)
                             }
@@ -1454,7 +1609,10 @@ public struct ChatTabView: View {
                             }
                         }
                         .onTapGesture(count: 2) {
-                            guard !isRecalled else { return }
+                            guard !isRecalled,
+                                  msg.deliveryState != .pending,
+                                  msg.deliveryState != .sending,
+                                  msg.deliveryState != .failed else { return }
                             UsTwoHaptics.light()
                             withAnimation(.spring(response: 0.25, dampingFraction: 0.65)) {
                                 doubleTapHeartMessageId = msg.id
@@ -1479,7 +1637,10 @@ public struct ChatTabView: View {
                             }
                         }
                         .onLongPressGesture(minimumDuration: 0.30) {
-                            guard !isRecalled else { return }
+                            guard !isRecalled,
+                                  msg.deliveryState != .pending,
+                                  msg.deliveryState != .sending,
+                                  msg.deliveryState != .failed else { return }
                             UsTwoHaptics.medium()
                             dismissChatKeyboard()
                             withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
@@ -1536,7 +1697,10 @@ public struct ChatTabView: View {
                                 if msg.deliveryState == .failed {
                                     Button("Chưa gửi · Thử lại") {
                                         Task {
-                                            await env.syncEngine.flushItem(clientId: msg.clientMessageId, activeSenderId: env.activeUserId)
+                                            let outcome = await env.syncEngine.flushItem(clientId: msg.clientMessageId, activeSenderId: env.activeUserId)
+                                            if case .failed(let reason) = outcome {
+                                                oneTimeError = "Chưa gửi lại được: \(reason)"
+                                            }
                                             await env.refreshDelta()
                                         }
                                     }
@@ -1628,20 +1792,24 @@ public struct ChatTabView: View {
                             VStack(alignment: horizontalAlign, spacing: 4) {
                                 Group {
                                     if let target = replyTarget {
-                                        VStack(alignment: .leading, spacing: 0) {
+                                        let isReplyMediaCard = (msg.kind == "photo" || msg.kind == "moment" || msg.kind == "video")
+                                            && msg.recalledAt == nil && !msg.isOneTime && msg.mediaId != nil
+                                        VStack(alignment: isSelf ? .trailing : .leading, spacing: 4) {
                                             attachedQuoteHeader(target: target)
                                             if msg.kind == "sticker", msg.recalledAt == nil, !msg.isOneTime {
                                                 stickerContent(msg)
+                                            } else if isReplyMediaCard {
+                                                bubbleContainer(msg, isSelf: isSelf, isLastInGroup: true)
                                             } else {
                                                 bubbleInnerContent(msg, isSelf: isSelf)
                                                     .padding(.horizontal, 14)
                                                     .padding(.vertical, 10)
-                                                    .frame(maxWidth: .infinity, alignment: .leading)
                                                     .background(isSelf ? UsTwoTheme.accent : UsTwoTheme.bubbleIncoming)
                                                     .foregroundStyle(isSelf ? UsTwoTheme.onAccent : UsTwoTheme.textPrimary)
+                                                    .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                                             }
                                         }
-                                        .frame(maxWidth: 268, alignment: .leading)
+                                        .frame(maxWidth: 268, alignment: isSelf ? .trailing : .leading)
                                     } else {
                                         bubbleContainer(msg, isSelf: isSelf, isLastInGroup: true)
                                     }
@@ -1661,7 +1829,10 @@ public struct ChatTabView: View {
                                 overlayActionButton(title: "Trả lời", icon: "arrowshape.turn.up.left") {
                                     actionOverlayMessage = nil
                                     env.replyingToMessage = msg
-                                    isComposerFocused = true
+                                    Task { @MainActor in
+                                        try? await Task.sleep(for: .milliseconds(80))
+                                        isComposerFocused = true
+                                    }
                                 }
                                 Divider().overlay(UsTwoTheme.divider)
 
@@ -1732,14 +1903,24 @@ public struct ChatTabView: View {
         .buttonStyle(.plain)
     }
 
+    private func replyPreviewSnippet(for target: ChatMessageItem) -> String {
+        if target.recalledAt != nil { return "Tin nhắn đã thu hồi" }
+        if target.isOneTime { return "Ảnh chỉ xem 1 lần" }
+        if let body = target.body?.trimmingCharacters(in: .whitespacesAndNewlines), !body.isEmpty {
+            return body
+        }
+        switch target.kind {
+        case "voice": return "Tin nhắn thoại"
+        case "video": return "Video"
+        case "sticker": return "Nhãn dán"
+        case "moment": return "Khoảnh khắc"
+        default: return "Ảnh"
+        }
+    }
+
     private func attachedQuoteHeader(target: ChatMessageItem) -> some View {
         let senderLabel = target.senderId == env.activeUserId ? env.selfDisplayLabel : env.partnerDisplayLabel
-        let snippet: String = {
-            if target.recalledAt != nil { return "Tin nhắn đã thu hồi" }
-            if target.isOneTime { return "Ảnh chỉ xem 1 lần" }
-            if let body = target.body, !body.isEmpty { return body }
-            return target.kind == "voice" ? "Tin nhắn thoại" : "Ảnh"
-        }()
+        let snippet = replyPreviewSnippet(for: target)
 
         return HStack(spacing: 9) {
             Capsule()
@@ -1748,8 +1929,9 @@ public struct ChatTabView: View {
 
             // Never leak thumbnail for recalled or one-time media!
             if target.recalledAt == nil && !target.isOneTime, let mediaId = target.mediaId {
-                ChatMediaThumbnailView(mediaId: mediaId, width: 42, height: 42) { _ in }
+                ChatMediaThumbnailView(mediaId: mediaId, width: 42, height: 42, isVideo: target.kind == "video") { _ in }
                     .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .allowsHitTesting(false)
             }
 
             VStack(alignment: .leading, spacing: 2) {
@@ -1779,8 +1961,18 @@ public struct ChatTabView: View {
         } else if isPhotoCard, let mediaId = msg.mediaId {
             // Photo/Video and caption separated cleanly so long-pressing or tapping text NEVER hijacks into lightbox!
             VStack(alignment: .leading, spacing: 0) {
-                ChatMediaThumbnailView(mediaId: mediaId, width: 256, height: 228) { data in
-                    fullScreenImageData = data
+                ChatMediaThumbnailView(
+                    mediaId: mediaId,
+                    width: 256,
+                    height: 228,
+                    adaptAspectRatio: true,
+                    isVideo: msg.kind == "video"
+                ) { data in
+                    if isComposerFocused {
+                        dismissChatKeyboard()
+                    } else {
+                        fullScreenImageData = data
+                    }
                 }
                 if let body = msg.body, !body.isEmpty {
                     Text(body)
@@ -1788,12 +1980,8 @@ public struct ChatTabView: View {
                         .foregroundStyle(isSelf ? UsTwoTheme.onAccent : UsTwoTheme.textPrimary)
                         .padding(.horizontal, 14)
                         .padding(.vertical, 10)
-                        .frame(width: 256, alignment: .leading)
+                        .frame(maxWidth: 256, alignment: .leading)
                         .background(isSelf ? UsTwoTheme.accent : UsTwoTheme.bubbleIncoming)
-                        .contentShape(Rectangle())
-                        .onTapGesture {
-                            if isComposerFocused { dismissChatKeyboard() }
-                        }
                 }
             }
             .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
@@ -1857,6 +2045,28 @@ public struct ChatTabView: View {
             voiceBubbleContent(msg, isSelf: isSelf)
         } else if msg.kind == "sticker" {
             stickerContent(msg)
+        } else if (msg.kind == "photo" || msg.kind == "video"), msg.mediaId == nil {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 8) {
+                    if msg.deliveryState == .failed {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.subheadline)
+                    } else {
+                        ProgressView()
+                            .tint(isSelf ? UsTwoTheme.onAccent : UsTwoTheme.textSecondary)
+                            .scaleEffect(0.8)
+                    }
+                    Text(msg.deliveryState == .failed
+                         ? (msg.kind == "video" ? "Gửi video thất bại" : "Gửi ảnh thất bại")
+                         : (msg.kind == "video" ? "Đang gửi video…" : "Đang gửi ảnh…"))
+                        .font(.subheadline.weight(.medium))
+                }
+                if let body = msg.body, !body.isEmpty {
+                    Text(body)
+                        .font(.system(size: 15))
+                        .lineSpacing(2)
+                }
+            }
         } else {
             Text(msg.body ?? "")
                 .font(.system(size: 16))
@@ -1963,26 +2173,55 @@ public struct ChatTabView: View {
     // MARK: - V6 Composer Dock (04-Chat.png)
 
     private var composerArea: some View {
-        VStack(spacing: 6) {
+        VStack(spacing: 0) {
+            Divider().overlay(UsTwoTheme.divider)
+
             if let reply = env.replyingToMessage {
-                HStack(spacing: 8) {
-                    Rectangle()
+                let senderLabel = reply.senderId == env.activeUserId ? env.selfDisplayLabel : env.partnerDisplayLabel
+                HStack(spacing: 10) {
+                    Capsule()
                         .fill(UsTwoTheme.accent)
-                        .frame(width: 2.5, height: 18)
-                    Text("Trả lời: \(reply.body ?? "Khoảnh khắc")")
-                        .font(.caption)
-                        .foregroundStyle(UsTwoTheme.textSecondary)
-                        .lineLimit(1)
-                    Spacer()
-                    Button { env.replyingToMessage = nil } label: {
-                        Image(systemName: "xmark")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(UsTwoTheme.textSecondary)
-                            .frame(width: 28, height: 28)
+                        .frame(width: 3, height: 34)
+
+                    if reply.recalledAt == nil && !reply.isOneTime, let mediaId = reply.mediaId,
+                       reply.kind == "photo" || reply.kind == "video" || reply.kind == "moment" {
+                        ChatMediaThumbnailView(mediaId: mediaId, width: 34, height: 34, isVideo: reply.kind == "video") { _ in }
+                            .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+                            .allowsHitTesting(false)
                     }
+
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Đang trả lời \(senderLabel)")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(UsTwoTheme.accent)
+                            .lineLimit(1)
+                        Text(replyPreviewSnippet(for: reply))
+                            .font(.caption)
+                            .foregroundStyle(UsTwoTheme.textSecondary)
+                            .lineLimit(1)
+                    }
+
+                    Spacer(minLength: 6)
+
+                    Button {
+                        UsTwoHaptics.light()
+                        env.replyingToMessage = nil
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.system(size: 18))
+                            .foregroundStyle(UsTwoTheme.textSecondary)
+                            .frame(width: 34, height: 34)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Hủy trả lời")
                 }
-                .padding(.horizontal, 16)
-                .padding(.top, 6)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(UsTwoTheme.quoteSurface)
+                .overlay(alignment: .bottom) {
+                    Divider().overlay(UsTwoTheme.divider)
+                }
             }
 
             if showStickerBar {
@@ -2083,15 +2322,15 @@ public struct ChatTabView: View {
                     Button {
                         UsTwoHaptics.light()
                         dismissChatKeyboard()
-                        env.pendingOpenCameraSheet = true
-                        env.selectedTab = .capture
+                        showStickerBar = false
+                        showChatCamera = true
                     } label: {
                         Image(systemName: "camera.fill")
                             .font(.system(size: 19))
                             .foregroundStyle(UsTwoTheme.accent)
                             .frame(width: 32, height: UsTwoTheme.minTouchSize)
                     }
-                    .accessibilityLabel("Mở máy ảnh Khoảnh khắc")
+                    .accessibilityLabel("Chụp ảnh hoặc quay video gửi vào Chat")
 
                     PhotosPicker(selection: $selectedPhoto, matching: .any(of: [.images, .videos])) {
                         if isProcessingChatVideo {
@@ -2486,9 +2725,9 @@ public struct ChatTabView: View {
                         LazyVGrid(columns: cols, spacing: 4) {
                             ForEach(Array(sharedMedia.prefix(12))) { item in
                                 if let mid = item.mediaId {
-                                    ChatMediaThumbnailView(mediaId: mid, width: 104, height: 104) { data in
+                                    ChatMediaThumbnailView(mediaId: mid, width: 104, height: 104, isVideo: item.kind == "video") { data in
+                                        pendingChatInfoLightboxData = data
                                         showChatInfoSheet = false
-                                        fullScreenImageData = data
                                     }
                                     .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                                 }
@@ -2511,7 +2750,7 @@ public struct ChatTabView: View {
                                     scrollTargetId = msg.id
                                 } label: {
                                     VStack(alignment: .leading, spacing: 3) {
-                                        Text(msg.body ?? (msg.kind == "voice" ? "Tin nhắn thoại" : "Ảnh"))
+                                        Text(replyPreviewSnippet(for: msg))
                                             .font(.subheadline)
                                             .foregroundStyle(UsTwoTheme.textPrimary)
                                             .lineLimit(2)
@@ -2666,9 +2905,13 @@ public struct ChatTabView: View {
         let replyMsg = env.replyingToMessage
         env.replyingToMessage = nil
 
-        // Synthetic moment references ("moment-ref:...") have no row in public.messages -> avoid FK violation
+        // Synthetic moment references ("moment-ref:...") have no row in public.messages -> avoid FK violation.
+        // Also never attach a reply FK to an unconfirmed local optimistic/failed message.
         let isSyntheticMomentRef = replyMsg?.clientMessageId.hasPrefix("moment-ref:") == true
-        let replyId: UUID? = isSyntheticMomentRef ? nil : replyMsg?.id
+        let isConfirmedReply = replyMsg.map {
+            $0.deliveryState != .pending && $0.deliveryState != .sending && $0.deliveryState != .failed
+        } ?? false
+        let replyId: UUID? = (isSyntheticMomentRef || !isConfirmedReply) ? nil : replyMsg?.id
         let text: String = {
             guard isSyntheticMomentRef, let ref = replyMsg else { return rawText }
             let cleanTitle = StyledCaption.parse(ref.body)?.text ?? ref.body ?? "Khoảnh khắc"
@@ -2685,15 +2928,17 @@ public struct ChatTabView: View {
             body: text,
             replyTo: replyId
         )
+        let pos = env.nextOptimisticMessagePosition()
         let optimistic = ChatMessageItem(
-            id: UUID(), seq: env.lastSeq + 1, clientMessageId: outbox.clientId, coupleId: couple.id,
+            id: UUID(), seq: pos.seq, clientMessageId: outbox.clientId, coupleId: couple.id,
             senderId: uid, kind: "text", body: text, mediaId: nil, momentId: nil,
             replyToMessageId: replyId, stickerKey: nil, isPinned: false, isFavorite: false,
             isOneTime: false, disappearAfterSeconds: nil, expiresAt: nil,
             scheduledFor: nil, editedAt: nil, recalledAt: nil, reactions: [:],
-            deliveryState: .pending, createdAt: env.clock.now
+            deliveryState: .pending, createdAt: pos.createdAt
         )
         env.mergeMessages([optimistic])
+        scrollToBottomTrigger += 1
 
         let outcome = await env.syncEngine.flushItem(clientId: outbox.clientId, activeSenderId: uid)
         if case .failed(let reason) = outcome {
@@ -2754,15 +2999,17 @@ public struct ChatTabView: View {
             return
         }
 
+        let pos = env.nextOptimisticMessagePosition()
         let optimistic = ChatMessageItem(
-            id: UUID(), seq: env.lastSeq + 1, clientMessageId: outbox.clientId, coupleId: couple.id,
+            id: UUID(), seq: pos.seq, clientMessageId: outbox.clientId, coupleId: couple.id,
             senderId: uid, kind: "sticker", body: nil, mediaId: nil, momentId: nil,
             replyToMessageId: target.id, stickerKey: sticker.key, isPinned: false, isFavorite: false,
             isOneTime: false, disappearAfterSeconds: nil, expiresAt: nil,
             scheduledFor: nil, editedAt: nil, recalledAt: nil, reactions: [:],
-            deliveryState: .pending, createdAt: env.clock.now
+            deliveryState: .pending, createdAt: pos.createdAt
         )
         env.mergeMessages([optimistic])
+        scrollToBottomTrigger += 1
         if let reply, env.replyingToMessage?.clientMessageId == reply.clientMessageId {
             env.replyingToMessage = nil
         }
@@ -2831,12 +3078,24 @@ public struct ChatTabView: View {
             chatMediaPreparationSheet
         } else if pendingPhotoData == nil && pendingVideoURL == nil, let chatMediaPreparationError {
             chatMediaFailureSheet(chatMediaPreparationError)
+        } else if showChatPhotoCropper, let cropSource = pendingPhotoData ?? originalPendingPhotoData {
+            ChatPhotoCropEditorView(
+                sourceData: cropSource,
+                originalData: originalPendingPhotoData ?? cropSource,
+                onCancel: { showChatPhotoCropper = false },
+                onApply: { croppedData, didEdit in
+                    pendingPhotoData = croppedData
+                    chatPhotoWasCropped = didEdit
+                    showChatPhotoCropper = false
+                }
+            )
         } else if showChatVideoTrim, let sourceURL = chatVideoSourceURL {
             VideoTrimEditorView(
                 sourceURL: sourceURL,
                 initialStartTime: chatVideoTrimStart,
                 initialEndTime: chatVideoTrimEnd,
                 preserveAspectRatio: true,
+                maxDurationSeconds: nil,
                 initiallyMuted: true,
                 dismissOnComplete: false,
                 onCancel: { showChatVideoTrim = false },
@@ -2939,8 +3198,10 @@ public struct ChatTabView: View {
         }
         selectedChatMediaRequestId = UUID()
         pendingPhotoData = data
+        originalPendingPhotoData = data
+        chatPhotoWasCropped = false
+        showChatPhotoCropper = false
         pendingPhotoCaption = referenceScene ? "Bé ngủ quên rồi nè" : ""
-        isOneTimePhotoSend = referenceScene
         showPreviewMediaPicker = false
         env.previewChatComposerState = "media"
     }
@@ -2985,7 +3246,6 @@ public struct ChatTabView: View {
                     chatVideoDefaultTrimEnd = min(duration, 12)
                     chatVideoTrimWasEdited = false
                     pendingPhotoCaption = referenceScene ? "Hẹn cà phê chiều mai nhé" : ""
-                    isOneTimePhotoSend = false
                     isProcessingChatVideo = false
                 } catch {
                     try? FileManager.default.removeItem(at: copiedURL)
@@ -3102,17 +3362,101 @@ public struct ChatTabView: View {
                         let previewEnd = isTrimmedOutput
                             ? max(0.2, chatVideoTrimEnd - chatVideoTrimStart)
                             : chatVideoTrimEnd
-                        ChatMediaVideoPreview(url: videoURL, startTime: previewStart, endTime: previewEnd)
+                        ChatMediaVideoPreview(
+                            url: videoURL,
+                            startTime: previewStart,
+                            endTime: previewEnd,
+                            externalScrubTime: isTrimmedOutput ? nil : chatVideoScrubPreviewTime
+                        )
                     } else if let data = pendingPhotoData, let image = UIImage(data: data) {
-                        Image(uiImage: image)
-                            .resizable()
-                            .scaledToFit()
-                            .frame(maxWidth: .infinity, maxHeight: 340)
-                            .background(UsTwoTheme.surfaceElevated, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-                            .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-                            .onTapGesture { fullScreenImageData = data }
-                            .accessibilityHint("Chạm để xem ảnh lớn")
+                        VStack(spacing: 10) {
+                            ZStack(alignment: .topTrailing) {
+                                Image(uiImage: image)
+                                    .resizable()
+                                    .interpolation(.high)
+                                    .scaledToFit()
+                                    .frame(maxWidth: .infinity, maxHeight: 360)
+                                    .background(UsTwoTheme.surfaceElevated, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                                    .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                                    .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+
+                                // Messenger-style dedicated Crop button right on the photo preview
+                                Button {
+                                    UsTwoHaptics.light()
+                                    chatCaptionEditor?.resignFirstResponder()
+                                    showChatPhotoCropper = true
+                                } label: {
+                                    HStack(spacing: 5) {
+                                        Image(systemName: "crop")
+                                            .font(.system(size: 13.5, weight: .semibold))
+                                        Text("Cắt ảnh")
+                                            .font(.caption.weight(.semibold))
+                                    }
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 12)
+                                    .padding(.vertical, 8)
+                                    .background(.black.opacity(0.62), in: Capsule())
+                                    .overlay(Capsule().stroke(.white.opacity(0.22), lineWidth: 0.8))
+                                }
+                                .buttonStyle(.plain)
+                                .padding(10)
+                                .disabled(isSendingPhoto || isProcessingChatVideo)
+                                .accessibilityLabel("Cắt ảnh theo ý muốn")
+                            }
+
+                            HStack(spacing: 8) {
+                                Button {
+                                    UsTwoHaptics.light()
+                                    chatCaptionEditor?.resignFirstResponder()
+                                    showChatPhotoCropper = true
+                                } label: {
+                                    Label("Cắt ảnh", systemImage: "crop")
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(UsTwoTheme.accent)
+                                        .padding(.horizontal, 12)
+                                        .padding(.vertical, 7)
+                                        .background(UsTwoTheme.accentSoft, in: Capsule())
+                                }
+                                .buttonStyle(.plain)
+                                .disabled(isSendingPhoto || isProcessingChatVideo)
+
+                                Button {
+                                    UsTwoHaptics.light()
+                                    if let rotated = CameraMediaProcessor.rotate90Clockwise(imageData: data, quality: 0.90) {
+                                        pendingPhotoData = rotated
+                                        chatPhotoWasCropped = true
+                                    }
+                                } label: {
+                                    Label("Xoay", systemImage: "rotate.right")
+                                        .font(.caption.weight(.semibold))
+                                        .foregroundStyle(UsTwoTheme.textPrimary)
+                                        .padding(.horizontal, 12)
+                                        .padding(.vertical, 7)
+                                        .background(UsTwoTheme.surfaceElevated, in: Capsule())
+                                }
+                                .buttonStyle(.plain)
+                                .disabled(isSendingPhoto || isProcessingChatVideo)
+
+                                if chatPhotoWasCropped, let original = originalPendingPhotoData {
+                                    Button {
+                                        UsTwoHaptics.light()
+                                        pendingPhotoData = original
+                                        chatPhotoWasCropped = false
+                                    } label: {
+                                        Label("Ảnh gốc", systemImage: "arrow.uturn.backward")
+                                            .font(.caption.weight(.semibold))
+                                            .foregroundStyle(UsTwoTheme.textSecondary)
+                                            .padding(.horizontal, 11)
+                                            .padding(.vertical, 7)
+                                            .background(UsTwoTheme.surfaceElevated, in: Capsule())
+                                    }
+                                    .buttonStyle(.plain)
+                                    .disabled(isSendingPhoto || isProcessingChatVideo)
+                                }
+
+                                Spacer()
+                            }
+                        }
                     }
 
                     HStack(alignment: .top, spacing: 8) {
@@ -3165,6 +3509,12 @@ public struct ChatTabView: View {
                                 startTime: $chatVideoTrimStart,
                                 endTime: $chatVideoTrimEnd,
                                 wasEdited: $chatVideoTrimWasEdited,
+                                onScrubFrame: { seconds in
+                                    if pendingVideoURL != chatVideoSourceURL {
+                                        invalidateChatVideoExportForNewRange()
+                                    }
+                                    chatVideoScrubPreviewTime = seconds
+                                },
                                 onSelectionChanged: invalidateChatVideoExportForNewRange
                             )
                         }
@@ -3177,20 +3527,6 @@ public struct ChatTabView: View {
                                 .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                         }
                         .buttonStyle(.plain)
-                    } else {
-                        HStack(spacing: 10) {
-                            Image(systemName: "1.circle")
-                                .font(.system(size: 22, weight: .medium))
-                                .foregroundStyle(isOneTimePhotoSend ? UsTwoTheme.accent : UsTwoTheme.textSecondary)
-                            Toggle("Chỉ xem 1 lần", isOn: $isOneTimePhotoSend)
-                                .tint(UsTwoTheme.accent)
-                        }
-                        .padding(.horizontal, 12)
-                        .frame(minHeight: 50)
-                        Text(isOneTimePhotoSend ? "\(env.partnerDisplayLabel) chỉ mở được ảnh này một lần." : "\(env.partnerDisplayLabel) có thể xem lại ảnh này.")
-                            .font(.caption)
-                            .foregroundStyle(UsTwoTheme.textSecondary)
-                            .padding(.leading, 42)
                     }
 
                 }
@@ -3239,7 +3575,7 @@ public struct ChatTabView: View {
                 Button("Tiếp tục chỉnh sửa", role: .cancel) { }
                 Button("Bỏ thay đổi", role: .destructive) { clearChatMediaDraft() }
             } message: {
-                Text("Lời nhắn, đoạn video và chế độ riêng tư sẽ bị bỏ. Bản nháp tin nhắn trong Chat vẫn được giữ.")
+                Text("Lời nhắn, ảnh hoặc đoạn video đã chỉnh sẽ bị bỏ. Bản nháp tin nhắn trong Chat vẫn được giữ.")
             }
         }
     }
@@ -3339,9 +3675,95 @@ public struct ChatTabView: View {
     private var chatMediaIsDirty: Bool {
         ChatMediaDraftPolicy.isDirty(
             caption: pendingPhotoCaption,
-            oneTime: isOneTimePhotoSend,
+            oneTime: false,
             videoRangeChanged: chatVideoTrimWasEdited
-        )
+        ) || chatPhotoWasCropped
+    }
+
+    private func installCapturedChatPhoto(rawData: Data) async {
+        let requestId = UUID()
+        selectedChatMediaRequestId = requestId
+        isProcessingChatVideo = true
+        chatMediaPreparationError = nil
+        oneTimeError = nil
+        defer { if selectedChatMediaRequestId == requestId { isProcessingChatVideo = false } }
+
+        let processed = await Task.detached(priority: .userInitiated) {
+            CameraMediaProcessor.sanitizeAndCompress(imageData: rawData, maxDimension: 3072, quality: 0.94)
+        }.value
+        guard selectedChatMediaRequestId == requestId else { return }
+        guard let processed else {
+            chatMediaPreparationError = "Không thể xử lý ảnh vừa chụp. Hãy thử chụp lại."
+            oneTimeError = chatMediaPreparationError
+            return
+        }
+        discardCurrentChatMediaFiles()
+        pendingPhotoData = processed.fullJpegData
+        originalPendingPhotoData = processed.fullJpegData
+        chatPhotoWasCropped = false
+        showChatPhotoCropper = false
+        pendingVideoURL = nil
+        pendingVideoData = nil
+        chatVideoSourceURL = nil
+        chatVideoSourceDuration = 0
+        chatVideoTrimStart = 0
+        chatVideoTrimEnd = 0
+        chatVideoDefaultTrimEnd = 0
+        chatVideoTrimWasEdited = false
+        chatVideoScrubPreviewTime = nil
+        pendingPhotoCaption = ""
+        chatMediaPreparationError = nil
+    }
+
+    private func installCapturedChatVideo(sourceURL: URL, duration: Double) async {
+        let requestId = UUID()
+        selectedChatMediaRequestId = requestId
+        isProcessingChatVideo = true
+        chatMediaPreparationError = nil
+        oneTimeError = nil
+        defer { if selectedChatMediaRequestId == requestId { isProcessingChatVideo = false } }
+
+        let protectedURL = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ustwo_chat_cam_\(requestId.uuidString.lowercased()).mov")
+        do {
+            try FileManager.default.copyItem(at: sourceURL, to: protectedURL)
+            try FileManager.default.setAttributes([.protectionKey: FileProtectionType.complete], ofItemAtPath: protectedURL.path)
+            try? FileManager.default.removeItem(at: sourceURL)
+        } catch {
+            try? FileManager.default.removeItem(at: protectedURL)
+            try? FileManager.default.removeItem(at: sourceURL)
+            if selectedChatMediaRequestId == requestId {
+                chatMediaPreparationError = "Không thể chuẩn bị video vừa quay. Hãy thử lại."
+                oneTimeError = chatMediaPreparationError
+            }
+            return
+        }
+
+        let measured = await CameraMediaProcessor.videoDurationSeconds(inputURL: protectedURL) ?? duration
+        guard selectedChatMediaRequestId == requestId else {
+            try? FileManager.default.removeItem(at: protectedURL)
+            return
+        }
+        guard measured.isFinite, measured >= 0.2 else {
+            try? FileManager.default.removeItem(at: protectedURL)
+            chatMediaPreparationError = "Video vừa quay quá ngắn. Hãy quay ít nhất 1 giây."
+            oneTimeError = chatMediaPreparationError
+            return
+        }
+
+        discardCurrentChatMediaFiles()
+        pendingPhotoData = nil
+        pendingVideoURL = protectedURL
+        pendingVideoData = nil
+        chatVideoSourceURL = protectedURL
+        chatVideoSourceDuration = measured
+        chatVideoTrimStart = 0
+        chatVideoTrimEnd = measured
+        chatVideoDefaultTrimEnd = measured
+        chatVideoTrimWasEdited = false
+        chatVideoScrubPreviewTime = nil
+        pendingPhotoCaption = ""
+        chatMediaPreparationError = nil
     }
 
     private func prepareSelectedChatPhoto(item: PhotosPickerItem, requestId: UUID) async {
@@ -3386,21 +3808,19 @@ public struct ChatTabView: View {
 
                 discardCurrentChatMediaFiles()
                 pendingPhotoData = nil
+                originalPendingPhotoData = nil
+                chatPhotoWasCropped = false
+                showChatPhotoCropper = false
                 pendingVideoURL = picked.url
                 pendingVideoData = nil
                 chatVideoSourceURL = picked.url
                 chatVideoSourceDuration = duration
                 chatVideoTrimStart = 0
-                chatVideoTrimEnd = min(duration, 15)
-                chatVideoDefaultTrimEnd = min(duration, 15)
+                chatVideoTrimEnd = duration
+                chatVideoDefaultTrimEnd = duration
                 chatVideoTrimWasEdited = false
+                chatVideoScrubPreviewTime = nil
                 if !hadExistingDraft { pendingPhotoCaption = "" }
-                if isOneTimePhotoSend {
-                    isOneTimePhotoSend = false
-                    oneTimeError = "Video không hỗ trợ chế độ xem một lần. Đã tắt chế độ này cho video."
-                } else {
-                    isOneTimePhotoSend = false
-                }
                 chatMediaPreparationError = nil
                 pendingSelectedPhoto = nil
                 pickedURL = nil
@@ -3427,7 +3847,7 @@ public struct ChatTabView: View {
             let sourceURL = picked.url
             let processed = try await Task.detached(priority: .userInitiated) {
                 let source = try Data(contentsOf: sourceURL, options: [.mappedIfSafe])
-                guard let result = CameraMediaProcessor.sanitizeAndCompress(imageData: source, maxDimension: 2048, quality: 0.86) else {
+                guard let result = CameraMediaProcessor.sanitizeAndCompress(imageData: source, maxDimension: 3072, quality: 0.94) else {
                     throw ChatMediaSelectionError.invalidPhoto
                 }
                 return result
@@ -3438,6 +3858,9 @@ public struct ChatTabView: View {
             }
             discardCurrentChatMediaFiles()
             pendingPhotoData = processed.fullJpegData
+            originalPendingPhotoData = processed.fullJpegData
+            chatPhotoWasCropped = false
+            showChatPhotoCropper = false
             pendingVideoURL = nil
             pendingVideoData = nil
             chatVideoSourceURL = nil
@@ -3446,12 +3869,8 @@ public struct ChatTabView: View {
             chatVideoTrimEnd = 0
             chatVideoDefaultTrimEnd = 0
             chatVideoTrimWasEdited = false
+            chatVideoScrubPreviewTime = nil
             if !hadExistingDraft { pendingPhotoCaption = "" }
-                isOneTimePhotoSend = ChatMediaDraftPolicy.keepsOneTimePrivacy(
-                    isVideo: false,
-                    replacingExistingMedia: hadExistingDraft,
-                    previousValue: isOneTimePhotoSend
-                )
             chatMediaPreparationError = nil
             pendingSelectedPhoto = nil
             if let pickedURL { try? FileManager.default.removeItem(at: pickedURL) }
@@ -3487,6 +3906,9 @@ public struct ChatTabView: View {
         showChatVideoTrim = false
         discardCurrentChatMediaFiles()
         pendingPhotoData = nil
+        originalPendingPhotoData = nil
+        chatPhotoWasCropped = false
+        showChatPhotoCropper = false
         pendingVideoURL = nil
         pendingVideoData = nil
         chatVideoSourceURL = nil
@@ -3495,8 +3917,8 @@ public struct ChatTabView: View {
         chatVideoTrimEnd = 0
         chatVideoDefaultTrimEnd = 0
         chatVideoTrimWasEdited = false
+        chatVideoScrubPreviewTime = nil
         pendingPhotoCaption = ""
-        isOneTimePhotoSend = false
         pendingSelectedPhoto = nil
         selectedPhoto = nil
         chatMediaPreparationError = nil
@@ -3526,7 +3948,7 @@ public struct ChatTabView: View {
             return
         }
         let requestId = selectedChatMediaRequestId
-        let oneTime = !isVideo && isOneTimePhotoSend
+        let oneTime = false
 
         var mediaData: Data?
         if isVideo {
@@ -3535,7 +3957,7 @@ public struct ChatTabView: View {
             } else if let sourceURL = chatVideoSourceURL {
                 let start = max(0, chatVideoTrimStart)
                 let end = min(chatVideoSourceDuration, chatVideoTrimEnd)
-                guard start.isFinite, end.isFinite, end > start, end - start <= 15.001 else {
+                guard start.isFinite, end.isFinite, end - start >= 0.2 else {
                     oneTimeError = "Đoạn video không hợp lệ. Hãy chọn lại đoạn muốn gửi."
                     return
                 }
@@ -3546,12 +3968,11 @@ public struct ChatTabView: View {
                 guard let processed = await CameraMediaProcessor.processVideo(
                     inputURL: sourceURL,
                     selectedTimeRange: range,
-                    maxDurationSeconds: 15,
+                    maxDurationSeconds: nil,
                     preserveAspectRatio: true
                 ), CameraMediaProcessor.isMP4VideoData(processed.mp4Data),
-                   processed.durationSeconds.isFinite, processed.durationSeconds > 0,
-                   processed.durationSeconds <= 15.001 else {
-                    oneTimeError = "Chưa thể xuất đoạn video đã chọn. Hãy thử lại hoặc chọn đoạn ngắn hơn."
+                   processed.durationSeconds.isFinite, processed.durationSeconds > 0 else {
+                    oneTimeError = "Video quá lớn (vượt giới hạn 25 MB) hoặc chưa thể xuất. Hãy cắt đoạn ngắn hơn."
                     return
                 }
                 mediaData = processed.mp4Data
@@ -3610,15 +4031,17 @@ public struct ChatTabView: View {
             return
         }
 
+        let pos = env.nextOptimisticMessagePosition()
         var optimistic = ChatMessageItem(
-            id: UUID(), seq: env.lastSeq + 1, clientMessageId: outbox.clientId, coupleId: couple.id,
+            id: UUID(), seq: pos.seq, clientMessageId: outbox.clientId, coupleId: couple.id,
             senderId: uid, kind: kind, body: trimmed.isEmpty ? nil : trimmed,
             mediaId: nil, momentId: nil, replyToMessageId: target.id, stickerKey: nil,
             isPinned: false, isFavorite: false, isOneTime: oneTime, disappearAfterSeconds: nil,
             expiresAt: nil, scheduledFor: nil, editedAt: nil, recalledAt: nil, reactions: [:],
-            deliveryState: .pending, createdAt: env.clock.now
+            deliveryState: .pending, createdAt: pos.createdAt
         )
         env.mergeMessages([optimistic])
+        scrollToBottomTrigger += 1
         if let reply, env.replyingToMessage?.clientMessageId == reply.clientMessageId {
             env.replyingToMessage = nil
         }
@@ -3693,15 +4116,17 @@ public struct ChatTabView: View {
             return
         }
 
+        let pos = env.nextOptimisticMessagePosition()
         let optimistic = ChatMessageItem(
-            id: UUID(), seq: env.lastSeq + 1, clientMessageId: outbox.clientId, coupleId: couple.id,
+            id: UUID(), seq: pos.seq, clientMessageId: outbox.clientId, coupleId: couple.id,
             senderId: uid, kind: "voice", body: formatDuration(max(1, actualSeconds.rounded())),
             mediaId: nil, momentId: nil, replyToMessageId: target.id, stickerKey: nil,
             isPinned: false, isFavorite: false, isOneTime: false, disappearAfterSeconds: nil,
             expiresAt: nil, scheduledFor: nil, editedAt: nil, recalledAt: nil, reactions: [:],
-            deliveryState: .pending, createdAt: env.clock.now
+            deliveryState: .pending, createdAt: pos.createdAt
         )
         env.mergeMessages([optimistic])
+        scrollToBottomTrigger += 1
         if let reply, env.replyingToMessage?.clientMessageId == reply.clientMessageId {
             env.replyingToMessage = nil
         }
@@ -3836,61 +4261,126 @@ private struct ChatMediaThumbnailView: View {
     let mediaId: UUID
     let width: CGFloat
     let height: CGFloat
+    let adaptAspectRatio: Bool
+    let isVideo: Bool
     let onTap: (Data) -> Void
-    @State private var loadedData: Data?
-    @State private var videoPoster: UIImage?
+    @State private var displayImage: UIImage?
+    @State private var detectedVideo = false
+    @State private var loadFinished = false
+    @State private var isOpeningFullMedia = false
 
-    init(mediaId: UUID, width: CGFloat = 210, height: CGFloat = 220, onTap: @escaping (Data) -> Void) {
+    init(
+        mediaId: UUID,
+        width: CGFloat = 210,
+        height: CGFloat = 220,
+        adaptAspectRatio: Bool = false,
+        isVideo: Bool = false,
+        onTap: @escaping (Data) -> Void
+    ) {
         self.mediaId = mediaId
         self.width = width
         self.height = height
+        self.adaptAspectRatio = adaptAspectRatio
+        self.isVideo = isVideo
         self.onTap = onTap
     }
 
+    private func resolvedSize(for image: UIImage?) -> CGSize {
+        guard adaptAspectRatio, let image, image.size.width > 0, image.size.height > 0 else {
+            return CGSize(width: width, height: height)
+        }
+        let aspect = image.size.width / image.size.height
+        let maxW = width
+        let maxH: CGFloat = 330
+        let minH: CGFloat = 110
+        let minW: CGFloat = 156
+
+        var w = maxW
+        var h = w / aspect
+        if h > maxH {
+            h = maxH
+            w = max(minW, min(maxW, h * aspect))
+        } else if h < minH {
+            h = minH
+        }
+        return CGSize(width: w, height: h)
+    }
+
+    private func openFullMedia() {
+        guard !isOpeningFullMedia else { return }
+        if let cachedFull = env.mediaCache[mediaId] {
+            onTap(cachedFull)
+            return
+        }
+        isOpeningFullMedia = true
+        Task { @MainActor in
+            defer { isOpeningFullMedia = false }
+            if let fullData = await env.loadMediaData(mediaId: mediaId) {
+                onTap(fullData)
+            } else if !isVideo && !detectedVideo, let thumbData = env.mediaThumbnailCache[mediaId] {
+                onTap(thumbData)
+            }
+        }
+    }
+
     var body: some View {
+        let showVideoBadge = isVideo || detectedVideo
+        let size = resolvedSize(for: displayImage)
         Group {
-            if let data = loadedData ?? env.mediaCache[mediaId] {
-                if CameraMediaProcessor.isMP4VideoData(data) {
-                    ZStack {
-                        if let poster = videoPoster {
-                            Image(uiImage: poster)
-                                .resizable()
-                                .scaledToFill()
-                        } else {
-                            Color.black.opacity(0.85)
-                        }
-                        Image(systemName: "play.circle.fill")
-                            .font(.system(size: min(44, width * 0.25)))
-                            .foregroundStyle(.white.opacity(0.94))
-                            .shadow(color: .black.opacity(0.45), radius: 4, y: 2)
-                    }
-                    .frame(width: width, height: height)
-                    .clipped()
-                    .contentShape(Rectangle())
-                    .onTapGesture {
-                        onTap(data)
-                    }
-                } else if let uiImage = UIImage(data: data) {
+            if let uiImage = displayImage {
+                ZStack {
                     Color.clear
-                        .frame(width: width, height: height)
+                        .frame(width: size.width, height: size.height)
+                        .background(showVideoBadge ? Color.black.opacity(0.85) : UsTwoTheme.surfaceElevated)
                         .overlay {
                             Image(uiImage: uiImage)
                                 .resizable()
+                                .interpolation(.high)
                                 .scaledToFill()
                         }
                         .clipped()
-                        .contentShape(Rectangle())
-                        .onTapGesture {
-                            onTap(data)
-                        }
-                } else {
-                    ZStack {
-                        UsTwoTheme.surfaceElevated
-                        Image(systemName: "photo")
-                            .foregroundStyle(UsTwoTheme.textSecondary)
+
+                    if isOpeningFullMedia {
+                        ProgressView()
+                            .tint(.white)
+                            .padding(10)
+                            .background(.black.opacity(0.45), in: Circle())
+                    } else if showVideoBadge {
+                        Image(systemName: "play.circle.fill")
+                            .font(.system(size: min(44, max(20, size.width * 0.25))))
+                            .foregroundStyle(.white.opacity(0.94))
+                            .shadow(color: .black.opacity(0.45), radius: 4, y: 2)
                     }
-                    .frame(width: width, height: height)
                 }
+                .frame(width: size.width, height: size.height)
+                .clipped()
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    openFullMedia()
+                }
+            } else if loadFinished && showVideoBadge {
+                ZStack {
+                    Color.black.opacity(0.85)
+                    if isOpeningFullMedia {
+                        ProgressView().tint(.white)
+                    } else {
+                        Image(systemName: "play.circle.fill")
+                            .font(.system(size: min(44, max(20, width * 0.25))))
+                            .foregroundStyle(.white.opacity(0.94))
+                    }
+                }
+                .frame(width: width, height: height)
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    openFullMedia()
+                }
+            } else if loadFinished {
+                ZStack {
+                    UsTwoTheme.surfaceElevated
+                    Image(systemName: "photo")
+                        .foregroundStyle(UsTwoTheme.textSecondary)
+                }
+                .frame(width: width, height: height)
             } else {
                 ZStack {
                     UsTwoTheme.surfaceElevated
@@ -3900,23 +4390,1028 @@ private struct ChatMediaThumbnailView: View {
                 .frame(width: width, height: height)
             }
         }
-        .task(id: mediaId) {
-            let resolved: Data?
-            if let existing = loadedData ?? env.mediaCache[mediaId] {
-                resolved = existing
-            } else {
-                resolved = await env.loadMediaData(mediaId: mediaId)
+        .task(id: "\(mediaId.uuidString)-\(Int(width))x\(Int(height))-\(isVideo)") {
+            loadFinished = false
+            detectedVideo = isVideo
+
+            // 1. Prefer already-cached thumbnail poster (fast & low RAM — avoids downloading 25MB MP4s in list).
+            if let cachedThumb = env.mediaThumbnailCache[mediaId],
+               !CameraMediaProcessor.isMP4VideoData(cachedThumb),
+               let img = UIImage(data: cachedThumb) {
+                displayImage = img
+                loadFinished = true
+                return
             }
-            loadedData = resolved
-            if let data = resolved, CameraMediaProcessor.isMP4VideoData(data),
-               let thumbBytes = CameraMediaProcessor.extractVideoThumbnailData(fromMP4Data: data, maxDimension: 360) {
-                videoPoster = UIImage(data: thumbBytes)
+
+            // 2. If full photo is already in RAM cache, decode directly; if full MP4 is cached, extract crisp poster.
+            if let cachedFull = env.mediaCache[mediaId] {
+                if CameraMediaProcessor.isMP4VideoData(cachedFull) {
+                    detectedVideo = true
+                    let targetPixels = max(540, ceil(max(width, height) * UIScreen.main.scale))
+                    let thumbBytes = await Task.detached(priority: .userInitiated) {
+                        CameraMediaProcessor.extractVideoThumbnailData(
+                            fromMP4Data: cachedFull,
+                            maxDimension: max(targetPixels, 1440),
+                            preserveAspectRatio: true
+                        )
+                    }.value
+                    guard !Task.isCancelled else { return }
+                    if let thumbBytes, let img = UIImage(data: thumbBytes) {
+                        env.mediaThumbnailCache[mediaId] = thumbBytes
+                        displayImage = img
+                    }
+                } else if let img = UIImage(data: cachedFull) {
+                    displayImage = img
+                }
+                loadFinished = true
+                return
             }
+
+            // 3. Fetch lightweight thumbnail poster from server first (720-1440px JPEG).
+            if let thumbData = await env.loadMediaThumbnailData(mediaId: mediaId) {
+                guard !Task.isCancelled else { return }
+                if CameraMediaProcessor.isMP4VideoData(thumbData) {
+                    detectedVideo = true
+                    let targetPixels = max(540, ceil(max(width, height) * UIScreen.main.scale))
+                    let thumbBytes = await Task.detached(priority: .userInitiated) {
+                        CameraMediaProcessor.extractVideoThumbnailData(
+                            fromMP4Data: thumbData,
+                            maxDimension: max(targetPixels, 1440),
+                            preserveAspectRatio: true
+                        )
+                    }.value
+                    guard !Task.isCancelled else { return }
+                    if let thumbBytes, let img = UIImage(data: thumbBytes) {
+                        env.mediaThumbnailCache[mediaId] = thumbBytes
+                        displayImage = img
+                    }
+                    loadFinished = true
+                    return
+                } else if let img = UIImage(data: thumbData) {
+                    displayImage = img
+                    loadFinished = true
+                    return
+                }
+            }
+
+            // 4. Fallback for legacy photo messages without a separate thumbnail object (never auto-download full MP4s for small previews).
+            if !isVideo && !detectedVideo {
+                if let fullData = await env.loadMediaData(mediaId: mediaId) {
+                    guard !Task.isCancelled else { return }
+                    if CameraMediaProcessor.isMP4VideoData(fullData) {
+                        detectedVideo = true
+                        let thumbBytes = await Task.detached(priority: .userInitiated) {
+                            CameraMediaProcessor.extractVideoThumbnailData(
+                                fromMP4Data: fullData,
+                                maxDimension: 1080,
+                                preserveAspectRatio: true
+                            )
+                        }.value
+                        guard !Task.isCancelled else { return }
+                        if let thumbBytes, let img = UIImage(data: thumbBytes) {
+                            env.mediaThumbnailCache[mediaId] = thumbBytes
+                            displayImage = img
+                        }
+                    } else if let img = UIImage(data: fullData) {
+                        displayImage = img
+                    }
+                }
+            }
+            loadFinished = true
         }
     }
 }
 
+/// Messenger-style freeform & preset photo crop editor for Chat (no forced 1:1 square limit).
+private struct ChatPhotoCropEditorView: View {
+    enum CropAspectPreset: String, CaseIterable, Identifiable {
+        case free
+        case original
+        case square
+        case fourThree
+        case threeFour
+        case sixteenNine
+        case nineSixteen
+
+        var id: String { rawValue }
+        var label: String {
+            switch self {
+            case .free: return "Tự do"
+            case .original: return "Gốc"
+            case .square: return "1:1"
+            case .fourThree: return "4:3"
+            case .threeFour: return "3:4"
+            case .sixteenNine: return "16:9"
+            case .nineSixteen: return "9:16"
+            }
+        }
+
+        func targetRatio(imageAspect: CGFloat) -> CGFloat? {
+            switch self {
+            case .free: return nil
+            case .original: return imageAspect
+            case .square: return 1.0
+            case .fourThree: return 4.0 / 3.0
+            case .threeFour: return 3.0 / 4.0
+            case .sixteenNine: return 16.0 / 9.0
+            case .nineSixteen: return 9.0 / 16.0
+            }
+        }
+    }
+
+    private enum DragHandle {
+        case topLeft, topRight, bottomLeft, bottomRight
+        case top, bottom, left, right
+        case move
+    }
+
+    let sourceData: Data
+    let originalData: Data
+    let onCancel: () -> Void
+    let onApply: (Data, Bool) -> Void
+
+    @State private var workingData: Data
+    @State private var workingImage: UIImage?
+    @State private var cropRect = CGRect(x: 0, y: 0, width: 1, height: 1) // normalized 0...1 in image space
+    @State private var dragStartRect: CGRect?
+    @State private var activeHandle: DragHandle?
+    @State private var selectedPreset: CropAspectPreset = .free
+    @State private var rotationSteps = 0
+    @State private var isApplying = false
+
+    init(sourceData: Data, originalData: Data, onCancel: @escaping () -> Void, onApply: @escaping (Data, Bool) -> Void) {
+        self.sourceData = sourceData
+        self.originalData = originalData
+        self.onCancel = onCancel
+        self.onApply = onApply
+        _workingData = State(initialValue: sourceData)
+        _workingImage = State(initialValue: UIImage(data: sourceData))
+    }
+
+    private var isFullUncropped: Bool {
+        cropRect.origin.x <= 0.002 && cropRect.origin.y <= 0.002
+            && cropRect.width >= 0.996 && cropRect.height >= 0.996
+    }
+
+    var body: some View {
+        ZStack {
+            Color.black.ignoresSafeArea()
+
+            VStack(spacing: 0) {
+                // Top bar
+                HStack {
+                    Button("Hủy") {
+                        UsTwoHaptics.light()
+                        onCancel()
+                    }
+                    .font(.body)
+                    .foregroundStyle(.white)
+                    .frame(minWidth: 52, minHeight: 44, alignment: .leading)
+
+                    Spacer()
+
+                    Text("Cắt ảnh")
+                        .font(UsTwoTheme.editorialTitle(19))
+                        .foregroundStyle(.white)
+
+                    Spacer()
+
+                    Button {
+                        UsTwoHaptics.medium()
+                        applyCrop()
+                    } label: {
+                        if isApplying {
+                            ProgressView().tint(.white)
+                        } else {
+                            Text("Xong")
+                                .font(.body.weight(.semibold))
+                                .foregroundStyle(UsTwoTheme.cameraActiveTint)
+                        }
+                    }
+                    .disabled(isApplying)
+                    .frame(minWidth: 52, minHeight: 44, alignment: .trailing)
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 8)
+                .padding(.bottom, 10)
+
+                // Interactive freeform crop canvas
+                GeometryReader { geo in
+                    if let image = workingImage, image.size.width > 0, image.size.height > 0 {
+                        let imageAspect = image.size.width / image.size.height
+                        let canvasSize = CGSize(width: max(geo.size.width - 36, 40), height: max(geo.size.height - 28, 40))
+                        let fitted = fittedImageRect(imageAspect: imageAspect, in: canvasSize, containerSize: geo.size)
+                        let selRect = CGRect(
+                            x: fitted.minX + cropRect.origin.x * fitted.width,
+                            y: fitted.minY + cropRect.origin.y * fitted.height,
+                            width: cropRect.width * fitted.width,
+                            height: cropRect.height * fitted.height
+                        )
+
+                        ZStack(alignment: .topLeading) {
+                            Image(uiImage: image)
+                                .resizable()
+                                .interpolation(.high)
+                                .frame(width: fitted.width, height: fitted.height)
+                                .position(x: fitted.midX, y: fitted.midY)
+
+                            // Dimmed outside mask
+                            Path { path in
+                                path.addRect(fitted)
+                                path.addRect(selRect)
+                            }
+                            .fill(Color.black.opacity(0.58), style: FillStyle(eoFill: true))
+                            .allowsHitTesting(false)
+
+                            // Crop frame border + 3x3 grid + corner brackets
+                            cropOverlayChrome(rect: selRect)
+                                .allowsHitTesting(false)
+                        }
+                        .frame(width: geo.size.width, height: geo.size.height)
+                        .contentShape(Rectangle())
+                        .gesture(
+                            DragGesture(minimumDistance: 0)
+                                .onChanged { value in
+                                    if dragStartRect == nil {
+                                        dragStartRect = cropRect
+                                        activeHandle = hitTestHandle(point: value.startLocation, selRect: selRect)
+                                    }
+                                    guard let startRect = dragStartRect, let handle = activeHandle else { return }
+                                    let dx = value.translation.width / max(fitted.width, 1)
+                                    let dy = value.translation.height / max(fitted.height, 1)
+                                    cropRect = updatedCropRect(
+                                        from: startRect,
+                                        handle: handle,
+                                        dx: dx,
+                                        dy: dy,
+                                        imageAspect: imageAspect
+                                    )
+                                }
+                                .onEnded { _ in
+                                    dragStartRect = nil
+                                    activeHandle = nil
+                                }
+                        )
+                    } else {
+                        ProgressView().tint(.white)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
+                }
+
+                // Aspect ratio presets (default: Tự do)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(CropAspectPreset.allCases) { preset in
+                            let active = selectedPreset == preset
+                            Button {
+                                UsTwoHaptics.light()
+                                selectedPreset = preset
+                                if let image = workingImage, image.size.width > 0, image.size.height > 0 {
+                                    applyPreset(preset, imageAspect: image.size.width / image.size.height)
+                                }
+                            } label: {
+                                Text(preset.label)
+                                    .font(.caption.weight(active ? .bold : .medium))
+                                    .foregroundStyle(active ? .black : .white.opacity(0.88))
+                                    .padding(.horizontal, 13)
+                                    .padding(.vertical, 7)
+                                    .background(active ? Color.white : Color.white.opacity(0.14), in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                }
+                .padding(.top, 10)
+
+                // Rotate & Reset row
+                HStack(spacing: 16) {
+                    Button {
+                        UsTwoHaptics.light()
+                        if let rotated = CameraMediaProcessor.rotate90Clockwise(imageData: workingData, quality: 0.92) {
+                            workingData = rotated
+                            workingImage = UIImage(data: rotated)
+                            rotationSteps = (rotationSteps + 1) % 4
+                            cropRect = CGRect(x: 0, y: 0, width: 1, height: 1)
+                            selectedPreset = .free
+                        }
+                    } label: {
+                        Label("Xoay 90°", systemImage: "rotate.right")
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(.white)
+                            .frame(minHeight: 44)
+                    }
+
+                    Spacer()
+
+                    if !isFullUncropped || rotationSteps != 0 || workingData != originalData {
+                        Button {
+                            UsTwoHaptics.light()
+                            withAnimation(.easeOut(duration: 0.16)) {
+                                workingData = originalData
+                                workingImage = UIImage(data: originalData)
+                                rotationSteps = 0
+                                selectedPreset = .free
+                                cropRect = CGRect(x: 0, y: 0, width: 1, height: 1)
+                            }
+                        } label: {
+                            Label("Đặt lại ảnh gốc", systemImage: "arrow.uturn.backward")
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(UsTwoTheme.cameraActiveTint)
+                                .frame(minHeight: 44)
+                        }
+                    }
+                }
+                .padding(.horizontal, 18)
+                .padding(.top, 6)
+                .padding(.bottom, 16)
+            }
+        }
+    }
+
+    private func fittedImageRect(imageAspect: CGFloat, in available: CGSize, containerSize: CGSize) -> CGRect {
+        let boxAspect = available.width / max(available.height, 1)
+        let w: CGFloat
+        let h: CGFloat
+        if imageAspect > boxAspect {
+            w = available.width
+            h = w / imageAspect
+        } else {
+            h = available.height
+            w = h * imageAspect
+        }
+        return CGRect(
+            x: (containerSize.width - w) / 2,
+            y: (containerSize.height - h) / 2,
+            width: w,
+            height: h
+        )
+    }
+
+    private func cropOverlayChrome(rect: CGRect) -> some View {
+        ZStack(alignment: .topLeading) {
+            // Outer border
+            Rectangle()
+                .stroke(Color.white, lineWidth: 1.4)
+                .frame(width: rect.width, height: rect.height)
+                .offset(x: rect.minX, y: rect.minY)
+
+            // 3x3 rule-of-thirds grid
+            Path { p in
+                p.move(to: CGPoint(x: rect.minX + rect.width / 3, y: rect.minY))
+                p.addLine(to: CGPoint(x: rect.minX + rect.width / 3, y: rect.maxY))
+                p.move(to: CGPoint(x: rect.minX + 2 * rect.width / 3, y: rect.minY))
+                p.addLine(to: CGPoint(x: rect.minX + 2 * rect.width / 3, y: rect.maxY))
+                p.move(to: CGPoint(x: rect.minX, y: rect.minY + rect.height / 3))
+                p.addLine(to: CGPoint(x: rect.maxX, y: rect.minY + rect.height / 3))
+                p.move(to: CGPoint(x: rect.minX, y: rect.minY + 2 * rect.height / 3))
+                p.addLine(to: CGPoint(x: rect.maxX, y: rect.minY + 2 * rect.height / 3))
+            }
+            .stroke(Color.white.opacity(0.42), lineWidth: 0.7)
+
+            // Corner L-brackets
+            let len: CGFloat = min(22, min(rect.width, rect.height) * 0.35)
+            Path { p in
+                // Top-left
+                p.move(to: CGPoint(x: rect.minX, y: rect.minY + len))
+                p.addLine(to: CGPoint(x: rect.minX, y: rect.minY))
+                p.addLine(to: CGPoint(x: rect.minX + len, y: rect.minY))
+                // Top-right
+                p.move(to: CGPoint(x: rect.maxX - len, y: rect.minY))
+                p.addLine(to: CGPoint(x: rect.maxX, y: rect.minY))
+                p.addLine(to: CGPoint(x: rect.maxX, y: rect.minY + len))
+                // Bottom-left
+                p.move(to: CGPoint(x: rect.minX, y: rect.maxY - len))
+                p.addLine(to: CGPoint(x: rect.minX, y: rect.maxY))
+                p.addLine(to: CGPoint(x: rect.minX + len, y: rect.maxY))
+                // Bottom-right
+                p.move(to: CGPoint(x: rect.maxX - len, y: rect.maxY))
+                p.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
+                p.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY - len))
+            }
+            .stroke(Color.white, style: StrokeStyle(lineWidth: 3.4, lineCap: .round, lineJoin: .round))
+        }
+    }
+
+    private func hitTestHandle(point: CGPoint, selRect: CGRect) -> DragHandle? {
+        let cornerTol: CGFloat = 34
+        let edgeTol: CGFloat = 24
+        let dist: (CGPoint, CGPoint) -> CGFloat = { a, b in hypot(a.x - b.x, a.y - b.y) }
+
+        if dist(point, CGPoint(x: selRect.minX, y: selRect.minY)) <= cornerTol { return .topLeft }
+        if dist(point, CGPoint(x: selRect.maxX, y: selRect.minY)) <= cornerTol { return .topRight }
+        if dist(point, CGPoint(x: selRect.minX, y: selRect.maxY)) <= cornerTol { return .bottomLeft }
+        if dist(point, CGPoint(x: selRect.maxX, y: selRect.maxY)) <= cornerTol { return .bottomRight }
+
+        if abs(point.y - selRect.minY) <= edgeTol && point.x >= selRect.minX - edgeTol && point.x <= selRect.maxX + edgeTol { return .top }
+        if abs(point.y - selRect.maxY) <= edgeTol && point.x >= selRect.minX - edgeTol && point.x <= selRect.maxX + edgeTol { return .bottom }
+        if abs(point.x - selRect.minX) <= edgeTol && point.y >= selRect.minY - edgeTol && point.y <= selRect.maxY + edgeTol { return .left }
+        if abs(point.x - selRect.maxX) <= edgeTol && point.y >= selRect.minY - edgeTol && point.y <= selRect.maxY + edgeTol { return .right }
+
+        if selRect.insetBy(dx: -12, dy: -12).contains(point) { return .move }
+        return nil
+    }
+
+    private func applyPreset(_ preset: CropAspectPreset, imageAspect: CGFloat) {
+        guard let targetRatio = preset.targetRatio(imageAspect: imageAspect) else { return }
+        // In normalized coords, visual aspect = (normW * imageAspect) / normH = targetRatio
+        let ratioInNorm = targetRatio / max(imageAspect, 0.01)
+        let normW: CGFloat
+        let normH: CGFloat
+        if ratioInNorm >= 1.0 {
+            normW = 1.0
+            normH = min(1.0, 1.0 / ratioInNorm)
+        } else {
+            normH = 1.0
+            normW = min(1.0, ratioInNorm)
+        }
+        withAnimation(.easeOut(duration: 0.16)) {
+            cropRect = CGRect(x: (1.0 - normW) / 2, y: (1.0 - normH) / 2, width: normW, height: normH)
+        }
+    }
+
+    private func updatedCropRect(
+        from start: CGRect,
+        handle: DragHandle,
+        dx: CGFloat,
+        dy: CGFloat,
+        imageAspect: CGFloat
+    ) -> CGRect {
+        let minSide: CGFloat = 0.12
+        var minX = start.minX
+        var minY = start.minY
+        var maxX = start.maxX
+        var maxY = start.maxY
+
+        switch handle {
+        case .move:
+            let w = start.width
+            let h = start.height
+            let nx = min(max(start.origin.x + dx, 0), 1 - w)
+            let ny = min(max(start.origin.y + dy, 0), 1 - h)
+            return CGRect(x: nx, y: ny, width: w, height: h)
+        case .topLeft:
+            minX = min(max(0, start.minX + dx), start.maxX - minSide)
+            minY = min(max(0, start.minY + dy), start.maxY - minSide)
+        case .topRight:
+            maxX = max(min(1, start.maxX + dx), start.minX + minSide)
+            minY = min(max(0, start.minY + dy), start.maxY - minSide)
+        case .bottomLeft:
+            minX = min(max(0, start.minX + dx), start.maxX - minSide)
+            maxY = max(min(1, start.maxY + dy), start.minY + minSide)
+        case .bottomRight:
+            maxX = max(min(1, start.maxX + dx), start.minX + minSide)
+            maxY = max(min(1, start.maxY + dy), start.minY + minSide)
+        case .top:
+            minY = min(max(0, start.minY + dy), start.maxY - minSide)
+        case .bottom:
+            maxY = max(min(1, start.maxY + dy), start.minY + minSide)
+        case .left:
+            minX = min(max(0, start.minX + dx), start.maxX - minSide)
+        case .right:
+            maxX = max(min(1, start.maxX + dx), start.minX + minSide)
+        }
+
+        if let targetRatio = selectedPreset.targetRatio(imageAspect: imageAspect) {
+            let ratioInNorm = targetRatio / max(imageAspect, 0.01)
+            let proposedW = max(minSide, maxX - minX)
+            let proposedH = max(minSide, maxY - minY)
+            var finalW: CGFloat
+            var finalH: CGFloat
+            if handle == .top || handle == .bottom {
+                finalH = proposedH
+                finalW = finalH * ratioInNorm
+            } else {
+                finalW = proposedW
+                finalH = finalW / ratioInNorm
+            }
+            if finalW < minSide {
+                finalW = minSide
+                finalH = finalW / ratioInNorm
+            }
+            if finalH < minSide {
+                finalH = minSide
+                finalW = finalH * ratioInNorm
+            }
+            if finalW > 1.0 {
+                finalW = 1.0
+                finalH = finalW / ratioInNorm
+            }
+            if finalH > 1.0 {
+                finalH = 1.0
+                finalW = finalH * ratioInNorm
+            }
+
+            switch handle {
+            case .topLeft:
+                minX = max(0, maxX - finalW)
+                minY = max(0, maxY - finalH)
+                maxX = min(1, minX + finalW)
+                maxY = min(1, minY + finalH)
+            case .topRight:
+                maxX = min(1, minX + finalW)
+                minY = max(0, maxY - finalH)
+                minX = max(0, maxX - finalW)
+                maxY = min(1, minY + finalH)
+            case .bottomLeft:
+                minX = max(0, maxX - finalW)
+                maxY = min(1, minY + finalH)
+                maxX = min(1, minX + finalW)
+                minY = max(0, maxY - finalH)
+            case .bottomRight:
+                maxX = min(1, minX + finalW)
+                maxY = min(1, minY + finalH)
+                minX = max(0, maxX - finalW)
+                minY = max(0, maxY - finalH)
+            case .top, .bottom:
+                let cx = start.midX
+                minX = min(max(0, cx - finalW / 2), 1 - finalW)
+                maxX = minX + finalW
+                if handle == .top { minY = max(0, maxY - finalH) }
+                else { maxY = min(1, minY + finalH) }
+            case .left, .right:
+                let cy = start.midY
+                minY = min(max(0, cy - finalH / 2), 1 - finalH)
+                maxY = minY + finalH
+                if handle == .left { minX = max(0, maxX - finalW) }
+                else { maxX = min(1, minX + finalW) }
+            case .move:
+                break
+            }
+        }
+
+        return CGRect(
+            x: min(max(0, minX), 1 - minSide),
+            y: min(max(0, minY), 1 - minSide),
+            width: max(minSide, min(1 - minX, maxX - minX)),
+            height: max(minSide, min(1 - minY, maxY - minY))
+        )
+    }
+
+    private func applyCrop() {
+        isApplying = true
+        let bytes = workingData
+        let rect = cropRect
+        let didEdit = !isFullUncropped || rotationSteps != 0 || workingData != originalData
+        Task {
+            let result: Data?
+            if isFullUncropped {
+                result = bytes
+            } else {
+                result = await Task.detached(priority: .userInitiated) {
+                    CameraMediaProcessor.cropNormalizedRect(imageData: bytes, normalizedRect: rect)
+                }.value
+            }
+            isApplying = false
+            onApply(result ?? bytes, didEdit)
+        }
+    }
+}
+
+/// Dedicated Chat camera modal (distinct from Moments 1:1 Locket camera):
+/// captures natural-aspect photos or up to 15s videos and returns them straight to the Chat media composer.
+private struct ChatCameraModalView: View {
+    @Environment(AppEnvironment.self) private var env
+    @Environment(\.scenePhase) private var scenePhase
+    @StateObject private var camera = LiveCameraController()
+
+    let partnerName: String
+    let onClose: () -> Void
+    let onCapturePhoto: (Data) -> Void
+    let onCaptureVideo: (URL, Double) -> Void
+
+    enum ChatCameraMode: String, CaseIterable, Identifiable {
+        case photo
+        case video
+        var id: String { rawValue }
+        var labelVi: String { self == .photo ? "Ảnh" : "Video" }
+    }
+
+    @State private var mode: ChatCameraMode = .photo
+    @State private var pinchStartZoom: CGFloat?
+    @State private var focusPoint: CGPoint?
+    @State private var focusHideTask: Task<Void, Never>?
+    @State private var cameraNotice: String?
+    @State private var isDismissed = false
+
+    var body: some View {
+        ZStack {
+            Color.black.ignoresSafeArea()
+
+            VStack(spacing: 0) {
+                // Top bar clearly identifying Chat capture (distinct from Moments)
+                HStack(spacing: 10) {
+                    Button {
+                        UsTwoHaptics.light()
+                        isDismissed = true
+                        camera.stop()
+                        onClose()
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 17, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .frame(width: 40, height: 40)
+                            .background(.white.opacity(0.16), in: Circle())
+                    }
+                    .disabled(camera.isRecordingVideo || camera.isStartingVideo || camera.isCapturingPhoto)
+                    .accessibilityLabel("Đóng máy ảnh Chat")
+
+                    Spacer()
+
+                    HStack(spacing: 6) {
+                        Image(systemName: "bubble.left.fill")
+                            .font(.system(size: 11, weight: .semibold))
+                        Text("Gửi vào Chat · \(partnerName)")
+                            .font(.system(size: 13.5, weight: .semibold))
+                            .lineLimit(1)
+                    }
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 7)
+                    .background(UsTwoTheme.accent.opacity(0.92), in: Capsule())
+
+                    Spacer()
+
+                    Button {
+                        UsTwoHaptics.light()
+                        camera.cycleFlashMode()
+                    } label: {
+                        Image(systemName: flashIconName)
+                            .font(.system(size: 17, weight: .medium))
+                            .foregroundStyle(camera.flashMode == .on ? .yellow : .white)
+                            .frame(width: 40, height: 40)
+                            .background(.white.opacity(0.16), in: Circle())
+                    }
+                    .disabled(mode == .video || camera.isRecordingVideo || camera.isCapturingPhoto)
+                    .accessibilityLabel("Chuyển chế độ đèn flash")
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 10)
+                .padding(.bottom, 10)
+
+                // Full-frame natural aspect viewfinder (unlike Moments' 1:1 Locket square)
+                ZStack(alignment: .bottom) {
+                    if camera.isCameraReady || camera.isSwitchingCamera {
+                        ChatCameraPreviewView(
+                            session: camera.session,
+                            onTapFocus: { devicePoint, viewPoint in
+                                UsTwoHaptics.light()
+                                camera.focusAndExpose(at: devicePoint)
+                                showFocusReticle(at: viewPoint)
+                            },
+                            onDoubleTapFlip: {
+                                guard !camera.isRecordingVideo, !camera.isStartingVideo, !camera.isCapturingPhoto else { return }
+                                UsTwoHaptics.light()
+                                camera.flipCamera()
+                            }
+                        )
+                    } else {
+                        chatCameraFallback
+                    }
+
+                    if camera.isRecordingVideo {
+                        VStack {
+                            HStack(spacing: 6) {
+                                Circle()
+                                    .fill(Color.red)
+                                    .frame(width: 8, height: 8)
+                                Text(String(format: "%02d:%02d", Int(camera.videoRecordingSeconds) / 60, Int(camera.videoRecordingSeconds) % 60))
+                                    .font(.caption.weight(.bold).monospacedDigit())
+                                    .foregroundStyle(.white)
+                            }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .background(.black.opacity(0.65), in: Capsule())
+                            .padding(.top, 14)
+                            Spacer()
+                        }
+                        .allowsHitTesting(false)
+                    }
+
+                    if let pt = focusPoint {
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .stroke(Color.yellow, lineWidth: 1.8)
+                            .frame(width: 68, height: 68)
+                            .position(pt)
+                            .allowsHitTesting(false)
+                    }
+
+                    if camera.isCameraReady {
+                        HStack(spacing: 6) {
+                            ForEach(camera.quickZoomPresets, id: \.self) { preset in
+                                let active = abs(camera.currentDisplayZoom - preset) < 0.25
+                                Button {
+                                    UsTwoHaptics.light()
+                                    camera.setDisplayZoom(preset, ramp: true)
+                                } label: {
+                                    Text(preset < 1 ? "0.5×" : "\(Int(preset.rounded()))×")
+                                        .font(.system(size: 12, weight: active ? .bold : .medium).monospacedDigit())
+                                        .foregroundStyle(active ? .yellow : .white)
+                                        .frame(minWidth: 34, minHeight: 32)
+                                        .background(active ? Color.black.opacity(0.7) : Color.clear, in: Capsule())
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 4)
+                        .background(.black.opacity(0.45), in: Capsule())
+                        .padding(.bottom, 14)
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 24, style: .continuous)
+                        .stroke(camera.isRecordingVideo ? Color.red.opacity(0.85) : Color.white.opacity(0.16), lineWidth: camera.isRecordingVideo ? 2.5 : 1)
+                )
+                .simultaneousGesture(
+                    MagnificationGesture()
+                        .onChanged { scale in
+                            let base = pinchStartZoom ?? camera.currentDisplayZoom
+                            if pinchStartZoom == nil { pinchStartZoom = base }
+                            camera.setDisplayZoom(base * scale, ramp: false)
+                        }
+                        .onEnded { _ in pinchStartZoom = nil }
+                )
+                .padding(.horizontal, 10)
+
+                if let cameraNotice {
+                    Text(cameraNotice)
+                        .font(.caption)
+                        .foregroundStyle(Color(red: 1.0, green: 0.55, blue: 0.55))
+                        .padding(.top, 8)
+                }
+
+                // Mode switcher (Ảnh / Video)
+                HStack(spacing: 4) {
+                    ForEach(ChatCameraMode.allCases) { item in
+                        let active = mode == item
+                        Button {
+                            guard !camera.isRecordingVideo, !camera.isStartingVideo else { return }
+                            UsTwoHaptics.light()
+                            withAnimation(.easeInOut(duration: 0.16)) { mode = item }
+                        } label: {
+                            Text(item.labelVi)
+                                .font(.system(size: 13.5, weight: active ? .bold : .medium))
+                                .foregroundStyle(active ? .black : .white.opacity(0.85))
+                                .padding(.horizontal, 16)
+                                .padding(.vertical, 6)
+                                .background(active ? Color.white : Color.clear, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(3)
+                .background(.white.opacity(0.14), in: Capsule())
+                .padding(.top, 14)
+                .padding(.bottom, 12)
+
+                // Shutter dock
+                HStack {
+                    Color.clear.frame(width: 48, height: 48)
+                    Spacer()
+
+                    Button {
+                        UsTwoHaptics.medium()
+                        if mode == .video {
+                            toggleVideo()
+                        } else {
+                            capturePhoto()
+                        }
+                    } label: {
+                        ZStack {
+                            Circle()
+                                .stroke(Color.white, lineWidth: 3.4)
+                                .frame(width: 74, height: 74)
+                            if camera.isRecordingVideo {
+                                Circle()
+                                    .trim(from: 0, to: min(camera.videoRecordingSeconds / camera.maxVideoDurationSeconds, 1))
+                                    .stroke(Color.red, style: StrokeStyle(lineWidth: 3.4, lineCap: .round))
+                                    .rotationEffect(.degrees(-90))
+                                    .frame(width: 74, height: 74)
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .fill(Color.red)
+                                    .frame(width: 30, height: 30)
+                            } else if mode == .video {
+                                Circle()
+                                    .fill(Color.red)
+                                    .frame(width: 58, height: 58)
+                            } else {
+                                Circle()
+                                    .fill(Color.white)
+                                    .frame(width: 60, height: 60)
+                            }
+                        }
+                    }
+                    .buttonStyle(UsTwoTactileButtonStyle())
+                    .disabled(!camera.isCameraReady || camera.isCapturingPhoto || camera.isStartingVideo)
+                    .opacity(camera.isCameraReady ? 1 : 0.4)
+                    .accessibilityLabel(mode == .video ? (camera.isRecordingVideo ? "Dừng quay video Chat" : "Quay video gửi vào Chat") : "Chụp ảnh gửi vào Chat")
+
+                    Spacer()
+
+                    Button {
+                        UsTwoHaptics.light()
+                        camera.flipCamera()
+                    } label: {
+                        Image(systemName: "arrow.triangle.2.circlepath")
+                            .font(.system(size: 20, weight: .medium))
+                            .foregroundStyle(.white)
+                            .frame(width: 48, height: 48)
+                            .background(.white.opacity(0.16), in: Circle())
+                    }
+                    .disabled(!camera.isCameraReady || camera.isRecordingVideo || camera.isStartingVideo || camera.isSwitchingCamera || camera.isCapturingPhoto)
+                    .opacity(camera.isRecordingVideo ? 0 : 1)
+                    .accessibilityLabel("Đổi camera trước sau")
+                }
+                .padding(.horizontal, 30)
+                .padding(.bottom, 18)
+            }
+        }
+        .onAppear {
+            camera.maxVideoDurationSeconds = 300.0
+            Task { await camera.checkAndStart() }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase != .active {
+                camera.stop()
+            } else if env.appLock.isUnlocked {
+                Task { await camera.checkAndStart() }
+            }
+        }
+        .onChange(of: env.appLock.isUnlocked) { _, unlocked in
+            if !unlocked { camera.stop() }
+        }
+        .onDisappear {
+            isDismissed = true
+            focusHideTask?.cancel()
+            camera.stop()
+        }
+    }
+
+    private var flashIconName: String {
+        switch camera.flashMode {
+        case .on: return "bolt.fill"
+        case .auto: return "bolt"
+        case .off: return "bolt.slash"
+        @unknown default: return "bolt.slash"
+        }
+    }
+
+    private var chatCameraFallback: some View {
+        VStack(spacing: 14) {
+            Image(systemName: "camera.fill")
+                .font(.system(size: 38))
+                .foregroundStyle(.white.opacity(0.75))
+            Text(camera.availabilityState == .denied || camera.availabilityState == .restricted
+                 ? "Chưa bật quyền máy ảnh"
+                 : (camera.availabilityState == .checking ? "Đang mở máy ảnh..." : "Máy ảnh hiện chưa khả dụng"))
+                .font(.headline)
+                .foregroundStyle(.white)
+            Text("Ảnh hoặc video chụp tại đây chỉ gửi vào cuộc trò chuyện Chat, không đăng lên Khoảnh khắc.")
+                .font(.footnote)
+                .foregroundStyle(.white.opacity(0.72))
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 28)
+            if camera.availabilityState == .denied || camera.availabilityState == .restricted {
+                Button("Mở Cài đặt") {
+                    if let url = URL(string: UIApplication.openSettingsURLString) {
+                        UIApplication.shared.open(url)
+                    }
+                }
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 18)
+                .padding(.vertical, 10)
+                .background(UsTwoTheme.accent, in: Capsule())
+            } else if camera.availabilityState == .configurationFailed || camera.availabilityState == .interrupted {
+                Button("Thử mở lại") {
+                    Task { await camera.checkAndStart() }
+                }
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 18)
+                .padding(.vertical, 10)
+                .background(UsTwoTheme.accent, in: Capsule())
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color.white.opacity(0.06))
+    }
+
+    private func showFocusReticle(at point: CGPoint) {
+        focusPoint = point
+        focusHideTask?.cancel()
+        focusHideTask = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(1.8))
+            guard !Task.isCancelled else { return }
+            focusPoint = nil
+        }
+    }
+
+    private func capturePhoto() {
+        cameraNotice = nil
+        Task {
+            guard let data = await camera.capturePhoto(), !data.isEmpty else {
+                cameraNotice = "Chưa chụp được ảnh. Hãy thử lại."
+                return
+            }
+            guard !isDismissed, scenePhase == .active else { return }
+            camera.stop()
+            onCapturePhoto(data)
+        }
+    }
+
+    private func toggleVideo() {
+        cameraNotice = nil
+        if camera.isRecordingVideo {
+            camera.stopVideoRecording()
+            return
+        }
+        Task {
+            let recordedURL = await camera.startVideoRecording()
+            guard let recordedURL else {
+                cameraNotice = "Chưa quay được video. Hãy thử lại."
+                return
+            }
+            guard !isDismissed, scenePhase == .active else {
+                try? FileManager.default.removeItem(at: recordedURL)
+                return
+            }
+            let duration = await CameraMediaProcessor.videoDurationSeconds(inputURL: recordedURL) ?? 0
+            guard !isDismissed, scenePhase == .active else {
+                try? FileManager.default.removeItem(at: recordedURL)
+                return
+            }
+            camera.stop()
+            onCaptureVideo(recordedURL, duration)
+        }
+    }
+}
+
+private struct ChatCameraPreviewView: UIViewRepresentable {
+    let session: AVCaptureSession
+    let onTapFocus: (CGPoint, CGPoint) -> Void
+    let onDoubleTapFlip: () -> Void
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(onTapFocus: onTapFocus, onDoubleTapFlip: onDoubleTapFlip)
+    }
+
+    func makeUIView(context: Context) -> PreviewUIView {
+        let view = PreviewUIView()
+        view.previewLayer.session = session
+        view.previewLayer.videoGravity = .resizeAspectFill
+        context.coordinator.previewView = view
+
+        let doubleTap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleDoubleTap(_:)))
+        doubleTap.numberOfTapsRequired = 2
+        let singleTap = UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.handleSingleTap(_:)))
+        singleTap.numberOfTapsRequired = 1
+        singleTap.require(toFail: doubleTap)
+
+        view.addGestureRecognizer(doubleTap)
+        view.addGestureRecognizer(singleTap)
+        return view
+    }
+
+    func updateUIView(_ uiView: PreviewUIView, context: Context) {
+        context.coordinator.onTapFocus = onTapFocus
+        context.coordinator.onDoubleTapFlip = onDoubleTapFlip
+    }
+
+    final class Coordinator: NSObject {
+        var onTapFocus: (CGPoint, CGPoint) -> Void
+        var onDoubleTapFlip: () -> Void
+        weak var previewView: PreviewUIView?
+
+        init(onTapFocus: @escaping (CGPoint, CGPoint) -> Void, onDoubleTapFlip: @escaping () -> Void) {
+            self.onTapFocus = onTapFocus
+            self.onDoubleTapFlip = onDoubleTapFlip
+        }
+
+        @objc func handleSingleTap(_ gesture: UITapGestureRecognizer) {
+            guard let view = previewView else { return }
+            let viewPoint = gesture.location(in: view)
+            let devicePoint = view.previewLayer.captureDevicePointConverted(fromLayerPoint: viewPoint)
+            onTapFocus(devicePoint, viewPoint)
+        }
+
+        @objc func handleDoubleTap(_ gesture: UITapGestureRecognizer) {
+            onDoubleTapFlip()
+        }
+    }
+
+    final class PreviewUIView: UIView {
+        override class var layerClass: AnyClass { AVCaptureVideoPreviewLayer.self }
+        var previewLayer: AVCaptureVideoPreviewLayer { layer as! AVCaptureVideoPreviewLayer }
+    }
+}
+
 private struct ChatFullScreenVideoView: View {
+    @Environment(AppEnvironment.self) private var env
+    @Environment(\.scenePhase) private var scenePhase
     let mp4Data: Data
     let onClose: () -> Void
     @State private var player: AVPlayer?
@@ -3942,15 +5437,24 @@ private struct ChatFullScreenVideoView: View {
             }
         }
         .onAppear {
+            env.voiceHaptic.stopAllPlayback()
             try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
             try? AVAudioSession.sharedInstance().setActive(true)
             let url = FileManager.default.temporaryDirectory
                 .appendingPathComponent("ustwo_chat_vid_\(UUID().uuidString.lowercased()).mp4")
-            try? mp4Data.write(to: url, options: .atomic)
+            try? mp4Data.write(to: url, options: [.atomic, .completeFileProtection])
             tempURL = url
             let p = AVPlayer(url: url)
             player = p
-            p.play()
+            if scenePhase == .active && env.appLock.isUnlocked {
+                p.play()
+            }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase != .active { player?.pause() }
+        }
+        .onChange(of: env.appLock.isUnlocked) { _, unlocked in
+            if !unlocked { player?.pause() }
         }
         .onDisappear {
             player?.pause()

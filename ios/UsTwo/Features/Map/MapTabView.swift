@@ -116,16 +116,17 @@ public struct MapTabView: View {
                 .preferredColorScheme(.light)
             }
             .onChange(of: env.locationService.lastOwnFix) { _, _ in
+                guard env.selectedTab == .map && scenePhase == .active else { return }
                 centerInitiallyWhenPossible()
-                if hasUserSelectedFocus && focusTarget == .own && permittedOwnFix != nil {
+                if hasUserSelectedFocus && focusTarget == .own && permittedOwnFix != nil && !isExploringMap && selectedSavedPlaceID == nil {
                     recenterOnVisiblePins(target: .own)
                 }
-                if env.selectedTab == .map && scenePhase == .active { Task { await refreshWeatherSnapshots() } }
+                Task { await refreshWeatherSnapshots() }
             }
             .onChange(of: env.locationService.partnerLocation) { _, newLoc in
                 guard env.selectedTab == .map && scenePhase == .active else { return }
                 centerInitiallyWhenPossible()
-                if hasUserSelectedFocus && focusTarget == .partner,
+                if hasUserSelectedFocus && focusTarget == .partner && !isExploringMap && selectedSavedPlaceID == nil,
                    LocationPrivacyService.isPartnerFixAuthorized(newLoc, now: env.clock.now) {
                     recenterOnVisiblePins(target: .partner)
                 }
@@ -232,11 +233,17 @@ public struct MapTabView: View {
         let ownName = env.selfDisplayLabel
         let partnerName = env.partnerDisplayLabel
 
+        let ownPinLabel: String = {
+            if let ownPlace = matchedOwnSavedPlaceName {
+                return "Bạn · \(ownPlace)"
+            }
+            return "Bạn"
+        }()
         let ownPin: VietnamWebMapView.PinPayload? = permittedOwnFix.map {
             VietnamWebMapView.PinPayload(
                 lat: $0.coordinate.latitude,
                 lng: $0.coordinate.longitude,
-                label: "Bạn",
+                label: ownPinLabel,
                 initials: String(ownName.prefix(1)),
                 avatarBase64: selfAvatarBase64,
                 accuracyRadiusMeters: nil,
@@ -245,10 +252,16 @@ public struct MapTabView: View {
         }
         let partnerPin: VietnamWebMapView.PinPayload? = {
             guard showPartnerPin, let p = partner, let lat = p.latitude, let lng = p.longitude else { return nil }
+            let partnerPinLabel: String = {
+                if let saved = partnerSavedPlaceName(partner: p, authorized: showPartnerPin) {
+                    return "\(partnerName) · \(saved)"
+                }
+                return partnerName
+            }()
             return VietnamWebMapView.PinPayload(
                 lat: lat,
                 lng: lng,
-                label: partnerName,
+                label: partnerPinLabel,
                 initials: String(partnerName.prefix(1)),
                 avatarBase64: partnerAvatarBase64,
                 accuracyRadiusMeters: p.precisionLevel == .approximate ? max(320, p.accuracyMeters ?? 400) : nil,
@@ -303,7 +316,10 @@ public struct MapTabView: View {
                     setPanelCollapsed(true)
                 }
             },
-            onRendererUnavailable: { isMapUnavailable = $0 }
+            onRendererUnavailable: { unavailable in
+                isMapUnavailable = unavailable
+                if unavailable { isMapStyleLoading = false }
+            }
         )
         .ignoresSafeArea(edges: .top)
     }
@@ -465,10 +481,18 @@ public struct MapTabView: View {
                                 }
                                 if isOwn {
                                     ownLocationDetails
-                                } else if let distance {
-                                    infoRow(icon: "location", title: "Khoảng cách", value: formatVietnameseDistance(distance))
-                                    let eta = estimatedTravel(distance)
-                                    infoRow(icon: eta.mode == "walk" ? "figure.walk" : "car", title: eta.mode == "walk" ? "Ước tính đi bộ" : "Ước tính đi xe", value: eta.text)
+                                } else {
+                                    if !partnerFresh {
+                                        inlineNotice(
+                                            icon: "clock.arrow.circlepath",
+                                            text: "Đang hiển thị vị trí gần nhất của \(name). Sẽ tự cập nhật khi có vị trí mới."
+                                        )
+                                    }
+                                    if let distance {
+                                        infoRow(icon: "location", title: "Khoảng cách", value: formatVietnameseDistance(distance))
+                                        let eta = estimatedTravel(distance)
+                                        infoRow(icon: eta.mode == "walk" ? "figure.walk" : "car", title: eta.mode == "walk" ? "Ước tính đi bộ" : "Ước tính đi xe", value: eta.text)
+                                    }
                                 }
                                 if !isOwn,
                                    let address = expandedAddressLine(isOwn: false, partner: partner, authorized: partnerAuthorized) {
@@ -523,7 +547,10 @@ public struct MapTabView: View {
                         .font(.system(size: 13.5))
                         .foregroundStyle(MapDesignTokens.secondary)
                     Spacer(minLength: 4)
-                    Button("Tải lại") { mapReloadToken += 1 }
+                    Button("Tải lại") {
+                        isMapStyleLoading = false
+                        mapReloadToken += 1
+                    }
                         .font(.system(size: 13.5, weight: .semibold))
                         .foregroundStyle(MapDesignTokens.primary)
                 }
@@ -594,6 +621,14 @@ public struct MapTabView: View {
                     }
                     .accessibilityLabel("Địa chỉ hiện tại: \(placeLine)")
                     .accessibilityHint("Chạm để căn giữa vị trí. Nhấn giữ để sao chép địa chỉ.")
+
+                    if permittedOwnFix != nil {
+                        Text(freshnessLine)
+                            .font(.system(size: panelCaptionSize, weight: .regular))
+                            .monospacedDigit()
+                            .foregroundStyle(MapDesignTokens.secondary)
+                            .lineLimit(1)
+                    }
                 }
                 Spacer(minLength: 3)
                 panelDisclosureButton
@@ -666,6 +701,12 @@ public struct MapTabView: View {
         }()
         let sharingTitle = service.hasConfirmedShareWithPartner ? "Chia sẻ với" : "Chia sẻ vị trí"
 
+        if permittedOwnFix != nil && !ownFixIsFresh {
+            inlineNotice(
+                icon: "clock.arrow.circlepath",
+                text: "Đang hiển thị vị trí gần nhất của bạn. Bản đồ sẽ tự cập nhật khi có tín hiệu GPS mới."
+            )
+        }
         infoRow(icon: "person.2", title: sharingTitle, value: sharingValue)
         infoRow(icon: "lock", title: "Quyền vị trí", value: locationPermissionLabel(for: auth))
         if auth == .authorizedAlways || auth == .authorizedWhenInUse,
@@ -946,6 +987,7 @@ public struct MapTabView: View {
                   env.activeUserId == ownerId,
                   env.couple?.id == coupleId else { return }
             env.savedPlaces = places
+            env.locationService.updateOwnSavedPlaces(places, republishIfChanged: true)
         } catch {
             // Keep the last successful owner-scoped pin snapshot while offline.
         }
@@ -1015,23 +1057,50 @@ public struct MapTabView: View {
         }
     }
 
+    /// Resolves the partner's saved-place label (e.g. "Phòng trọ") for both fresh and last-known precise fixes.
+    /// Uses server-matched `matchedPlaceName` first, and gracefully falls back to sender-published `placeLabel`
+    /// when it represents a custom saved place name rather than a coarse geocode already present in `resolvedPartnerAddress`.
+    private func partnerSavedPlaceName(partner: PartnerLocationDTO?, authorized: Bool) -> String? {
+        guard authorized, let p = partner, p.precisionLevel == .precise else { return nil }
+        if let matchedName = p.matchedPlaceName?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !matchedName.isEmpty {
+            return matchedName
+        }
+        if let label = p.placeLabel?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !label.isEmpty {
+            if let addr = resolvedPartnerAddress?.trimmingCharacters(in: .whitespacesAndNewlines), !addr.isEmpty {
+                let normAddr = addr.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: Locale(identifier: "vi_VN"))
+                let labelParts = label.split(separator: ",").map {
+                    $0.trimmingCharacters(in: .whitespacesAndNewlines)
+                        .folding(options: [.diacriticInsensitive, .caseInsensitive], locale: Locale(identifier: "vi_VN"))
+                }.filter { !$0.isEmpty }
+                let overlapsGeocode = !labelParts.isEmpty && labelParts.allSatisfy { normAddr.contains($0) }
+                if !overlapsGeocode {
+                    return label
+                }
+            } else if !label.contains(",") {
+                return label
+            }
+        }
+        return nil
+    }
+
     private func partnerPlaceLine(partner: PartnerLocationDTO?, authorized: Bool) -> String {
         guard authorized, let p = partner else {
             return "Chưa có dữ liệu vị trí"
         }
-        guard LocationPrivacyService.isPartnerFixFresh(p, now: env.clock.now) else {
-            return "Chưa có vị trí mới"
-        }
-        if p.precisionLevel == .precise,
-           let matchedName = p.matchedPlaceName?.trimmingCharacters(in: .whitespacesAndNewlines),
-           !matchedName.isEmpty {
-            return matchedName
+        let isFresh = LocationPrivacyService.isPartnerFixFresh(p, now: env.clock.now)
+        if let savedName = partnerSavedPlaceName(partner: p, authorized: authorized) {
+            return savedName
         }
         if p.precisionLevel == .approximate { return "Khu vực gần đúng" }
         if let addr = resolvedPartnerAddress, !addr.isEmpty {
             return addr
         }
-        return p.placeLabel ?? (p.precisionLevel == .approximate ? "Khu vực gần đúng" : "Đang tìm địa chỉ…")
+        if let label = p.placeLabel?.trimmingCharacters(in: .whitespacesAndNewlines), !label.isEmpty {
+            return label
+        }
+        return isFresh ? "Đang tìm địa chỉ…" : "Vị trí gần nhất"
     }
 
     private var permittedOwnFix: CLLocation? {
@@ -1042,11 +1111,14 @@ public struct MapTabView: View {
                 || env.locationService.authorizationStatus == .authorizedWhenInUse else { return nil }
         guard let fix = env.locationService.lastOwnFix else { return nil }
         let age = env.clock.now.timeIntervalSince(fix.timestamp)
-        guard age >= -60, age <= LocationPrivacyService.maxFreshAgeSeconds,
-              fix.coordinate.latitude.isFinite, fix.coordinate.longitude.isFinite,
-              (-90...90).contains(fix.coordinate.latitude), (-180...180).contains(fix.coordinate.longitude) else { return nil }
+        guard age >= -60,
+              LocationPrivacyService.isValidCoordinate(fix.coordinate) else { return nil }
         return fix
         #endif
+    }
+
+    private var ownFixIsFresh: Bool {
+        LocationPrivacyService.isOwnFixFresh(permittedOwnFix, now: env.clock.now)
     }
 
     private var displayAuthorizationStatus: CLAuthorizationStatus {
@@ -1065,7 +1137,7 @@ public struct MapTabView: View {
             return "\(ownMatch) · \(ownAddressLine)"
         }
         if let ownAddressLine { return ownAddressLine }
-        return "Đang xác định địa chỉ…"
+        return ownFixIsFresh ? "Đang xác định địa chỉ…" : "Vị trí gần nhất"
     }
 
     private var ownAddressLine: String? {
@@ -1077,14 +1149,15 @@ public struct MapTabView: View {
 
     private var matchedOwnSavedPlaceName: String? {
         guard let fix = permittedOwnFix else { return nil }
-        return SavedPlaceMatcher.match(
+        return SavedPlaceMatcher.matchForDisplay(
             latitude: fix.coordinate.latitude,
             longitude: fix.coordinate.longitude,
             accuracyMeters: fix.horizontalAccuracy,
             measuredAt: fix.timestamp,
             precisionLevel: .precise,
             now: env.clock.now,
-            places: env.savedPlaces
+            places: env.savedPlaces,
+            requireFresh: false
         )
     }
 
@@ -1094,10 +1167,7 @@ public struct MapTabView: View {
             return panelWeather(isOwn: true)?.placeName
         }
         guard let partner, authorized,
-              LocationPrivacyService.isPartnerFixFresh(partner, now: env.clock.now),
-              partner.precisionLevel == .precise,
-              let matchedName = partner.matchedPlaceName?.trimmingCharacters(in: .whitespacesAndNewlines),
-              !matchedName.isEmpty else { return nil }
+              let matchedName = partnerSavedPlaceName(partner: partner, authorized: authorized) else { return nil }
         let address = resolvedPartnerAddress ?? partner.placeLabel
         guard let address, !address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               address.localizedCaseInsensitiveCompare(matchedName) != .orderedSame else { return nil }
@@ -1144,7 +1214,10 @@ public struct MapTabView: View {
 
     private var ownFreshnessLine: String {
         guard let fix = permittedOwnFix else { return "Chưa có tín hiệu GPS" }
-        return "Vị trí cập nhật \(relativeMeasurementTime(fix.timestamp, now: env.clock.now))"
+        if ownFixIsFresh {
+            return "Vị trí cập nhật \(relativeMeasurementTime(fix.timestamp, now: env.clock.now))"
+        }
+        return "Vị trí gần nhất · \(relativeMeasurementTime(fix.timestamp, now: env.clock.now))"
     }
 
     private func partnerFreshnessLine(
@@ -1155,9 +1228,14 @@ public struct MapTabView: View {
         now: Date
     ) -> String {
         guard authorized, let measured = partner?.measuredAt else { return "Thời điểm GPS chưa rõ" }
-        let update = fresh ? "Vị trí cập nhật \(relativeMeasurementTime(measured, now: now))" : "Vị trí đo lúc \(measured.formatted(date: .omitted, time: .shortened))"
-        guard fresh, let distance else { return update }
-        return "Vị trí cập nhật \(relativeMeasurementTime(measured, now: now)) · Cách \(formatVietnameseDistance(distance))"
+        if fresh {
+            let base = "Vị trí cập nhật \(relativeMeasurementTime(measured, now: now))"
+            if let distance {
+                return "\(base) · Cách \(formatVietnameseDistance(distance))"
+            }
+            return base
+        }
+        return "Vị trí gần nhất · \(relativeMeasurementTime(measured, now: now))"
     }
 
     private func relativeMeasurementTime(_ date: Date, now: Date) -> String {

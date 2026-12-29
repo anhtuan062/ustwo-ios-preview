@@ -233,6 +233,7 @@ public struct MomentItem: Codable, Equatable, Sendable, Identifiable {
     public let senderId: UUID
     public let mediaId: UUID
     public let mediaKind: String?
+    public let mimeType: String?
     public let durationSeconds: Double?
     public let caption: String?
     public let allowWidget: Bool
@@ -247,6 +248,7 @@ public struct MomentItem: Codable, Equatable, Sendable, Identifiable {
         senderId: UUID,
         mediaId: UUID,
         mediaKind: String? = nil,
+        mimeType: String? = nil,
         durationSeconds: Double? = nil,
         caption: String?,
         allowWidget: Bool,
@@ -260,6 +262,7 @@ public struct MomentItem: Codable, Equatable, Sendable, Identifiable {
         self.senderId = senderId
         self.mediaId = mediaId
         self.mediaKind = mediaKind
+        self.mimeType = mimeType
         self.durationSeconds = durationSeconds
         self.caption = caption
         self.allowWidget = allowWidget
@@ -267,6 +270,33 @@ public struct MomentItem: Codable, Equatable, Sendable, Identifiable {
         self.createdAt = createdAt
         self.localThumbnailData = localThumbnailData
         self.isSeenByViewer = isSeenByViewer
+    }
+
+    public var isVideoMedia: Bool {
+        if mediaKind?.lowercased() == "video" { return true }
+        if mimeType?.lowercased().hasPrefix("video/") == true { return true }
+        return false
+    }
+
+    /// Returns a copy that preserves non-nil media metadata (`mediaKind`, `mimeType`, `durationSeconds`, `localThumbnailData`)
+    /// from an earlier record when a paginated RPC omits those fields.
+    public func mergingMediaMetadata(from fallback: MomentItem?) -> MomentItem {
+        guard let fallback else { return self }
+        return MomentItem(
+            id: id,
+            coupleId: coupleId,
+            senderId: senderId,
+            mediaId: mediaId,
+            mediaKind: mediaKind ?? fallback.mediaKind,
+            mimeType: mimeType ?? fallback.mimeType,
+            durationSeconds: durationSeconds ?? fallback.durationSeconds,
+            caption: caption,
+            allowWidget: allowWidget,
+            recalledAt: recalledAt,
+            createdAt: createdAt,
+            localThumbnailData: localThumbnailData ?? fallback.localThumbnailData,
+            isSeenByViewer: isSeenByViewer ?? fallback.isSeenByViewer
+        )
     }
 }
 
@@ -450,22 +480,6 @@ public struct TouchPresenceDTO: Codable, Equatable, Sendable {
     public let updatedAt: Date?
 }
 
-public struct CoinLedgerEntryItem: Codable, Equatable, Sendable, Identifiable {
-    public let id: UUID
-    public let actorId: UUID?
-    public let delta: Int
-    public let reason: String
-    public let createdAt: Date
-
-    public init(id: UUID, actorId: UUID? = nil, delta: Int, reason: String, createdAt: Date) {
-        self.id = id
-        self.actorId = actorId
-        self.delta = delta
-        self.reason = reason
-        self.createdAt = createdAt
-    }
-}
-
 public struct GameRoundRevealDTO: Codable, Equatable, Sendable {
     public let revealed: Bool
     public let selfPayload: [String: String]?
@@ -512,40 +526,6 @@ public struct SharedFundEntryItem: Codable, Equatable, Sendable, Identifiable {
     public let category: String
     public let note: String?
     public let entryDate: Date
-}
-
-public struct RoomPlacementItem: Codable, Equatable, Sendable, Identifiable {
-    public var id: String { itemCode }
-    public let itemCode: String
-    public var x: Double
-    public var y: Double
-}
-
-public struct RoomCatalogItem: Codable, Equatable, Sendable, Identifiable {
-    public var id: String { itemCode }
-    public let itemCode: String
-    public let titleVi: String
-    public let category: String
-    public let priceCoins: Int
-}
-
-public struct VirtualPetState: Codable, Equatable, Sendable {
-    public var species: String // cat | dog | rabbit
-    public var name: String
-    public var stage: Int
-    public var xp: Int
-    public var happiness: Int
-    public var fullness: Int
-    public var cleanliness: Int
-    public var isSleeping: Bool
-    public var equippedOutfit: String?
-}
-
-public struct LoveTreeState: Codable, Equatable, Sendable {
-    public var level: Int
-    public var growthPoints: Int
-    public var isBlooming: Bool
-    public var attachedMomentIds: [UUID]
 }
 
 public struct DailyQuestionReveal: Codable, Equatable, Sendable {
@@ -779,17 +759,7 @@ public protocol BackendGatewayProtocol: Sendable {
     func fetchSharedFund(coupleId: UUID) async throws -> [SharedFundEntryItem]
     func addFundEntry(coupleId: UUID, entry: SharedFundEntryItem) async throws
 
-    // V2.0 Together World
-    func fetchCoinBalance(coupleId: UUID) async throws -> Int
-    func fetchCoinLedger(coupleId: UUID) async throws -> [CoinLedgerEntryItem]
-    func awardCoins(coupleId: UUID, idempotencyKey: String, amount: Int, reason: String) async throws -> Int
-    func spendCoins(coupleId: UUID, idempotencyKey: String, itemCode: String) async throws -> Int
-    func fetchRoomState(coupleId: UUID) async throws -> (placements: [RoomPlacementItem], framedMomentId: UUID?, ownedCodes: Set<String>, catalog: [RoomCatalogItem], isInitialized: Bool)
-    func saveRoomPlacements(coupleId: UUID, placements: [RoomPlacementItem], framedMomentId: UUID?) async throws
-    func fetchPet(coupleId: UUID) async throws -> VirtualPetState
-    func updatePet(coupleId: UUID, pet: VirtualPetState) async throws
-    func fetchLoveTree(coupleId: UUID) async throws -> LoveTreeState
-    func waterLoveTree(coupleId: UUID, idempotencyKey: String) async throws -> (balance: Int, tree: LoveTreeState, alreadyWatered: Bool)
+    // Fun Hub & Mini-Games
     func fetchDailyQuestion(coupleId: UUID, date: Date) async throws -> DailyQuestionReveal
     func submitDailyAnswer(coupleId: UUID, questionId: Int, date: Date, answer: String) async throws -> DailyQuestionReveal
     func getOrCreateGameSession(coupleId: UUID, gameType: String) async throws -> GameSessionDTO
@@ -802,6 +772,23 @@ public protocol BackendGatewayProtocol: Sendable {
 
 public extension BackendGatewayProtocol {
     func restoreAuthSession() async -> AuthSessionInfo? { nil }
+    func fetchAlbumMomentsPage(coupleId: UUID, beforeCreatedAt: Date?, beforeId: UUID?, limit: Int) async throws -> MomentPageResult {
+        let items = try await fetchMoments(coupleId: coupleId, limit: limit)
+        let filtered: [MomentItem]
+        if let beforeCreatedAt {
+            filtered = items.filter {
+                if $0.createdAt != beforeCreatedAt { return $0.createdAt < beforeCreatedAt }
+                if let beforeId { return $0.id.uuidString < beforeId.uuidString }
+                return false
+            }
+        } else {
+            filtered = items
+        }
+        return MomentPageResult(items: Array(filtered.prefix(limit)), hasMore: filtered.count > limit)
+    }
+    func updateMemoryPin(coupleId: UUID, pin: MemoryPinItem) async throws {
+        try await addMemoryPin(coupleId: coupleId, pin: pin)
+    }
     func fetchPartnerMomentSummary(coupleId: UUID) async throws -> PartnerMomentSummary {
         PartnerMomentSummary(totalCount: 0, photoCount: 0, videoCount: 0)
     }

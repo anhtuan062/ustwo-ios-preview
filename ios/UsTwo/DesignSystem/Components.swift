@@ -271,6 +271,7 @@ public struct UsTwoV6ArtworkIcon: View {
         Group {
             if let uiImage = UIImage(named: kind.rawValue) {
                 Image(uiImage: uiImage)
+                    .renderingMode(.original)
                     .resizable()
                     .interpolation(.high)
                     .scaledToFit()
@@ -283,48 +284,74 @@ public struct UsTwoV6ArtworkIcon: View {
     }
 }
 
-/// Dedicated Hai đứa V6 row matching mockups/05-Hai-dua.png:
-/// 56pt bespoke editorial artwork on transparent background + bold espresso title + optional burgundy badge + chevron.
+/// Dedicated Hai đứa row matching B00-B02-Mockup.png:
+/// bespoke watercolor artwork on transparent background + bold ink title + optional wine badge + chevron.
 public struct UsTwoV6UsRow: View {
     let artwork: UsTwoV6ArtworkKind
     let title: String
     let badgeCount: Int
+    let artworkSize: CGFloat
+    let artworkColumnWidth: CGFloat?
+    let rowMinHeight: CGFloat
+    let titleFontSize: CGFloat
 
-    public init(artwork: UsTwoV6ArtworkKind, title: String, badgeCount: Int = 0) {
+    public init(
+        artwork: UsTwoV6ArtworkKind,
+        title: String,
+        badgeCount: Int = 0,
+        artworkSize: CGFloat = 46,
+        artworkColumnWidth: CGFloat? = nil,
+        rowMinHeight: CGFloat = 60,
+        titleFontSize: CGFloat = 17.5
+    ) {
         self.artwork = artwork
         self.title = title
         self.badgeCount = badgeCount
+        self.artworkSize = artworkSize
+        self.artworkColumnWidth = artworkColumnWidth
+        self.rowMinHeight = rowMinHeight
+        self.titleFontSize = titleFontSize
+    }
+
+    private var badgeDisplayText: String {
+        badgeCount > 99 ? "99+" : "\(badgeCount)"
     }
 
     public var body: some View {
         HStack(spacing: 14) {
-            UsTwoV6ArtworkIcon(kind: artwork, size: 46)
+            UsTwoV6ArtworkIcon(kind: artwork, size: artworkSize)
+                .frame(width: artworkColumnWidth ?? artworkSize, height: artworkSize, alignment: .center)
 
             Text(title)
-                .font(.system(size: 17.5, weight: .semibold))
-                .foregroundStyle(UsTwoTheme.textPrimary)
+                .font(.system(size: titleFontSize, weight: .semibold))
+                .foregroundStyle(UsTwoPaperPalette.ink)
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
 
             Spacer(minLength: 8)
 
             if badgeCount > 0 {
-                Text("\(badgeCount)")
-                    .font(.caption.weight(.bold))
+                Text(badgeDisplayText)
+                    .font(.system(size: 13, weight: .bold))
                     .monospacedDigit()
-                    .foregroundStyle(UsTwoTheme.onAccent)
-                    .frame(minWidth: 23, minHeight: 23)
-                    .padding(.horizontal, badgeCount >= 10 ? 6 : 0)
-                    .background(UsTwoTheme.accent)
+                    .foregroundStyle(.white)
+                    .frame(minWidth: 26, minHeight: 26)
+                    .padding(.horizontal, badgeCount >= 10 ? 7 : 0)
+                    .background(UsTwoPaperPalette.wine)
                     .clipShape(Capsule())
+                    .accessibilityHidden(true)
             }
 
             Image(systemName: "chevron.right")
-                .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(UsTwoTheme.textSecondary.opacity(0.6))
+                .font(.system(size: 14, weight: .medium))
+                .foregroundStyle(UsTwoPaperPalette.secondary.opacity(0.75))
                 .accessibilityHidden(true)
         }
-        .padding(.vertical, 8)
-        .frame(minHeight: 60)
+        .padding(.vertical, 6)
+        .frame(minHeight: rowMinHeight)
         .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(badgeCount > 0 ? "\(title), \(badgeCount) chưa đọc" : title)
     }
 }
 

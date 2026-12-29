@@ -49,10 +49,7 @@ targets:
     sources:
       - path: UsTwo
         excludes:
-          - Resources/RealityKit
           - Resources/UsTwoStickers.xcassets
-      - path: UsTwo/Resources/RealityKit
-        buildPhase: resources
       - path: UsTwo/Resources/UsTwoStickers.xcassets
         buildPhase: resources
       - path: Shared
@@ -75,10 +72,7 @@ targets:
     sources:
       - path: UsTwo
         excludes:
-          - Resources/RealityKit
           - Resources/UsTwoStickers.xcassets
-      - path: UsTwo/Resources/RealityKit
-        buildPhase: resources
       - path: UsTwo/Resources/UsTwoStickers.xcassets
         buildPhase: resources
       - path: Shared
@@ -119,10 +113,7 @@ targets:
     sources:
       - path: UsTwo
         excludes:
-          - Resources/RealityKit
           - Resources/UsTwoStickers.xcassets
-      - path: UsTwo/Resources/RealityKit
-        buildPhase: resources
       - path: UsTwo/Resources/UsTwoStickers.xcassets
         buildPhase: resources
       - path: Shared

@@ -207,7 +207,7 @@ public struct CaptureTabView: View {
     @State private var isGridMode = false
     @State private var showCameraSheet = false
     @State private var fullScreenMoment: MomentItem?
-    @State private var momentVideoSession = MomentVideoPlaybackSession()
+    @StateObject private var momentVideoSession = MomentVideoPlaybackSession()
     @State private var pendingDeleteMoment: MomentItem?
     @State private var showPartnerDetailSheet = false
     @State private var showReactionPicker = false
@@ -234,10 +234,14 @@ public struct CaptureTabView: View {
     private let reactionChoices = ["❤️", "🥰", "😂", "😮", "🥺", "🔥"]
 
     private func moments(matching selection: MomentFilter) -> [MomentItem] {
-        // Combine moments & partnerMoments deduplicated by id, newest first
+        // Combine moments & partnerMoments deduplicated by id, newest first.
+        // Preserve non-nil mediaKind / durationSeconds across sources so partner videos
+        // are never downgraded when fetch_partner_moments_page omits media metadata.
         var byId: [UUID: MomentItem] = [:]
         for m in env.moments where m.recalledAt == nil { byId[m.id] = m }
-        for m in env.partnerMoments where m.recalledAt == nil { byId[m.id] = m }
+        for m in env.partnerMoments where m.recalledAt == nil {
+            byId[m.id] = m.mergingMediaMetadata(from: byId[m.id])
+        }
         let all = byId.values.sorted { ($0.createdAt, $0.id.uuidString) > ($1.createdAt, $1.id.uuidString) }
 
         switch selection {
@@ -248,6 +252,12 @@ public struct CaptureTabView: View {
         case .mine:
             return all.filter { $0.senderId == env.activeUserId }
         }
+    }
+
+    private func isVideoMoment(_ moment: MomentItem) -> Bool {
+        if moment.mediaKind?.lowercased() == "video" { return true }
+        if let cached = env.mediaCache[moment.mediaId], CameraMediaProcessor.isMP4VideoData(cached) { return true }
+        return false
     }
 
     private var filteredMoments: [MomentItem] { moments(matching: filter) }
@@ -385,7 +395,7 @@ public struct CaptureTabView: View {
             .fullScreenCover(item: $fullScreenMoment) { moment in
                 MomentFullScreenView(
                     moment: moment,
-                    navigationMoments: filteredMoments,
+                    navigationMoments: chronologicalMoments,
                     onMomentChange: { next in
                         env.selectedHomeMomentId = next.id
                         fullScreenMoment = next
@@ -490,7 +500,6 @@ public struct CaptureTabView: View {
             .onChange(of: env.selectedHomeMomentId) { _, newId in
                 feedInteractionRevision &+= 1
                 primaryImageLoadedMomentId = nil
-                primaryVisibleFraction = 0
                 unseenJumpError = nil
                 visibilityGate.reset()
             }
@@ -802,12 +811,13 @@ public struct CaptureTabView: View {
     private func locketHeroCard(moment: MomentItem, side: CGFloat) -> some View {
         let reactions = Array((env.momentReactions[moment.id] ?? [:]).values)
 
+        let isVideo = isVideoMoment(moment)
         let media = Group {
-            if moment.mediaKind?.lowercased() == "video" {
+            if isVideo {
                 MomentInlineVideoView(
                     moment: moment,
                     session: momentVideoSession,
-                    isActive: env.selectedTab == .capture && fullScreenMoment == nil && !showCameraSheet
+                    isActive: env.selectedTab == .capture && !isGridMode && fullScreenMoment == nil && !showCameraSheet
                         && primaryVisibleFraction >= 0.60 && scenePhase == .active && env.appLock.isUnlocked,
                     onFirstFrameReady: { primaryImageLoadedMomentId = moment.id },
                     onOpenFullScreen: {
@@ -891,7 +901,7 @@ public struct CaptureTabView: View {
         .contentShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Khoảnh khắc của \(moment.senderId == env.activeUserId ? "Bạn" : env.partnerDisplayLabel), \(momentTimestamp(moment.createdAt))")
-        .accessibilityHint(moment.mediaKind?.lowercased() == "video"
+        .accessibilityHint(isVideo
             ? "Nút phát, tua và âm thanh nằm trong video. Chạm ngoài điều khiển để xem toàn màn hình."
             : "Chạm để xem toàn màn hình, chạm hai lần để thả tim, vuốt ngang để chuyển khoảnh khắc")
         .accessibilityAddTraits(.isButton)
@@ -1001,7 +1011,7 @@ public struct CaptureTabView: View {
         let items = chronologicalMoments
         return ScrollViewReader { proxy in
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
+                LazyHStack(spacing: 8) {
                     ForEach(items) { item in
                         let isSelected = item.id == selectedId
                         let isUnseen = item.senderId != env.activeUserId && !env.seenMomentIds.contains(item.id)
@@ -1015,9 +1025,20 @@ public struct CaptureTabView: View {
                             showReactionPicker = false
                         } label: {
                             ZStack(alignment: .topTrailing) {
-                                MomentImageView(moment: item, contentMode: .fill, autoplayVideo: false, allowsRemoteLoad: false)
+                                MomentImageView(moment: item, contentMode: .fill, autoplayVideo: false, allowsRemoteLoad: true)
                                     .frame(width: 56, height: 56)
                                     .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+                                    .overlay(alignment: .bottomLeading) {
+                                        if isVideoMoment(item) {
+                                            Image(systemName: "video.fill")
+                                                .font(.system(size: 8.5, weight: .bold))
+                                                .foregroundStyle(.white)
+                                                .padding(.horizontal, 4)
+                                                .padding(.vertical, 3)
+                                                .background(.black.opacity(0.6), in: Capsule())
+                                                .padding(3)
+                                        }
+                                    }
                                     .overlay(
                                         RoundedRectangle(cornerRadius: 11, style: .continuous)
                                             .stroke(isSelected ? UsTwoTheme.accent : Color.clear, lineWidth: 2.5)
@@ -1310,7 +1331,7 @@ public struct CaptureTabView: View {
                     .aspectRatio(1, contentMode: .fill)
                     .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
 
-                if item.mediaKind == "video" {
+                if isVideoMoment(item) {
                     HStack(spacing: 4) {
                         Image(systemName: "video.fill")
                             .font(.system(size: 9, weight: .bold))
@@ -1653,7 +1674,7 @@ private struct LocketCameraModalView: View {
                 if phase != .active {
                     cancelCountdown()
                     camera.stop()
-                } else if env.selectedTab == .capture && capturedData == nil && capturedVideoURL == nil && env.appLock.isUnlocked {
+                } else if env.selectedTab == .capture && capturedData == nil && capturedVideoURL == nil && !showVideoTrimEditor && env.appLock.isUnlocked {
                     Task { await camera.checkAndStart() }
                 }
             }
@@ -1744,16 +1765,17 @@ private struct LocketCameraModalView: View {
                             Label("Ảnh đôi mỗi ngày", systemImage: "rectangle.split.2x1")
                         }
                     } label: {
-                        HStack(spacing: 4) {
-                            Text(captureMode == .photo ? "Ảnh 1:1" : "Video 15s")
-                                .font(.system(size: 16, weight: .semibold))
+                        HStack(spacing: 5) {
+                            Text("Khoảnh khắc · \(captureMode == .photo ? "Ảnh 1:1" : "Video 15s")")
+                                .font(.system(size: 14.5, weight: .semibold))
+                                .lineLimit(1)
                             Image(systemName: "chevron.down")
-                                .font(.system(size: 11, weight: .semibold))
+                                .font(.system(size: 10.5, weight: .semibold))
                         }
                         .foregroundStyle(UsTwoTheme.textPrimary)
                         .frame(minHeight: UsTwoTheme.minTouchSize)
                     }
-                    .accessibilityLabel("Chế độ chụp và lối tắt Ảnh đôi")
+                    .accessibilityLabel("Máy ảnh Khoảnh khắc và lối tắt Ảnh đôi")
 
                     Spacer()
 
@@ -2451,7 +2473,7 @@ private struct LocketCameraModalView: View {
                             .foregroundStyle(UsTwoTheme.textPrimary)
                             .frame(minHeight: UsTwoTheme.minTouchSize)
                     }
-                    .disabled(isSending || pendingClientId != nil)
+                    .disabled(isSending || isQueuedOfflineNotice)
 
                     Spacer()
 
@@ -2467,6 +2489,7 @@ private struct LocketCameraModalView: View {
                             capturedData = rotated
                             filteredPreviewImage = nil
                             selectedFilter = .original
+                            resetCropState()
                             pendingClientId = nil
                         }
                     } label: {
@@ -2487,18 +2510,29 @@ private struct LocketCameraModalView: View {
 
                 ScrollView(showsIndicators: false) {
                     VStack(alignment: .leading, spacing: 16) {
-                        // Exact 1:1 square interactive cropper — drag & pinch to frame exactly how it appears on Home & Widget!
+                        // Exact 1:1 WYSIWYG square interactive cropper — computed dimensions match `cropSquareInteractive` 1:1.
                         let previewUIImage = filteredPreviewImage ?? image
+                        let imgW = max(previewUIImage.size.width, 1)
+                        let imgH = max(previewUIImage.size.height, 1)
+                        let minZoomForFit = min(imgW, imgH) / max(imgW, imgH)
+                        let isNonSquare = abs(imgW - imgH) / max(imgW, imgH) > 0.02
                         VStack(spacing: 8) {
                             GeometryReader { geo in
-                                let side = geo.size.width
+                                let side = max(geo.size.width, 1)
+                                let fillScale = max(side / imgW, side / imgH)
+                                let drawW = imgW * fillScale * cropScale
+                                let drawH = imgH * fillScale * cropScale
+
                                 ZStack(alignment: .bottom) {
-                                    Image(uiImage: previewUIImage)
-                                        .resizable()
-                                        .scaledToFill()
-                                        .scaleEffect(cropScale)
-                                        .offset(cropOffset)
+                                    Color.black
                                         .frame(width: side, height: side)
+                                        .overlay {
+                                            Image(uiImage: previewUIImage)
+                                                .resizable()
+                                                .interpolation(.high)
+                                                .frame(width: drawW, height: drawH)
+                                                .offset(cropOffset)
+                                        }
                                         .clipped()
 
                                     if isAdjustingCrop {
@@ -2519,7 +2553,6 @@ private struct LocketCameraModalView: View {
                                     }
                                 }
                                 .frame(width: side, height: side)
-                                .background(Color.black)
                                 .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
                                 .overlay(
                                     RoundedRectangle(cornerRadius: 22, style: .continuous)
@@ -2545,7 +2578,7 @@ private struct LocketCameraModalView: View {
                                     MagnificationGesture()
                                         .onChanged { val in
                                             isAdjustingCrop = true
-                                            let nextScale = min(max(1.0, cropBaseScale * val), 4.0)
+                                            let nextScale = min(max(minZoomForFit, cropBaseScale * val), 4.0)
                                             cropScale = nextScale
                                             cropOffset = clampCropOffset(cropOffset, image: previewUIImage, scale: nextScale, viewportSide: side)
                                         }
@@ -2560,20 +2593,35 @@ private struct LocketCameraModalView: View {
                             }
                             .aspectRatio(1, contentMode: .fit)
 
-                            HStack {
+                            HStack(spacing: 10) {
                                 Image(systemName: "crop")
                                     .font(.caption2)
                                     .foregroundStyle(UsTwoTheme.textSecondary)
-                                Text("Kéo hoặc chụm 2 ngón để căn đúng khung 1:1")
+                                Text("Chỉnh khung 1:1 — ảnh tải lên giống hệt xem trước")
                                     .font(.caption)
                                     .foregroundStyle(UsTwoTheme.textSecondary)
-                                Spacer()
-                                if cropScale > 1.01 || abs(cropOffset.width) > 1 || abs(cropOffset.height) > 1 {
+                                    .lineLimit(1)
+                                Spacer(minLength: 4)
+                                if isNonSquare {
+                                    let isCurrentlyFit = cropScale < 0.99
+                                    Button(isCurrentlyFit ? "Lấp đầy" : "Toàn ảnh") {
+                                        UsTwoHaptics.light()
+                                        withAnimation(.easeOut(duration: 0.18)) {
+                                            cropScale = isCurrentlyFit ? 1.0 : minZoomForFit
+                                            cropBaseScale = cropScale
+                                            cropOffset = .zero
+                                            cropBaseOffset = .zero
+                                        }
+                                    }
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(UsTwoTheme.accent)
+                                }
+                                if abs(cropScale - 1.0) > 0.01 || abs(cropOffset.width) > 1 || abs(cropOffset.height) > 1 {
                                     Button("Đặt lại") {
                                         withAnimation(.easeOut(duration: 0.18)) { resetCropState() }
                                     }
                                     .font(.caption.weight(.semibold))
-                                    .foregroundStyle(UsTwoTheme.accent)
+                                    .foregroundStyle(UsTwoTheme.textSecondary)
                                 }
                             }
                         }
@@ -2870,7 +2918,7 @@ private struct LocketCameraModalView: View {
                             .foregroundStyle(UsTwoTheme.textPrimary)
                             .frame(minHeight: UsTwoTheme.minTouchSize)
                     }
-                    .disabled(isSending || pendingClientId != nil)
+                    .disabled(isSending || isQueuedOfflineNotice)
 
                     Spacer()
 
@@ -2890,7 +2938,7 @@ private struct LocketCameraModalView: View {
                                 .frame(width: UsTwoTheme.minTouchSize, height: UsTwoTheme.minTouchSize)
                         }
                         .accessibilityLabel("Cắt lại video từ thư viện")
-                        .disabled(isSending || isQueuedOfflineNotice || pendingClientId != nil)
+                        .disabled(isSending || isQueuedOfflineNotice)
                     }
 
                     Button {
@@ -3341,7 +3389,7 @@ private struct LocketCameraModalView: View {
             croppedBytes = CameraMediaProcessor.cropToSquare(imageData: rawData) ?? rawData
         }
         let filteredBytes = CameraMediaProcessor.applyFilter(selectedFilter, toData: croppedBytes) ?? croppedBytes
-        guard let processed = CameraMediaProcessor.sanitizeAndCompress(imageData: filteredBytes) else {
+        guard let processed = CameraMediaProcessor.sanitizeAndCompress(imageData: filteredBytes, maxDimension: 2160, quality: 0.94) else {
             deliveryStatusText = nil
             sendError = "Không thể xử lý ảnh. Hãy thử chọn ảnh khác."
             return
@@ -3404,20 +3452,7 @@ private struct LocketCameraModalView: View {
     }
 
     private func rotateImage90Degrees(_ data: Data) -> Data? {
-        guard let image = UIImage(data: data) else { return nil }
-        let newSize = CGSize(width: image.size.height, height: image.size.width)
-        let renderer = UIGraphicsImageRenderer(size: newSize)
-        let rotated = renderer.image { ctx in
-            ctx.cgContext.translateBy(x: newSize.width / 2, y: newSize.height / 2)
-            ctx.cgContext.rotate(by: .pi / 2)
-            image.draw(in: CGRect(
-                x: -image.size.width / 2,
-                y: -image.size.height / 2,
-                width: image.size.width,
-                height: image.size.height
-            ))
-        }
-        return rotated.jpegData(compressionQuality: 0.90)
+        CameraMediaProcessor.rotate90Clockwise(imageData: data, quality: 0.95)
     }
 }
 

@@ -118,14 +118,19 @@ public final class NotificationService: NSObject {
             }
         let bodySummary = detailParts.isEmpty ? "Đến ngày đặc biệt của hai bạn rồi." : detailParts.joined(separator: " · ")
 
-        // Annual recurring anniversary reminder (09:00 every year on that month/day)
+        // Annual recurring anniversary reminder (09:00 every year; Feb 29 maps to Feb 28 in non-leap years)
         if event.eventKind == "anniversary" {
             let md = eventCalendar.dateComponents([.month, .day], from: event.startsAt)
+            let nowYear = eventCalendar.component(.year, from: Date())
             var yearlyComps = DateComponents()
             yearlyComps.calendar = eventCalendar
             yearlyComps.timeZone = eventCalendar.timeZone
             yearlyComps.month = md.month
-            yearlyComps.day = md.day
+            if md.month == 2 && md.day == 29 && !CoupleCalendarMath.isLeapYear(nowYear) {
+                yearlyComps.day = 28
+            } else {
+                yearlyComps.day = md.day
+            }
             yearlyComps.hour = 9
             yearlyComps.minute = 0
 
@@ -194,6 +199,16 @@ public final class NotificationService: NSObject {
             "\(calendarReminderPrefix)\(eventId.uuidString).yearly"
         ]
         UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: ids)
+    }
+
+    public func cancelAllCalendarReminders() {
+        let center = UNUserNotificationCenter.current()
+        center.getPendingNotificationRequests { requests in
+            let ids = requests.map(\.identifier).filter { $0.hasPrefix(self.calendarReminderPrefix) }
+            if !ids.isEmpty {
+                center.removePendingNotificationRequests(withIdentifiers: ids)
+            }
+        }
     }
 
     /// Reconciles local reminders for all upcoming shared calendar events and annual anniversaries.

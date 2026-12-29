@@ -233,6 +233,7 @@ public struct ServerConnectionSheet: View {
                     Button("Đóng") { dismiss() }
                 }
             }
+            .usTwoKeyboardDismissToolbar(label: "Ẩn")
             .onAppear {
                 if let current = env.config.supabaseURL?.absoluteString, !current.contains("127.0.0.1") {
                     urlInput = current
@@ -570,7 +571,9 @@ public struct PairConfirmationView: View {
                 }
                 .padding(24)
             }
+            .scrollDismissesKeyboard(.interactively)
         }
+        .usTwoKeyboardDismissToolbar(label: "Ẩn")
         .onAppear {
             displayName = env.couple?.selfDisplayName ?? ""
         }

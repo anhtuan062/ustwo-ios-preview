@@ -12,6 +12,7 @@ public struct VideoTrimEditorView: View {
     public let initialEndTime: Double?
     public let onComplete: (CameraMediaProcessor.ProcessedVideo, CameraMediaProcessor.VideoTrimSelection) -> Void
     private let preserveAspectRatio: Bool
+    private let maxDurationSeconds: Double?
     private let initiallyMuted: Bool
     private let dismissOnComplete: Bool
     private let onCancel: (() -> Void)?
@@ -32,12 +33,14 @@ public struct VideoTrimEditorView: View {
     @State private var initialDragSelection: CameraMediaProcessor.VideoTrimSelection?
     @State private var dragStartTime = 0.0
     @State private var dragEndTime = 0.0
+    @State private var lastLiveScrubUptime: TimeInterval = 0
 
     public init(
         sourceURL: URL,
         initialStartTime: Double? = nil,
         initialEndTime: Double? = nil,
         preserveAspectRatio: Bool = false,
+        maxDurationSeconds: Double? = 15.0,
         initiallyMuted: Bool = false,
         dismissOnComplete: Bool = true,
         onCancel: (() -> Void)? = nil,
@@ -48,6 +51,7 @@ public struct VideoTrimEditorView: View {
         self.initialStartTime = initialStartTime
         self.initialEndTime = initialEndTime
         self.preserveAspectRatio = preserveAspectRatio
+        self.maxDurationSeconds = maxDurationSeconds
         self.initiallyMuted = initiallyMuted
         self.dismissOnComplete = dismissOnComplete
         self.onCancel = onCancel
@@ -231,11 +235,15 @@ public struct VideoTrimEditorView: View {
                         if !isScrubbingPreview { beginPreviewScrub() }
                         let ratio = min(max(value.location.x / width, 0), 1)
                         playheadTime = selection.startTime + ratio * range
-                        player?.seek(
-                            to: CMTime(seconds: playheadTime, preferredTimescale: 600),
-                            toleranceBefore: CMTime(seconds: 0.12, preferredTimescale: 600),
-                            toleranceAfter: CMTime(seconds: 0.12, preferredTimescale: 600)
-                        )
+                        let now = ProcessInfo.processInfo.systemUptime
+                        if now - lastLiveScrubUptime >= 0.08 {
+                            lastLiveScrubUptime = now
+                            player?.seek(
+                                to: CMTime(seconds: playheadTime, preferredTimescale: 600),
+                                toleranceBefore: CMTime(seconds: 0.12, preferredTimescale: 600),
+                                toleranceAfter: CMTime(seconds: 0.12, preferredTimescale: 600)
+                            )
+                        }
                     }
                     .onEnded { value in
                         let ratio = min(max(value.location.x / width, 0), 1)
@@ -289,7 +297,7 @@ public struct VideoTrimEditorView: View {
                     .offset(x: startX)
                     .contentShape(Rectangle())
                     .gesture(
-                        DragGesture(minimumDistance: 3)
+                        DragGesture(minimumDistance: 3, coordinateSpace: .named("videoTrimTrack"))
                             .onChanged { value in
                                 if initialDragSelection == nil {
                                     initialDragSelection = selection
@@ -298,6 +306,7 @@ public struct VideoTrimEditorView: View {
                                 var moved = initialDragSelection ?? selection
                                 moved.move(by: value.translation.width / width * sourceDuration)
                                 selection = moved
+                                scrubPreviewLive(to: moved.startTime)
                             }
                             .onEnded { _ in
                                 initialDragSelection = nil
@@ -309,7 +318,7 @@ public struct VideoTrimEditorView: View {
                 trimHandle
                     .offset(x: min(max(0, startX - 22), max(0, width - 44)))
                     .gesture(
-                        DragGesture(minimumDistance: 0)
+                        DragGesture(minimumDistance: 0, coordinateSpace: .named("videoTrimTrack"))
                             .onChanged { value in
                                 if initialDragSelection == nil {
                                     initialDragSelection = selection
@@ -319,6 +328,7 @@ public struct VideoTrimEditorView: View {
                                 var changed = selection
                                 changed.setStart(dragStartTime + value.translation.width / width * sourceDuration)
                                 selection = changed
+                                scrubPreviewLive(to: changed.startTime)
                             }
                             .onEnded { _ in
                                 initialDragSelection = nil
@@ -330,7 +340,7 @@ public struct VideoTrimEditorView: View {
                 trimHandle
                     .offset(x: min(max(0, endX - 22), max(0, width - 44)))
                     .gesture(
-                        DragGesture(minimumDistance: 0)
+                        DragGesture(minimumDistance: 0, coordinateSpace: .named("videoTrimTrack"))
                             .onChanged { value in
                                 if initialDragSelection == nil {
                                     initialDragSelection = selection
@@ -340,6 +350,7 @@ public struct VideoTrimEditorView: View {
                                 var changed = selection
                                 changed.setEnd(dragEndTime + value.translation.width / width * sourceDuration)
                                 selection = changed
+                                scrubPreviewLive(to: changed.endTime)
                             }
                             .onEnded { _ in
                                 initialDragSelection = nil
@@ -348,6 +359,7 @@ public struct VideoTrimEditorView: View {
                     )
                     .accessibilityLabel("Điểm kết thúc")
             }
+            .coordinateSpace(name: "videoTrimTrack")
             .frame(width: width, height: 72)
             .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         }
@@ -373,10 +385,12 @@ public struct VideoTrimEditorView: View {
             return
         }
         sourceDuration = duration
+        let effectiveMax = maxDurationSeconds ?? max(duration, 0.2)
         selection = CameraMediaProcessor.VideoTrimSelection(
             sourceDuration: duration,
             startTime: initialStartTime ?? 0,
-            endTime: initialEndTime
+            endTime: initialEndTime ?? min(duration, effectiveMax),
+            maximumDuration: effectiveMax
         )
         playheadTime = selection.startTime
         let asset = AVURLAsset(url: sourceURL)
@@ -403,6 +417,19 @@ public struct VideoTrimEditorView: View {
         let frames = await CameraMediaProcessor.videoTimelineThumbnails(inputURL: sourceURL)
         guard !Task.isCancelled else { return }
         thumbnails = frames.compactMap(UIImage.init(data:))
+    }
+
+    private func scrubPreviewLive(to seconds: Double) {
+        let clamped = min(max(0, seconds), max(sourceDuration, 0))
+        playheadTime = clamped
+        let now = ProcessInfo.processInfo.systemUptime
+        guard now - lastLiveScrubUptime >= 0.08 else { return }
+        lastLiveScrubUptime = now
+        player?.seek(
+            to: CMTime(seconds: clamped, preferredTimescale: 600),
+            toleranceBefore: CMTime(seconds: 0.1, preferredTimescale: 600),
+            toleranceAfter: CMTime(seconds: 0.1, preferredTimescale: 600)
+        )
     }
 
     private func seekPreview(to seconds: Double, completion: (() -> Void)? = nil) {
@@ -470,7 +497,7 @@ public struct VideoTrimEditorView: View {
             guard let processed = await CameraMediaProcessor.processVideo(
                 inputURL: sourceURL,
                 selectedTimeRange: range,
-                maxDurationSeconds: 15,
+                maxDurationSeconds: maxDurationSeconds,
                 preserveAspectRatio: preserveAspectRatio
             ) else {
                 exportError = "Không thể xuất đoạn video đã chọn. Hãy thử đoạn ngắn hơn."

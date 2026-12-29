@@ -25,6 +25,7 @@ public struct CalendarAndListsView: View {
     @Environment(AppEnvironment.self) private var env
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ScaledMetric(relativeTo: .headline) private var monthTitleSize = 19
+    @State private var activeSegment = 0 // 0 = Lịch chung, 1 = Danh sách chung
     @State private var events: [CalendarEventItem] = []
     @State private var isLoadingCalendar = false
     @State private var hasLoadedCalendar = false
@@ -122,6 +123,15 @@ public struct CalendarAndListsView: View {
             CalendarDesignTokens.background.ignoresSafeArea()
 
             VStack(spacing: 0) {
+                CalendarSegmentedControl(
+                    selection: $activeSegment,
+                    options: ["Lịch", "Danh sách chung"],
+                    reduceMotion: reduceMotion
+                )
+                .padding(.horizontal, 20)
+                .padding(.top, 8)
+                .padding(.bottom, 10)
+
                 if let errorBanner {
                     HStack {
                         Text(errorBanner)
@@ -148,10 +158,14 @@ public struct CalendarAndListsView: View {
                     .padding(.bottom, 6)
                 }
 
-                calendarSection
+                if activeSegment == 0 {
+                    calendarSection
+                } else {
+                    listsSection
+                }
             }
         }
-        .navigationTitle("Lịch chung")
+        .navigationTitle(activeSegment == 0 ? "Lịch chung" : "Danh sách chung")
         .navigationBarTitleDisplayMode(.large)
         .usTwoKeyboardDismissToolbar(label: "Ẩn")
         .toolbarBackground(CalendarDesignTokens.background, for: .navigationBar)
@@ -159,16 +173,18 @@ public struct CalendarAndListsView: View {
         .toolbarColorScheme(.light, for: .navigationBar)
         .tint(CalendarDesignTokens.primary)
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button {
-                    openNewEventEditor(defaultDate: selectedDate)
-                } label: {
-                    Image(systemName: "plus")
-                        .font(.system(size: 21, weight: .regular))
-                        .foregroundStyle(CalendarDesignTokens.primary)
-                        .frame(width: 44, height: 44)
+            if activeSegment == 0 {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        openNewEventEditor(defaultDate: selectedDate)
+                    } label: {
+                        Image(systemName: "plus")
+                            .font(.system(size: 21, weight: .regular))
+                            .foregroundStyle(CalendarDesignTokens.primary)
+                            .frame(width: 44, height: 44)
+                    }
+                    .accessibilityLabel("Thêm sự kiện")
                 }
-                .accessibilityLabel("Thêm sự kiện")
             }
         }
         .sheet(isPresented: $showAddEventSheet) {
@@ -382,54 +398,56 @@ public struct CalendarAndListsView: View {
         VietnameseCalendarHolidays.lunarDate(for: day, timeZone: gregorianCal.timeZone).shortLabel
     }
 
-    private func specialMarkers(on day: Date) -> [SpecialCalendarMarker] {
+    private func matchesAnnualDate(_ origin: Date, on day: Date) -> Bool {
         let cal = gregorianCal
-        let dComp = cal.dateComponents([.month, .day], from: day)
+        let target = cal.dateComponents([.year, .month, .day], from: day)
+        let source = cal.dateComponents([.month, .day], from: origin)
+        if source.month == target.month && source.day == target.day {
+            return true
+        }
+        if source.month == 2 && source.day == 29,
+           let targetYear = target.year,
+           !CalendarDateMath.isLeapYear(targetYear) {
+            return target.month == 2 && target.day == 28
+        }
+        return false
+    }
+
+    private func specialMarkers(on day: Date) -> [SpecialCalendarMarker] {
         var out: [SpecialCalendarMarker] = []
 
-        if let start = env.couple?.startDate {
-            let sComp = cal.dateComponents([.month, .day], from: start)
-            if sComp.month == dComp.month && sComp.day == dComp.day {
-                out.append(SpecialCalendarMarker(
-                    id: "anniversary",
-                    title: CoupleCalendarMath.anniversaryTitle(for: env.couple?.dayCounterLabel),
-                    subtitle: "Ngày bắt đầu của hai bạn",
-                    date: start
-                ))
-            }
+        if let start = env.couple?.startDate, matchesAnnualDate(start, on: day) {
+            out.append(SpecialCalendarMarker(
+                id: "anniversary",
+                title: CoupleCalendarMath.anniversaryTitle(for: env.couple?.dayCounterLabel),
+                subtitle: "Ngày bắt đầu · Chỉnh trong Hồ sơ",
+                date: start
+            ))
         }
-        if let selfBday = env.couple?.selfBirthday {
-            let bComp = cal.dateComponents([.month, .day], from: selfBday)
-            if bComp.month == dComp.month && bComp.day == dComp.day {
-                out.append(SpecialCalendarMarker(
-                    id: "self_bday",
-                    title: "Sinh nhật \(env.selfDisplayLabel)",
-                    subtitle: "Tự động từ Hồ sơ",
-                    date: selfBday
-                ))
-            }
+        if let selfBday = env.couple?.selfBirthday, matchesAnnualDate(selfBday, on: day) {
+            out.append(SpecialCalendarMarker(
+                id: "self_bday",
+                title: "Sinh nhật \(env.selfDisplayLabel)",
+                subtitle: "Tự động từ Hồ sơ · Chạm để sửa",
+                date: selfBday
+            ))
         }
-        if let partnerBday = env.couple?.partnerBirthday {
-            let bComp = cal.dateComponents([.month, .day], from: partnerBday)
-            if bComp.month == dComp.month && bComp.day == dComp.day {
-                out.append(SpecialCalendarMarker(
-                    id: "partner_bday",
-                    title: "Sinh nhật \(env.partnerDisplayLabel)",
-                    subtitle: "Tự động từ Hồ sơ",
-                    date: partnerBday
-                ))
-            }
+        if let partnerBday = env.couple?.partnerBirthday, matchesAnnualDate(partnerBday, on: day) {
+            out.append(SpecialCalendarMarker(
+                id: "partner_bday",
+                title: "Sinh nhật \(env.partnerDisplayLabel)",
+                subtitle: "Tự động từ Hồ sơ · Chạm để sửa",
+                date: partnerBday
+            ))
         }
         return out
     }
 
     private func events(on day: Date) -> [CalendarEventItem] {
         let cal = gregorianCal
-        let targetMD = cal.dateComponents([.month, .day], from: day)
         return events.filter { ev in
             if ev.eventKind == "anniversary" {
-                let evMD = cal.dateComponents([.month, .day], from: ev.startsAt)
-                return evMD.month == targetMD.month && evMD.day == targetMD.day
+                return matchesAnnualDate(ev.startsAt, on: day)
             }
             return cal.isDate(ev.startsAt, inSameDayAs: day)
         }
@@ -497,6 +515,7 @@ public struct CalendarAndListsView: View {
     private func monthTitle(_ date: Date) -> String {
         let fmt = DateFormatter()
         fmt.locale = Locale(identifier: "vi_VN")
+        fmt.timeZone = gregorianCal.timeZone
         fmt.dateFormat = "'Tháng' M, yyyy"
         return fmt.string(from: date)
     }
@@ -673,7 +692,7 @@ public struct CalendarAndListsView: View {
 
             ForEach(daySpecials) { special in
                 Button {
-                    selectedCalendarSpecial = special
+                    env.usPath.append(.profileHub)
                 } label: {
                     HStack(spacing: 12) {
                         Image(systemName: "heart.fill")
@@ -693,7 +712,7 @@ public struct CalendarAndListsView: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Kỷ niệm: \(special.title), \(special.subtitle). Mở chi tiết kỷ niệm.")
+                .accessibilityLabel("Kỷ niệm: \(special.title), \(special.subtitle). Mở Hồ sơ hai đứa.")
             }
 
             ForEach(dayHolidays) { holiday in
@@ -722,6 +741,15 @@ public struct CalendarAndListsView: View {
                          : "Chưa có sự kiện trong ngày này.")
                         .font(.body)
                         .foregroundStyle(CalendarDesignTokens.textSecondary)
+                    Button {
+                        openNewEventEditor(defaultDate: selectedDate)
+                    } label: {
+                        Label("Thêm sự kiện cho ngày này", systemImage: "plus")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(CalendarDesignTokens.primary)
+                            .frame(minHeight: 40)
+                    }
+                    .buttonStyle(.plain)
                 }
                 .padding(.vertical, 14)
             } else {
@@ -1262,6 +1290,7 @@ public struct CalendarAndListsView: View {
             }
             .navigationTitle(type == "deposit" ? "Thêm thu" : "Ghi chi")
             .navigationBarTitleDisplayMode(.inline)
+            .usTwoKeyboardDismissToolbar(label: "Ẩn")
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Hủy") { fundSheetType = nil } }
                 ToolbarItem(placement: .confirmationAction) {
@@ -1414,6 +1443,7 @@ public struct CalendarAndListsView: View {
                 if !listItems.contains(where: { $0.id == item.id }) {
                     listItems.insert(item, at: 0)
                 }
+                env.recordSharedListsSnapshot(listItems)
                 if listDraftID == item.id {
                     newListTitle = ""
                     listDraftID = UUID()
@@ -1451,6 +1481,7 @@ public struct CalendarAndListsView: View {
             if let previousTask { await previousTask.value }
             do {
                 try await env.gateway.upsertSharedListItem(coupleId: coupleId, item: item)
+                env.recordSharedListsSnapshot(listItems)
             } catch {
                 guard listWriteRevisions[item.id] == revision else { return }
                 do {
@@ -1531,6 +1562,7 @@ public struct CalendarAndListsView: View {
             Task { await deleteListItem(item) }
         case .openCalendar(let date):
             withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
+                activeSegment = 0
                 displayedMonth = date
                 selectedDate = date
             }
@@ -1561,12 +1593,26 @@ public struct CalendarAndListsView: View {
     private func applyRemoteSharedLists(_ remoteItems: [SharedListItem]) {
         var protectedIDs = Set(listWriteTasks.keys).union(listDeleteIDs)
         if isAddingListItem { protectedIDs.insert(listDraftID) }
-        let localPendingItems = listItems.filter {
-            (listWriteTasks[$0.id] != nil || listDeleteIDs.contains($0.id) || (isAddingListItem && $0.id == listDraftID))
-                && !listConfirmedDeleteIDs.contains($0.id)
+        let localPendingMap: [UUID: SharedListItem] = Dictionary(
+            uniqueKeysWithValues: listItems.compactMap { item in
+                let isProtected = (listWriteTasks[item.id] != nil || listDeleteIDs.contains(item.id) || (isAddingListItem && item.id == listDraftID))
+                    && !listConfirmedDeleteIDs.contains(item.id)
+                return isProtected ? (item.id, item) : nil
+            }
+        )
+        var merged: [SharedListItem] = []
+        var includedIDs = Set<UUID>()
+        for remote in remoteItems where !listConfirmedDeleteIDs.contains(remote.id) {
+            if let localOverride = localPendingMap[remote.id] {
+                merged.append(localOverride)
+            } else {
+                merged.append(remote)
+            }
+            includedIDs.insert(remote.id)
         }
-        listItems = remoteItems.filter { !protectedIDs.contains($0.id) && !listConfirmedDeleteIDs.contains($0.id) }
-            + localPendingItems
+        // Preserve brand-new in-flight items not yet on server at the top in their original local order
+        let newLocalPending = listItems.filter { localPendingMap[$0.id] != nil && !includedIDs.contains($0.id) }
+        listItems = newLocalPending + merged
         if let pendingDeleteListItem,
            !listDeleteIDs.contains(pendingDeleteListItem.id),
            let latest = remoteItems.first(where: { $0.id == pendingDeleteListItem.id }) {
@@ -1751,16 +1797,8 @@ public struct CalendarAndListsView: View {
     }
 
     private func loadAll() async {
-        guard let cid = env.couple?.id else {
-            await refreshCalendarEvents()
-            await loadSharedLists()
-            return
-        }
         await refreshCalendarEvents()
         await loadSharedLists()
-        if let fetchedFund = try? await env.gateway.fetchSharedFund(coupleId: cid) {
-            fundEntries = fetchedFund
-        }
     }
 
     private func refreshCalendarEvents() async {

@@ -121,6 +121,17 @@ public enum UsTwoTheme {
     public static let quickAnimation = Animation.easeOut(duration: 0.18)
 }
 
+/// Editorial light-paper palette from B00–B05 mockups for Tab 5 ("Hai đứa") & Settings.
+public enum UsTwoPaperPalette {
+    public static let background = Color(red: 1.000, green: 0.988, blue: 0.980)     // #FFFCFA
+    public static let wine = Color(red: 0.502, green: 0.059, blue: 0.184)           // #800F2F
+    public static let ink = Color(red: 0.149, green: 0.106, blue: 0.098)            // #261B19
+    public static let secondary = Color(red: 0.455, green: 0.404, blue: 0.384)      // #746762
+    public static let controlSurface = Color(red: 0.957, green: 0.933, blue: 0.922) // #F4EEEB
+    public static let divider = Color(red: 0.906, green: 0.871, blue: 0.855)        // #E7DEDA
+    public static let wineSoft = Color(red: 0.969, green: 0.914, blue: 0.925)       // #F7E9EC
+}
+
 public enum UsTwoHaptics {
     @MainActor public static func light() { UIImpactFeedbackGenerator(style: .light).impactOccurred() }
     @MainActor public static func medium() { UIImpactFeedbackGenerator(style: .medium).impactOccurred() }
@@ -253,6 +264,29 @@ public enum UsTwoKeyboard {
             from: nil,
             for: nil
         )
+    }
+
+    /// Native UIKit inputAccessoryView matching `usTwoKeyboardDismissToolbar` for wrapped `UITextView` / `UITextField`.
+    public static func makeDismissAccessoryToolbar(label: String = "Ẩn") -> UIToolbar {
+        let toolbar = UIToolbar(frame: CGRect(x: 0, y: 0, width: UIScreen.main.bounds.width, height: 44))
+        toolbar.sizeToFit()
+        let flex = UIBarButtonItem(barButtonSystemItem: .flexibleSpace, target: nil, action: nil)
+        let button = UIButton(type: .system)
+        var config = UIButton.Configuration.plain()
+        config.title = label
+        config.image = UIImage(systemName: "keyboard.chevron.compact.down")
+        config.imagePadding = 4
+        config.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(textStyle: .subheadline)
+        config.baseForegroundColor = UIColor(UsTwoTheme.accent)
+        config.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 8, bottom: 6, trailing: 8)
+        button.configuration = config
+        button.accessibilityLabel = "Ẩn bàn phím"
+        button.addAction(UIAction { _ in
+            UsTwoKeyboard.dismiss()
+        }, for: .touchUpInside)
+        let dismissItem = UIBarButtonItem(customView: button)
+        toolbar.items = [flex, dismissItem]
+        return toolbar
     }
 }
 

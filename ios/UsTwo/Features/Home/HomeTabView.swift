@@ -48,8 +48,11 @@ public struct HomeTabView: View {
     @State private var homeToast: String?
     @State private var isLoadingDashboard = false
     @State private var calendarLoadError: String?
-    @State private var isRefreshingOwnWeather = false
-    @State private var isRefreshingPartnerWeather = false
+    @State private var ownWeatherRefreshCount = 0
+    @State private var partnerWeatherRefreshCount = 0
+
+    private var isRefreshingOwnWeather: Bool { ownWeatherRefreshCount > 0 }
+    private var isRefreshingPartnerWeather: Bool { partnerWeatherRefreshCount > 0 }
 
     // Home calendar and sheet state
     @State private var displayedMonth: Date = Date()
@@ -91,6 +94,7 @@ public struct HomeTabView: View {
                                     await env.syncEngine.flushAllPending(activeSenderId: env.activeUserId)
                                     await env.refreshDelta()
                                     await refreshDashboardData()
+                                    await refreshBothWeathers(force: false)
                                 }
                             }
                         }
@@ -135,6 +139,7 @@ public struct HomeTabView: View {
                 .refreshable {
                     await env.refreshDelta()
                     await refreshDashboardData()
+                    await refreshBothWeathers(force: true)
                 }
             }
             .toolbar(.hidden, for: .navigationBar)
@@ -566,7 +571,7 @@ public struct HomeTabView: View {
                     .lineLimit(1)
             } else if isRefreshing {
                 HStack(spacing: 7) {
-                    ProgressView().tint(.white).scaleEffect(0.75)
+                    ProgressView().tint(UsTwoTheme.accent).scaleEffect(0.75)
                     Text("Đang tải thời tiết")
                         .font(.caption2)
                 }
@@ -609,14 +614,14 @@ public struct HomeTabView: View {
     }
 
     private func refreshOwnWeather(coordinate: CLLocationCoordinate2D?, force: Bool = false) async {
-        isRefreshingOwnWeather = true
-        defer { isRefreshingOwnWeather = false }
+        ownWeatherRefreshCount += 1
+        defer { ownWeatherRefreshCount = max(0, ownWeatherRefreshCount - 1) }
         await env.weatherService.refreshIfNeeded(coordinate: coordinate, force: force)
     }
 
     private func refreshPartnerWeather(force: Bool) async {
-        isRefreshingPartnerWeather = true
-        defer { isRefreshingPartnerWeather = false }
+        partnerWeatherRefreshCount += 1
+        defer { partnerWeatherRefreshCount = max(0, partnerWeatherRefreshCount - 1) }
         await env.weatherService.refreshPartnerIfNeeded(
             coordinate: partnerCoordinate,
             fallbackPlaceName: env.locationService.partnerLocation?.placeLabel,
@@ -648,13 +653,24 @@ public struct HomeTabView: View {
         VietnameseCalendarHolidays.lunarDate(for: day, timeZone: homeGregorianCal.timeZone).shortLabel
     }
 
+    private func matchesAnnualDay(origin: Date, targetDay: Date, cal: Calendar) -> Bool {
+        let originMD = cal.dateComponents([.month, .day], from: origin)
+        let targetYMD = cal.dateComponents([.year, .month, .day], from: targetDay)
+        guard let oMonth = originMD.month, let oDay = originMD.day,
+              let tYear = targetYMD.year, let tMonth = targetYMD.month, let tDay = targetYMD.day else {
+            return false
+        }
+        if oMonth == 2 && oDay == 29 && !CoupleCalendarMath.isLeapYear(tYear) {
+            return tMonth == 2 && tDay == 28
+        }
+        return oMonth == tMonth && oDay == tDay
+    }
+
     private func specialMarkers(on day: Date) -> [HomeCalendarSpecial] {
         let cal = homeGregorianCal
-        let dComp = cal.dateComponents([.month, .day], from: day)
         var out: [HomeCalendarSpecial] = []
         if let start = env.couple?.startDate {
-            let sComp = cal.dateComponents([.month, .day], from: start)
-            if sComp.month == dComp.month && sComp.day == dComp.day {
+            if matchesAnnualDay(origin: start, targetDay: day, cal: cal) {
                 out.append(HomeCalendarSpecial(
                     id: "anniv",
                     title: CoupleCalendarMath.anniversaryTitle(for: env.couple?.dayCounterLabel),
@@ -665,8 +681,7 @@ public struct HomeTabView: View {
             }
         }
         if let pb = env.couple?.partnerBirthday {
-            let pComp = cal.dateComponents([.month, .day], from: pb)
-            if pComp.month == dComp.month && pComp.day == dComp.day {
+            if matchesAnnualDay(origin: pb, targetDay: day, cal: cal) {
                 out.append(HomeCalendarSpecial(
                     id: "partner-bday",
                     title: "Sinh nhật \(env.partnerDisplayLabel)",
@@ -677,8 +692,7 @@ public struct HomeTabView: View {
             }
         }
         if let sb = env.couple?.selfBirthday {
-            let sComp = cal.dateComponents([.month, .day], from: sb)
-            if sComp.month == dComp.month && sComp.day == dComp.day {
+            if matchesAnnualDay(origin: sb, targetDay: day, cal: cal) {
                 out.append(HomeCalendarSpecial(
                     id: "self-bday",
                     title: "Sinh nhật của bạn",
@@ -693,11 +707,9 @@ public struct HomeTabView: View {
 
     private func calendarEvents(on day: Date) -> [CalendarEventItem] {
         let cal = homeGregorianCal
-        let targetMD = cal.dateComponents([.month, .day], from: day)
         return upcomingEvents.filter { ev in
             if ev.eventKind == "anniversary" {
-                let evMD = cal.dateComponents([.month, .day], from: ev.startsAt)
-                return evMD.month == targetMD.month && evMD.day == targetMD.day
+                return matchesAnnualDay(origin: ev.startsAt, targetDay: day, cal: cal)
             }
             return cal.isDate(ev.startsAt, inSameDayAs: day)
         }
@@ -965,26 +977,22 @@ public struct HomeTabView: View {
             Image(systemName: symbol)
                 .font(.system(size: symbol == "cup.and.saucer.fill" ? 29 : 25, weight: .regular))
                 .symbolRenderingMode(.palette)
-                .foregroundStyle(colorScheme == .dark ? Color(red: 0.94, green: 0.79, blue: 0.72) : Color(red: 0.62, green: 0.34, blue: 0.24))
+                .foregroundStyle(Color(red: 0.62, green: 0.34, blue: 0.24))
         }
         .frame(width: 46, height: 46)
         .accessibilityHidden(true)
     }
 
     private var homeAgendaCardBackground: Color {
-        colorScheme == .dark
-            ? Color(red: 0.20, green: 0.15, blue: 0.16)
-            : Color(red: 0.96, green: 0.91, blue: 0.86)
+        Color(red: 0.96, green: 0.91, blue: 0.86)
     }
 
     private var homeAgendaCardBorder: Color {
-        colorScheme == .dark ? Color.white.opacity(0.06) : Color(red: 0.75, green: 0.61, blue: 0.51).opacity(0.18)
+        Color(red: 0.75, green: 0.61, blue: 0.51).opacity(0.18)
     }
 
     private var homeAgendaArtworkBackground: Color {
-        colorScheme == .dark
-            ? Color.white.opacity(0.045)
-            : Color(red: 1.0, green: 0.97, blue: 0.93).opacity(0.82)
+        Color(red: 1.0, green: 0.97, blue: 0.93).opacity(0.82)
     }
 
     private func homeActivityArtworkSymbol(_ activity: CountdownItem) -> String {
@@ -1596,8 +1604,27 @@ public struct HomeTabView: View {
             ))
         }
 
-        // 3. Shared Calendar Events (strictly upcoming relative to current time)
-        for ev in upcomingEvents where ev.startsAt > env.clock.now {
+        // 3. Shared Calendar Events (recurring anniversaries + strictly upcoming scheduled events)
+        for ev in upcomingEvents {
+            if ev.eventKind == "anniversary" {
+                guard let nextAnniv = nextAnnualOccurrence(of: ev.startsAt, from: todayStart, cal: cal) else { continue }
+                let days = max(0, cal.dateComponents([.day], from: todayStart, to: cal.startOfDay(for: nextAnniv)).day ?? 0)
+                let sub = (ev.notes?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false)
+                    ? ev.notes!.trimmingCharacters(in: .whitespacesAndNewlines)
+                    : "Kỷ niệm lặp hằng năm"
+                results.append(CountdownItem(
+                    id: "ev-\(ev.id.uuidString)",
+                    title: ev.title,
+                    subtitle: sub,
+                    date: nextAnniv,
+                    daysRemaining: days,
+                    symbolName: "heart.fill",
+                    isSpecial: true,
+                    eventId: ev.id
+                ))
+                continue
+            }
+            guard ev.startsAt > env.clock.now else { continue }
             let days = max(0, cal.dateComponents([.day], from: todayStart, to: cal.startOfDay(for: ev.startsAt)).day ?? 0)
             let sub: String = {
                 if let place = ev.placeName, !place.isEmpty { return "\(formatTimeHHmm(ev.startsAt)) · \(place)" }
@@ -1638,15 +1665,27 @@ public struct HomeTabView: View {
         isLoadingDashboard = true
         defer { isLoadingDashboard = false }
 
+        if upcomingEvents.isEmpty, let cached = env.calendarEventsSnapshot {
+            upcomingEvents = cached.sorted { $0.startsAt < $1.startsAt }
+        }
+
         async let eventsTask = env.gateway.fetchCalendarEvents(coupleId: cid)
         async let partnerLocTask: Void = env.locationService.refreshPartnerLocation()
         do {
             let fetchedEvents = try await eventsTask
-            upcomingEvents = fetchedEvents.sorted { $0.startsAt < $1.startsAt }
-            await env.notificationService.syncCalendarEventReminders(upcomingEvents)
+            let sorted = fetchedEvents.sorted { $0.startsAt < $1.startsAt }
+            upcomingEvents = sorted
+            env.calendarEventsSnapshot = sorted
+            env.autoStatus.updateCalendarEvents(sorted)
+            await env.notificationService.syncCalendarEventReminders(sorted)
             calendarLoadError = nil
         } catch {
-            calendarLoadError = error.localizedDescription
+            if let cached = env.calendarEventsSnapshot {
+                upcomingEvents = cached.sorted { $0.startsAt < $1.startsAt }
+                calendarLoadError = nil
+            } else {
+                calendarLoadError = error.localizedDescription
+            }
         }
         await partnerLocTask
     }
@@ -1676,6 +1715,8 @@ public struct HomeTabView: View {
             upcomingEvents.append(ev)
         }
         upcomingEvents.sort { $0.startsAt < $1.startsAt }
+        env.calendarEventsSnapshot = upcomingEvents
+        env.autoStatus.updateCalendarEvents(upcomingEvents)
         selectedCalendarDate = ev.startsAt
         displayedMonth = ev.startsAt
 
@@ -1706,6 +1747,8 @@ public struct HomeTabView: View {
         do {
             try await env.gateway.deleteCalendarEvent(id: ev.id)
             upcomingEvents.removeAll { $0.id == ev.id }
+            env.calendarEventsSnapshot = upcomingEvents
+            env.autoStatus.updateCalendarEvents(upcomingEvents)
             env.notificationService.cancelCalendarEventReminder(eventId: ev.id)
             UsTwoHaptics.light()
             withAnimation(UsTwoTheme.quickAnimation) {
@@ -2145,15 +2188,13 @@ public struct MomentImageView: View {
             let hasRenderableMedia: Bool = {
                 guard let data = resolved else { return false }
                 if CameraMediaProcessor.isMP4VideoData(data) {
-                    return cachedVideoURL != nil || !autoplayVideo
+                    return autoplayVideo ? (cachedVideoURL != nil) : (videoPosterImage != nil)
                 }
                 return UIImage(data: data) != nil
             }()
             mediaLoadFailed = !hasRenderableMedia
-            if requiresFullResolutionForLoad, let data = resolved, CameraMediaProcessor.isMP4VideoData(data) {
+            if requiresFullResolutionForLoad, autoplayVideo, let data = resolved, CameraMediaProcessor.isMP4VideoData(data) {
                 // The hero reports ready only after AVPlayerLayer displays a decoded frame.
-            } else if requiresFullResolutionForLoad {
-                onLoadedChange?(hasRenderableMedia)
             } else {
                 onLoadedChange?(hasRenderableMedia)
             }
@@ -2204,6 +2245,11 @@ public struct MomentFullScreenView: View {
 
     private var videoOwner: String { "viewer:\(moment.id.uuidString)" }
     private var displayedFrameToken: String { displayedFrameMomentId?.uuidString ?? String() }
+    private var isVideoMoment: Bool {
+        if moment.mediaKind?.lowercased() == "video" { return true }
+        if let data = fullResolutionData, CameraMediaProcessor.isMP4VideoData(data) { return true }
+        return false
+    }
 
     public var body: some View {
         ZStack {
@@ -2260,7 +2306,7 @@ public struct MomentFullScreenView: View {
 
                 Spacer(minLength: 8)
                 ZStack {
-                    if moment.mediaKind?.lowercased() == "video",
+                    if isVideoMoment,
                        videoSession.momentId == moment.id,
                        let player = videoSession.player,
                        videoSession.loadState != .failed {
@@ -2357,7 +2403,7 @@ public struct MomentFullScreenView: View {
                             .frame(width: proxy.size.width, height: proxy.size.height)
                         }
                         .accessibilityElement(children: .contain)
-                    } else if moment.mediaKind?.lowercased() == "video",
+                    } else if isVideoMoment,
                               mediaLoadFailed || (videoSession.momentId == moment.id && videoSession.loadState == .failed) {
                         ZStack {
                             MomentImageView(moment: moment, contentMode: .fit, autoplayVideo: false)
@@ -2464,7 +2510,7 @@ public struct MomentFullScreenView: View {
                 .simultaneousGesture(
                     DragGesture(minimumDistance: 45)
                         .onEnded { value in
-                            guard moment.mediaKind?.lowercased() != "video", !isVideoScrubbing else { return }
+                            guard !isVideoMoment, !isVideoScrubbing else { return }
                             if abs(value.translation.width) > abs(value.translation.height) * 1.25 {
                                 stepMoment(direction: value.translation.width < 0 ? 1 : -1)
                             } else if value.translation.height > 110 {
@@ -2478,9 +2524,12 @@ public struct MomentFullScreenView: View {
                 if isChromeVisible {
                 VStack(alignment: .leading, spacing: 12) {
                     if let styled = StyledCaption.parse(moment.caption) {
+                        let isStyledTag = moment.caption?.hasPrefix("[style:") == true
+                        let hexUpper = styled.colorHex.uppercased()
+                        let isLightInk = hexUpper == "#FFFFFF" || hexUpper == "#FCEBD5" || hexUpper == "#FFFDF9"
                         Text(styled.text)
                             .font(styled.fontStyle.swiftUIFont(size: 20))
-                            .foregroundStyle(styled.color)
+                            .foregroundStyle((isStyledTag && !isLightInk) ? styled.color : UsTwoTheme.textPrimary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     if let actionNotice {
@@ -2496,8 +2545,10 @@ public struct MomentFullScreenView: View {
                     HStack(spacing: 8) {
                         viewerAction("Trả lời", icon: "arrowshape.turn.up.left") {
                             Task {
+                                videoSession.setSurfaceActive(false, owner: videoOwner)
                                 guard let messageId = await env.resolveLinkedMessageId(for: moment) else {
-                                    actionNotice = "Không tìm thấy tin nhắn liên kết để trả lời."
+                                    env.replyToMoment(moment)
+                                    dismiss()
                                     return
                                 }
                                 let cleanCaption = StyledCaption.parse(moment.caption)?.text
@@ -2551,11 +2602,17 @@ public struct MomentFullScreenView: View {
             }
         }
         .task(id: "\(moment.mediaId.uuidString)-\(retryRevision)") {
+            let alreadyReadyVideo = isVideoMoment
+                && videoSession.momentId == moment.id
+                && videoSession.mediaId == moment.mediaId
+                && videoSession.loadState == .ready
             videoSession.setSurfaceActive(false, owner: videoOwner)
             activeMomentId = moment.id
             fullResolutionData = nil
             mediaLoadFailed = false
-            displayedFrameMomentId = nil
+            if !alreadyReadyVideo {
+                displayedFrameMomentId = nil
+            }
             zoomScale = 1
             pinchBaseScale = 1
             zoomOffset = .zero
@@ -2570,7 +2627,9 @@ public struct MomentFullScreenView: View {
             let data = await env.loadFullResolutionMomentMediaData(mediaId: moment.mediaId)
             guard !Task.isCancelled else { return }
             fullResolutionData = data
-            if moment.mediaKind?.lowercased() == "video" {
+            let resolvedIsVideo = moment.mediaKind?.lowercased() == "video"
+                || (data.map(CameraMediaProcessor.isMP4VideoData) == true)
+            if resolvedIsVideo {
                 guard let data, CameraMediaProcessor.isMP4VideoData(data) else {
                     if data != nil { env.purgeMomentMediaCache(mediaId: moment.mediaId) }
                     mediaLoadFailed = true
@@ -2581,6 +2640,7 @@ public struct MomentFullScreenView: View {
                     guard !Task.isCancelled, videoSession.momentId == moment.id else { return }
                     videoScrubValue = videoSession.currentTime
                     videoSession.setSurfaceActive(scenePhase == .active && env.appLock.isUnlocked, owner: videoOwner)
+                    videoSession.resumeForFullScreen()
                 } catch {
                     if !Task.isCancelled { mediaLoadFailed = true }
                 }
@@ -2589,7 +2649,7 @@ public struct MomentFullScreenView: View {
             }
         }
         .task(id: "viewer-\(moment.id.uuidString)-\(videoSession.loadState)-\(displayedFrameToken)") {
-            guard moment.mediaKind?.lowercased() == "video",
+            guard isVideoMoment,
                   videoSession.momentId == moment.id,
                   videoSession.loadState == .ready,
                   displayedFrameMomentId != moment.id else { return }
@@ -2634,7 +2694,7 @@ public struct MomentFullScreenView: View {
             Button("Thu hồi", role: .destructive) { Task { await deleteOwnMoment() } }
             Button("Hủy", role: .cancel) {}
         } message: {
-            Text(moment.mediaKind == "video"
+            Text(isVideoMoment
                 ? "Video này sẽ không còn xuất hiện trong Khoảnh khắc và Album của hai bạn."
                 : "Ảnh này sẽ không còn xuất hiện trong Khoảnh khắc và Album của hai bạn.")
         }
@@ -3170,7 +3230,7 @@ private struct CoupleHeroEditSheet: View {
                         .foregroundStyle(UsTwoTheme.textPrimary)
                         .lineLimit(1)
                     Spacer(minLength: 4)
-                    DatePicker("Ngày bắt đầu", selection: $startDate, displayedComponents: .date)
+                    DatePicker("Ngày bắt đầu", selection: $startDate, in: ...env.clock.now, displayedComponents: .date)
                         .labelsHidden()
                         .datePickerStyle(.compact)
                         .accessibilityLabel("Ngày bắt đầu")
@@ -3336,7 +3396,7 @@ private struct CoupleHeroEditSheet: View {
         let finalName = coupleName.trimmingCharacters(in: .whitespacesAndNewlines)
         let resolvedName = finalName.isEmpty ? "\(env.selfDisplayLabel) & \(env.partnerDisplayLabel)" : finalName
         let resolvedLabel = CoupleCalendarMath.normalizedCounterLabel(counterLabel)
-        let chosenDate = hasStartDate ? startDate : nil
+        let chosenDate = hasStartDate ? min(startDate, env.clock.now) : nil
 
         do {
             try await env.gateway.updateCoupleInfo(

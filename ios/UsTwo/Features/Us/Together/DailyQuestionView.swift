@@ -1,37 +1,47 @@
 import SwiftUI
 
-/// M11 — Câu hỏi hôm nay (U36)
-/// - Exact M11 editorial layout: fine-line two coffee mugs illustration, large New York serif question,
-///   bottom-bordered input, muted "Cùng mở khi cả hai đã trả lời.", full-width burgundy "Gửi câu trả lời".
-/// - Explicit 3 states: Unanswered / "Đã gửi · Chờ <Partner>" / Both revealed vertically + "Nói tiếp trong Chat".
+/// F02–F03 — Câu hỏi hôm nay
+/// - Light editorial paper layout: fine-line two coffee mugs illustration, large serif question,
+///   bottom-bordered input, muted "Cùng mở khi cả hai đã trả lời.", wine burgundy CTA.
+/// - 3 states: Unanswered / "Đã gửi · Chờ <Partner>" / Both revealed vertically + "Nói tiếp trong Chat" (passing context).
+/// - Supports pull-to-refresh, retry on inline error, loading guard on "Làm mới", and foreground day-change refresh.
 public struct DailyQuestionView: View {
     @Environment(AppEnvironment.self) private var env
+    @Environment(\.scenePhase) private var scenePhase
     @State private var revealState: DailyQuestionReveal?
     @State private var answerDraft = ""
     @State private var isSubmitting = false
     @State private var isLoading = true
+    @State private var isRefreshing = false
+    @State private var loadedDayKey: String = ""
     @State private var errorMessage: String?
+
+    private var todayDayKey: String {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(identifier: env.couple?.timezone ?? "Asia/Ho_Chi_Minh") ?? .current
+        let comps = cal.dateComponents([.year, .month, .day], from: env.clock.now)
+        return "\(comps.year ?? 0)-\(comps.month ?? 0)-\(comps.day ?? 0)"
+    }
 
     public var body: some View {
         ZStack {
-            UsTwoTheme.background.ignoresSafeArea()
+            UsTwoPaperPalette.background.ignoresSafeArea()
 
             ScrollView(showsIndicators: false) {
                 VStack(spacing: 24) {
                     if isLoading && revealState == nil {
                         ProgressView()
+                            .tint(UsTwoPaperPalette.wine)
                             .padding(.top, 80)
                     } else if let q = revealState {
-                        // Fine-line editorial two coffee mugs illustration (M11)
                         TwoCoffeeMugsIllustration()
                             .frame(width: 150, height: 112)
                             .padding(.top, 18)
                             .accessibilityHidden(true)
 
-                        // Large centered New York serif question
                         Text(q.promptVi)
                             .font(UsTwoTheme.editorialTitle(24))
-                            .foregroundStyle(UsTwoTheme.textPrimary)
+                            .foregroundStyle(UsTwoPaperPalette.textPrimary)
                             .multilineTextAlignment(.center)
                             .lineSpacing(5)
                             .padding(.horizontal, 12)
@@ -39,7 +49,7 @@ public struct DailyQuestionView: View {
                         if q.revealed {
                             revealedAnswersSection(q)
                         } else if let myAnswer = q.selfAnswer, !myAnswer.isEmpty {
-                            waitingForPartnerSection(myAnswer: myAnswer, questionId: q.questionId)
+                            waitingForPartnerSection(myAnswer: myAnswer)
                         } else {
                             unansweredComposerSection(questionId: q.questionId)
                         }
@@ -56,14 +66,29 @@ public struct DailyQuestionView: View {
                     }
 
                     if let errorMessage, revealState != nil {
-                        Text(errorMessage)
-                            .font(.footnote)
-                            .foregroundStyle(UsTwoTheme.statusDanger)
-                            .multilineTextAlignment(.center)
+                        HStack(spacing: 10) {
+                            Text(errorMessage)
+                                .font(.footnote)
+                                .foregroundStyle(UsTwoTheme.statusDanger)
+                                .multilineTextAlignment(.leading)
+                            Spacer(minLength: 6)
+                            Button("Thử lại") {
+                                Task { await loadToday(isRefresh: true) }
+                            }
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(UsTwoPaperPalette.wine)
+                            .disabled(isRefreshing)
+                        }
+                        .padding(12)
+                        .background(UsTwoPaperPalette.controlFill)
+                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                     }
                 }
                 .padding(.horizontal, 24)
                 .padding(.bottom, 32)
+            }
+            .refreshable {
+                await loadToday(isRefresh: true)
             }
             .scrollDismissesKeyboard(.interactively)
         }
@@ -71,79 +96,93 @@ public struct DailyQuestionView: View {
         .navigationBarTitleDisplayMode(.inline)
         .usTwoKeyboardDismissToolbar(label: "Ẩn")
         .task { await loadToday() }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active, loadedDayKey != todayDayKey {
+                Task { await loadToday(isRefresh: true) }
+            }
+        }
     }
 
-    // MARK: - State 1: Unanswered (Exact M11)
+    // MARK: - State 1: Unanswered (F02)
 
     private func unansweredComposerSection(questionId: Int) -> some View {
         VStack(spacing: 16) {
             VStack(spacing: 6) {
                 TextField("Viết câu trả lời của bạn…", text: $answerDraft, axis: .vertical)
                     .font(.body)
-                    .foregroundStyle(UsTwoTheme.textPrimary)
+                    .foregroundStyle(UsTwoPaperPalette.textPrimary)
                     .lineLimit(2...6)
                     .padding(.vertical, 8)
-                Divider().overlay(UsTwoTheme.divider)
+                Divider().overlay(UsTwoPaperPalette.divider)
             }
             .padding(.top, 8)
 
             Text("Cùng mở khi cả hai đã trả lời.")
                 .font(.caption)
-                .foregroundStyle(UsTwoTheme.textSecondary)
+                .foregroundStyle(UsTwoPaperPalette.textSecondary)
 
             UsTwoPrimaryButton("Gửi câu trả lời", isLoading: isSubmitting) {
                 Task { await submitAnswer(questionId: questionId) }
             }
-            .disabled(answerDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            .disabled(isSubmitting || answerDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             .padding(.top, 4)
         }
     }
 
     // MARK: - State 2: Self Submitted, Waiting Partner
 
-    private func waitingForPartnerSection(myAnswer: String, questionId: Int) -> some View {
+    private func waitingForPartnerSection(myAnswer: String) -> some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
                 Text("Đã gửi · Chờ \(env.partnerDisplayLabel)")
                     .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(UsTwoTheme.accent)
+                    .foregroundStyle(UsTwoPaperPalette.wine)
                 Spacer()
-                Button("Làm mới") {
-                    Task { await loadToday() }
+                Button {
+                    Task { await loadToday(isRefresh: true) }
+                } label: {
+                    HStack(spacing: 4) {
+                        if isRefreshing {
+                            ProgressView().controlSize(.mini).tint(UsTwoPaperPalette.wine)
+                        }
+                        Text(isRefreshing ? "Đang làm mới…" : "Làm mới")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(UsTwoPaperPalette.wine)
+                    }
+                    .frame(minHeight: 36)
                 }
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(UsTwoTheme.textSecondary)
+                .disabled(isRefreshing)
             }
 
             VStack(alignment: .leading, spacing: 6) {
                 Text("Câu trả lời của bạn")
                     .font(.caption)
-                    .foregroundStyle(UsTwoTheme.textSecondary)
+                    .foregroundStyle(UsTwoPaperPalette.textSecondary)
                 Text(myAnswer)
                     .font(UsTwoTheme.editorialBody(17))
-                    .foregroundStyle(UsTwoTheme.textPrimary)
+                    .foregroundStyle(UsTwoPaperPalette.textPrimary)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .usTwoCard(cornerRadius: 14)
 
             Text("Câu trả lời của \(env.partnerDisplayLabel) chỉ hiển thị khi cả hai cùng gửi xong.")
                 .font(.caption)
-                .foregroundStyle(UsTwoTheme.textSecondary)
+                .foregroundStyle(UsTwoPaperPalette.textSecondary)
         }
         .padding(.top, 8)
     }
 
-    // MARK: - State 3: Both Revealed Vertically + Continue in Chat
+    // MARK: - State 3: Both Revealed Vertically + Continue in Chat (F03)
 
     private func revealedAnswersSection(_ q: DailyQuestionReveal) -> some View {
         VStack(alignment: .leading, spacing: 14) {
             VStack(alignment: .leading, spacing: 6) {
                 Text(env.selfDisplayLabel)
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(UsTwoTheme.textSecondary)
+                    .foregroundStyle(UsTwoPaperPalette.textSecondary)
                 Text(q.selfAnswer ?? "")
                     .font(UsTwoTheme.editorialBody(17))
-                    .foregroundStyle(UsTwoTheme.textPrimary)
+                    .foregroundStyle(UsTwoPaperPalette.textPrimary)
                     .lineSpacing(4)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -152,17 +191,17 @@ public struct DailyQuestionView: View {
             VStack(alignment: .leading, spacing: 6) {
                 Text(env.partnerDisplayLabel)
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(UsTwoTheme.accent)
+                    .foregroundStyle(UsTwoPaperPalette.wine)
                 Text(q.partnerAnswer ?? "")
                     .font(UsTwoTheme.editorialBody(17))
-                    .foregroundStyle(UsTwoTheme.textPrimary)
+                    .foregroundStyle(UsTwoPaperPalette.textPrimary)
                     .lineSpacing(4)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .usTwoCard(cornerRadius: 14)
 
             Button {
-                env.selectedTab = .chat
+                continueInChat(with: q)
             } label: {
                 HStack(spacing: 6) {
                     Text("Nói tiếp trong Chat")
@@ -170,9 +209,9 @@ public struct DailyQuestionView: View {
                     Image(systemName: "arrow.right")
                         .font(.subheadline)
                 }
-                .foregroundStyle(UsTwoTheme.onAccent)
+                .foregroundStyle(.white)
                 .frame(maxWidth: .infinity, minHeight: 50)
-                .background(UsTwoTheme.accent)
+                .background(UsTwoPaperPalette.wine)
                 .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
             }
             .padding(.top, 4)
@@ -180,19 +219,55 @@ public struct DailyQuestionView: View {
         .padding(.top, 8)
     }
 
+    private func continueInChat(with q: DailyQuestionReveal) {
+        if let cid = env.couple?.id, let uid = env.activeUserId {
+            let summary = "Câu hỏi hôm nay: \"\(q.promptVi)\""
+            env.replyingToMessage = ChatMessageItem(
+                id: UUID(),
+                seq: 0,
+                clientMessageId: "daily-q:\(q.questionId)",
+                coupleId: cid,
+                senderId: uid,
+                kind: "text",
+                body: summary,
+                mediaId: nil,
+                momentId: nil,
+                replyToMessageId: nil,
+                stickerKey: nil,
+                isPinned: false,
+                isFavorite: false,
+                isOneTime: false,
+                disappearAfterSeconds: nil,
+                expiresAt: nil,
+                scheduledFor: nil,
+                editedAt: nil,
+                recalledAt: nil,
+                reactions: [:],
+                deliveryState: .sent,
+                createdAt: env.clock.now
+            )
+        }
+        env.selectedTab = .chat
+    }
+
     // MARK: - Data
 
-    private func loadToday() async {
+    private func loadToday(isRefresh: Bool = false) async {
         guard let cid = env.couple?.id else {
             isLoading = false
             return
         }
-        isLoading = true
+        guard !isRefreshing else { return }
+        if isRefresh { isRefreshing = true } else { isLoading = true }
         errorMessage = nil
-        defer { isLoading = false }
+        defer {
+            isLoading = false
+            isRefreshing = false
+        }
         do {
             let res = try await env.gateway.fetchDailyQuestion(coupleId: cid, date: env.clock.now)
             revealState = res
+            loadedDayKey = todayDayKey
             if let existing = res.selfAnswer { answerDraft = existing }
         } catch {
             errorMessage = error.localizedDescription
@@ -201,7 +276,8 @@ public struct DailyQuestionView: View {
 
     private func submitAnswer(questionId: Int) async {
         let trimmed = answerDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let cid = env.couple?.id, !trimmed.isEmpty else { return }
+        guard let cid = env.couple?.id, !trimmed.isEmpty, !isSubmitting else { return }
+        UsTwoKeyboard.dismiss()
         isSubmitting = true
         errorMessage = nil
         defer { isSubmitting = false }
@@ -212,6 +288,7 @@ public struct DailyQuestionView: View {
                 date: env.clock.now,
                 answer: trimmed
             )
+            loadedDayKey = todayDayKey
             UsTwoHaptics.success()
         } catch {
             errorMessage = error.localizedDescription
@@ -219,21 +296,19 @@ public struct DailyQuestionView: View {
     }
 }
 
-/// Editorial fine-line vector illustration of two steaming ceramic mugs (M11).
+/// Editorial fine-line vector illustration of two steaming ceramic mugs.
 private struct TwoCoffeeMugsIllustration: View {
     var body: some View {
         Canvas { ctx, size in
-            let ink = UsTwoTheme.textPrimary.opacity(0.75)
-            let warmAccent = UsTwoTheme.accent.opacity(0.65)
+            let ink = UsTwoPaperPalette.textPrimary.opacity(0.75)
+            let warmAccent = UsTwoPaperPalette.wine.opacity(0.7)
             let thin = StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round)
 
-            // Subtle table line
             var table = Path()
             table.move(to: CGPoint(x: size.width * 0.08, y: size.height * 0.88))
             table.addLine(to: CGPoint(x: size.width * 0.92, y: size.height * 0.88))
             ctx.stroke(table, with: .color(ink.opacity(0.45)), style: thin)
 
-            // Left mug
             let leftMug = CGRect(x: size.width * 0.18, y: size.height * 0.44, width: size.width * 0.28, height: size.height * 0.44)
             ctx.stroke(Path(roundedRect: leftMug, cornerRadius: 7), with: .color(ink), style: thin)
             var leftHandle = Path()
@@ -246,7 +321,6 @@ private struct TwoCoffeeMugsIllustration: View {
             )
             ctx.stroke(leftHandle, with: .color(ink), style: thin)
 
-            // Right mug
             let rightMug = CGRect(x: size.width * 0.54, y: size.height * 0.48, width: size.width * 0.28, height: size.height * 0.40)
             ctx.stroke(Path(roundedRect: rightMug, cornerRadius: 7), with: .color(ink), style: thin)
             var rightHandle = Path()
@@ -259,7 +333,6 @@ private struct TwoCoffeeMugsIllustration: View {
             )
             ctx.stroke(rightHandle, with: .color(ink), style: thin)
 
-            // Gentle rising steam wisps
             for xRatio in [0.29, 0.36, 0.65, 0.72] {
                 var steam = Path()
                 let x = size.width * xRatio

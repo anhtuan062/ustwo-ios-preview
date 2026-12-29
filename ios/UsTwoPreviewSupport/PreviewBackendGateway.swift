@@ -149,6 +149,7 @@ public final class PreviewBackendGateway: BackendGatewayProtocol, @unchecked Sen
 
     public func updateProfileBirthday(_ birthday: Date?) async throws {
         try await simulateNetworkChecks(isWrite: true)
+        await store.updateActiveRoleBirthday(birthday)
     }
 
     public func fetchPartnerStatus(coupleId: UUID) async throws -> PartnerStatusDTO? {
@@ -452,40 +453,6 @@ public final class PreviewBackendGateway: BackendGatewayProtocol, @unchecked Sen
     public func fetchSharedFund(coupleId: UUID) async throws -> [SharedFundEntryItem] { await store.fundEntries }
     public func addFundEntry(coupleId: UUID, entry: SharedFundEntryItem) async throws { await store.addFund(entry) }
 
-    public func fetchCoinBalance(coupleId: UUID) async throws -> Int { await store.coinBalance }
-    public func fetchCoinLedger(coupleId: UUID) async throws -> [CoinLedgerEntryItem] { await store.coinLedgerEntries }
-    public func awardCoins(coupleId: UUID, idempotencyKey: String, amount: Int, reason: String) async throws -> Int {
-        await store.awardPreviewCoins(key: idempotencyKey, amount: amount)
-    }
-    public func spendCoins(coupleId: UUID, idempotencyKey: String, itemCode: String) async throws -> Int {
-        try await store.spendPreviewCoins(key: idempotencyKey, itemCode: itemCode)
-    }
-
-    public func fetchRoomState(coupleId: UUID) async throws -> (placements: [RoomPlacementItem], framedMomentId: UUID?, ownedCodes: Set<String>, catalog: [RoomCatalogItem], isInitialized: Bool) {
-        let snapshot = await store.fetchRoomSnapshot()
-        return (snapshot.placements, snapshot.framedMomentId, snapshot.ownedCodes, snapshot.catalog, true)
-    }
-
-    public func saveRoomPlacements(coupleId: UUID, placements: [RoomPlacementItem], framedMomentId: UUID?) async throws {
-        await store.saveRoom(placements: placements, framedMomentId: framedMomentId)
-    }
-
-    public func fetchPet(coupleId: UUID) async throws -> VirtualPetState { await store.pet }
-    public func updatePet(coupleId: UUID, pet: VirtualPetState) async throws { await store.setPet(pet) }
-    public func fetchLoveTree(coupleId: UUID) async throws -> LoveTreeState { await store.loveTree }
-    public func waterLoveTree(coupleId: UUID, idempotencyKey: String) async throws -> (balance: Int, tree: LoveTreeState, alreadyWatered: Bool) {
-        let prev = await store.coinBalance
-        let next = await store.awardPreviewCoins(key: idempotencyKey, amount: 15)
-        let replay = (next == prev)
-        var tree = await store.loveTree
-        if !replay {
-            tree.growthPoints += 15
-            tree.level = max(1, 1 + tree.growthPoints / 100)
-            tree.isBlooming = tree.level >= 2
-        }
-        return (balance: next, tree: tree, alreadyWatered: replay)
-    }
-
     public func fetchDailyQuestion(coupleId: UUID, date: Date) async throws -> DailyQuestionReveal {
         await store.fetchDailyQuestionReveal()
     }
@@ -559,8 +526,18 @@ extension PreviewWorldStore {
             selfDisplayName: activeRole.displayName,
             selfAvatarMediaId: avatarMediaByRole[activeRole],
             partnerAvatarMediaId: avatarMediaByRole[activeRole.partner],
-            coverMediaId: coupleCoverMediaId
+            coverMediaId: coupleCoverMediaId,
+            selfBirthday: birthdaysByRole[activeRole],
+            partnerBirthday: birthdaysByRole[activeRole.partner]
         )
+    }
+
+    func updateActiveRoleBirthday(_ birthday: Date?) {
+        if let birthday {
+            birthdaysByRole[activeRole] = birthday
+        } else {
+            birthdaysByRole.removeValue(forKey: activeRole)
+        }
     }
 
     func fetchPartnerMomentsPageForActiveRole(beforeCreatedAt: Date?, beforeId: UUID?, limit: Int) -> MomentPageResult {
@@ -948,44 +925,6 @@ extension PreviewWorldStore {
         return sharedLists.count < oldCount
     }
     func addFund(_ entry: SharedFundEntryItem) { fundEntries.insert(entry, at: 0) }
-
-    func awardPreviewCoins(key: String, amount: Int) -> Int {
-        if coinLedgerKeys.contains(key) { return coinBalance }
-        coinLedgerKeys.insert(key)
-        coinBalance += amount
-        return coinBalance
-    }
-
-    func spendPreviewCoins(key: String, itemCode: String) throws -> Int {
-        if coinLedgerKeys.contains(key) { return coinBalance }
-        let price = catalogItems.first(where: { $0.itemCode == itemCode })?.priceCoins ?? 30
-        guard coinBalance >= price else { throw BackendError.forbidden("Không đủ xu ảo.") }
-        coinLedgerKeys.insert(key)
-        coinBalance -= price
-        roomOwned.insert(itemCode)
-        return coinBalance
-    }
-
-    private var catalogItems: [RoomCatalogItem] {
-        [
-            RoomCatalogItem(itemCode: "sofa_cream", titleVi: "Sofa kem ấm", category: "furniture", priceCoins: 0),
-            RoomCatalogItem(itemCode: "bed_linen", titleVi: "Giường vải lanh", category: "furniture", priceCoins: 0),
-            RoomCatalogItem(itemCode: "table_oak", titleVi: "Bàn trà gỗ sồi", category: "furniture", priceCoins: 0),
-            RoomCatalogItem(itemCode: "lamp_warm", titleVi: "Đèn bàn ánh vàng", category: "decor", priceCoins: 30),
-            RoomCatalogItem(itemCode: "plant_monstera", titleVi: "Chậu cây xanh", category: "decor", priceCoins: 25),
-            RoomCatalogItem(itemCode: "rug_rose", titleVi: "Thảm hồng đất", category: "decor", priceCoins: 40)
-        ]
-    }
-
-    func fetchRoomSnapshot() -> (placements: [RoomPlacementItem], framedMomentId: UUID?, ownedCodes: Set<String>, catalog: [RoomCatalogItem]) {
-        (roomPlacements, roomFramedMomentId, roomOwned, catalogItems)
-    }
-
-    func saveRoom(placements: [RoomPlacementItem], framedMomentId: UUID?) {
-        self.roomPlacements = placements
-        self.roomFramedMomentId = framedMomentId
-    }
-    func setPet(_ p: VirtualPetState) { self.pet = p }
 
     func fetchDailyQuestionReveal() -> DailyQuestionReveal {
         let both = dailyAnswers.count == 2
