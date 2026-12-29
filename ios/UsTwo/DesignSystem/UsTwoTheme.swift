@@ -130,6 +130,11 @@ public enum UsTwoPaperPalette {
     public static let controlSurface = Color(red: 0.957, green: 0.933, blue: 0.922) // #F4EEEB
     public static let divider = Color(red: 0.906, green: 0.871, blue: 0.855)        // #E7DEDA
     public static let wineSoft = Color(red: 0.969, green: 0.914, blue: 0.925)       // #F7E9EC
+
+    // Semantic aliases matching UsTwoTheme naming conventions
+    public static let textPrimary = ink
+    public static let textSecondary = secondary
+    public static let controlFill = controlSurface
 }
 
 public enum UsTwoHaptics {

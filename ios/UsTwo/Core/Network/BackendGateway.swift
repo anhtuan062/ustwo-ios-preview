@@ -784,7 +784,7 @@ public extension BackendGatewayProtocol {
         } else {
             filtered = items
         }
-        return MomentPageResult(items: Array(filtered.prefix(limit)), hasMore: filtered.count > limit)
+        return MomentPageResult(items: Array(filtered.prefix(limit)), hasMore: filtered.count > limit, unseenTotalCount: 0)
     }
     func updateMemoryPin(coupleId: UUID, pin: MemoryPinItem) async throws {
         try await addMemoryPin(coupleId: coupleId, pin: pin)

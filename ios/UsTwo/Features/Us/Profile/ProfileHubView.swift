@@ -252,10 +252,10 @@ public struct ProfileHubView: View {
             .background(Color.white)
         }
         .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
-        .overlay(
+        .overlay {
             RoundedRectangle(cornerRadius: 22, style: .continuous)
                 .stroke(UsTwoPaperPalette.divider, lineWidth: 1)
-        )
+        }
         .shadow(color: Color.black.opacity(0.04), radius: 8, y: 3)
     }
 

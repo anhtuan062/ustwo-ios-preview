@@ -946,7 +946,7 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
                        mediaKind: $0.media?.media_kind, mimeType: $0.media?.mime_type, durationSeconds: $0.media?.duration_seconds,
                        caption: $0.caption, allowWidget: $0.allow_widget, recalledAt: $0.recalled_at, createdAt: $0.created_at)
         }
-        return MomentPageResult(items: mapped, hasMore: hasMore)
+        return MomentPageResult(items: mapped, hasMore: hasMore, unseenTotalCount: 0)
     }
 
     public func fetchPartnerMomentsPage(coupleId: UUID, beforeCreatedAt: Date?, beforeId: UUID?, limit: Int) async throws -> MomentPageResult {
@@ -1176,20 +1176,20 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
             }
         }
 
-        return rows.map {
+        return rows.map { row in
             let state: MessageDeliveryState = {
-                if let currentUid, $0.sender_id == currentUid {
-                    return deliveryByMsg[$0.id] ?? .sent
+                if let currentUid, row.sender_id == currentUid {
+                    return deliveryByMsg[row.id] ?? .sent
                 }
                 return .sent
             }()
             return ChatMessageItem(
-                id: $0.id, seq: $0.seq, clientMessageId: $0.client_message_id, coupleId: $0.couple_id,
-                senderId: $0.sender_id, kind: $0.kind, body: $0.body, mediaId: $0.media_id, momentId: $0.moment_id,
-                replyToMessageId: $0.reply_to_message_id, stickerKey: $0.sticker_key, isPinned: $0.is_pinned,
-                isFavorite: false, isOneTime: $0.is_one_time, disappearAfterSeconds: $0.disappear_after_seconds,
-                expiresAt: $0.expires_at, scheduledFor: $0.scheduled_for, editedAt: $0.edited_at,
-                recalledAt: $0.recalled_at, reactions: reactionsByMsg[$0.id] ?? [:], deliveryState: state, createdAt: $0.created_at
+                id: row.id, seq: row.seq, clientMessageId: row.client_message_id, coupleId: row.couple_id,
+                senderId: row.sender_id, kind: row.kind, body: row.body, mediaId: row.media_id, momentId: row.moment_id,
+                replyToMessageId: row.reply_to_message_id, stickerKey: row.sticker_key, isPinned: row.is_pinned,
+                isFavorite: false, isOneTime: row.is_one_time, disappearAfterSeconds: row.disappear_after_seconds,
+                expiresAt: row.expires_at, scheduledFor: row.scheduled_for, editedAt: row.edited_at,
+                recalledAt: row.recalled_at, reactions: reactionsByMsg[row.id] ?? [:], deliveryState: state, createdAt: row.created_at
             )
         }
     }
