@@ -393,10 +393,18 @@ public enum CameraMediaProcessor {
         squareComposition.frameDuration = CMTime(value: 1, timescale: targetFPS)
         squareComposition.instructions = [instruction]
 
+        let maxBytes = 24_800_000
+        let sourceAttributes = try? FileManager.default.attributesOfItem(atPath: inputURL.path)
+        let sourceByteCount = (sourceAttributes?[.size] as? NSNumber)?.int64Value ?? 0
+        let estimatedSegmentByteCount = sourceByteCount > 0
+            ? Double(sourceByteCount) * clampedSeconds / rawSeconds
+            : Double.greatestFiniteMagnitude
+
         let compatible = AVAssetExportSession.exportPresets(compatibleWith: asset)
         var rawPresets: [String] = []
-        if preserveAspectRatio {
-            // Zero-loss Passthrough preserves native 4K/1080p HEVC sharpness when within the 24.8 MB limit.
+        if preserveAspectRatio && estimatedSegmentByteCount <= Double(maxBytes) {
+            // Remux only when the selected range should fit. Oversized sources skip this
+            // full-file pass and go straight to a bounded transcode preset.
             rawPresets.append(AVAssetExportPresetPassthrough)
         }
         rawPresets.append(contentsOf: [
@@ -405,12 +413,10 @@ public enum CameraMediaProcessor {
             AVAssetExportPresetHighestQuality,
             AVAssetExportPreset1920x1080,
             AVAssetExportPreset1280x720,
-            AVAssetExportPresetMediumQuality,
-            AVAssetExportPresetLowQuality
+            AVAssetExportPresetMediumQuality
         ])
         let candidatePresets = rawPresets.filter { compatible.contains($0) }
 
-        let maxBytes = 24_800_000
         for preset in candidatePresets {
             let outURL = FileManager.default.temporaryDirectory.appendingPathComponent("ustwo_vid_\(UUID().uuidString).mp4")
             try? FileManager.default.removeItem(at: outURL)
@@ -428,18 +434,23 @@ public enum CameraMediaProcessor {
                 }
             }
 
-            if exporter.status == .completed,
-               let mp4Data = try? Data(contentsOf: outURL),
-               !mp4Data.isEmpty,
-               mp4Data.count <= maxBytes {
-                let thumbData = extractVideoThumbnailData(from: outURL, maxDimension: 1440, preserveAspectRatio: preserveAspectRatio) ?? Data()
-                let actualDuration = await videoDurationSeconds(inputURL: outURL) ?? clampedSeconds
+            let outputAttributes = try? FileManager.default.attributesOfItem(atPath: outURL.path)
+            let outputByteCount = (outputAttributes?[.size] as? NSNumber)?.int64Value ?? 0
+            guard exporter.status == .completed,
+                  outputByteCount > 0,
+                  outputByteCount <= Int64(maxBytes),
+                  let mp4Data = try? Data(contentsOf: outURL),
+                  !mp4Data.isEmpty else {
                 try? FileManager.default.removeItem(at: outURL)
-                guard actualDuration.isFinite, actualDuration > 0,
-                      actualDuration <= effectiveMaxDuration + 0.25 else { continue }
-                return ProcessedVideo(mp4Data: mp4Data, thumbnailJpegData: thumbData, durationSeconds: actualDuration)
+                continue
             }
+
+            let thumbData = extractVideoThumbnailData(from: outURL, maxDimension: 1440, preserveAspectRatio: preserveAspectRatio) ?? Data()
+            let actualDuration = await videoDurationSeconds(inputURL: outURL) ?? clampedSeconds
             try? FileManager.default.removeItem(at: outURL)
+            guard actualDuration.isFinite, actualDuration > 0,
+                  actualDuration <= effectiveMaxDuration + 0.25 else { continue }
+            return ProcessedVideo(mp4Data: mp4Data, thumbnailJpegData: thumbData, durationSeconds: actualDuration)
         }
         return nil
     }

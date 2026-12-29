@@ -1478,21 +1478,17 @@ struct DrawAndGuessGameView: View {
                         HStack(spacing: 10) {
                             TextField("Nhập từ bạn đoán…", text: $guessInput)
                                 .font(.body)
-                                .padding(.horizontal, 14)
-                                .padding(.vertical, 10)
-                                .background(UsTwoPaperPalette.surface)
-                                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(UsTwoPaperPalette.divider, lineWidth: 1))
+                                .usTwoInputField()
                                 .submitLabel(.send)
                                 .onSubmit { Task { await checkGuess() } }
 
                             Button("Đoán") { Task { await checkGuess() } }
                                 .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(.white)
+                                .foregroundStyle(UsTwoTheme.onAccent)
                                 .padding(.horizontal, 18)
-                                .frame(minHeight: UsTwoTheme.minTouchSize)
-                                .background(UsTwoPaperPalette.wine)
-                                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                .frame(minHeight: 48)
+                                .background(UsTwoPaperPalette.wine, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                .buttonStyle(UsTwoTactileButtonStyle())
                         }
                         .padding(.horizontal, 16)
                     }
@@ -1539,16 +1535,23 @@ struct DrawAndGuessGameView: View {
         .usTwoKeyboardDismissToolbar(label: "Ẩn")
         .sheet(isPresented: $showCustomWordSheet) {
             NavigationStack {
-                Form {
-                    Section("Nhập từ bí mật cho \(env.partnerDisplayLabel) đoán") {
-                        TextField("VD: Quán quen Hồ Tây", text: $customWordDraft)
-                    }
+                VStack(alignment: .leading, spacing: 14) {
+                    Text("Nhập từ bí mật cho \(env.partnerDisplayLabel) đoán")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(UsTwoPaperPalette.ink)
+                    TextField("VD: Quán quen Hồ Tây", text: $customWordDraft)
+                        .font(.body)
+                        .usTwoInputField()
+                    Spacer(minLength: 0)
                 }
+                .padding(20)
                 .navigationTitle("Từ bí mật riêng")
                 .navigationBarTitleDisplayMode(.inline)
+                .usTwoKeyboardDismissToolbar(label: "Ẩn")
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
                         Button("Hủy") { showCustomWordSheet = false }
+                            .foregroundStyle(UsTwoPaperPalette.wine)
                     }
                     ToolbarItem(placement: .confirmationAction) {
                         Button("Chọn từ này") {
@@ -1557,11 +1560,15 @@ struct DrawAndGuessGameView: View {
                             showCustomWordSheet = false
                             Task { await setCustomWord(trimmed) }
                         }
+                        .fontWeight(.semibold)
+                        .foregroundStyle(UsTwoPaperPalette.wine)
                         .disabled(customWordDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     }
                 }
+                .usTwoModalChrome()
             }
-            .presentationDetents([.height(220)])
+            .presentationDetents([.height(240)])
+            .presentationDragIndicator(.visible)
         }
         .task {
             await syncFromServer(isInitial: true)
@@ -1913,21 +1920,13 @@ struct KnowEachOtherGameView: View {
                         .usTwoCard(cornerRadius: 14)
 
                         HStack(spacing: 10) {
-                            Button {
+                            UsTwoSecondaryButton("Nói tiếp trong Chat", systemImage: "bubble.left.and.bubble.right", minHeight: 50) {
                                 GameLiveSyncHelper.openTopicInChat(
                                     env: env,
                                     topicKey: "know-\(round)",
                                     summary: "Ai hiểu ai hơn: \"\(currentPrompt)\""
                                 )
-                            } label: {
-                                Label("Nói tiếp trong Chat", systemImage: "bubble.left.and.bubble.right")
-                                    .font(.subheadline.weight(.semibold))
-                                    .foregroundStyle(UsTwoPaperPalette.wine)
-                                    .frame(maxWidth: .infinity, minHeight: 46)
-                                    .background(UsTwoPaperPalette.wineSoft)
-                                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                             }
-                            .buttonStyle(.plain)
 
                             UsTwoPrimaryButton("Câu tiếp theo") {
                                 nextQuestion()
@@ -1946,8 +1945,8 @@ struct KnowEachOtherGameView: View {
                     } else {
                         TextField("Nhập câu trả lời của bạn…", text: $guess, axis: .vertical)
                             .font(.body)
-                            .padding(.vertical, 8)
-                        Divider().overlay(UsTwoPaperPalette.divider)
+                            .lineLimit(2...5)
+                            .usTwoInputField(minHeight: 72)
 
                         UsTwoPrimaryButton("Gửi câu trả lời", isLoading: isSubmitting) {
                             Task { await submitGuess() }

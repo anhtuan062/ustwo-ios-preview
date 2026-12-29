@@ -60,25 +60,40 @@ struct UnifiedUsTwoWidgetView: View {
     @ViewBuilder private func layout(_ item: WidgetPresentation, image: UIImage?, gallery: Bool = false) -> some View {
         if family == .systemMedium {
             medium(item, image: image, gallery: gallery)
-        } else if let image, item.momentID != nil {
-            poster(item, image: image, small: true)
-                .overlay(alignment: .topTrailing) { refresh(onPhoto: true).padding(3) }
         } else {
-            VStack(alignment: .leading, spacing: 0) {
-                HStack(spacing: 2) {
-                    if let name = item.name { heading(name, size: 18) }
-                    Spacer(minLength: 0)
-                    if !gallery { refresh() }
-                }
-                if let location = item.location, item.momentID == nil {
-                    locationRow(location, detail: nil)
-                }
-                EmptyWidgetPhoto(message: placeholderTitle(item), isVideo: item.isVideo)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .overlay(alignment: .topLeading) { if item.momentID != nil { badges(item, onPhoto: false) } }
-            }
-            .padding(10)
+            small(item, image: image, gallery: gallery)
         }
+    }
+
+    private func small(_ item: WidgetPresentation, image: UIImage?, gallery: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 2) {
+                if let name = item.name { heading(name, size: 18) }
+                Spacer(minLength: 0)
+                if !gallery { refresh() }
+            }
+            if let location = item.location {
+                if item.hasMapLink {
+                    Link(destination: UsTwoDeepLink.map.url) { locationRow(location, detail: item.locationDetail) }
+                        .buttonStyle(.plain)
+                } else {
+                    locationRow(location, detail: item.locationDetail)
+                }
+            }
+            Group {
+                if let image, item.momentID != nil {
+                    poster(item, image: image, small: false)
+                        .overlay(alignment: .topTrailing) { refresh(onPhoto: true).padding(3) }
+                } else {
+                    EmptyWidgetPhoto(message: placeholderTitle(item), isVideo: item.isVideo)
+                        .overlay(alignment: .topLeading) {
+                            if item.momentID != nil { badges(item, onPhoto: false) }
+                        }
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .padding(10)
     }
 
     private func medium(_ item: WidgetPresentation, image: UIImage?, gallery: Bool) -> some View {

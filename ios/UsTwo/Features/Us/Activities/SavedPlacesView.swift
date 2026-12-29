@@ -711,33 +711,69 @@ private struct SavedPlaceEditorSheet: View {
                     .foregroundStyle(MapDesignTokens.text)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.bottom, 2)
+                Text(isEditing
+                     ? "Cập nhật vị trí và phạm vi nhận diện."
+                     : "Chọn một nơi quen thuộc để người ấy dễ nhận ra trên bản đồ.")
+                    .font(.system(size: 14.5))
+                    .foregroundStyle(MapDesignTokens.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, -10)
 
                 VStack(alignment: .leading, spacing: 8) {
                     Text("Tên địa điểm")
                         .font(.system(size: 16, weight: .semibold))
                         .foregroundStyle(MapDesignTokens.text)
                     TextField("Ví dụ: Nhà, Công ty, Trường học", text: $name)
-                        .font(.system(size: 17))
+                        .font(.body)
                         .textInputAutocapitalization(.words)
                         .autocorrectionDisabled(false)
                         .focused($focusedField, equals: .name)
-                        .padding(.horizontal, 15)
-                        .frame(minHeight: 53)
-                        .background(MapDesignTokens.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(MapDesignTokens.divider, lineWidth: 1))
+                        .usTwoInputField(isFocused: focusedField == .name, isError: nameLength > 80, minHeight: 50)
                         .accessibilityLabel("Tên địa điểm")
                     if nameLength > 80 {
                         validationText("Tên địa điểm không được vượt quá 80 ký tự.")
                     } else if name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && focusedField == nil && isEditing {
                         validationText("Bạn chưa nhập tên địa điểm.")
                     }
+                    Text("\(nameLength)/80 ký tự")
+                        .font(.system(size: 12.5, weight: .medium))
+                        .foregroundStyle(nameLength > 80 ? UsTwoTheme.statusDanger : MapDesignTokens.secondary)
+                        .frame(maxWidth: .infinity, alignment: .trailing)
                 }
+                .padding(14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(MapDesignTokens.primarySoft.opacity(0.36), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(MapDesignTokens.divider.opacity(0.8), lineWidth: 0.8))
 
-                if isEditing && !isChangingLocation {
-                    locationSummary
-                } else {
-                    searchSection
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(spacing: 8) {
+                        Image(systemName: isEditing && !isChangingLocation ? "mappin.and.ellipse" : "magnifyingglass")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(MapDesignTokens.primary)
+                        Text(isEditing && !isChangingLocation ? "Vị trí đã lưu" : "Chọn vị trí")
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(MapDesignTokens.text)
+                    }
+                    if isEditing && !isChangingLocation {
+                        locationSummary
+                    } else {
+                        searchSection
+                    }
                 }
+                .padding(14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(MapDesignTokens.primarySoft.opacity(0.36), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(MapDesignTokens.divider.opacity(0.8), lineWidth: 0.8))
+
+                HStack(spacing: 8) {
+                    Image(systemName: "map")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(MapDesignTokens.primary)
+                    Text("Ghim vị trí chính xác")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(MapDesignTokens.text)
+                }
+                .padding(.horizontal, 2)
 
                 SavedPlaceRadiusMap(
                     coordinate: coordinate,
@@ -765,6 +801,9 @@ private struct SavedPlaceEditorSheet: View {
                     .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                     .accessibilityLabel("Bản đồ xem trước và vòng bán kính nhận diện")
                     .accessibilityHint("Chạm vào bản đồ để chọn vị trí")
+                    .padding(7)
+                    .background(MapDesignTokens.primarySoft.opacity(0.36), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(MapDesignTokens.divider.opacity(0.8), lineWidth: 0.8))
 
                 if let coordinate {
                     VStack(alignment: .leading, spacing: 3) {
@@ -781,6 +820,10 @@ private struct SavedPlaceEditorSheet: View {
                     }
                     .accessibilityElement(children: .combine)
                     .onAppear { resolveSelectedAddress(for: coordinate) }
+                    .padding(13)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(MapDesignTokens.surface, in: RoundedRectangle(cornerRadius: 15, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 15, style: .continuous).stroke(MapDesignTokens.divider, lineWidth: 0.8))
                 } else {
                     Text("Tìm địa chỉ hoặc dùng vị trí hiện tại để chọn địa điểm.")
                         .font(.system(size: 13.5))
@@ -789,11 +832,17 @@ private struct SavedPlaceEditorSheet: View {
                 }
 
                 radiusControl
+                    .padding(14)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(MapDesignTokens.primarySoft.opacity(0.36), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(MapDesignTokens.divider.opacity(0.8), lineWidth: 0.8))
                 Text("Khi bạn ở trong phạm vi này, người ấy có thể thấy tên địa điểm trên bản đồ.")
                     .font(.system(size: 13.5))
                     .foregroundStyle(MapDesignTokens.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, -8)
+                    .padding(12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(MapDesignTokens.surface, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
 
                 if let saveError { validationText(saveError) }
                 if let locationError { validationText(locationError) }
@@ -811,18 +860,22 @@ private struct SavedPlaceEditorSheet: View {
                     Button { showDeleteConfirmation = true } label: {
                         HStack(spacing: 7) {
                             if isDeletingExisting {
-                                ProgressView().tint(.red)
+                                ProgressView().tint(UsTwoTheme.statusDanger)
                             } else {
                                 Image(systemName: "trash")
-                                    .font(.system(size: 16, weight: .semibold))
+                                    .font(.subheadline.weight(.semibold))
                             }
                             Text(isDeletingExisting ? "Đang xóa…" : "Xóa")
-                                .font(.system(size: 16, weight: .semibold))
+                                .font(.subheadline.weight(.semibold))
                         }
-                        .foregroundStyle(.red)
-                        .frame(minWidth: 82, minHeight: 54)
-                        .padding(.horizontal, 9)
-                        .background(Color.red.opacity(0.09), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                        .foregroundStyle(UsTwoTheme.statusDanger)
+                        .frame(minWidth: 86, minHeight: 50)
+                        .padding(.horizontal, 10)
+                        .background(UsTwoTheme.statusDanger.opacity(0.09), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .stroke(UsTwoTheme.statusDanger.opacity(0.28), lineWidth: 1)
+                        }
                     }
                     .buttonStyle(UsTwoTactileButtonStyle())
                     .disabled(isDeletingExisting || isSaving)
@@ -831,13 +884,13 @@ private struct SavedPlaceEditorSheet: View {
 
                 Button { Task { await saveDraft() } } label: {
                     HStack(spacing: 9) {
-                        if isSaving { ProgressView().tint(.white) }
+                        if isSaving { ProgressView().tint(UsTwoTheme.onAccent) }
                         Text(isSaving ? "Đang lưu…" : (isEditing ? "Lưu thay đổi" : "Lưu địa điểm"))
-                            .font(.system(size: 17, weight: .semibold))
+                            .font(.body.weight(.semibold))
                     }
-                    .foregroundStyle(.white)
-                    .frame(maxWidth: .infinity, minHeight: 54)
-                    .background(canSave ? MapDesignTokens.primary : MapDesignTokens.primary.opacity(0.48), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .foregroundStyle(UsTwoTheme.onAccent)
+                    .frame(maxWidth: .infinity, minHeight: 50)
+                    .background(canSave ? MapDesignTokens.primary : MapDesignTokens.primary.opacity(0.45), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                 }
                 .buttonStyle(UsTwoTactileButtonStyle())
                 .disabled(!canSave)
@@ -847,9 +900,10 @@ private struct SavedPlaceEditorSheet: View {
             .padding(.top, 10)
             .padding(.bottom, 8)
             .background(MapDesignTokens.surface)
+            .overlay(alignment: .top) { Divider().overlay(MapDesignTokens.divider) }
         }
         .background(SheetDismissAttemptProbe(isDirty: isDirty) { showDiscardPrompt = true }.frame(width: 0, height: 0))
-        .alert("Bỏ thay đổi?", isPresented: $showDiscardPrompt) {
+        .confirmationDialog("Bỏ thay đổi?", isPresented: $showDiscardPrompt, titleVisibility: .visible) {
             Button("Tiếp tục chỉnh sửa", role: .cancel) { }
             Button("Bỏ thay đổi", role: .destructive) { dismiss() }
         } message: {
@@ -1268,7 +1322,7 @@ private struct SavedPlaceEditorSheet: View {
     private func validationText(_ text: String) -> some View {
         Text(text)
             .font(.system(size: 13.5))
-            .foregroundStyle(Color.red)
+            .foregroundStyle(UsTwoTheme.statusDanger)
             .fixedSize(horizontal: false, vertical: true)
             .accessibilityLabel(text)
     }

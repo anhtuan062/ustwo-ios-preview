@@ -44,11 +44,6 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
 
     private func mapError(_ error: Error) -> BackendError {
         let desc = error.localizedDescription
-        let normalizedDescription = desc.lowercased()
-        if normalizedDescription.contains("onboarding_snapshot")
-            && (normalizedDescription.contains("pgrst202") || normalizedDescription.contains("could not find the function") || normalizedDescription.contains("schema cache")) {
-            return .serverError("Supabase chưa nhận diện RPC đăng nhập onboarding. Hãy áp dụng migration 20261229000004_private_auth_onboarding.sql và nạp lại schema PostgREST rồi thử lại.")
-        }
         if desc.contains("ACTIVE_DEVICE_SESSION_REQUIRED") || desc.contains("device_session") {
             return .deviceRevoked
         }
@@ -116,16 +111,23 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
     public func listCompanionGrants() async throws -> [CompanionGrantDTO] {
         struct Row: Decodable {
             let id: UUID; let companion_type: String; let device_label: String
-            let is_active: Bool; let last_used_at: Date?; let expires_at: Date
+            let is_active: Bool; let allow_extras: Bool; let last_used_at: Date?; let expires_at: Date
         }
         let supa = try client()
         let rows: [Row] = try await supa.rpc("list_companion_grants").execute().value
         return rows.map {
             CompanionGrantDTO(
                 id: $0.id, companionType: $0.companion_type, deviceLabel: $0.device_label,
-                isActive: $0.is_active, lastUsedAt: $0.last_used_at, expiresAt: $0.expires_at
+                isActive: $0.is_active, allowExtras: $0.allow_extras,
+                lastUsedAt: $0.last_used_at, expiresAt: $0.expires_at
             )
         }
+    }
+
+    public func setCompanionGrantExtras(grantId: UUID, allowed: Bool) async throws {
+        struct Params: Encodable { let p_grant_id: UUID; let p_allow_extras: Bool }
+        let supa = try client()
+        try await supa.rpc("set_widget_grant_extras", params: Params(p_grant_id: grantId, p_allow_extras: allowed)).execute()
     }
 
     public func revokeCompanionGrant(grantId: UUID) async throws {
@@ -789,9 +791,18 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
                 p_byte_size: Int64(data.count), p_duration_seconds: durationSeconds, p_is_one_time: isOneTime, p_unlock_at: unlockAt
             )).execute().value
 
-            try await supa.storage.from("ustwo-media").upload(res.storage_path, data: data, options: FileOptions(contentType: mimeType, upsert: false))
             if let thumbPath = res.thumbnail_path, let thumb = thumbnailData {
-                try await supa.storage.from("ustwo-media").upload(thumbPath, data: thumb, options: FileOptions(contentType: "image/jpeg", upsert: false))
+                async let originalUpload = supa.storage.from("ustwo-media").upload(
+                    res.storage_path, data: data, options: FileOptions(contentType: mimeType, upsert: false)
+                )
+                async let thumbnailUpload = supa.storage.from("ustwo-media").upload(
+                    thumbPath, data: thumb, options: FileOptions(contentType: "image/jpeg", upsert: false)
+                )
+                _ = try await (originalUpload, thumbnailUpload)
+            } else {
+                try await supa.storage.from("ustwo-media").upload(
+                    res.storage_path, data: data, options: FileOptions(contentType: mimeType, upsert: false)
+                )
             }
             return res.media_id
         } catch {
@@ -859,12 +870,19 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
               let thumbnailPath = state.thumbnail_path, !thumbnailPath.isEmpty else {
             throw BackendError.forbidden("Reservation ảnh/video không còn khả dụng.")
         }
-        if !state.original_exists {
+        if !state.original_exists && !state.thumbnail_exists {
+            async let originalUpload = supa.storage.from("ustwo-media").upload(
+                state.storage_path, data: data, options: FileOptions(contentType: mimeType, upsert: false)
+            )
+            async let thumbnailUpload = supa.storage.from("ustwo-media").upload(
+                thumbnailPath, data: thumbnailData, options: FileOptions(contentType: "image/jpeg", upsert: false)
+            )
+            _ = try await (originalUpload, thumbnailUpload)
+        } else if !state.original_exists {
             try await supa.storage.from("ustwo-media").upload(
                 state.storage_path, data: data, options: FileOptions(contentType: mimeType, upsert: false)
             )
-        }
-        if !state.thumbnail_exists {
+        } else if !state.thumbnail_exists {
             try await supa.storage.from("ustwo-media").upload(
                 thumbnailPath, data: thumbnailData, options: FileOptions(contentType: "image/jpeg", upsert: false)
             )
@@ -1375,6 +1393,17 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
         try await supa.rpc("mark_read", params: ["p_message_id": messageId.uuidString]).execute()
     }
 
+    public func fetchUnreadChatCount(coupleId: UUID) async throws -> Int {
+        let supa = try client()
+        return try await supa.rpc("count_unread_chat_messages", params: ["p_couple_id": coupleId.uuidString]).execute().value
+    }
+
+    public func markChatRead(coupleId: UUID, throughSeq: Int64) async throws -> Int {
+        struct Params: Encodable { let p_couple_id: UUID; let p_through_seq: Int64 }
+        let supa = try client()
+        return try await supa.rpc("mark_chat_read", params: Params(p_couple_id: coupleId, p_through_seq: throughSeq)).execute().value
+    }
+
     public func togglePinMessage(messageId: UUID, isPinned: Bool) async throws {
         struct Params: Encodable { let p_message_id: UUID; let p_is_pinned: Bool }
         let supa = try client()
@@ -1828,22 +1857,47 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
         }
     }
 
+    private struct AnniversaryMediaAttachmentRPCParams: Encodable {
+        let p_couple_id: UUID
+        let p_calendar_event_id: UUID?
+        let p_counter_day: Int?
+        let p_media_id: UUID
+
+        private enum CodingKeys: String, CodingKey {
+            case p_couple_id, p_calendar_event_id, p_counter_day, p_media_id
+        }
+
+        func encode(to encoder: Encoder) throws {
+            var container = encoder.container(keyedBy: CodingKeys.self)
+            try container.encode(p_couple_id, forKey: .p_couple_id)
+            if let p_calendar_event_id {
+                try container.encode(p_calendar_event_id, forKey: .p_calendar_event_id)
+            } else {
+                try container.encodeNil(forKey: .p_calendar_event_id)
+            }
+            if let p_counter_day {
+                try container.encode(p_counter_day, forKey: .p_counter_day)
+            } else {
+                try container.encodeNil(forKey: .p_counter_day)
+            }
+            try container.encode(p_media_id, forKey: .p_media_id)
+        }
+    }
+
     public func addAnniversaryMediaAttachment(coupleId: UUID, eventId: UUID?, counterDay: Int?, mediaId: UUID) async throws {
-        struct Params: Encodable { let p_couple_id: UUID; let p_calendar_event_id: UUID?; let p_counter_day: Int?; let p_media_id: UUID }
         struct Response: Decodable { let attachment_id: UUID; let position: Int }
         guard (eventId != nil) != (counterDay != nil) else { throw BackendError.forbidden("Không xác định được ngày kỷ niệm cần lưu.") }
         let supa = try client()
-        let _: Response = try await supa.rpc("add_anniversary_media_attachment", params: Params(
+        let _: Response = try await supa.rpc("add_anniversary_media_attachment", params: AnniversaryMediaAttachmentRPCParams(
             p_couple_id: coupleId, p_calendar_event_id: eventId, p_counter_day: counterDay, p_media_id: mediaId
         )).execute().value
     }
 
     public func removeAnniversaryMediaAttachment(coupleId: UUID, eventId: UUID?, counterDay: Int?, mediaId: UUID) async throws {
-        struct Params: Encodable { let p_couple_id: UUID; let p_calendar_event_id: UUID?; let p_counter_day: Int?; let p_media_id: UUID }
         struct Response: Decodable { let deleted: Bool }
         guard (eventId != nil) != (counterDay != nil) else { throw BackendError.forbidden("Không xác định được ngày kỷ niệm cần sửa.") }
         let supa = try client()
-        let response: Response = try await supa.rpc("remove_anniversary_media_attachment", params: Params(
+        let response: Response = try await supa.rpc("remove_anniversary_media_attachment", params: AnniversaryMediaAttachmentRPCParams(
             p_couple_id: coupleId, p_calendar_event_id: eventId, p_counter_day: counterDay, p_media_id: mediaId
         )).execute().value
         guard response.deleted else { throw BackendError.forbidden("Ảnh hoặc video đã được gỡ trước đó.") }

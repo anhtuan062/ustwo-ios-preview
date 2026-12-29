@@ -124,6 +124,7 @@ public final class AppEnvironment {
     private var onboardingRefresh = false
     private var initializedPair: String?
     private var deepLinkRevision = UUID()
+    @ObservationIgnored private var chatReadRevision: UInt64 = 0
     @ObservationIgnored private var lastAutomaticWidgetReload: Date?
 
     // Canonical P0 Data
@@ -154,6 +155,7 @@ public final class AppEnvironment {
     public var pendingIncomingPartnerCountBanner: Int = 0
 
     public var messages: [ChatMessageItem] = []
+    public var unreadChatCount: Int = 0
     public var replyingToMessage: ChatMessageItem?
     public var focusedMomentId: UUID?
     public var focusedMessageId: UUID?
@@ -649,6 +651,8 @@ public final class AppEnvironment {
         seenMomentIds = []
         momentReactions = [:]
         messages = []
+        unreadChatCount = 0
+        chatReadRevision &+= 1
         savedPlaces = []
         calendarEventsSnapshot = nil
         activitySnapshotCoupleId = nil
@@ -722,6 +726,8 @@ public final class AppEnvironment {
         draftRepliesByMomentId = [:]
         pendingIncomingPartnerCountBanner = 0
         messages = []
+        unreadChatCount = 0
+        chatReadRevision &+= 1
         savedPlaces = []
         savedPlacesSnapshotCoupleId = nil
         savedPlacesSnapshotOwnerId = nil
@@ -859,6 +865,10 @@ public final class AppEnvironment {
     }
 
     private func bootstrapActiveCouple(_ summary: CoupleSummary) async {
+        if couple?.id != summary.id || couple?.pairVersion != summary.pairVersion {
+            unreadChatCount = 0
+            chatReadRevision &+= 1
+        }
         if let user = activeUserId { notificationService.configureCalendar(user: user, couple: summary.id, version: summary.pairVersion) }
         notificationService.reregisterCachedPushTokenIfNeeded()
         hasMoreOwnMoments = true
@@ -927,6 +937,7 @@ public final class AppEnvironment {
 
     public func refreshDelta() async {
         guard authRoute == .ready, appLock.isUnlocked, let couple else { return }
+        let readRevisionAtStart = chatReadRevision
         let savedPlacesOwnerId = activeUserId
         if savedPlacesSnapshotCoupleId != couple.id || savedPlacesSnapshotOwnerId != savedPlacesOwnerId {
             savedPlaces = []
@@ -943,6 +954,7 @@ public final class AppEnvironment {
             async let newMoments = gateway.fetchMoments(coupleId: couple.id, limit: 60)
             async let partnerPage = gateway.fetchPartnerMomentsPage(coupleId: couple.id, beforeCreatedAt: nil, beforeId: nil, limit: 30)
             async let newMessages = gateway.fetchMessages(coupleId: couple.id, afterSeq: 0, limit: 150)
+            async let unreadChatCountResult = gateway.fetchUnreadChatCount(coupleId: couple.id)
             async let oStatus = gateway.fetchOwnStatus(coupleId: couple.id)
             async let pStatus = gateway.fetchPartnerStatus(coupleId: couple.id)
             async let mReactions = gateway.fetchMomentReactions(coupleId: couple.id)
@@ -953,6 +965,7 @@ public final class AppEnvironment {
             let fetchedMoments = try await newMoments
             let fetchedPartnerPage = try await partnerPage
             let fetchedMessages = try await newMessages
+            let fetchedUnreadChatCount = try? await unreadChatCountResult
             let ownStatusResult = try? await oStatus
             let fetchedStatus = try await pStatus
             let fetchedMomentReactions = (try? await mReactions) ?? [:]
@@ -995,6 +1008,11 @@ public final class AppEnvironment {
 
             mergePartnerMomentsPage(fetchedPartnerPage, isRefreshHead: true)
             mergeMessages(fetchedMessages)
+            if let fetchedUnreadChatCount, self.couple?.id == couple.id,
+               self.activeUserId == savedPlacesOwnerId,
+               self.chatReadRevision == readRevisionAtStart {
+                unreadChatCount = max(0, fetchedUnreadChatCount)
+            }
             // Reflect both set AND cleared own status accurately
             if let ownOpt = ownStatusResult {
                 self.ownStatus = ownOpt
@@ -1501,6 +1519,14 @@ public final class AppEnvironment {
             if $0.createdAt != $1.createdAt { return $0.createdAt < $1.createdAt }
             return $0.clientMessageId < $1.clientMessageId
         }
+    }
+
+    public func markVisibleChatRead(coupleId: UUID, userId: UUID, throughSeq: Int64) async throws -> Int? {
+        let remaining = try await gateway.markChatRead(coupleId: coupleId, throughSeq: throughSeq)
+        guard self.couple?.id == coupleId, activeUserId == userId else { return nil }
+        chatReadRevision &+= 1
+        unreadChatCount = max(0, remaining)
+        return unreadChatCount
     }
 
     /// WidgetKit reads authorized data through HTTPS. Clear any snapshot from an earlier release.

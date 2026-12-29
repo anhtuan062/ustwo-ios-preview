@@ -209,6 +209,8 @@ private struct PinPhotoThumbnail: View {
     @Environment(AppEnvironment.self) private var env
     let photo: PinDraftPhoto
     var size: CGFloat = 64
+    var width: CGFloat? = nil
+    var height: CGFloat? = nil
     @State private var remoteData: Data?
     @State private var remoteMediaID: UUID?
     @State private var loadFailed = false
@@ -234,7 +236,7 @@ private struct PinPhotoThumbnail: View {
             } else {
                 ZStack {
                     UsTwoPaperPalette.wineSoft
-                    if photo.state == .loading || photo.state == .processing || photo.state == .uploading
+                    if photo.state == .waiting || photo.state == .loading || photo.state == .processing || photo.state == .uploading
                         || (photo.mediaId != nil && !loadFailed) {
                         ProgressView().tint(UsTwoPaperPalette.wine)
                     } else {
@@ -244,7 +246,7 @@ private struct PinPhotoThumbnail: View {
                 }
             }
         }
-        .frame(width: size, height: size)
+        .frame(width: width ?? size, height: height ?? size)
         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         .accessibilityLabel(photo.state == .failed ? "Mục media lỗi, cần thử lại" : (photo.mediaKind == "video" ? "Video kỷ niệm" : "Ảnh kỷ niệm"))
         .task(id: photo.mediaId) {
@@ -311,10 +313,13 @@ private struct MemoryPinSaveProgressSheet: View {
                     if isWorking && !isCommitting {
                         Button("Dừng và sửa") { stopRequested = true }.foregroundStyle(UsTwoPaperPalette.wine)
                     } else {
-                        Button("Đóng") { dismiss() }.disabled(isWorking)
+                        Button("Đóng") { dismiss() }
+                            .foregroundStyle(UsTwoPaperPalette.wine)
+                            .disabled(isWorking)
                     }
                 }
             }
+            .usTwoModalChrome()
             .interactiveDismissDisabled(isWorking)
             .onChange(of: draft.pin) { _, _ in persistCheckpoint() }
             .onChange(of: draft.selectedMediaIds) { _, _ in persistCheckpoint() }
@@ -714,12 +719,20 @@ private struct MemoryPinSaveProgressSheet: View {
 }
 
 private struct PinPrimaryButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.headline)
-            .foregroundStyle(.white)
-            .frame(maxWidth: .infinity, minHeight: 52)
-            .background(UsTwoPaperPalette.wine.opacity(configuration.isPressed ? 0.84 : 1), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .font(.body.weight(.semibold))
+            .foregroundStyle(UsTwoTheme.onAccent)
+            .frame(maxWidth: .infinity, minHeight: 50)
+            .background(
+                configuration.isPressed ? UsTwoPaperPalette.winePressed : UsTwoPaperPalette.wine,
+                in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+            )
+            .opacity(isEnabled ? 1.0 : 0.45)
+            .animation(reduceMotion ? nil : UsTwoTheme.quickAnimation, value: configuration.isPressed)
     }
 }
 
@@ -739,6 +752,7 @@ private struct MemoryPinSelectPhotosSheet: View {
     @State private var loadError: String?
     @State private var nextCursorMoment: MomentItem?
     @State private var checkpointPhotos: [PinDraftPhoto]
+    @State private var previewLoadTask: Task<Void, Never>?
     private let originalPhotoIDs: Set<UUID>
     private let columns = Array(repeating: GridItem(.flexible(), spacing: 5), count: 3)
 
@@ -765,11 +779,13 @@ private struct MemoryPinSelectPhotosSheet: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                Picker("Nguồn media", selection: $source) {
-                    Text("Album chung").tag("shared")
-                    Text("iPhone").tag("iphone")
-                }
-                .pickerStyle(.segmented)
+                UsTwoSegmentedControl(
+                    selection: $source,
+                    options: [
+                        UsTwoSegmentedOption("shared", title: "Album chung"),
+                        UsTwoSegmentedOption("iphone", title: "iPhone")
+                    ]
+                )
                 .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 10)
 
                 if source == "shared" {
@@ -789,6 +805,8 @@ private struct MemoryPinSelectPhotosSheet: View {
                             VStack(spacing: 8) {
                                 Text(loadError).font(.caption).foregroundStyle(UsTwoTheme.statusDanger)
                                 Button("Thử tải lại") { Task { await loadMoreAlbum(force: true) } }
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(UsTwoPaperPalette.wine)
                             }.padding()
                         }
                         if albumItems.isEmpty && !isLoadingMore {
@@ -799,7 +817,7 @@ private struct MemoryPinSelectPhotosSheet: View {
                     }
                 } else {
                     VStack(spacing: 12) {
-                        PhotosPicker(selection: $systemSelection, maxSelectionCount: max(1, room + pendingReselectCount), matching: .any(of: [.images, .videos])) {
+                        PhotosPicker(selection: $systemSelection, maxSelectionCount: max(1, room + pendingReselectCount), matching: .any(of: [.images, .videos]), preferredItemEncoding: .current) {
                             Label("Chọn ảnh hoặc video từ iPhone", systemImage: "photo.badge.plus")
                                 .font(.headline).foregroundStyle(UsTwoPaperPalette.wine)
                                 .frame(maxWidth: .infinity, minHeight: 54)
@@ -816,6 +834,7 @@ private struct MemoryPinSelectPhotosSheet: View {
                             Text("Ảnh và video được thêm theo đúng thứ tự bạn chọn. iCloud có thể cần tải tệp trước khi lưu. Video dài hơn sẽ được cắt còn 15 giây đầu.")
                                 .font(.caption).foregroundStyle(UsTwoPaperPalette.secondary)
                         }
+                        selectedPreviewStrip
                         Spacer()
                     }.padding(18)
                 }
@@ -832,9 +851,9 @@ private struct MemoryPinSelectPhotosSheet: View {
                         .disabled(newlySelectedCount == 0)
                 }
                 .padding(.horizontal, 16).padding(.vertical, 12)
-                .background(UsTwoPaperPalette.background.shadow(color: .black.opacity(0.06), radius: 8, y: -3))
+                .background(UsTwoPaperPalette.background)
+                .overlay(alignment: .top) { Divider().overlay(UsTwoPaperPalette.divider) }
             }
-            .background(UsTwoPaperPalette.background)
             .navigationTitle("Thêm ảnh hoặc video")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -842,9 +861,11 @@ private struct MemoryPinSelectPhotosSheet: View {
                     Button("Hủy") { draft.photos = checkpointPhotos; onCancel() }.foregroundStyle(UsTwoPaperPalette.wine)
                 }
             }
+            .usTwoModalChrome()
             .onChange(of: systemSelection) { _, selected in
                 guard !selected.isEmpty else { return }
                 var seenIdentifiers = Set(draft.photos.compactMap(\.localIdentifier))
+                var previewRequests: [(UUID, PhotosPickerItem)] = []
                 for item in selected {
                     if let identifier = item.itemIdentifier {
                         if let existingIndex = draft.photos.firstIndex(where: { $0.localIdentifier == identifier }) {
@@ -855,18 +876,92 @@ private struct MemoryPinSelectPhotosSheet: View {
                                 draft.photos[existingIndex].localIdentifier = identifier
                                 draft.photos[existingIndex].state = .waiting
                                 draft.photos[existingIndex].failure = nil
+                                previewRequests.append((draft.photos[existingIndex].id, item))
                             }
                             continue
                         }
                         guard seenIdentifiers.insert(identifier).inserted else { continue }
                     }
                     guard draft.photos.count < 10 else { break }
-                draft.photos.append(PinDraftPhoto(item: item))
+                    let photo = PinDraftPhoto(item: item)
+                    draft.photos.append(photo)
+                    previewRequests.append((photo.id, item))
                 }
                 systemSelection = []
+                guard !previewRequests.isEmpty else { return }
+                previewLoadTask?.cancel()
+                previewLoadTask = Task { @MainActor in
+                    for (photoId, item) in previewRequests {
+                        guard !Task.isCancelled else { break }
+                        await loadPreview(for: item, photoId: photoId)
+                    }
+                    if !Task.isCancelled { previewLoadTask = nil }
+                }
+            }
+            .onDisappear {
+                previewLoadTask?.cancel()
+                previewLoadTask = nil
             }
         }
         .preferredColorScheme(.light)
+    }
+
+    @MainActor
+    private func loadPreview(for item: PhotosPickerItem, photoId: UUID) async {
+        let previewData: Data?
+        let isVideo = item.supportedContentTypes.contains(where: { $0.conforms(to: .movie) })
+        if isVideo {
+            guard let picked = try? await item.loadTransferable(type: PinPickedVideoTransferable.self) else { return }
+            defer { try? FileManager.default.removeItem(at: picked.url) }
+            let videoURL = picked.url
+            previewData = await Task.detached(priority: .utility) {
+                let asset = AVURLAsset(url: videoURL)
+                let generator = AVAssetImageGenerator(asset: asset)
+                generator.appliesPreferredTrackTransform = true
+                generator.maximumSize = CGSize(width: 480, height: 480)
+                guard let image = try? generator.copyCGImage(
+                    at: CMTime(seconds: 0.1, preferredTimescale: 600),
+                    actualTime: nil
+                ) else { return nil }
+                return UIImage(cgImage: image).jpegData(compressionQuality: 0.74)
+            }.value
+        } else {
+            guard let raw = try? await item.loadTransferable(type: Data.self) else { return }
+            previewData = await Task.detached(priority: .utility) {
+                CameraMediaProcessor.sanitizeAndCompress(imageData: raw)?.thumbnailJpegData
+            }.value
+        }
+        guard !Task.isCancelled, let previewData,
+              let index = draft.photos.firstIndex(where: { $0.id == photoId }) else { return }
+        draft.photos[index].previewData = previewData
+    }
+
+    @ViewBuilder
+    private var selectedPreviewStrip: some View {
+        if !draft.photos.isEmpty {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Ảnh và video đã chọn · \(draft.photos.count)/10")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(UsTwoPaperPalette.secondary)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(Array(draft.photos.enumerated()), id: \.element.id) { index, photo in
+                            VStack(spacing: 4) {
+                                PinPhotoThumbnail(photo: photo, size: 76)
+                                    .overlay(RoundedRectangle(cornerRadius: 10).stroke(index == 0 ? UsTwoPaperPalette.wine : UsTwoPaperPalette.divider, lineWidth: 1.5))
+                                Text(photo.state == .failed ? "Cần chọn lại" : "\(index + 1)")
+                                    .font(.caption2.weight(.medium))
+                                    .foregroundStyle(photo.state == .failed ? UsTwoTheme.statusDanger : UsTwoPaperPalette.secondary)
+                            }
+                            .accessibilityElement(children: .combine)
+                            .accessibilityLabel("Mục \(index + 1), \(photo.mediaKind == "video" ? "video" : "ảnh")")
+                        }
+                    }
+                    .padding(.vertical, 2)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
     }
 
     @ViewBuilder
@@ -1007,23 +1102,19 @@ private struct MemoryPinManagePhotosSheet: View {
                     }
                     if showUndo, let removed {
                         HStack {
-                            Text("Đã gỡ ảnh khỏi bản nháp").font(.caption)
+                            Text("Đã gỡ ảnh khỏi bản nháp").font(.caption).foregroundStyle(UsTwoPaperPalette.ink)
                             Spacer()
                             Button("Hoàn tác") { draft.photos.insert(removed.0, at: min(removed.1, draft.photos.count)); showUndo = false; self.removed = nil }
-                        }.padding(12).background(UsTwoPaperPalette.controlSurface, in: RoundedRectangle(cornerRadius: 10))
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(UsTwoPaperPalette.wine)
+                        }.padding(12).background(UsTwoPaperPalette.controlSurface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                     }
-                    Button(action: onAdd) {
-                        Label(draft.photos.isEmpty ? "Thêm ảnh đầu tiên" : "Thêm ảnh", systemImage: "plus")
-                            .font(.headline).foregroundStyle(UsTwoPaperPalette.wine)
-                            .frame(maxWidth: .infinity, minHeight: 50)
-                            .overlay(RoundedRectangle(cornerRadius: 12).stroke(UsTwoPaperPalette.wine, lineWidth: 1))
-                    }
-                    .disabled(draft.photos.count >= 10)
+                    UsTwoSecondaryButton(draft.photos.isEmpty ? "Thêm ảnh đầu tiên" : "Thêm ảnh", systemImage: "plus", variant: .outlined, minHeight: 50, action: onAdd)
+                        .disabled(draft.photos.count >= 10)
                     if draft.photos.count >= 10 { Text("Đã đủ 10 ảnh.").font(.caption).foregroundStyle(UsTwoPaperPalette.secondary) }
                 }
                 .padding(16)
             }
-            .background(UsTwoPaperPalette.background)
             .navigationTitle("Quản lý media")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -1034,9 +1125,9 @@ private struct MemoryPinManagePhotosSheet: View {
                     Button("Xong", action: onSave).fontWeight(.semibold).foregroundStyle(UsTwoPaperPalette.wine)
                 }
             }
+            .usTwoModalChrome()
             .interactiveDismissDisabled(true)
         }
-        .preferredColorScheme(.light)
     }
 
     private func moveToCover(_ id: UUID) {
@@ -1304,6 +1395,7 @@ private struct MemoryPinPhotoViewer: View {
 struct MemoryPinDetailSheet: View {
     @Environment(AppEnvironment.self) private var env
     @Environment(\.dismiss) private var dismiss
+    @AppStorage("ustwo.map.preferredStyle") private var mapStylePreference = "standard"
     let pin: MemoryPinItem
     let initialPhotoData: Data?
     let availableMoments: [MomentItem]
@@ -1440,6 +1532,8 @@ struct MemoryPinDetailSheet: View {
         .navigationTitle(isEditing ? "Sửa địa điểm" : "Địa điểm kỷ niệm")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { detailToolbarContent }
+        .usTwoKeyboardDismissToolbar(label: "Ẩn")
+        .usTwoModalChrome()
         .confirmationDialog("Gỡ \(draft.pin.title) khỏi bản đồ?", isPresented: $showDeleteConfirm, titleVisibility: .visible) {
             Button("Gỡ địa điểm", role: .destructive) { Task { await deletePin() } }
             Button("Hủy", role: .cancel) {}
@@ -1491,11 +1585,13 @@ struct MemoryPinDetailSheet: View {
                 if let deleteError { Text(deleteError).font(.caption).foregroundStyle(UsTwoTheme.statusDanger) }
                 if !isEditing {
                     UsTwoPrimaryButton("Chỉ đường") { openInMaps() }
+                        .padding(.horizontal, 16)
                         .padding(.top, 4)
                 }
             }
             .padding(.bottom, 20)
         }
+        .scrollDismissesKeyboard(.interactively)
     }
 
     @ViewBuilder
@@ -1622,7 +1718,14 @@ struct MemoryPinDetailSheet: View {
         } label: {
             ZStack(alignment: .bottomLeading) {
                 if let data = displayedData ?? currentPhoto?.previewData ?? currentPhoto?.mediaId.flatMap({ env.mediaThumbnailCache[$0] ?? env.mediaCache[$0] }), let image = UIImage(data: data) {
-                    Image(uiImage: image).resizable().scaledToFill().frame(maxWidth: .infinity).frame(height: 268).clipped()
+                    GeometryReader { geometry in
+                        Image(uiImage: image)
+                            .resizable()
+                            .scaledToFill()
+                            .frame(width: geometry.size.width, height: geometry.size.height)
+                            .clipped()
+                    }
+                    .frame(height: 268)
                 } else {
                     RoundedRectangle(cornerRadius: 16).fill(UsTwoPaperPalette.controlSurface)
                         .frame(maxWidth: .infinity).frame(height: draft.photos.isEmpty ? 150 : 268)
@@ -1662,47 +1765,62 @@ struct MemoryPinDetailSheet: View {
             if let address = draft.pin.addressText, !address.isEmpty {
                 Label(address, systemImage: "mappin.and.ellipse").font(.subheadline).foregroundStyle(UsTwoPaperPalette.secondary)
             }
-            Map(initialPosition: .region(MKCoordinateRegion(
-                center: CLLocationCoordinate2D(latitude: draft.pin.latitude, longitude: draft.pin.longitude),
-                span: MKCoordinateSpan(latitudeDelta: 0.025, longitudeDelta: 0.025)
-            ))) {
-                Marker(draft.pin.title, coordinate: CLLocationCoordinate2D(latitude: draft.pin.latitude, longitude: draft.pin.longitude)).tint(UsTwoPaperPalette.wine)
-            }
-            .mapStyle(.standard(elevation: .flat)).frame(height: 160)
-                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            VietnamMemoryPinsWebMapView(
+                googleMapsApiKey: env.googleMapsApiKey,
+                pins: [VietnamMemoryPinsWebMapView.MemoryPinPayload(
+                    id: draft.pin.id,
+                    lat: draft.pin.latitude,
+                    lng: draft.pin.longitude,
+                    title: draft.pin.title,
+                    status: draft.pin.status,
+                    photoBase64: nil
+                )],
+                isSatellite: mapStylePreference == "satellite"
+            )
+            .frame(height: 160)
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
             Text(String(format: "%.5f, %.5f", draft.pin.latitude, draft.pin.longitude))
                 .font(.caption2.monospacedDigit()).foregroundStyle(UsTwoPaperPalette.secondary)
         }.padding(.horizontal, 16)
     }
 
     private var editorFields: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 16) {
             VStack(alignment: .leading, spacing: 6) {
-                Text("Tên địa điểm").font(.caption.weight(.semibold)).foregroundStyle(UsTwoPaperPalette.secondary)
-                TextField("Tên địa điểm", text: $draft.pin.title).font(.body).padding(12)
-                    .background(UsTwoPaperPalette.controlSurface, in: RoundedRectangle(cornerRadius: 12))
+                Text("Tên địa điểm").font(.subheadline.weight(.medium)).foregroundStyle(UsTwoPaperPalette.ink)
+                TextField("Tên địa điểm", text: $draft.pin.title)
+                    .font(.body)
+                    .usTwoInputField()
                 Text("\(draft.pin.title.trimmingCharacters(in: .whitespacesAndNewlines).count)/100")
                     .font(.caption2).foregroundStyle(UsTwoPaperPalette.secondary).frame(maxWidth: .infinity, alignment: .trailing)
             }
-            Picker("Trạng thái", selection: $draft.pin.status) {
-                Text("Đã đến").tag("visited")
-                Text("Muốn đi").tag("planned")
-            }.pickerStyle(.segmented)
-                .onChange(of: draft.pin.status) { old, new in
-                    if new == "planned" { savedVisitDate = draft.pin.visitedDate ?? savedVisitDate; draft.pin.visitedDate = nil }
-                    else if old == "planned" && draft.pin.visitedDate == nil { draft.pin.visitedDate = savedVisitDate ?? env.clock.now }
-                }
+            UsTwoSegmentedControl(
+                selection: $draft.pin.status,
+                options: [
+                    UsTwoSegmentedOption("visited", title: "Đã đến"),
+                    UsTwoSegmentedOption("planned", title: "Muốn đi")
+                ]
+            )
+            .onChange(of: draft.pin.status) { old, new in
+                if new == "planned" { savedVisitDate = draft.pin.visitedDate ?? savedVisitDate; draft.pin.visitedDate = nil }
+                else if old == "planned" && draft.pin.visitedDate == nil { draft.pin.visitedDate = savedVisitDate ?? env.clock.now }
+            }
             if draft.pin.status == "visited" {
                 DatePicker("Ngày đến", selection: Binding(get: { draft.pin.visitedDate ?? env.clock.now }, set: { draft.pin.visitedDate = $0 }), in: ...env.clock.now, displayedComponents: .date)
+                    .font(.body)
+                    .tint(UsTwoPaperPalette.wine)
+                    .usTwoInputField()
             }
             VStack(alignment: .leading, spacing: 6) {
-                Text("Ghi chú").font(.caption.weight(.semibold)).foregroundStyle(UsTwoPaperPalette.secondary)
+                Text("Ghi chú").font(.subheadline.weight(.medium)).foregroundStyle(UsTwoPaperPalette.ink)
                 TextField("Thêm vài dòng kỷ niệm", text: Binding(get: { draft.pin.note ?? "" }, set: { draft.pin.note = $0.isEmpty ? nil : String($0.prefix(500)) }), axis: .vertical)
-                    .lineLimit(3...6).padding(12).background(UsTwoPaperPalette.controlSurface, in: RoundedRectangle(cornerRadius: 12))
+                    .font(.body)
+                    .lineLimit(3...6)
+                    .usTwoInputField(minHeight: 88)
                 Text("Tối đa 500 ký tự").font(.caption2).foregroundStyle(UsTwoPaperPalette.secondary)
             }
             VStack(alignment: .leading, spacing: 8) {
-                Text("Vị trí").font(.caption.weight(.semibold)).foregroundStyle(UsTwoPaperPalette.secondary)
+                Text("Vị trí").font(.subheadline.weight(.medium)).foregroundStyle(UsTwoPaperPalette.ink)
                 HStack(spacing: 8) {
                     TextField(draft.pin.addressText ?? "Tìm địa chỉ", text: $locationQuery)
                         .textInputAutocapitalization(.words).autocorrectionDisabled()
@@ -1861,7 +1979,9 @@ struct MemoryPinDetailSheet: View {
         let lat = draft.pin.latitude, lng = draft.pin.longitude
         if let appURL = URL(string: "comgooglemaps://?daddr=\(lat),\(lng)&directionsmode=driving"), UIApplication.shared.canOpenURL(appURL) {
             UIApplication.shared.open(appURL)
-        } else if let url = URL(string: "https://maps.apple.com/?daddr=\(lat),\(lng)") { UIApplication.shared.open(url) }
+        } else if let url = URL(string: "https://www.google.com/maps/dir/?api=1&destination=\(lat),\(lng)&travelmode=driving") {
+            UIApplication.shared.open(url)
+        }
     }
 }
 
@@ -1917,10 +2037,11 @@ struct MemoryPinPickerSheet: View {
     var body: some View {
         NavigationStack {
             addPinScrollContent
-                .background(UsTwoPaperPalette.background)
                 .navigationTitle("Thêm địa điểm")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar { addPinToolbar }
+                .usTwoKeyboardDismissToolbar(label: "Ẩn")
+                .usTwoModalChrome()
                 .confirmationDialog("Bỏ thay đổi?", isPresented: $discardConfirmation, titleVisibility: .visible) {
                     Button("Tiếp tục sửa", role: .cancel) {}
                     Button("Bỏ thay đổi", role: .destructive) { clearCheckpoint(); dismiss() }
@@ -1963,6 +2084,7 @@ struct MemoryPinPickerSheet: View {
             .padding(16)
             .padding(.bottom, 10)
         }
+        .scrollDismissesKeyboard(.interactively)
     }
 
     @ViewBuilder
@@ -1970,7 +2092,15 @@ struct MemoryPinPickerSheet: View {
         if let cover = draft.photos.first {
             Button { route = .viewer(cover.id) } label: {
                 ZStack(alignment: .bottomLeading) {
-                    PinPhotoThumbnail(photo: cover, size: 142).frame(maxWidth: .infinity).frame(height: 142).clipped()
+                    GeometryReader { geometry in
+                        PinPhotoThumbnail(
+                            photo: cover,
+                            size: 142,
+                            width: geometry.size.width,
+                            height: geometry.size.height
+                        )
+                    }
+                    .frame(height: 188)
                     Text("Ảnh bìa").font(.caption.weight(.semibold)).foregroundStyle(.white).padding(9)
                         .background(.black.opacity(0.5), in: Capsule()).padding(10)
                 }.clipShape(RoundedRectangle(cornerRadius: 14))
@@ -2000,8 +2130,9 @@ struct MemoryPinPickerSheet: View {
                     }
                     Button { route = .add } label: {
                         Image(systemName: "plus")
+                            .foregroundStyle(UsTwoPaperPalette.wine)
                             .frame(width: 62, height: 62)
-                            .overlay(RoundedRectangle(cornerRadius: 9).stroke(UsTwoPaperPalette.divider, style: StrokeStyle(lineWidth: 1, dash: [4])))
+                            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(UsTwoPaperPalette.divider, style: StrokeStyle(lineWidth: 1, dash: [4])))
                     }
                     .disabled(draft.photos.count >= 10)
                 }
@@ -2011,18 +2142,22 @@ struct MemoryPinPickerSheet: View {
 
     @ViewBuilder
     private var addPinFormSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Tên địa điểm").font(.caption.weight(.semibold)).foregroundStyle(UsTwoPaperPalette.secondary)
-            TextField("Ví dụ: Hồ Tây", text: $draft.pin.title).textInputAutocapitalization(.words)
-                .padding(12).background(UsTwoPaperPalette.controlSurface, in: RoundedRectangle(cornerRadius: 12))
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Tên địa điểm").font(.subheadline.weight(.medium)).foregroundStyle(UsTwoPaperPalette.ink)
+            TextField("Ví dụ: Hồ Tây", text: $draft.pin.title)
+                .font(.body)
+                .textInputAutocapitalization(.words)
+                .usTwoInputField()
             Text("\(draft.pin.title.trimmingCharacters(in: .whitespacesAndNewlines).count)/100")
                 .font(.caption2).foregroundStyle(UsTwoPaperPalette.secondary).frame(maxWidth: .infinity, alignment: .trailing)
         }
-        Picker("Trạng thái", selection: $draft.pin.status) {
-            Text("Đã đến").tag("visited")
-            Text("Muốn đi").tag("planned")
-        }
-        .pickerStyle(.segmented)
+        UsTwoSegmentedControl(
+            selection: $draft.pin.status,
+            options: [
+                UsTwoSegmentedOption("visited", title: "Đã đến"),
+                UsTwoSegmentedOption("planned", title: "Muốn đi")
+            ]
+        )
         .onChange(of: draft.pin.status) { old, status in
             if status == "planned" {
                 savedVisitDate = draft.pin.visitedDate ?? savedVisitDate
@@ -2038,17 +2173,20 @@ struct MemoryPinPickerSheet: View {
                 in: ...env.clock.now,
                 displayedComponents: .date
             )
+            .font(.body)
+            .tint(UsTwoPaperPalette.wine)
+            .usTwoInputField()
         }
         VStack(alignment: .leading, spacing: 6) {
-            Text("Ghi chú").font(.caption.weight(.semibold)).foregroundStyle(UsTwoPaperPalette.secondary)
+            Text("Ghi chú").font(.subheadline.weight(.medium)).foregroundStyle(UsTwoPaperPalette.ink)
             TextField(
                 "Một kỷ niệm nhỏ…",
                 text: Binding(get: { draft.pin.note ?? "" }, set: { draft.pin.note = $0.isEmpty ? nil : String($0.prefix(500)) }),
                 axis: .vertical
             )
+            .font(.body)
             .lineLimit(3...5)
-            .padding(12)
-            .background(UsTwoPaperPalette.controlSurface, in: RoundedRectangle(cornerRadius: 12))
+            .usTwoInputField(minHeight: 88)
         }
     }
 
@@ -2099,9 +2237,10 @@ struct MemoryPinPickerSheet: View {
 
     private var locationFields: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Vị trí").font(.caption.weight(.semibold)).foregroundStyle(UsTwoPaperPalette.secondary)
+            Text("Vị trí").font(.subheadline.weight(.medium)).foregroundStyle(UsTwoPaperPalette.ink)
             HStack {
                 TextField("Tìm quán, đường, khu vực…", text: $searchQuery)
+                    .font(.body)
                     .textInputAutocapitalization(.words).autocorrectionDisabled()
                     .onChange(of: searchQuery) { _, value in
                         if !value.isEmpty && value != draft.pin.addressText { locationChangedWithoutSelection = true }
@@ -2109,7 +2248,8 @@ struct MemoryPinPickerSheet: View {
                     }
                 if isSearching { ProgressView().controlSize(.small) }
                 else if !searchQuery.isEmpty { Button { searchQuery = ""; searchResults = [] } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(UsTwoPaperPalette.secondary) } }
-            }.padding(12).background(UsTwoPaperPalette.controlSurface, in: RoundedRectangle(cornerRadius: 12))
+            }
+            .usTwoInputField()
             if let searchError { Text(searchError).font(.caption).foregroundStyle(UsTwoTheme.statusDanger) }
             ForEach(searchResults, id: \.self) { item in
                 Button {

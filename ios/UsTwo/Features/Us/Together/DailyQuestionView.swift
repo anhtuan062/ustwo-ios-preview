@@ -66,22 +66,9 @@ public struct DailyQuestionView: View {
                     }
 
                     if let errorMessage, revealState != nil {
-                        HStack(spacing: 10) {
-                            Text(errorMessage)
-                                .font(.footnote)
-                                .foregroundStyle(UsTwoTheme.statusDanger)
-                                .multilineTextAlignment(.leading)
-                            Spacer(minLength: 6)
-                            Button("Thử lại") {
-                                Task { await loadToday(isRefresh: true) }
-                            }
-                            .font(.footnote.weight(.semibold))
-                            .foregroundStyle(UsTwoPaperPalette.wine)
-                            .disabled(isRefreshing)
+                        UsTwoNoticeBanner(kind: .error, message: errorMessage, actionTitle: "Thử lại") {
+                            Task { await loadToday(isRefresh: true) }
                         }
-                        .padding(12)
-                        .background(UsTwoPaperPalette.controlFill)
-                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                     }
                 }
                 .padding(.horizontal, 24)
@@ -95,6 +82,7 @@ public struct DailyQuestionView: View {
         .navigationTitle("Câu hỏi hôm nay")
         .navigationBarTitleDisplayMode(.inline)
         .usTwoKeyboardDismissToolbar(label: "Ẩn")
+        .preferredColorScheme(.light)
         .task { await loadToday() }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active, loadedDayKey != todayDayKey {
@@ -107,15 +95,12 @@ public struct DailyQuestionView: View {
 
     private func unansweredComposerSection(questionId: Int) -> some View {
         VStack(spacing: 16) {
-            VStack(spacing: 6) {
-                TextField("Viết câu trả lời của bạn…", text: $answerDraft, axis: .vertical)
-                    .font(.body)
-                    .foregroundStyle(UsTwoPaperPalette.textPrimary)
-                    .lineLimit(2...6)
-                    .padding(.vertical, 8)
-                Divider().overlay(UsTwoPaperPalette.divider)
-            }
-            .padding(.top, 8)
+            TextField("Viết câu trả lời của bạn…", text: $answerDraft, axis: .vertical)
+                .font(.body)
+                .foregroundStyle(UsTwoPaperPalette.textPrimary)
+                .lineLimit(2...6)
+                .usTwoInputField(minHeight: 76)
+                .padding(.top, 8)
 
             Text("Cùng mở khi cả hai đã trả lời.")
                 .font(.caption)
@@ -200,19 +185,8 @@ public struct DailyQuestionView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .usTwoCard(cornerRadius: 14)
 
-            Button {
+            UsTwoPrimaryButton("Nói tiếp trong Chat", systemImage: "bubble.left.and.bubble.right") {
                 continueInChat(with: q)
-            } label: {
-                HStack(spacing: 6) {
-                    Text("Nói tiếp trong Chat")
-                        .font(.body.weight(.semibold))
-                    Image(systemName: "arrow.right")
-                        .font(.subheadline)
-                }
-                .foregroundStyle(.white)
-                .frame(maxWidth: .infinity, minHeight: 50)
-                .background(UsTwoPaperPalette.wine)
-                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
             }
             .padding(.top, 4)
         }

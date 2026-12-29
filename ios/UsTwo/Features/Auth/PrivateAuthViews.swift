@@ -1,9 +1,9 @@
 import SwiftUI
 import PhotosUI
 
-private let authPaper = Color(red: 1, green: 252.0 / 255, blue: 250.0 / 255)
-private let authWine = Color(red: 128.0 / 255, green: 15.0 / 255, blue: 47.0 / 255)
-private let authField = Color(red: 246.0 / 255, green: 239.0 / 255, blue: 235.0 / 255)
+private let authPaper = UsTwoPaperPalette.background
+private let authWine = UsTwoPaperPalette.wine
+private let authField = UsTwoPaperPalette.surface
 
 private struct AuthPage<Content: View>: View {
     let content: Content
@@ -21,7 +21,7 @@ private struct AuthPage<Content: View>: View {
         .scrollDismissesKeyboard(.interactively)
         .background(authPaper.ignoresSafeArea())
         .preferredColorScheme(.light)
-        .usTwoKeyboardDismissToolbar(label: "Xong")
+        .usTwoKeyboardDismissToolbar(label: "Ẩn")
     }
 }
 
@@ -67,11 +67,15 @@ private struct AuthInputRow<Field: View>: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            Text(title).font(.subheadline.weight(.semibold))
-            field.padding(.horizontal, 12).frame(minHeight: 48)
-                .background(authField, in: RoundedRectangle(cornerRadius: 12))
-                .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(UsTwoTheme.divider, lineWidth: 1))
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title)
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(UsTwoPaperPalette.ink)
+            field
+                .padding(.horizontal, 14)
+                .frame(minHeight: 48)
+                .background(authField, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(UsTwoPaperPalette.inputBorder, lineWidth: 1))
         }
     }
 }
@@ -388,7 +392,9 @@ struct InvitePartnerView: View {
                 if changing { AuthSecondary(title: "Hủy đổi email") { changing = false } }
             }
             AuthFeedback(message: error ?? env.authNotice)
-            AuthSecondary(title: "Kiểm tra lại") { run { await env.refreshOnboarding() } }.disabled(busy)
+            if env.couple == nil {
+                AuthSecondary(title: "Kiểm tra lại") { run { await env.refreshOnboarding() } }.disabled(busy)
+            }
             AuthSecondary(title: "Đăng xuất") { Task { await env.signOut() } }.disabled(busy)
         }
         .task(id: phase) {
@@ -506,7 +512,9 @@ public struct PairConfirmationView: View {
                 }
             }
             AuthFeedback(message: error ?? env.authNotice)
-            AuthSecondary(title: "Kiểm tra lại") { run { await env.refreshOnboarding() } }.disabled(busy)
+            if env.couple == nil {
+                AuthSecondary(title: "Kiểm tra lại") { run { await env.refreshOnboarding() } }.disabled(busy)
+            }
             AuthSecondary(title: "Đăng xuất") { Task { await env.signOut() } }.disabled(busy)
         }
         .onAppear { displayName = env.couple?.selfDisplayName ?? "" }
@@ -582,9 +590,9 @@ struct CoupleFirstSetupView: View {
                 }
             }
             AuthInputRow(title: "Nhãn bộ đếm") { TextField("Nhãn bộ đếm", text: $label) }
-            PhotosPicker(selection: $avatar, matching: .images) { Text(avatar == nil ? "Chọn ảnh đại diện của bạn" : "Đổi ảnh đại diện đã chọn") }
+            PhotosPicker(selection: $avatar, matching: .images, preferredItemEncoding: .current) { Text(avatar == nil ? "Chọn ảnh đại diện của bạn" : "Đổi ảnh đại diện đã chọn") }
                 .frame(minHeight: 44)
-            PhotosPicker(selection: $cover, matching: .images) { Text(cover == nil ? "Chọn ảnh bìa chung" : "Đổi ảnh bìa đã chọn") }
+            PhotosPicker(selection: $cover, matching: .images, preferredItemEncoding: .current) { Text(cover == nil ? "Chọn ảnh bìa chung" : "Đổi ảnh bìa đã chọn") }
                 .frame(minHeight: 44)
             AuthFeedback(message: error)
             if error != nil {

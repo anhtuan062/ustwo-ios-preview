@@ -857,7 +857,7 @@ public struct MapTabView: View {
                 .padding(.top, 2)
                 .accessibilityHidden(true)
             Text(status == .notDetermined ? "Cho phép truy cập vị trí" : (isRestricted ? "Vị trí đang bị hạn chế" : "Chưa bật vị trí"))
-                .font(.system(size: panelTitleSize, weight: .semibold))
+                .font(.system(size: panelTitleSize, weight: .bold, design: .serif))
                 .foregroundStyle(MapDesignTokens.text)
                 .multilineTextAlignment(.center)
             Text(status == .notDetermined
@@ -878,10 +878,10 @@ public struct MapTabView: View {
                 }
             } label: {
                 Text(status == .notDetermined ? "Cho phép truy cập" : (isRestricted ? "Xem hướng dẫn" : "Mở Cài đặt"))
-                    .font(.system(size: panelBodySize + 1, weight: .semibold))
+                    .font(.body.weight(.semibold))
                     .foregroundStyle(.white)
                     .frame(maxWidth: .infinity, minHeight: 50)
-                    .background(MapDesignTokens.primary, in: RoundedRectangle(cornerRadius: 15, style: .continuous))
+                    .background(MapDesignTokens.primary, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             }
             .buttonStyle(UsTwoTactileButtonStyle())
             .padding(.horizontal, 18)
@@ -899,7 +899,7 @@ public struct MapTabView: View {
                 .foregroundStyle(MapDesignTokens.secondary)
                 .padding(.top, 2)
             Text(hasError ? "Không thể cập nhật vị trí" : "Chưa có vị trí của \(name)")
-                .font(.system(size: panelTitleSize - 2, weight: .semibold))
+                .font(.system(size: panelTitleSize - 2, weight: .bold, design: .serif))
                 .foregroundStyle(MapDesignTokens.text)
                 .multilineTextAlignment(.center)
             Text(hasError ? "Thông tin sẽ được thử tải lại khi kết nối ổn định." : "Thông tin sẽ được cập nhật khi có dữ liệu mới.")
@@ -910,10 +910,10 @@ public struct MapTabView: View {
                 Task { await refreshMapLive(recenter: false) }
             } label: {
                 Text("Thử lại")
-                    .font(.system(size: panelBodySize + 1, weight: .semibold))
+                    .font(.body.weight(.semibold))
                     .foregroundStyle(.white)
-                    .frame(maxWidth: .infinity, minHeight: 48)
-                    .background(MapDesignTokens.primary, in: RoundedRectangle(cornerRadius: 15, style: .continuous))
+                    .frame(maxWidth: .infinity, minHeight: 50)
+                    .background(MapDesignTokens.primary, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             }
             .buttonStyle(UsTwoTactileButtonStyle())
             .padding(.horizontal, 18)
@@ -1467,10 +1467,10 @@ public struct MapTabView: View {
 }
 
 enum MapDesignTokens {
-    static let surface = Color(red: 1.0, green: 0.988, blue: 0.980) // #FFFCFA
-    static let primary = Color(red: 0.502, green: 0.059, blue: 0.184) // #800F2F
-    static let primarySoft = Color(red: 0.976, green: 0.914, blue: 0.929) // #F9E9ED
-    static let text = Color(red: 0.129, green: 0.106, blue: 0.114) // #211B1D
-    static let secondary = Color(red: 0.443, green: 0.412, blue: 0.420) // #71696B
-    static let divider = Color(red: 0.918, green: 0.890, blue: 0.886) // #EAE3E2
+    static let surface = UsTwoPaperPalette.background
+    static let primary = UsTwoPaperPalette.wine
+    static let primarySoft = UsTwoPaperPalette.wineSoft
+    static let text = UsTwoPaperPalette.ink
+    static let secondary = UsTwoPaperPalette.secondary
+    static let divider = UsTwoPaperPalette.divider
 }

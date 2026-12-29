@@ -51,29 +51,19 @@ public struct CalendarAndListsView: View {
 
             VStack(spacing: 0) {
                 if let errorBanner {
-                    HStack {
-                        Text(errorBanner)
-                            .font(.caption)
-                            .foregroundStyle(UsTwoTheme.statusDanger)
-                        Spacer()
-                        Button("Đóng") { self.errorBanner = nil }
-                            .font(.caption.weight(.semibold))
+                    UsTwoNoticeBanner(kind: .error, message: errorBanner, actionTitle: "Đóng") {
+                        self.errorBanner = nil
                     }
                     .padding(.horizontal, 16)
-                    .padding(.bottom, 6)
+                    .padding(.bottom, 8)
                 }
 
                 if let bannerMessage {
-                    HStack {
-                        Text(bannerMessage)
-                            .font(.caption)
-                            .foregroundStyle(UsTwoTheme.sage)
-                        Spacer()
-                        Button("Đóng") { self.bannerMessage = nil }
-                            .font(.caption.weight(.semibold))
+                    UsTwoNoticeBanner(kind: .success, message: bannerMessage, actionTitle: "Đóng") {
+                        self.bannerMessage = nil
                     }
                     .padding(.horizontal, 16)
-                    .padding(.bottom, 6)
+                    .padding(.bottom, 8)
                 }
 
                 calendarSection
@@ -518,7 +508,7 @@ public struct CalendarAndListsView: View {
                 HStack(spacing: 12) {
                     calendarMarkerLegend(symbol: "heart.fill", color: CalendarDesignTokens.primary, title: "Kỷ niệm")
                     calendarMarkerLegend(symbol: "calendar", color: CalendarDesignTokens.success, title: "Sự kiện")
-                    calendarMarkerLegend(symbol: "sparkles", color: Color(red: 0.72, green: 0.43, blue: 0.08), title: "Lễ")
+                    calendarMarkerLegend(symbol: "sparkles", color: UsTwoTheme.honey, title: "Lễ")
                 }
             }
             .padding(.top, 1)
@@ -727,30 +717,16 @@ public struct CalendarAndListsView: View {
 
         return Group {
             if !allItems.isEmpty {
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack(alignment: .center, spacing: 8) {
-                        Text("Sắp tới")
-                            .font(.system(.title2, design: .serif, weight: .semibold))
-                            .foregroundStyle(CalendarDesignTokens.textPrimary)
-                        Spacer()
-                        HStack(spacing: 6) {
-                            ForEach(UpcomingFilter.allCases) { tab in
-                                let active = upcomingFilter == tab
-                                Button {
-                                    UsTwoHaptics.light()
-                                    upcomingFilter = tab
-                                } label: {
-                                    Text(tab.rawValue)
-                                        .font(.caption.weight(active ? .semibold : .medium))
-                                        .foregroundStyle(active ? .white : CalendarDesignTokens.textSecondary)
-                                        .padding(.horizontal, 10)
-                                        .padding(.vertical, 5)
-                                        .background(active ? CalendarDesignTokens.primary : CalendarDesignTokens.segmentedBackground, in: Capsule())
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
-                    }
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("Sắp tới")
+                        .font(.system(.title2, design: .serif, weight: .semibold))
+                        .foregroundStyle(CalendarDesignTokens.textPrimary)
+
+                    UsTwoSegmentedControl(
+                        selection: $upcomingFilter,
+                        options: UpcomingFilter.allCases.map { UsTwoSegmentedOption($0, title: $0.rawValue) },
+                        compact: true
+                    )
 
                     if filtered.isEmpty {
                         Text(upcomingFilter == .events ? "Chưa có sự kiện hẹn hò sắp tới." : "Chưa có ngày kỷ niệm nào.")

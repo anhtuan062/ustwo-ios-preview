@@ -278,7 +278,8 @@ struct CalendarEventEditorSheet: View {
         .onDisappear { placeSearchTask?.cancel() }
         .presentationDetents([.large])
         .presentationDragIndicator(.visible)
-        .presentationCornerRadius(26)
+        .presentationBackground(CalendarDesignTokens.background)
+        .presentationCornerRadius(24)
         .preferredColorScheme(.light)
     }
 
@@ -909,14 +910,15 @@ struct CalendarSheetDismissAttemptObserver: UIViewControllerRepresentable {
 }
 
 struct CalendarPrimaryButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .scaleEffect(configuration.isPressed ? 0.98 : 1)
             .background(configuration.isPressed ? CalendarDesignTokens.primaryPressed : CalendarDesignTokens.primary)
-            .clipShape(RoundedRectangle(cornerRadius: 15, style: .continuous))
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: configuration.isPressed)
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .opacity(isEnabled ? (configuration.isPressed ? 0.88 : 1.0) : 0.45)
+            .animation(reduceMotion ? nil : UsTwoTheme.quickAnimation, value: configuration.isPressed)
     }
 }
 

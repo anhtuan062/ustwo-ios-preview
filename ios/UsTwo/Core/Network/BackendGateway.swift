@@ -647,6 +647,7 @@ public struct CompanionGrantDTO: Codable, Equatable, Sendable, Identifiable {
     public let companionType: String // widgetkit | scriptable | notify
     public let deviceLabel: String
     public let isActive: Bool
+    public let allowExtras: Bool
     public let lastUsedAt: Date?
     public let expiresAt: Date
 }
@@ -680,6 +681,7 @@ public protocol BackendGatewayProtocol: Sendable {
     func canOpenWidgetMoment(coupleId: UUID, momentId: UUID) async throws -> Bool
     func listCompanionGrants() async throws -> [CompanionGrantDTO]
     func revokeCompanionGrant(grantId: UUID) async throws
+    func setCompanionGrantExtras(grantId: UUID, allowed: Bool) async throws
     func restoreAuthSession() async -> AuthSessionInfo?
     func signIn(email: String, password: String) async throws -> AuthSessionInfo
     func sendPasswordReset(email: String) async throws
@@ -739,6 +741,8 @@ public protocol BackendGatewayProtocol: Sendable {
     func updateProfileAvatar(mediaId: UUID?) async throws
     func updateCoupleCover(coupleId: UUID, mediaId: UUID?) async throws
     func fetchMessages(coupleId: UUID, afterSeq: Int64, limit: Int) async throws -> [ChatMessageItem]
+    func fetchUnreadChatCount(coupleId: UUID) async throws -> Int
+    func markChatRead(coupleId: UUID, throughSeq: Int64) async throws -> Int
     func fetchLinkedMessage(coupleId: UUID, id: UUID) async throws -> ChatMessageItem?
     func sendMessage(coupleId: UUID, clientMessageId: String, kind: String, body: String?, mediaId: UUID?, replyTo: UUID?, stickerKey: String?, isOneTime: Bool, disappearSeconds: Int?, scheduledFor: Date?) async throws -> ChatMessageItem
     func markMessageReceived(messageId: UUID) async throws
@@ -810,6 +814,9 @@ public protocol BackendGatewayProtocol: Sendable {
 }
 
 public extension BackendGatewayProtocol {
+    func fetchUnreadChatCount(coupleId: UUID) async throws -> Int { 0 }
+    func markChatRead(coupleId: UUID, throughSeq: Int64) async throws -> Int { 0 }
+    func setCompanionGrantExtras(grantId: UUID, allowed: Bool) async throws {}
     func fetchLinkedMessage(coupleId: UUID, id: UUID) async throws -> ChatMessageItem? {
         try await fetchMessages(coupleId: coupleId, afterSeq: 0, limit: 150).first { $0.id == id }
     }

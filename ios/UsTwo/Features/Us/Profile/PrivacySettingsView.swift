@@ -20,36 +20,13 @@ public struct PrivacySettingsView: View {
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 24) {
                     if let syncError {
-                        HStack(spacing: 10) {
-                            Image(systemName: "exclamationmark.triangle.fill")
-                                .foregroundStyle(UsTwoTheme.statusDanger)
-                            Text(syncError)
-                                .font(.footnote)
-                                .foregroundStyle(UsTwoTheme.statusDanger)
-                                .fixedSize(horizontal: false, vertical: true)
-                            Spacer(minLength: 6)
-                            Button("Thử lại") {
-                                Task { await retrySharingSync() }
-                            }
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(UsTwoPaperPalette.wine)
+                        UsTwoNoticeBanner(kind: .error, message: syncError, actionTitle: "Thử lại") {
+                            Task { await retrySharingSync() }
                         }
-                        .padding(12)
-                        .background(UsTwoPaperPalette.controlSurface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                     }
 
                     if let lockError = env.appLock.lastAuthError {
-                        HStack(spacing: 10) {
-                            Image(systemName: "lock.slash")
-                                .foregroundStyle(UsTwoTheme.statusDanger)
-                            Text(lockError)
-                                .font(.footnote)
-                                .foregroundStyle(UsTwoTheme.statusDanger)
-                                .fixedSize(horizontal: false, vertical: true)
-                            Spacer()
-                        }
-                        .padding(12)
-                        .background(UsTwoPaperPalette.controlSurface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        UsTwoNoticeBanner(kind: .error, message: lockError)
                     }
 
                     VStack(alignment: .leading, spacing: 6) {

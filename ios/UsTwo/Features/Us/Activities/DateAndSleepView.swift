@@ -35,11 +35,13 @@ public struct DateAndSleepView: View {
             UsTwoTheme.background.ignoresSafeArea()
 
             VStack(spacing: 0) {
-                Picker("Chế độ", selection: $selectedMode) {
-                    Text("Buổi hẹn").tag(Mode.date)
-                    Text("Chế độ ngủ").tag(Mode.sleep)
-                }
-                .pickerStyle(.segmented)
+                UsTwoSegmentedControl(
+                    selection: $selectedMode,
+                    options: [
+                        UsTwoSegmentedOption(Mode.date, title: "Buổi hẹn"),
+                        UsTwoSegmentedOption(Mode.sleep, title: "Chế độ ngủ")
+                    ]
+                )
                 .padding(.horizontal, 20)
                 .padding(.vertical, 12)
 
@@ -87,8 +89,7 @@ public struct DateAndSleepView: View {
 
             TextField("Tên buổi hẹn", text: $dateTitle)
                 .font(.body)
-                .padding(.vertical, 8)
-            Divider().overlay(UsTwoTheme.divider)
+                .usTwoInputField()
 
             if isDateActive, let started = dateStartedAt {
                 HStack {
@@ -161,11 +162,11 @@ public struct DateAndSleepView: View {
 
             TextField("Lời chúc ngủ ngon gửi \(env.partnerDisplayLabel)", text: $goodnightWish)
                 .font(.body)
-                .padding(.vertical, 8)
-            Divider().overlay(UsTwoTheme.divider)
+                .usTwoInputField()
 
             DatePicker("Nhắc tôi thức dậy lúc", selection: $wakeTime, displayedComponents: .hourAndMinute)
                 .font(.body)
+                .tint(UsTwoTheme.accent)
 
             if let pendingWake = env.notificationService.pendingWakeReminderDate {
                 HStack {

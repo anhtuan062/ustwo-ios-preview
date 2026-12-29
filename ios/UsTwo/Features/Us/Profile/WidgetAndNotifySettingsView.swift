@@ -16,6 +16,7 @@ public struct WidgetAndNotifySettingsView: View {
     @State private var showManualWidgetCode = false
     @State private var pendingRevokeGrant: CompanionGrantDTO?
     @State private var revokingGrantIds: Set<UUID> = []
+    @State private var updatingExtrasGrantIds: Set<UUID> = []
     @State private var widgetVisibility: WidgetVisibility?
     @State private var savingVisibility = false
     @State private var approveExtras = false
@@ -34,11 +35,13 @@ public struct WidgetAndNotifySettingsView: View {
                         .font(.system(size: 28, weight: .bold, design: .serif))
                         .foregroundStyle(UsTwoPaperPalette.wine)
 
-                    Picker("Tiện ích", selection: $activeSection) {
-                        Text("Widget").tag(0)
-                        Text("Thông báo").tag(1)
-                    }
-                    .pickerStyle(.segmented)
+                    UsTwoSegmentedControl(
+                        selection: $activeSection,
+                        options: [
+                            UsTwoSegmentedOption(0, title: "Widget"),
+                            UsTwoSegmentedOption(1, title: "Thông báo")
+                        ]
+                    )
 
                     if activeSection == 0 {
                         widgetPhotoSection
@@ -65,7 +68,10 @@ public struct WidgetAndNotifySettingsView: View {
         }
         .navigationTitle("Widget & Thông báo")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbarBackground(UsTwoPaperPalette.background, for: .navigationBar)
+        .toolbarBackground(.visible, for: .navigationBar)
         .usTwoKeyboardDismissToolbar(label: "Ẩn")
+        .preferredColorScheme(.light)
         .sheet(item: $bindableEnv.pendingWidgetApproval) { request in
             widgetApprovalSheet(request)
         }
@@ -148,6 +154,9 @@ public struct WidgetAndNotifySettingsView: View {
                 } else {
                     guideStep(number: "1", text: "Thêm UsTwo cỡ Nhỏ hoặc Vừa. Nếu dùng máy chủ riêng, nhấn giữ Widget và chọn Sửa tiện ích.")
                     guideStep(number: "2", text: "Chạm Tạo mã, mở mã để duyệt trong UsTwo rồi trở lại Widget và bấm làm mới.")
+                    Text("Để hiện vị trí, cả hai bạn cần bật Hiện vị trí trong mục Chỉ trên Widget. Trên thiết bị đang xem, bật Cho phép số ngày, vị trí và khoảng cách cho kết nối đó; trong Sửa tiện ích, giữ Hiện vị trí được bật.")
+                        .font(.caption)
+                        .foregroundStyle(UsTwoPaperPalette.textSecondary)
                     Button("Yêu cầu làm mới Widget") {
                         env.reloadWidgetsIfEnabled()
                         feedbackMessage = "Đã yêu cầu iOS làm mới Widget."
@@ -177,11 +186,14 @@ public struct WidgetAndNotifySettingsView: View {
 
             DisclosureGroup("Nhập mã ghép", isExpanded: $showManualWidgetCode) {
                 VStack(alignment: .leading, spacing: 10) {
-                    Picker("Loại kết nối", selection: $widgetPairingPurpose) {
-                        Text("Widget iPhone").tag("widgetkit")
-                        Text("Scriptable").tag("scriptable")
-                    }
-                    .pickerStyle(.segmented)
+                    UsTwoSegmentedControl(
+                        selection: $widgetPairingPurpose,
+                        options: [
+                            UsTwoSegmentedOption("widgetkit", title: "Widget iPhone"),
+                            UsTwoSegmentedOption("scriptable", title: "Scriptable")
+                        ],
+                        compact: true
+                    )
                     inlinePairingApprovalCard(
                         title: "Mã 6 ký tự từ \(labelForType(widgetPairingPurpose))",
                         code: $widgetPairingCode, purpose: widgetPairingPurpose
@@ -227,25 +239,29 @@ public struct WidgetAndNotifySettingsView: View {
                         Text("Cho phép thiết bị này đọc khoảnh khắc và chú thích được phép hiển thị trên Widget.")
                         Toggle("Cho phép thêm số ngày, vị trí và khoảng cách", isOn: $approveExtras)
                             .tint(UsTwoPaperPalette.wine)
-                        Text("Vị trí và khoảng cách tuân theo quyền chia sẻ hiện tại.").font(.footnote).foregroundStyle(.secondary)
+                        Text("Vị trí và khoảng cách tuân theo quyền chia sẻ hiện tại.").font(.footnote).foregroundStyle(UsTwoPaperPalette.textSecondary)
                     }
                     if let errorMessage {
-                        Text(errorMessage).font(.footnote).foregroundStyle(UsTwoTheme.statusDanger)
+                        UsTwoNoticeBanner(kind: .error, message: errorMessage)
                     }
                     UsTwoPrimaryButton("Cho phép", isLoading: isApproving) {
                         Task { await approveWidget(request, allowExtras: approveExtras) }
                     }
                     .disabled(isApproving || !env.matchesWidgetApproval(request))
                     .accessibilityIdentifier("widget.approval.allow")
-                    Button("Hủy", role: .cancel) {
-                        env.pendingWidgetApproval = nil
-                    }
-                    .disabled(isApproving)
                 }
                 .padding(20)
             }
             .navigationTitle(request.purpose == "notify" ? "Duyệt UsTwo Notify" : "Duyệt kết nối Widget")
             .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Hủy") { env.pendingWidgetApproval = nil }
+                        .foregroundStyle(UsTwoPaperPalette.wine)
+                        .disabled(isApproving)
+                }
+            }
+            .usTwoModalChrome()
         }
         .interactiveDismissDisabled(isApproving)
         .onAppear {
@@ -371,6 +387,19 @@ public struct WidgetAndNotifySettingsView: View {
                                 .font(.caption2)
                                 .foregroundStyle(UsTwoPaperPalette.textSecondary)
                         }
+                        if grant.companionType == "widgetkit" || grant.companionType == "scriptable" {
+                            Toggle("Cho phép số ngày, vị trí và khoảng cách", isOn: Binding(
+                                get: { grant.allowExtras },
+                                set: { allowed in Task { await setGrantExtras(grant, allowed: allowed) } }
+                            ))
+                            .font(.caption)
+                            .tint(UsTwoPaperPalette.wine)
+                            .disabled(updatingExtrasGrantIds.contains(grant.id) || !grant.isActive
+                                || grant.expiresAt <= env.clock.now || !env.appLock.isUnlocked)
+                            if updatingExtrasGrantIds.contains(grant.id) {
+                                ProgressView().controlSize(.small)
+                            }
+                        }
                     }
                     Spacer()
                     if isRevoking {
@@ -407,6 +436,27 @@ public struct WidgetAndNotifySettingsView: View {
             grantsLoadError = nil
         } catch {
             grantsLoadError = error.localizedDescription
+        }
+    }
+
+    private func setGrantExtras(_ grant: CompanionGrantDTO, allowed: Bool) async {
+        guard !updatingExtrasGrantIds.contains(grant.id), env.appLock.isUnlocked,
+              env.authRoute == .ready, let viewerId = env.activeUserId, let coupleId = env.couple?.id,
+              grant.isActive, grant.expiresAt > env.clock.now else { return }
+        updatingExtrasGrantIds.insert(grant.id)
+        defer { updatingExtrasGrantIds.remove(grant.id) }
+        do {
+            try await env.gateway.setCompanionGrantExtras(grantId: grant.id, allowed: allowed)
+            guard env.activeUserId == viewerId, env.couple?.id == coupleId else { return }
+            await reloadGrants()
+            env.reloadWidgetsIfEnabled()
+            feedbackMessage = allowed
+                ? "Đã bật vị trí và thông tin bổ sung cho thiết bị Widget này."
+                : "Đã tắt vị trí và thông tin bổ sung cho thiết bị Widget này."
+            errorMessage = nil
+        } catch {
+            errorMessage = "Chưa cập nhật được quyền vị trí của Widget. Hãy kiểm tra kết nối rồi thử lại."
+            await reloadGrants()
         }
     }
 

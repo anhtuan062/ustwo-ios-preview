@@ -665,13 +665,12 @@ private struct GoogleMapsKeySettingsSheet: View {
 
                         VStack(alignment: .leading, spacing: 6) {
                             Text("Khóa API mới")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(UsTwoPaperPalette.secondary)
+                                .font(.subheadline.weight(.medium))
+                                .foregroundStyle(UsTwoPaperPalette.ink)
                             SecureField("Nhập khóa Google Maps API…", text: $draftKey)
                                 .textInputAutocapitalization(.never)
                                 .autocorrectionDisabled()
-                                .padding(13)
-                                .background(UsTwoPaperPalette.controlSurface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                .usTwoInputField()
                         }
 
                         if let errorText {
@@ -705,6 +704,7 @@ private struct GoogleMapsKeySettingsSheet: View {
                     }
                     .padding(18)
                 }
+                .scrollDismissesKeyboard(.interactively)
             }
             .navigationTitle("Bản đồ Google Maps")
             .navigationBarTitleDisplayMode(.inline)
@@ -715,6 +715,7 @@ private struct GoogleMapsKeySettingsSheet: View {
                 }
             }
             .usTwoKeyboardDismissToolbar(label: "Ẩn")
+            .usTwoModalChrome()
             .confirmationDialog("Xóa khóa Google Maps?", isPresented: $showRemoveConfirm, titleVisibility: .visible) {
                 Button("Xóa khóa", role: .destructive) {
                     env.googleMapsApiKey = ""

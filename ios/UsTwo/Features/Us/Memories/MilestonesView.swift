@@ -227,15 +227,9 @@ public struct MilestonesView: View {
                         .foregroundStyle(UsTwoTheme.sage)
                 }
 
-                Button {
+                UsTwoPrimaryButton("Ảnh và video ngày thứ \(milestoneDays)", systemImage: "photo.on.rectangle.angled") {
                     showAnniversaryMedia = true
-                } label: {
-                    Label("Ảnh và video ngày thứ \(milestoneDays)", systemImage: "photo.on.rectangle.angled")
-                        .font(.subheadline.weight(.semibold))
-                        .frame(maxWidth: .infinity, minHeight: 48)
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(UsTwoTheme.accent)
 
                 if let reminderStatus {
                     Text(reminderStatus)
@@ -246,13 +240,15 @@ public struct MilestonesView: View {
                 Spacer()
             }
             .padding(20)
-            .background(UsTwoTheme.background.ignoresSafeArea())
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Đóng") { selectedMilestoneDays = nil }
+                        .fontWeight(.semibold)
+                        .foregroundStyle(UsTwoTheme.accent)
                 }
             }
+            .usTwoModalChrome()
         }
         .presentationDetents([.medium])
         .sheet(isPresented: $showAnniversaryMedia) {

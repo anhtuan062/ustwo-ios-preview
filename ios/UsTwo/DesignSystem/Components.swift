@@ -1,8 +1,10 @@
 import SwiftUI
 import UIKit
 
-/// Solid high-contrast primary button (#8B1125 white text in Light, #F1A7B2 #231417 text in Dark).
+/// Solid high-contrast primary button (#800F2F white text in Light, #F1A7B2 #231417 text in Dark).
+/// Respects both `isLoading` and SwiftUI's `@Environment(\.isEnabled)` so disabled buttons visibly dim.
 public struct UsTwoPrimaryButton: View {
+    @Environment(\.isEnabled) private var isEnabled
     let title: String
     let systemImage: String?
     let isLoading: Bool
@@ -17,6 +19,7 @@ public struct UsTwoPrimaryButton: View {
 
     public var body: some View {
         Button {
+            UsTwoHaptics.light()
             action()
         } label: {
             HStack(spacing: 8) {
@@ -34,11 +37,318 @@ public struct UsTwoPrimaryButton: View {
             .padding(.horizontal, 16)
             .background(UsTwoTheme.accent)
             .foregroundStyle(UsTwoTheme.onAccent)
-            .clipShape(RoundedRectangle(cornerRadius: UsTwoTheme.cornerSM, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
         .buttonStyle(UsTwoTactileButtonStyle())
         .disabled(isLoading)
-        .opacity(isLoading ? 0.65 : 1.0)
+        .opacity(isLoading ? 0.65 : (isEnabled ? 1.0 : 0.45))
+    }
+}
+
+/// Reusable ButtonStyle matching `UsTwoPrimaryButton` for `Button` / `PhotosPicker` / `ShareLink` labels.
+public struct UsTwoPrimaryButtonStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let minHeight: CGFloat
+
+    public init(minHeight: CGFloat = 50) {
+        self.minHeight = minHeight
+    }
+
+    public func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.body.weight(.semibold))
+            .foregroundStyle(UsTwoTheme.onAccent)
+            .frame(maxWidth: .infinity, minHeight: minHeight)
+            .padding(.horizontal, 16)
+            .background(
+                configuration.isPressed ? UsTwoTheme.accentPressed : UsTwoTheme.accent,
+                in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+            )
+            .opacity(isEnabled ? 1.0 : 0.45)
+            .animation(reduceMotion ? .none : UsTwoTheme.quickAnimation, value: configuration.isPressed)
+    }
+}
+
+/// Unified secondary CTA button (soft wine fill or crisp hairline outline).
+public struct UsTwoSecondaryButton: View {
+    public enum Variant {
+        case soft
+        case outlined
+    }
+
+    @Environment(\.isEnabled) private var isEnabled
+    let title: String
+    let systemImage: String?
+    let variant: Variant
+    let minHeight: CGFloat
+    let action: () -> Void
+
+    public init(
+        _ title: String,
+        systemImage: String? = nil,
+        variant: Variant = .soft,
+        minHeight: CGFloat = 48,
+        action: @escaping () -> Void
+    ) {
+        self.title = title
+        self.systemImage = systemImage
+        self.variant = variant
+        self.minHeight = minHeight
+        self.action = action
+    }
+
+    public var body: some View {
+        Button {
+            UsTwoHaptics.light()
+            action()
+        } label: {
+            HStack(spacing: 8) {
+                if let systemImage {
+                    Image(systemName: systemImage)
+                        .font(.subheadline.weight(.semibold))
+                }
+                Text(title)
+                    .font(.subheadline.weight(.semibold))
+            }
+            .foregroundStyle(UsTwoTheme.accent)
+            .frame(maxWidth: .infinity, minHeight: minHeight)
+            .padding(.horizontal, 14)
+            .background(
+                variant == .soft ? UsTwoTheme.accentSoft : UsTwoTheme.surface,
+                in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+            )
+            .overlay {
+                if variant == .outlined {
+                    RoundedRectangle(cornerRadius: 14, style: .continuous)
+                        .stroke(UsTwoTheme.accent.opacity(0.45), lineWidth: 1)
+                }
+            }
+        }
+        .buttonStyle(UsTwoTactileButtonStyle())
+        .opacity(isEnabled ? 1.0 : 0.45)
+    }
+}
+
+/// Unified destructive CTA button replacing system `.bordered` / raw `Color.red` buttons.
+public struct UsTwoDestructiveButton: View {
+    @Environment(\.isEnabled) private var isEnabled
+    let title: String
+    let systemImage: String?
+    let minHeight: CGFloat
+    let action: () -> Void
+
+    public init(
+        _ title: String,
+        systemImage: String? = nil,
+        minHeight: CGFloat = 48,
+        action: @escaping () -> Void
+    ) {
+        self.title = title
+        self.systemImage = systemImage
+        self.minHeight = minHeight
+        self.action = action
+    }
+
+    public var body: some View {
+        Button(role: .destructive) {
+            UsTwoHaptics.light()
+            action()
+        } label: {
+            HStack(spacing: 7) {
+                if let systemImage {
+                    Image(systemName: systemImage)
+                        .font(.subheadline.weight(.semibold))
+                }
+                Text(title)
+                    .font(.subheadline.weight(.semibold))
+            }
+            .foregroundStyle(UsTwoTheme.statusDanger)
+            .frame(maxWidth: .infinity, minHeight: minHeight)
+            .padding(.horizontal, 14)
+            .background(UsTwoTheme.statusDanger.opacity(0.09), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .stroke(UsTwoTheme.statusDanger.opacity(0.28), lineWidth: 1)
+            }
+        }
+        .buttonStyle(UsTwoTactileButtonStyle())
+        .opacity(isEnabled ? 1.0 : 0.45)
+    }
+}
+
+/// Canonical segmented switcher ("thanh đổi") across all UsTwo tabs, filters, and modals.
+/// Warm paper track + wine burgundy active pill + crisp 44pt touch target + haptic feedback.
+public struct UsTwoSegmentedOption<Value: Hashable>: Identifiable {
+    public let value: Value
+    public let title: String
+    public var id: Value { value }
+
+    public init(_ value: Value, title: String) {
+        self.value = value
+        self.title = title
+    }
+}
+
+public struct UsTwoSegmentedControl<Value: Hashable>: View {
+    public enum Appearance {
+        case paper
+        case dark
+    }
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Binding var selection: Value
+    let options: [UsTwoSegmentedOption<Value>]
+    let appearance: Appearance
+    let compact: Bool
+
+    public init(
+        selection: Binding<Value>,
+        options: [UsTwoSegmentedOption<Value>],
+        appearance: Appearance = .paper,
+        compact: Bool = false
+    ) {
+        self._selection = selection
+        self.options = options
+        self.appearance = appearance
+        self.compact = compact
+    }
+
+    private var outerHeight: CGFloat { compact ? 40 : 44 }
+    private var innerHeight: CGFloat { compact ? 34 : 38 }
+    private var outerRadius: CGFloat { compact ? 12 : 14 }
+    private var innerRadius: CGFloat { compact ? 9 : 11 }
+
+    private var trackFill: Color {
+        appearance == .dark ? Color.white.opacity(0.14) : UsTwoTheme.surfaceElevated
+    }
+
+    private var activeFill: Color {
+        appearance == .dark ? UsTwoTheme.accent : UsTwoTheme.accent
+    }
+
+    private var inactiveTextColor: Color {
+        appearance == .dark ? Color.white.opacity(0.84) : UsTwoTheme.textPrimary
+    }
+
+    public var body: some View {
+        HStack(spacing: 3) {
+            ForEach(options) { option in
+                let isSelected = selection == option.value
+                Button {
+                    guard selection != option.value else { return }
+                    UsTwoHaptics.light()
+                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
+                        selection = option.value
+                    }
+                } label: {
+                    Text(option.title)
+                        .font(compact
+                              ? .subheadline.weight(isSelected ? .semibold : .medium)
+                              : .body.weight(isSelected ? .semibold : .medium))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                        .foregroundStyle(isSelected ? UsTwoTheme.onAccent : inactiveTextColor)
+                        .frame(maxWidth: .infinity, minHeight: innerHeight)
+                        .padding(.horizontal, 6)
+                        .background {
+                            if isSelected {
+                                RoundedRectangle(cornerRadius: innerRadius, style: .continuous)
+                                    .fill(activeFill)
+                            }
+                        }
+                        .contentShape(RoundedRectangle(cornerRadius: innerRadius, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(option.title)
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
+                .accessibilityValue(isSelected ? "Đang chọn" : "")
+            }
+        }
+        .padding(3)
+        .frame(minHeight: outerHeight)
+        .background(trackFill, in: RoundedRectangle(cornerRadius: outerRadius, style: .continuous))
+        .overlay {
+            if appearance == .paper {
+                RoundedRectangle(cornerRadius: outerRadius, style: .continuous)
+                    .stroke(UsTwoTheme.divider.opacity(0.75), lineWidth: 0.75)
+            }
+        }
+    }
+}
+
+/// Unified inline notice/error/success banner for tabs and modals.
+public struct UsTwoNoticeBanner: View {
+    public enum Kind {
+        case error
+        case success
+        case warning
+        case info
+    }
+
+    let kind: Kind
+    let message: String
+    let actionTitle: String?
+    let action: (() -> Void)?
+
+    public init(
+        kind: Kind,
+        message: String,
+        actionTitle: String? = nil,
+        action: (() -> Void)? = nil
+    ) {
+        self.kind = kind
+        self.message = message
+        self.actionTitle = actionTitle
+        self.action = action
+    }
+
+    private var iconName: String {
+        switch kind {
+        case .error: return "exclamationmark.triangle.fill"
+        case .success: return "checkmark.circle.fill"
+        case .warning: return "exclamationmark.circle.fill"
+        case .info: return "info.circle.fill"
+        }
+    }
+
+    private var tintColor: Color {
+        switch kind {
+        case .error: return UsTwoTheme.statusDanger
+        case .success: return UsTwoTheme.sage
+        case .warning: return UsTwoTheme.statusWarning
+        case .info: return UsTwoTheme.accent
+        }
+    }
+
+    public var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: iconName)
+                .font(.subheadline)
+                .foregroundStyle(tintColor)
+                .accessibilityHidden(true)
+
+            Text(message)
+                .font(.footnote.weight(.medium))
+                .foregroundStyle(kind == .error ? UsTwoTheme.statusDanger : UsTwoTheme.textPrimary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            Spacer(minLength: 6)
+
+            if let actionTitle, let action {
+                Button(actionTitle, action: action)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(UsTwoTheme.accent)
+                    .frame(minHeight: 32)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
+        .background(tintColor.opacity(0.09), in: RoundedRectangle(cornerRadius: UsTwoTheme.cornerSM, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: UsTwoTheme.cornerSM, style: .continuous)
+                .stroke(tintColor.opacity(0.24), lineWidth: 0.8)
+        }
     }
 }
 

@@ -1045,11 +1045,18 @@ public struct VietnamMemoryPinsWebMapView: UIViewRepresentable {
 
     let googleMapsApiKey: String
     let pins: [MemoryPinPayload]
+    let isSatellite: Bool
     let onSelectPin: (UUID) -> Void
 
-    public init(googleMapsApiKey: String, pins: [MemoryPinPayload], onSelectPin: @escaping (UUID) -> Void) {
+    public init(
+        googleMapsApiKey: String,
+        pins: [MemoryPinPayload],
+        isSatellite: Bool = false,
+        onSelectPin: @escaping (UUID) -> Void = { _ in }
+    ) {
         self.googleMapsApiKey = googleMapsApiKey
         self.pins = pins
+        self.isSatellite = isSatellite
         self.onSelectPin = onSelectPin
     }
 
@@ -1079,7 +1086,8 @@ public struct VietnamMemoryPinsWebMapView: UIViewRepresentable {
             webView.loadHTMLString(Self.buildHTML(googleMapsApiKey: googleMapsApiKey), baseURL: URL(string: "https://ustwo.local"))
         }
         let json = Self.encodePinsJSON(pins)
-        let js = "window.ustwoRenderMemoryPins && window.ustwoRenderMemoryPins(\(json));"
+        let satellite = isSatellite ? "true" : "false"
+        let js = "window._ustwoMemorySatellite = \(satellite); window.ustwoSetMemoryMapStyle && window.ustwoSetMemoryMapStyle(\(satellite)); window.ustwoRenderMemoryPins && window.ustwoRenderMemoryPins(\(json));"
         context.coordinator.pendingScript = js
         if context.coordinator.isReady {
             webView.evaluateJavaScript(js, completionHandler: nil)
@@ -1159,13 +1167,19 @@ public struct VietnamMemoryPinsWebMapView: UIViewRepresentable {
               <div id="map"></div>
               <script>
                 let gmap, markers = [], lastPinSig = '';
+                window._ustwoMemorySatellite = false;
                 function initGMap() {
                   gmap = new google.maps.Map(document.getElementById('map'), {
                     center: { lat: 14.0583, lng: 108.2772 },
                     zoom: 6,
+                    mapTypeId: window._ustwoMemorySatellite ? 'hybrid' : 'roadmap',
                     disableDefaultUI: true,
                     gestureHandling: 'greedy'
                   });
+                  window.ustwoSetMemoryMapStyle = function(satellite) {
+                    window._ustwoMemorySatellite = satellite;
+                    if (gmap) gmap.setMapTypeId(satellite ? 'hybrid' : 'roadmap');
+                  };
                   [
                     { lat: 16.5333, lng: 111.6167, title: 'Quần đảo Hoàng Sa (Việt Nam)' },
                     { lat: 10.7233, lng: 115.8265, title: 'Quần đảo Trường Sa (Việt Nam)' }
@@ -1213,7 +1227,7 @@ public struct VietnamMemoryPinsWebMapView: UIViewRepresentable {
             """
         }
 
-        // Free Leaflet + OpenStreetMap Vietnam with circular couple photo markers + Hoàng Sa & Trường Sa
+        // Free Leaflet + OpenStreetMap/Esri Vietnam with circular couple photo markers + Hoàng Sa & Trường Sa
         return """
         <!doctype html>
         <html lang="vi">
@@ -1239,10 +1253,35 @@ public struct VietnamMemoryPinsWebMapView: UIViewRepresentable {
           <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
           <script>
             const map = L.map('map', { zoomControl: false, attributionControl: true }).setView([14.0583, 108.2772], 6);
-            L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+            window._ustwoMemorySatellite = false;
+            const streetLayer = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
               maxZoom: 19,
               attribution: '© OpenStreetMap · Nhãn Hoàng Sa, Trường Sa: UsTwo'
-            }).addTo(map);
+            });
+            const satelliteLayer = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {
+              maxZoom: 19,
+              attribution: '© Esri · Việt Nam'
+            });
+            const satelliteLabelsLayer = L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}', {
+              maxZoom: 19,
+              opacity: 0.9
+            });
+            let currentSatellite = false;
+            streetLayer.addTo(map);
+            window.ustwoSetMemoryMapStyle = function(satellite) {
+              window._ustwoMemorySatellite = satellite;
+              if (currentSatellite === satellite) return;
+              currentSatellite = satellite;
+              if (satellite) {
+                map.removeLayer(streetLayer);
+                satelliteLayer.addTo(map);
+                satelliteLabelsLayer.addTo(map);
+              } else {
+                map.removeLayer(satelliteLayer);
+                map.removeLayer(satelliteLabelsLayer);
+                streetLayer.addTo(map);
+              }
+            };
 
             [
               { lat: 16.5333, lng: 111.6167, label: 'Quần đảo Hoàng Sa (Việt Nam)' },

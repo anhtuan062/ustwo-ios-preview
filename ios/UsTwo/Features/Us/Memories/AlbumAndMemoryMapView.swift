@@ -218,6 +218,9 @@ public struct AlbumAndMemoryMapView: View {
     @Environment(AppEnvironment.self) private var env
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
+    @AppStorage("ustwo.map.preferredStyle") private var mapStylePreference = "standard"
+
+    private var isSatelliteMapStyle: Bool { mapStylePreference == "satellite" }
 
     @State private var selectedSection = 0 // 0 = Ảnh, 1 = Địa điểm
     @State private var appliedFilter = AlbumFilterState.default
@@ -556,35 +559,22 @@ public struct AlbumAndMemoryMapView: View {
     }
 
     private var albumSectionSwitcher: some View {
-        HStack(spacing: 4) {
-            sectionSegmentButton(title: "Ảnh", tag: 0)
-            sectionSegmentButton(title: "Địa điểm", tag: 1)
-        }
-        .padding(3)
-        .background(UsTwoPaperPalette.controlSurface, in: Capsule())
-    }
-
-    private func sectionSegmentButton(title: String, tag: Int) -> some View {
-        let active = selectedSection == tag
-        return Button {
-            UsTwoHaptics.light()
-            withAnimation(UsTwoTheme.quickAnimation) {
-                selectedSection = tag
-                if tag == 1 {
-                    isSelecting = false
-                    selectedIds.removeAll()
+        UsTwoSegmentedControl(
+            selection: Binding(
+                get: { selectedSection },
+                set: { tag in
+                    selectedSection = tag
+                    if tag == 1 {
+                        isSelecting = false
+                        selectedIds.removeAll()
+                    }
                 }
-            }
-        } label: {
-            Text(title)
-                .font(.system(size: 15, weight: active ? .semibold : .medium))
-                .foregroundStyle(active ? .white : UsTwoPaperPalette.ink)
-                .frame(maxWidth: .infinity, minHeight: 34)
-                .background(active ? UsTwoPaperPalette.wine : .clear, in: Capsule())
-                .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(active ? .isSelected : [])
+            ),
+            options: [
+                UsTwoSegmentedOption(0, title: "Ảnh"),
+                UsTwoSegmentedOption(1, title: "Địa điểm")
+            ]
+        )
     }
 
     // MARK: - B01 / B03 · Album Photos Grid
@@ -637,7 +627,7 @@ public struct AlbumAndMemoryMapView: View {
                             .font(.system(size: 15, weight: .medium))
                             .foregroundStyle(UsTwoPaperPalette.secondary)
                         TextField("Tìm chú thích, ngày tháng", text: $searchText)
-                            .font(.system(size: 15))
+                            .font(.subheadline)
                             .foregroundStyle(UsTwoPaperPalette.ink)
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
@@ -657,8 +647,12 @@ public struct AlbumAndMemoryMapView: View {
                         }
                     }
                     .padding(.horizontal, 12)
-                    .frame(height: 40)
-                    .background(UsTwoPaperPalette.controlSurface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .frame(minHeight: 44)
+                    .background(UsTwoPaperPalette.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .stroke(UsTwoPaperPalette.inputBorder, lineWidth: 1)
+                    }
                     .padding(.horizontal, 16)
 
                     if let invalidDateHint {
@@ -681,10 +675,10 @@ public struct AlbumAndMemoryMapView: View {
                             appliedFilter = .default
                         } label: {
                             Text("Tất cả")
-                                .font(.system(size: 13.5, weight: appliedFilter.isDefault ? .semibold : .medium))
+                                .font(.subheadline.weight(appliedFilter.isDefault ? .semibold : .medium))
                                 .foregroundStyle(appliedFilter.isDefault ? .white : UsTwoPaperPalette.ink)
                                 .padding(.horizontal, 14)
-                                .frame(minHeight: 34)
+                                .frame(minHeight: 38)
                                 .background(appliedFilter.isDefault ? UsTwoPaperPalette.wine : UsTwoPaperPalette.controlSurface, in: Capsule())
                         }
                         .buttonStyle(.plain)
@@ -695,10 +689,10 @@ public struct AlbumAndMemoryMapView: View {
                             appliedFilter.videoOnly.toggle()
                         } label: {
                             Text("Video")
-                                .font(.system(size: 13.5, weight: appliedFilter.videoOnly ? .semibold : .medium))
+                                .font(.subheadline.weight(appliedFilter.videoOnly ? .semibold : .medium))
                                 .foregroundStyle(appliedFilter.videoOnly ? .white : UsTwoPaperPalette.ink)
                                 .padding(.horizontal, 14)
-                                .frame(minHeight: 34)
+                                .frame(minHeight: 38)
                                 .background(appliedFilter.videoOnly ? UsTwoPaperPalette.wine : UsTwoPaperPalette.controlSurface, in: Capsule())
                         }
                         .buttonStyle(.plain)
@@ -1129,11 +1123,15 @@ public struct AlbumAndMemoryMapView: View {
                 .padding(.bottom, 8)
             }
 
-            HStack(spacing: 0) {
-                mapFilterTab(title: "Tất cả", count: pins.count, tag: "all")
-                mapFilterTab(title: "Đã đến", count: pins.filter { $0.status == "visited" }.count, tag: "visited")
-                mapFilterTab(title: "Muốn đi", count: pins.filter { $0.status == "planned" }.count, tag: "planned")
-            }
+            UsTwoSegmentedControl(
+                selection: $mapFilter,
+                options: [
+                    UsTwoSegmentedOption("all", title: "Tất cả (\(pins.count))"),
+                    UsTwoSegmentedOption("visited", title: "Đã đến (\(pins.filter { $0.status == "visited" }.count))"),
+                    UsTwoSegmentedOption("planned", title: "Muốn đi (\(pins.filter { $0.status == "planned" }.count))")
+                ],
+                compact: true
+            )
             .padding(.horizontal, 16)
             .padding(.bottom, 10)
 
@@ -1152,7 +1150,7 @@ public struct AlbumAndMemoryMapView: View {
                     }
                 }
             }
-            .mapStyle(.standard(elevation: .flat))
+            .mapStyle(isSatelliteMapStyle ? .imagery(elevation: .flat) : .standard(elevation: .flat))
             .frame(height: 280)
             #else
             let payloads = filteredPins.map { pin in
@@ -1167,7 +1165,8 @@ public struct AlbumAndMemoryMapView: View {
             }
             VietnamMemoryPinsWebMapView(
                 googleMapsApiKey: env.googleMapsApiKey,
-                pins: payloads
+                pins: payloads,
+                isSatellite: isSatelliteMapStyle
             ) { tappedId in
                 if let found = pins.first(where: { $0.id == tappedId }) {
                     UsTwoHaptics.light()

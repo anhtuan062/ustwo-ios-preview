@@ -89,20 +89,21 @@ public struct DuoPhotoView: View {
                             Button {
                                 Task { await saveComposedToAlbum(composedPreview) }
                             } label: {
-                                HStack(spacing: 6) {
+                                HStack(spacing: 8) {
                                     if isSavingToAlbum {
-                                        ProgressView().controlSize(.small).tint(.white)
+                                        ProgressView().controlSize(.small).tint(UsTwoTheme.onAccent)
                                     } else {
                                         Image(systemName: savedToAlbum ? "checkmark.circle.fill" : "photo.on.rectangle.angled")
                                     }
                                     Text(isSavingToAlbum ? "Đang lưu vào Album…" : (savedToAlbum ? "Đã lưu vào Album chung" : "Lưu vào Album chung"))
-                                        .font(.subheadline.weight(.semibold))
+                                        .font(.body.weight(.semibold))
                                 }
-                                .foregroundStyle(.white)
-                                .frame(maxWidth: .infinity, minHeight: UsTwoTheme.minTouchSize)
+                                .foregroundStyle(UsTwoTheme.onAccent)
+                                .frame(maxWidth: .infinity, minHeight: 50)
                                 .background(savedToAlbum ? UsTwoTheme.sage : UsTwoPaperPalette.wine)
-                                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                             }
+                            .buttonStyle(UsTwoTactileButtonStyle())
                             .disabled(isSavingToAlbum || savedToAlbum)
 
                             HStack(spacing: 10) {
@@ -119,10 +120,11 @@ public struct DuoPhotoView: View {
                                             .font(.subheadline.weight(.semibold))
                                     }
                                     .foregroundStyle(UsTwoPaperPalette.wine)
-                                    .frame(maxWidth: .infinity, minHeight: UsTwoTheme.minTouchSize)
+                                    .frame(maxWidth: .infinity, minHeight: 48)
                                     .background(UsTwoPaperPalette.wineSoft)
-                                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                                 }
+                                .buttonStyle(UsTwoTactileButtonStyle())
                                 .disabled(isSavingToLibrary)
 
                                 ShareLink(
@@ -135,9 +137,9 @@ public struct DuoPhotoView: View {
                                             .font(.subheadline.weight(.semibold))
                                     }
                                     .foregroundStyle(UsTwoPaperPalette.textPrimary)
-                                    .frame(maxWidth: .infinity, minHeight: UsTwoTheme.minTouchSize)
+                                    .frame(maxWidth: .infinity, minHeight: 48)
                                     .background(UsTwoPaperPalette.controlFill)
-                                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                    .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                                 }
                             }
 
@@ -236,13 +238,12 @@ public struct DuoPhotoView: View {
     private var createSessionSection: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Gợi ý chủ đề (tùy chọn)")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(UsTwoPaperPalette.textSecondary)
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(UsTwoPaperPalette.textPrimary)
 
             TextField("VD: Góc bàn làm việc lúc này", text: $promptText)
                 .font(.body)
-                .padding(.vertical, 8)
-            Divider().overlay(UsTwoPaperPalette.divider)
+                .usTwoInputField()
 
             UsTwoPrimaryButton("Mời \(env.partnerDisplayLabel) chụp Ảnh đôi", isLoading: isWorking) {
                 Task { await createSession() }
@@ -329,29 +330,21 @@ public struct DuoPhotoView: View {
             } else {
                 HStack(spacing: 10) {
                     if UIImagePickerController.isSourceTypeAvailable(.camera) {
-                        Button {
+                        UsTwoPrimaryButton(isWorking ? "Đang gửi…" : "Chụp ảnh ngay", systemImage: "camera.fill", isLoading: isWorking) {
                             showCameraSheet = true
-                        } label: {
-                            Label(isWorking ? "Đang gửi…" : "Chụp ảnh ngay", systemImage: "camera.fill")
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(.white)
-                                .frame(maxWidth: .infinity, minHeight: 50)
-                                .background(UsTwoPaperPalette.wine)
-                                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                         }
-                        .disabled(isWorking)
                     }
 
-                    PhotosPicker(selection: $selfPhotoItem, matching: .images) {
+                    PhotosPicker(selection: $selfPhotoItem, matching: .images, preferredItemEncoding: .current) {
                         Label(
                             UIImagePickerController.isSourceTypeAvailable(.camera) ? "Thư viện" : (isWorking ? "Đang gửi ảnh…" : "Chọn ảnh phần của bạn"),
                             systemImage: "photo.on.rectangle"
                         )
                         .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(UIImagePickerController.isSourceTypeAvailable(.camera) ? UsTwoPaperPalette.wine : .white)
+                        .foregroundStyle(UIImagePickerController.isSourceTypeAvailable(.camera) ? UsTwoPaperPalette.wine : UsTwoTheme.onAccent)
                         .frame(maxWidth: .infinity, minHeight: 50)
                         .background(UIImagePickerController.isSourceTypeAvailable(.camera) ? UsTwoPaperPalette.wineSoft : UsTwoPaperPalette.wine)
-                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                     }
                     .disabled(isWorking)
                 }

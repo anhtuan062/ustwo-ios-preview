@@ -111,6 +111,7 @@ public struct MainFiveTabView: View {
                         .environment(\.symbolVariants, env.selectedTab == .capture ? .fill : .none)
                 }
                 .tag(MainTab.capture)
+                .badge(tabBadge(env.unseenPartnerMomentCount))
                 .toolbarBackground(UsTwoTheme.background, for: .tabBar)
                 .toolbarBackground(.visible, for: .tabBar)
 
@@ -120,6 +121,7 @@ public struct MainFiveTabView: View {
                         .environment(\.symbolVariants, env.selectedTab == .chat ? .fill : .none)
                 }
                 .tag(MainTab.chat)
+                .badge(tabBadge(env.unreadChatCount))
                 .toolbarBackground(UsTwoTheme.background, for: .tabBar)
                 .toolbarBackground(.visible, for: .tabBar)
 
@@ -133,6 +135,11 @@ public struct MainFiveTabView: View {
                 .toolbarBackground(.visible, for: .tabBar)
         }
         .tint(UsTwoTheme.accent)
+    }
+
+    private func tabBadge(_ count: Int) -> Text? {
+        guard count > 0 else { return nil }
+        return Text(count > 99 ? "99+" : "\(count)")
     }
 }
 
@@ -155,7 +162,7 @@ private struct AppLockOverlayView: View {
                     Text("UsTwo đang được khóa")
                         .font(UsTwoTheme.editorialTitle(24))
                         .foregroundStyle(UsTwoTheme.textPrimary)
-                    Text("Xác thực bằng Face ID hoặc mật mã iPhone để tiếp tục.")
+                    Text("Xác thực bằng \(env.appLock.biometryDisplayName) hoặc mật mã iPhone để tiếp tục.")
                         .font(.subheadline)
                         .foregroundStyle(UsTwoTheme.textSecondary)
                         .multilineTextAlignment(.center)

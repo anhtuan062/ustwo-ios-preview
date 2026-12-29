@@ -85,29 +85,27 @@ public struct ServerConnectionFormBody: View {
         VStack(alignment: .leading, spacing: 16) {
             VStack(alignment: .leading, spacing: 6) {
                 Text("Supabase Project URL")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(UsTwoTheme.textSecondary)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(UsTwoTheme.textPrimary)
                 TextField("https://xxxxx.supabase.co", text: $urlInput)
                     .textContentType(.URL)
                     .keyboardType(.URL)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .font(.callout)
-                    .padding(.vertical, 8)
-                Divider().overlay(UsTwoTheme.divider)
+                    .usTwoInputField()
             }
 
             VStack(alignment: .leading, spacing: 6) {
                 Text("Publishable / anon key (KHÔNG dùng service_role)")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(UsTwoTheme.textSecondary)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(UsTwoTheme.textPrimary)
                 TextField("sb_publishable_... hoặc eyJhbGci...", text: $keyInput, axis: .vertical)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .font(.footnote.monospaced())
                     .lineLimit(2...5)
-                    .padding(.vertical, 8)
-                Divider().overlay(UsTwoTheme.divider)
+                    .usTwoInputField(minHeight: 68)
             }
 
             if let statusMessage {
@@ -230,9 +228,11 @@ public struct ServerConnectionSheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Đóng") { dismiss() }
+                        .foregroundStyle(UsTwoTheme.accent)
                 }
             }
             .usTwoKeyboardDismissToolbar(label: "Ẩn")
+            .usTwoModalChrome()
             .onAppear {
                 if let current = env.config.supabaseURL?.absoluteString, !current.contains("127.0.0.1") {
                     urlInput = current

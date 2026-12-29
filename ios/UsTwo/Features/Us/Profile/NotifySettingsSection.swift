@@ -24,7 +24,7 @@ struct NotifySettingsSection: View {
     @State private var quietOn = false
 
     private enum Panel: String, Identifiable {
-        case types = "Loại thông báo", hours = "Giờ yên lặng", devices = "Thiết bị đã kết nối", advanced = "Cài đặt nâng cao"
+        case guide = "Cách cài thông báo", types = "Loại thông báo", hours = "Giờ yên lặng", devices = "Thiết bị đã kết nối", advanced = "Cài đặt nâng cao"
         var id: String { rawValue }
     }
 
@@ -58,6 +58,10 @@ struct NotifySettingsSection: View {
                 else if let site { openURL(site) { if !$0 { error = "Chưa mở được trang UsTwo Notify." } } }
                 else { open(.advanced) }
             }
+            Button("Cách cài thông báo trên iPhone") { open(.guide) }
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(UsTwoPaperPalette.wine)
+                .frame(minHeight: 44)
             Divider()
             setting("Hiện tên người gửi", key: "notify_preview", value: preferences?.notifyPreview)
             Text("Áp dụng cho thông báo tin nhắn và khoảnh khắc. Nội dung trò chuyện vẫn được giữ kín.").font(.footnote)
@@ -91,6 +95,7 @@ struct NotifySettingsSection: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 12) {
                         switch item {
+                        case .guide: guidePanel
                         case .types: typesPanel
                         case .hours: hoursPanel.environment(\.timeZone, timezone)
                         case .devices: devicesPanel
@@ -99,8 +104,17 @@ struct NotifySettingsSection: View {
                         feedback
                     }.padding(20)
                 }
+                .scrollDismissesKeyboard(.interactively)
                 .navigationTitle(item.rawValue).navigationBarTitleDisplayMode(.inline)
-                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Xong") { panel = nil } } }
+                .usTwoKeyboardDismissToolbar(label: "Ẩn")
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Xong") { panel = nil }
+                            .fontWeight(.semibold)
+                            .foregroundStyle(UsTwoPaperPalette.wine)
+                    }
+                }
+                .usTwoModalChrome()
             }
         }
     }
@@ -119,7 +133,9 @@ struct NotifySettingsSection: View {
                     Toggle("Nhắc lịch trên iPhone", isOn: Binding(get: { service.localRemindersEnabled }, set: { value in
                         service.setLocalRemindersEnabled(value)
                         if value { Task { await env.refreshDelta() } }
-                    })).labelsHidden()
+                    }))
+                    .labelsHidden()
+                    .tint(UsTwoPaperPalette.wine)
                 }
             }
             if service.authorizationStatus == .denied {
@@ -135,6 +151,53 @@ struct NotifySettingsSection: View {
             } else if !service.canScheduleLocalReminders {
                 Text("iPhone đang giới hạn quyền thông báo.").font(.footnote)
             }
+        }
+    }
+
+    private var guidePanel: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text("UsTwo Notify nhận tin nhắn và khoảnh khắc khi app không mở. Trên iPhone, hãy cài trang Notify lên Màn hình chính trước khi bật Web Push.")
+                .font(.subheadline)
+                .fixedSize(horizontal: false, vertical: true)
+
+            guideStep("1", title: "Mở bằng Safari", detail: "Dùng Safari mở trang UsTwo Notify qua nút bên dưới. Web Push trên iPhone cần iOS 16.4 trở lên và trang được thêm vào Màn hình chính.")
+            guideStep("2", title: "Thêm vào Màn hình chính", detail: "Trong Safari, chạm Chia sẻ → Thêm vào Màn hình chính. Sau đó mở UsTwo Notify từ biểu tượng vừa thêm; đừng bật quyền khi trang chỉ còn ở một thẻ Safari.")
+            guideStep("3", title: "Ghép với UsTwo", detail: "Trong UsTwo Notify, chạm Kết nối UsTwo Notify rồi chọn Duyệt trong UsTwo. Xác nhận mã ghép trong app. Nếu liên kết không tự mở, vào Hai đứa → Widget & Thông báo → Thông báo → Cài đặt nâng cao để nhập mã.")
+            guideStep("4", title: "Cho phép và kiểm tra", detail: "Trở lại biểu tượng UsTwo Notify, chạm Bật thông báo và chọn Cho phép. Có thể gửi thông báo thử tại màn hình Đã bật thông báo.")
+
+            if let site {
+                UsTwoPrimaryButton("Mở trang UsTwo Notify") {
+                    openURL(site) { if !$0 { error = "Chưa mở được trang UsTwo Notify." } }
+                }
+            }
+
+            Text("Trong màn hình này, bật Bật giao Web Push và chọn Loại thông báo muốn nhận; Giờ yên lặng có thể hoãn thông báo. Lặp lại các bước trên từng iPhone muốn nhận. Web Push không yêu cầu tài khoản Apple Developer trả phí. Nếu đã chặn quyền, vào Cài đặt iPhone → Thông báo → UsTwo Notify để bật lại.")
+                .font(.footnote)
+                .foregroundStyle(UsTwoPaperPalette.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            Divider()
+            Text("Nhắc lịch cục bộ")
+                .font(.headline)
+                .foregroundStyle(UsTwoPaperPalette.wine)
+            Text("Công tắc Nhắc lịch trên iPhone ở màn hình trước dùng quyền thông báo của ứng dụng để nhắc lịch hẹn, sinh nhật và ngày kỷ niệm. Nếu chưa cấp quyền, chạm Bật quyền nhắc lịch; nếu đã từ chối, mở Cài đặt iPhone từ cùng mục đó.")
+                .font(.footnote)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private func guideStep(_ number: String, title: String, detail: String) -> some View {
+        HStack(alignment: .top, spacing: 11) {
+            Text(number)
+                .font(.caption.weight(.bold))
+                .foregroundStyle(.white)
+                .frame(width: 24, height: 24)
+                .background(UsTwoPaperPalette.wine, in: Circle())
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title).font(.subheadline.weight(.semibold))
+                Text(detail).font(.footnote).foregroundStyle(UsTwoPaperPalette.textSecondary)
+            }
+            .fixedSize(horizontal: false, vertical: true)
         }
     }
 
@@ -158,9 +221,12 @@ struct NotifySettingsSection: View {
     private var hoursPanel: some View {
         VStack(alignment: .leading, spacing: 12) {
             Toggle("Bật giờ yên lặng", isOn: $quietOn)
+                .tint(UsTwoPaperPalette.wine)
             DatePicker("Bắt đầu", selection: $quietStart, displayedComponents: .hourAndMinute)
+                .tint(UsTwoPaperPalette.wine)
             DatePicker("Kết thúc", selection: $quietEnd, displayedComponents: .hourAndMinute)
-            Text("Múi giờ của hai bạn · \(preferences?.timezone ?? "Asia/Ho_Chi_Minh"). Áp dụng cho thông báo gửi từ máy chủ. Hai giờ trùng nhau tạo khoảng yên lặng rỗng.").font(.footnote)
+                .tint(UsTwoPaperPalette.wine)
+            Text("Múi giờ của hai bạn · \(preferences?.timezone ?? "Asia/Ho_Chi_Minh"). Áp dụng cho thông báo gửi từ máy chủ. Hai giờ trùng nhau tạo khoảng yên lặng rỗng.").font(.footnote).foregroundStyle(UsTwoPaperPalette.textSecondary)
             UsTwoPrimaryButton("Lưu giờ yên lặng", isLoading: saving.contains("quiet_enabled")) {
                 save(["quiet_enabled": .enabled(quietOn), "quiet_start": .text(timeText(quietStart)), "quiet_end": .text(timeText(quietEnd))])
             }.disabled(preferences == nil || saving.contains("quiet_enabled"))
@@ -188,28 +254,47 @@ struct NotifySettingsSection: View {
     }
 
     private var advancedPanel: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Trang UsTwo Notify (HTTPS)").font(.headline)
-            TextField("Địa chỉ trang đã xuất bản", text: $siteInput).textInputAutocapitalization(.never).autocorrectionDisabled()
-                .keyboardType(.URL).textContentType(.URL).textFieldStyle(.roundedBorder).frame(minHeight: 44)
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Trang UsTwo Notify (HTTPS)").font(.subheadline.weight(.semibold)).foregroundStyle(UsTwoPaperPalette.ink)
+            TextField("Địa chỉ trang đã xuất bản", text: $siteInput)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .keyboardType(.URL)
+                .textContentType(.URL)
+                .usTwoInputField()
             HStack {
                 Button("Lưu địa chỉ") {
                     guard let url = validSite(siteInput) else { error = "Nhập địa chỉ HTTPS hợp lệ của trang Notify."; return }
                     UserDefaults.standard.set(url.absoluteString, forKey: siteKey)
                     error = nil
                 }
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(UsTwoPaperPalette.wine)
                 Spacer()
                 Button("Về mặc định") { UserDefaults.standard.removeObject(forKey: siteKey); siteInput = builtSite }
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(UsTwoPaperPalette.textSecondary)
             }.frame(minHeight: 44)
             if let url = env.config.supabaseURL {
-                ShareLink(item: url.absoluteString) { Text("Chia sẻ máy chủ để ghép thủ công").frame(minHeight: 44) }
+                ShareLink(item: url.absoluteString) {
+                    Text("Chia sẻ máy chủ để ghép thủ công")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(UsTwoPaperPalette.wine)
+                        .frame(minHeight: 44)
+                }
             }
-            Divider()
-            Text("Mã ghép từ UsTwo Notify").font(.headline)
-            TextField("Mã 6 ký tự", text: $code).textInputAutocapitalization(.characters).autocorrectionDisabled()
-                .textFieldStyle(.roundedBorder)
+            Divider().overlay(UsTwoPaperPalette.divider)
+            Text("Mã ghép từ UsTwo Notify").font(.subheadline.weight(.semibold)).foregroundStyle(UsTwoPaperPalette.ink)
+            TextField("Mã 6 ký tự", text: $code)
+                .textInputAutocapitalization(.characters)
+                .autocorrectionDisabled()
+                .font(.title3.monospaced().weight(.semibold))
+                .usTwoInputField()
                 .onChange(of: code) { _, value in code = String(value.uppercased().filter { $0.isASCII && ($0.isLetter || $0.isNumber) }.prefix(6)) }
-            Button("Dán mã") { if let pasted = UIPasteboard.general.string { code = pasted } }.frame(minHeight: 44)
+            Button("Dán mã") { if let pasted = UIPasteboard.general.string { code = pasted } }
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(UsTwoPaperPalette.wine)
+                .frame(minHeight: 44)
             UsTwoPrimaryButton("Kiểm tra và duyệt mã") { approvalAfterDismiss = code; code = ""; panel = nil }
                 .disabled(!WidgetContract.isPairingCode(code))
         }

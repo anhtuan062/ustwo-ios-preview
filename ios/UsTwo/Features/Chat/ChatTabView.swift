@@ -747,8 +747,12 @@ public struct ChatTabView: View {
 
     @State private var isNearBottom = true
     @State private var hasUnreadBelow = false
+    @State private var lastMarkedReadCoupleId: UUID?
+    @State private var lastMarkedReadUserId: UUID?
+    @State private var lastMarkedReadSeq: Int64 = 0
     @State private var hasScrolledInitially = false
     @State private var scrollToBottomTrigger = 0
+    @State private var pendingBottomScrollTask: Task<Void, Never>?
     @State private var isSendingVoice = false
     @State private var activeVoiceRequestId: UUID?
     @State private var copyToastText: String?
@@ -920,6 +924,11 @@ public struct ChatTabView: View {
                                     hasUnreadBelow = false
                                 }
                             }
+                            .onScrollPhaseChange { _, phase in
+                                if phase == .interacting {
+                                    cancelPendingBottomScroll()
+                                }
+                            }
                             .contentShape(Rectangle())
                             .onTapGesture {
                                 env.chatOpenedFromLink = false
@@ -957,37 +966,39 @@ public struct ChatTabView: View {
                                 }
                             }
                             .onChange(of: scrollToBottomTrigger) { _, _ in
-                                Task { @MainActor in
-                                    try? await Task.sleep(for: .milliseconds(60))
-                                    withAnimation(.easeOut(duration: 0.16)) {
-                                        proxy.scrollTo("chat_bottom_anchor", anchor: .bottom)
-                                    }
-                                    hasUnreadBelow = false
-                                }
+                                scheduleBottomScroll(using: proxy, after: .milliseconds(60), animated: true)
                             }
                             .onChange(of: isComposerFocused) { _, focused in
                                 if focused {
                                     showExpandedComposerActions = false
-                                    if isNearBottom {
-                                        Task { @MainActor in
-                                            try? await Task.sleep(for: .milliseconds(120))
-                                            withAnimation(.easeOut(duration: 0.18)) {
-                                                proxy.scrollTo("chat_bottom_anchor", anchor: .bottom)
-                                            }
-                                        }
+                                    // A reply selection has its own request below. Avoid
+                                    // scheduling a second competing scroll for the same tap.
+                                    if env.replyingToMessage == nil {
+                                        scheduleBottomScroll(
+                                            using: proxy,
+                                            after: .milliseconds(360),
+                                            animated: false,
+                                            shouldScroll: isNearBottom
+                                        )
                                     }
+                                } else {
+                                    cancelPendingBottomScroll()
                                 }
                             }
                             .onChange(of: env.replyingToMessage?.id) { _, replyId in
-                                guard replyId != nil else { return }
-                                if isNearBottom {
-                                    Task { @MainActor in
-                                        try? await Task.sleep(for: .milliseconds(140))
-                                        withAnimation(.easeOut(duration: 0.18)) {
-                                            proxy.scrollTo("chat_bottom_anchor", anchor: .bottom)
-                                        }
-                                    }
+                                guard replyId != nil else {
+                                    cancelPendingBottomScroll()
+                                    return
                                 }
+                                // Let the reply preview and iOS keyboard finish resizing
+                                // before keeping a conversation that was already at the end
+                                // attached to its newest message.
+                                scheduleBottomScroll(
+                                    using: proxy,
+                                    after: .milliseconds(360),
+                                    animated: false,
+                                    shouldScroll: isNearBottom
+                                )
                             }
                             .onChange(of: env.focusedMessageId) { _, targetId in
                                 guard let targetId else { return }
@@ -1013,16 +1024,12 @@ public struct ChatTabView: View {
                             }
                             .onChange(of: displayedMessages.last?.id) { _, newLastId in
                                 guard newLastId != nil, let last = displayedMessages.last else { return }
-                                if !hasScrolledInitially || isNearBottom || last.senderId == env.activeUserId {
-                                    Task { @MainActor in
-                                        try? await Task.sleep(for: .milliseconds(40))
-                                        withAnimation(UsTwoTheme.quickAnimation) {
-                                            proxy.scrollTo("chat_bottom_anchor", anchor: .bottom)
-                                        }
-                                        isNearBottom = true
-                                        hasScrolledInitially = true
-                                        hasUnreadBelow = false
-                                    }
+                                let shouldFollowNewMessage = !hasScrolledInitially
+                                    || isNearBottom
+                                    || last.senderId == env.activeUserId
+                                if shouldFollowNewMessage {
+                                    scheduleBottomScroll(using: proxy, after: .milliseconds(40), animated: true)
+                                    hasScrolledInitially = true
                                 } else {
                                     hasUnreadBelow = true
                                 }
@@ -1142,6 +1149,9 @@ public struct ChatTabView: View {
                     Task { await markLatestPartnerMessageReadIfPermitted() }
                 }
             }
+            .onChange(of: env.unreadChatCount) { _, count in
+                if count > 0 { Task { await markLatestPartnerMessageReadIfPermitted() } }
+            }
             .onChange(of: env.selectedTab) { _, tab in
                 guard tab != .chat else { return }
                 showStickerBar = false
@@ -1156,6 +1166,7 @@ public struct ChatTabView: View {
                 if !isShowing { previewingSticker = nil }
             }
             .onDisappear {
+                cancelPendingBottomScroll()
                 dismissChatKeyboard()
                 activeVoiceRequestId = nil
                 env.voiceHaptic.cancelPendingRecordingRequest()
@@ -1468,6 +1479,7 @@ public struct ChatTabView: View {
     }
 
     private func jumpAndHighlight(_ id: UUID, proxy: ScrollViewProxy) {
+        cancelPendingBottomScroll()
         withAnimation(UsTwoTheme.quickAnimation) {
             proxy.scrollTo(id, anchor: .center)
             highlightedMessageId = id
@@ -1480,6 +1492,43 @@ public struct ChatTabView: View {
                 }
             }
         }
+    }
+
+    /// Coalesces keyboard, reply and message-arrival scroll requests so an older
+    /// delayed animation cannot override the final position after a layout change.
+    private func scheduleBottomScroll(
+        using proxy: ScrollViewProxy,
+        after delay: Duration,
+        animated: Bool,
+        shouldScroll: Bool = true
+    ) {
+        cancelPendingBottomScroll()
+        guard shouldScroll else { return }
+
+        pendingBottomScrollTask = Task { @MainActor in
+            do {
+                try await Task.sleep(for: delay)
+            } catch {
+                return
+            }
+            guard !Task.isCancelled else { return }
+
+            if animated && !reduceMotion {
+                withAnimation(.easeOut(duration: 0.16)) {
+                    proxy.scrollTo("chat_bottom_anchor", anchor: .bottom)
+                }
+            } else {
+                proxy.scrollTo("chat_bottom_anchor", anchor: .bottom)
+            }
+            isNearBottom = true
+            hasUnreadBelow = false
+            pendingBottomScrollTask = nil
+        }
+    }
+
+    private func cancelPendingBottomScroll() {
+        pendingBottomScrollTask?.cancel()
+        pendingBottomScrollTask = nil
     }
 
     // MARK: - V6 Message Row with Physical Swipe-Right-to-Reply & Messenger/IG Reaction Overlay
@@ -2567,7 +2616,7 @@ public struct ChatTabView: View {
                     }
                     .accessibilityLabel("Chụp ảnh hoặc quay video gửi vào Chat")
 
-                    PhotosPicker(selection: $selectedPhoto, matching: .any(of: [.images, .videos])) {
+                    PhotosPicker(selection: $selectedPhoto, matching: .any(of: [.images, .videos]), preferredItemEncoding: .current) {
                         if isProcessingChatVideo {
                             ProgressView()
                                 .tint(UsTwoTheme.accent)
@@ -3010,13 +3059,17 @@ public struct ChatTabView: View {
                     }
                 }
             }
+            .scrollContentBackground(.hidden)
             .navigationTitle("Thông tin trò chuyện")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
+                ToolbarItem(placement: .confirmationAction) {
                     Button("Đóng") { showChatInfoSheet = false }
+                        .fontWeight(.semibold)
+                        .foregroundStyle(UsTwoTheme.accent)
                 }
             }
+            .usTwoModalChrome()
         }
     }
 
@@ -3062,16 +3115,35 @@ public struct ChatTabView: View {
         }
     }
 
-    /// Strict U20 read-receipt gate: only marks read when active, unlocked, enabled in PrivacySettings, near bottom, and not searching.
+    /// Updates private per-message views only when the chat is actually visible at the bottom.
+    /// Shared read receipts remain separately gated by the user's privacy preference.
     private func markLatestPartnerMessageReadIfPermitted() async {
         guard !env.chatOpenedFromLink else { return }
         guard scenePhase == .active,
               env.appLock.isUnlocked,
               env.selectedTab == .chat,
-              env.sharingSettings.shareReadReceipts,
               isNearBottom,
-              !showSearch else { return }
-        if let lastPartner = env.messages.last(where: { $0.senderId != env.activeUserId }) {
+              !showSearch,
+              let couple = env.couple,
+              let uid = env.activeUserId,
+              let lastPartner = env.messages.last(where: { $0.senderId != uid && $0.recalledAt == nil }) else { return }
+
+        if lastMarkedReadCoupleId != couple.id || lastMarkedReadUserId != uid {
+            lastMarkedReadCoupleId = couple.id
+            lastMarkedReadUserId = uid
+            lastMarkedReadSeq = 0
+        }
+        guard lastPartner.seq > lastMarkedReadSeq || env.unreadChatCount > 0 else { return }
+        do {
+            guard let remaining = try await env.markVisibleChatRead(
+                coupleId: couple.id, userId: uid, throughSeq: lastPartner.seq
+            ) else { return }
+            lastMarkedReadSeq = max(lastMarkedReadSeq, lastPartner.seq)
+            env.unreadChatCount = remaining
+        } catch {
+            return
+        }
+        if env.sharingSettings.shareReadReceipts {
             try? await env.gateway.markMessageRead(messageId: lastPartner.id)
         }
     }
@@ -3155,7 +3227,6 @@ public struct ChatTabView: View {
             deliveryState: .pending, createdAt: pos.createdAt
         )
         env.mergeMessages([optimistic])
-        scrollToBottomTrigger += 1
 
         let outcome = await env.syncEngine.flushItem(clientId: outbox.clientId, activeSenderId: uid)
         if case .failed(let reason) = outcome {
@@ -3226,7 +3297,6 @@ public struct ChatTabView: View {
             deliveryState: .pending, createdAt: pos.createdAt
         )
         env.mergeMessages([optimistic])
-        scrollToBottomTrigger += 1
         if let reply, env.replyingToMessage?.clientMessageId == reply.clientMessageId {
             env.replyingToMessage = nil
         }
@@ -3517,7 +3587,7 @@ public struct ChatTabView: View {
                                     .font(.footnote.weight(.semibold))
                                     .foregroundStyle(UsTwoTheme.accent)
                                     .frame(minHeight: 40)
-                                PhotosPicker(selection: $selectedPhoto, matching: .any(of: [.images, .videos])) {
+                                PhotosPicker(selection: $selectedPhoto, matching: .any(of: [.images, .videos]), preferredItemEncoding: .current) {
                                     Text("Chọn lại")
                                         .font(.footnote.weight(.semibold))
                                         .foregroundStyle(UsTwoTheme.accent)
@@ -3773,7 +3843,7 @@ public struct ChatTabView: View {
                         .foregroundStyle(UsTwoTheme.accent)
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    PhotosPicker(selection: $selectedPhoto, matching: .any(of: [.images, .videos])) {
+                    PhotosPicker(selection: $selectedPhoto, matching: .any(of: [.images, .videos]), preferredItemEncoding: .current) {
                         Text("Chọn lại")
                             .font(.subheadline.weight(.medium))
                             .foregroundStyle(UsTwoTheme.accent)
@@ -3852,7 +3922,7 @@ public struct ChatTabView: View {
                     .foregroundStyle(UsTwoTheme.accent)
                     .frame(maxWidth: .infinity, minHeight: 48)
             }
-            PhotosPicker(selection: $selectedPhoto, matching: .any(of: [.images, .videos])) {
+            PhotosPicker(selection: $selectedPhoto, matching: .any(of: [.images, .videos]), preferredItemEncoding: .current) {
                 Text("Chọn media khác")
                     .font(.body.weight(.semibold))
                     .foregroundStyle(.white)
@@ -4254,7 +4324,6 @@ public struct ChatTabView: View {
             deliveryState: .pending, createdAt: pos.createdAt
         )
         env.mergeMessages([optimistic])
-        scrollToBottomTrigger += 1
         if let reply, env.replyingToMessage?.clientMessageId == reply.clientMessageId {
             env.replyingToMessage = nil
         }
@@ -4339,7 +4408,6 @@ public struct ChatTabView: View {
             deliveryState: .pending, createdAt: pos.createdAt
         )
         env.mergeMessages([optimistic])
-        scrollToBottomTrigger += 1
         if let reply, env.replyingToMessage?.clientMessageId == reply.clientMessageId {
             env.replyingToMessage = nil
         }
@@ -5444,26 +5512,19 @@ private struct ChatCameraModalView: View {
                 }
 
                 // Mode switcher (Ảnh / Video)
-                HStack(spacing: 4) {
-                    ForEach(ChatCameraMode.allCases) { item in
-                        let active = mode == item
-                        Button {
+                UsTwoSegmentedControl(
+                    selection: Binding(
+                        get: { mode },
+                        set: { item in
                             guard !camera.isRecordingVideo, !camera.isStartingVideo else { return }
-                            UsTwoHaptics.light()
-                            withAnimation(.easeInOut(duration: 0.16)) { mode = item }
-                        } label: {
-                            Text(item.labelVi)
-                                .font(.system(size: 13.5, weight: active ? .bold : .medium))
-                                .foregroundStyle(active ? .black : .white.opacity(0.85))
-                                .padding(.horizontal, 16)
-                                .padding(.vertical, 6)
-                                .background(active ? Color.white : Color.clear, in: Capsule())
+                            mode = item
                         }
-                        .buttonStyle(.plain)
-                    }
-                }
-                .padding(3)
-                .background(.white.opacity(0.14), in: Capsule())
+                    ),
+                    options: ChatCameraMode.allCases.map { UsTwoSegmentedOption($0, title: $0.labelVi) },
+                    appearance: .dark,
+                    compact: true
+                )
+                .frame(maxWidth: 210)
                 .padding(.top, 14)
                 .padding(.bottom, 12)
 

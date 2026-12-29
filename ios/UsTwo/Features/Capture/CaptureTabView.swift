@@ -2019,8 +2019,8 @@ private struct LocketCameraModalView: View {
 
                 if let sendError, capturedData == nil, capturedVideoURL == nil {
                     Text(sendError)
-                        .font(.caption)
-                        .foregroundStyle(Color(red: 1.0, green: 0.45, blue: 0.45))
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(UsTwoTheme.statusDanger)
                         .padding(.top, 8)
                         .padding(.horizontal, 16)
                 }
@@ -2028,32 +2028,18 @@ private struct LocketCameraModalView: View {
                 Spacer(minLength: 10)
 
                 // Photo / Video mode switcher pill directly above shutter
-                HStack(spacing: 4) {
-                    ForEach(CaptureMediaMode.allCases) { mode in
-                        let active = captureMode == mode
-                        Button {
+                UsTwoSegmentedControl(
+                    selection: Binding(
+                        get: { captureMode },
+                        set: { next in
                             guard !camera.isRecordingVideo, !camera.isStartingVideo, !camera.isSwitchingCamera else { return }
-                            UsTwoHaptics.light()
-                            withAnimation(.easeInOut(duration: 0.16)) {
-                                captureMode = mode
-                            }
-                        } label: {
-                            Text(mode.labelVi)
-                                .font(.system(size: 13.5, weight: active ? .bold : .medium))
-                                .foregroundStyle(active ? UsTwoTheme.onAccent : UsTwoTheme.textPrimary.opacity(0.8))
-                                .padding(.horizontal, 16)
-                                .padding(.vertical, 6)
-                                .background(active ? UsTwoTheme.accent : Color.clear)
-                                .clipShape(Capsule())
+                            captureMode = next
                         }
-                        .buttonStyle(.plain)
-                    }
-                }
-                .padding(3)
-                .background(UsTwoTheme.surfaceElevated)
-                .overlay(Capsule().stroke(UsTwoTheme.divider, lineWidth: 1))
-                .clipShape(Capsule())
-                .contentShape(Capsule())
+                    ),
+                    options: CaptureMediaMode.allCases.map { UsTwoSegmentedOption($0, title: $0.labelVi) },
+                    compact: true
+                )
+                .frame(maxWidth: 210)
                 .gesture(
                     DragGesture(minimumDistance: 24)
                         .onEnded { value in
@@ -2075,7 +2061,7 @@ private struct LocketCameraModalView: View {
                     if camera.isRecordingVideo {
                         Color.clear.frame(width: 56, height: 56)
                     } else {
-                        PhotosPicker(selection: $selectedPhotoItem, matching: .any(of: [.images, .videos])) {
+                        PhotosPicker(selection: $selectedPhotoItem, matching: .any(of: [.images, .videos]), preferredItemEncoding: .current) {
                             lastPhotoThumb
                                 .frame(width: 50, height: 50)
                                 .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
@@ -2310,7 +2296,7 @@ private struct LocketCameraModalView: View {
 
                 Spacer(minLength: 22)
 
-                PhotosPicker(selection: $selectedPhotoItem, matching: .any(of: [.images, .videos])) {
+                PhotosPicker(selection: $selectedPhotoItem, matching: .any(of: [.images, .videos]), preferredItemEncoding: .current) {
                     Label("Chọn từ thư viện", systemImage: "photo.on.rectangle")
                         .font(.system(size: 17, weight: .semibold))
                         .foregroundStyle(UsTwoTheme.onAccent)
@@ -2455,7 +2441,7 @@ private struct LocketCameraModalView: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, 22)
 
-                PhotosPicker(selection: $selectedPhotoItem, matching: .any(of: [.images, .videos])) {
+                PhotosPicker(selection: $selectedPhotoItem, matching: .any(of: [.images, .videos]), preferredItemEncoding: .current) {
                     Label("Chọn từ thư viện", systemImage: "photo.on.rectangle")
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.white)
@@ -2681,22 +2667,20 @@ private struct LocketCameraModalView: View {
                             }
                         }
 
-                        // Underlined caption input
-                        VStack(spacing: 6) {
-                            HStack(spacing: 8) {
-                                TextField("Viết lời nhắn hiển thị phía dưới ảnh…", text: $caption)
-                                    .font(.body)
-                                    .foregroundStyle(UsTwoTheme.textPrimary)
-                                    .focused($isCaptionFocused)
-                                    .submitLabel(.done)
-                                    .onSubmit { isCaptionFocused = false }
-                                Image(systemName: "pencil")
-                                    .font(.subheadline)
-                                    .foregroundStyle(UsTwoTheme.textSecondary)
-                                    .accessibilityHidden(true)
-                            }
-                            Divider().overlay(UsTwoTheme.divider)
+                        // Unified editorial caption input
+                        HStack(spacing: 8) {
+                            TextField("Viết lời nhắn hiển thị phía dưới ảnh…", text: $caption)
+                                .font(.body)
+                                .foregroundStyle(UsTwoTheme.textPrimary)
+                                .focused($isCaptionFocused)
+                                .submitLabel(.done)
+                                .onSubmit { isCaptionFocused = false }
+                            Image(systemName: "pencil")
+                                .font(.subheadline)
+                                .foregroundStyle(UsTwoTheme.textSecondary)
+                                .accessibilityHidden(true)
                         }
+                        .usTwoInputField(isFocused: isCaptionFocused)
 
                         // Font & Color picker for photo text
                         captionStylePicker
@@ -3030,20 +3014,18 @@ private struct LocketCameraModalView: View {
                                 .stroke(UsTwoTheme.divider, lineWidth: 1)
                         )
 
-                        VStack(spacing: 6) {
-                            HStack(spacing: 8) {
-                                TextField("Viết lời nhắn hiển thị phía dưới video", text: $caption)
-                                    .font(.body)
-                                    .foregroundStyle(UsTwoTheme.textPrimary)
-                                    .focused($isCaptionFocused)
-                                    .submitLabel(.done)
-                                    .onSubmit { isCaptionFocused = false }
-                                Image(systemName: "pencil")
-                                    .font(.subheadline)
-                                    .foregroundStyle(UsTwoTheme.textSecondary)
-                            }
-                            Divider().overlay(UsTwoTheme.divider)
+                        HStack(spacing: 8) {
+                            TextField("Viết lời nhắn hiển thị phía dưới video…", text: $caption)
+                                .font(.body)
+                                .foregroundStyle(UsTwoTheme.textPrimary)
+                                .focused($isCaptionFocused)
+                                .submitLabel(.done)
+                                .onSubmit { isCaptionFocused = false }
+                            Image(systemName: "pencil")
+                                .font(.subheadline)
+                                .foregroundStyle(UsTwoTheme.textSecondary)
                         }
+                        .usTwoInputField(isFocused: isCaptionFocused)
 
                         // Font & Color picker for video text (identical to photo review)
                         captionStylePicker

@@ -2,7 +2,7 @@ import SwiftUI
 import UIKit
 
 /// UsTwo V6 Official Editorial Design System (UsTwo-V6 Specification)
-/// - Light: Warm Paper #FCF8F3, Espresso Ink #301A16, Secondary #685F5B, Wine Burgundy #8B1125 (white onAccent), Incoming Bubble #F2E7DC.
+/// - Light: Warm Paper #FFFCFA, Espresso Ink #241A19, Secondary #716764, Wine Burgundy #800F2F (white onAccent), Incoming Bubble #F3EAE3.
 /// - Dark:  Obsidian #1A1718, Elevated #292324, Ink #F8F3EF, Secondary #B2A8A3, Rose Accent #F1A7B2 (#231417 onAccent).
 /// - Camera: Pure #000000 with warm peach active tab #F3A683 and crisp silver-gray inactive tabs.
 /// - Restraint first: flat paper surfaces, hairline dividers, New York serif for titles/captions, SF Pro for chat/controls.
@@ -12,7 +12,7 @@ public enum UsTwoTheme {
     public static let background = Color(uiColor: UIColor { trait in
         trait.userInterfaceStyle == .dark
             ? UIColor(red: 0.102, green: 0.090, blue: 0.094, alpha: 1.0) // #1A1718
-            : UIColor(red: 0.988, green: 0.973, blue: 0.953, alpha: 1.0) // #FCF8F3
+            : UIColor(red: 1.000, green: 0.988, blue: 0.980, alpha: 1.0) // #FFFCFA
     })
 
     public static let surface = Color(uiColor: UIColor { trait in
@@ -24,13 +24,19 @@ public enum UsTwoTheme {
     public static let surfaceElevated = Color(uiColor: UIColor { trait in
         trait.userInterfaceStyle == .dark
             ? UIColor(red: 0.196, green: 0.169, blue: 0.173, alpha: 1.0) // #322B2C
-            : UIColor(red: 0.957, green: 0.929, blue: 0.902, alpha: 1.0) // #F4EDE6
+            : UIColor(red: 0.957, green: 0.933, blue: 0.922, alpha: 1.0) // #F4EEEB
     })
 
     public static let accent = Color(uiColor: UIColor { trait in
         trait.userInterfaceStyle == .dark
             ? UIColor(red: 0.945, green: 0.655, blue: 0.698, alpha: 1.0) // #F1A7B2
-            : UIColor(red: 0.545, green: 0.067, blue: 0.145, alpha: 1.0) // #8B1125
+            : UIColor(red: 0.502, green: 0.059, blue: 0.184, alpha: 1.0) // #800F2F
+    })
+
+    public static let accentPressed = Color(uiColor: UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(red: 0.875, green: 0.565, blue: 0.616, alpha: 1.0)
+            : UIColor(red: 0.396, green: 0.043, blue: 0.141, alpha: 1.0) // #650B24
     })
 
     public static let onAccent = Color(uiColor: UIColor { trait in
@@ -42,50 +48,56 @@ public enum UsTwoTheme {
     public static let accentSoft = Color(uiColor: UIColor { trait in
         trait.userInterfaceStyle == .dark
             ? UIColor(red: 0.945, green: 0.655, blue: 0.698, alpha: 0.16)
-            : UIColor(red: 0.961, green: 0.906, blue: 0.902, alpha: 1.0) // #F5E7E6
+            : UIColor(red: 0.969, green: 0.914, blue: 0.925, alpha: 1.0) // #F7E9EC
     })
 
     public static let textPrimary = Color(uiColor: UIColor { trait in
         trait.userInterfaceStyle == .dark
             ? UIColor(red: 0.973, green: 0.953, blue: 0.937, alpha: 1.0) // #F8F3EF
-            : UIColor(red: 0.188, green: 0.102, blue: 0.086, alpha: 1.0) // #301A16
+            : UIColor(red: 0.141, green: 0.102, blue: 0.098, alpha: 1.0) // #241A19
     })
 
     public static let textSecondary = Color(uiColor: UIColor { trait in
         trait.userInterfaceStyle == .dark
             ? UIColor(red: 0.698, green: 0.659, blue: 0.639, alpha: 1.0) // #B2A8A3
-            : UIColor(red: 0.408, green: 0.373, blue: 0.357, alpha: 1.0) // #685F5B
+            : UIColor(red: 0.443, green: 0.404, blue: 0.392, alpha: 1.0) // #716764
     })
 
     public static let divider = Color(uiColor: UIColor { trait in
         trait.userInterfaceStyle == .dark
             ? UIColor(white: 1.0, alpha: 0.12)
-            : UIColor(red: 0.188, green: 0.102, blue: 0.086, alpha: 0.10)
+            : UIColor(red: 0.918, green: 0.890, blue: 0.886, alpha: 1.0) // #EAE3E2
+    })
+
+    public static let inputBorder = Color(uiColor: UIColor { trait in
+        trait.userInterfaceStyle == .dark
+            ? UIColor(white: 1.0, alpha: 0.18)
+            : UIColor(red: 0.871, green: 0.839, blue: 0.835, alpha: 1.0) // #DED6D5
     })
 
     public static let bubbleIncoming = Color(uiColor: UIColor { trait in
         trait.userInterfaceStyle == .dark
             ? UIColor(red: 0.188, green: 0.165, blue: 0.169, alpha: 1.0) // #302A2B
-            : UIColor(red: 0.949, green: 0.906, blue: 0.863, alpha: 1.0) // #F2E7DC
+            : UIColor(red: 0.953, green: 0.918, blue: 0.890, alpha: 1.0) // #F3EAE3
     })
 
     public static let quoteSurface = Color(uiColor: UIColor { trait in
         trait.userInterfaceStyle == .dark
             ? UIColor(red: 0.247, green: 0.184, blue: 0.196, alpha: 1.0)
-            : UIColor(red: 0.965, green: 0.906, blue: 0.902, alpha: 1.0) // #F6E7E6
+            : UIColor(red: 0.969, green: 0.914, blue: 0.925, alpha: 1.0) // #F7E9EC
     })
 
     public static let cameraActiveTint = Color(red: 0.953, green: 0.651, blue: 0.514) // #F3A683 warm peach
     public static let accentDeep = accent
     public static let peach = Color(red: 0.78, green: 0.44, blue: 0.31)
-    public static let sage = Color(red: 0.24, green: 0.47, blue: 0.35)
-    public static let honey = Color(red: 0.72, green: 0.49, blue: 0.16)
+    public static let sage = Color(red: 0.204, green: 0.467, blue: 0.333)
+    public static let honey = Color(red: 0.720, green: 0.430, blue: 0.080)
     public static let plum = Color(red: 0.45, green: 0.34, blue: 0.55)
     public static let cardShadow = Color.black.opacity(0.05)
 
     public static let statusOnline = sage
     public static let statusWarning = honey
-    public static let statusDanger = Color(red: 0.76, green: 0.16, blue: 0.22)
+    public static let statusDanger = Color(red: 0.706, green: 0.137, blue: 0.196)
 
     // MARK: - Typography (New York serif for titles/captions/letters, SF Pro for chat/controls)
 
@@ -121,14 +133,16 @@ public enum UsTwoTheme {
     public static let quickAnimation = Animation.easeOut(duration: 0.18)
 }
 
-/// Editorial light-paper palette from B00–B05 mockups for Tab 5 ("Hai đứa") & Settings.
+/// Editorial light-paper palette harmonized 1:1 with `UsTwoTheme` Light mode across all tabs and modals.
 public enum UsTwoPaperPalette {
     public static let background = Color(red: 1.000, green: 0.988, blue: 0.980)     // #FFFCFA
     public static let wine = Color(red: 0.502, green: 0.059, blue: 0.184)           // #800F2F
-    public static let ink = Color(red: 0.149, green: 0.106, blue: 0.098)            // #261B19
-    public static let secondary = Color(red: 0.455, green: 0.404, blue: 0.384)      // #746762
+    public static let winePressed = Color(red: 0.396, green: 0.043, blue: 0.141)    // #650B24
+    public static let ink = Color(red: 0.141, green: 0.102, blue: 0.098)            // #241A19
+    public static let secondary = Color(red: 0.443, green: 0.404, blue: 0.392)      // #716764
     public static let controlSurface = Color(red: 0.957, green: 0.933, blue: 0.922) // #F4EEEB
-    public static let divider = Color(red: 0.906, green: 0.871, blue: 0.855)        // #E7DEDA
+    public static let divider = Color(red: 0.918, green: 0.890, blue: 0.886)        // #EAE3E2
+    public static let inputBorder = Color(red: 0.871, green: 0.839, blue: 0.835)    // #DED6D5
     public static let wineSoft = Color(red: 0.969, green: 0.914, blue: 0.925)       // #F7E9EC
 
     // Semantic aliases matching UsTwoTheme naming conventions
@@ -368,9 +382,64 @@ public enum UsTwoKeyboard {
     }
 }
 
+/// Unified editorial input container modifier (white paper surface + hairline border + focus/error state).
+public struct UsTwoInputFieldModifier: ViewModifier {
+    let isFocused: Bool
+    let isError: Bool
+    let minHeight: CGFloat
+    let cornerRadius: CGFloat
+
+    public init(isFocused: Bool = false, isError: Bool = false, minHeight: CGFloat = 48, cornerRadius: CGFloat = UsTwoTheme.cornerSM) {
+        self.isFocused = isFocused
+        self.isError = isError
+        self.minHeight = minHeight
+        self.cornerRadius = cornerRadius
+    }
+
+    public func body(content: Content) -> some View {
+        content
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .frame(minHeight: minHeight, alignment: .leading)
+            .background(UsTwoTheme.surface, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+                    .stroke(
+                        isError
+                            ? UsTwoTheme.statusDanger
+                            : (isFocused ? UsTwoTheme.accent : UsTwoTheme.inputBorder),
+                        lineWidth: isFocused || isError ? 1.2 : 1
+                    )
+            }
+    }
+}
+
 public extension View {
     func usTwoCard(cornerRadius: CGFloat = UsTwoTheme.cornerMD, padding: CGFloat = UsTwoTheme.spacingMD) -> some View {
         modifier(UsTwoCardModifier(cornerRadius: cornerRadius, padding: padding))
+    }
+
+    /// Unified input field styling across all forms and modals (white surface, hairline border, 48pt min height).
+    func usTwoInputField(
+        isFocused: Bool = false,
+        isError: Bool = false,
+        minHeight: CGFloat = 48,
+        cornerRadius: CGFloat = UsTwoTheme.cornerSM
+    ) -> some View {
+        modifier(UsTwoInputFieldModifier(isFocused: isFocused, isError: isError, minHeight: minHeight, cornerRadius: cornerRadius))
+    }
+
+    /// Unified light-paper modal chrome (background, visible paper navigation bar, wine tint, rounded sheet corners).
+    func usTwoModalChrome(cornerRadius: CGFloat = 24) -> some View {
+        self
+            .background(UsTwoTheme.background.ignoresSafeArea())
+            .toolbarBackground(UsTwoTheme.background, for: .navigationBar)
+            .toolbarBackground(.visible, for: .navigationBar)
+            .toolbarColorScheme(.light, for: .navigationBar)
+            .tint(UsTwoTheme.accent)
+            .presentationBackground(UsTwoTheme.background)
+            .presentationCornerRadius(cornerRadius)
+            .preferredColorScheme(.light)
     }
 
     /// Adds a clean native iOS accessory button above the software keyboard to dismiss it reliably.

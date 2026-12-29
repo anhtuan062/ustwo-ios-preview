@@ -205,11 +205,15 @@ struct TruthOrDareGameView: View {
             NavigationStack {
                 Form {
                     Section("Thêm câu riêng của hai đứa · đồng bộ 2 máy") {
-                        Picker("Loại", selection: $customKind) {
-                            Text("Thật lòng").tag("truth")
-                            Text("Thử thách").tag("dare")
-                        }
-                        .pickerStyle(.segmented)
+                        UsTwoSegmentedControl(
+                            selection: $customKind,
+                            options: [
+                                UsTwoSegmentedOption("truth", title: "Thật lòng"),
+                                UsTwoSegmentedOption("dare", title: "Thử thách")
+                            ],
+                            compact: true
+                        )
+                        .listRowInsets(EdgeInsets(top: 8, leading: 12, bottom: 8, trailing: 12))
                         TextField("Nhập nội dung…", text: $customText, axis: .vertical)
                             .lineLimit(2...4)
                         Button("Thêm vào bộ câu") {
@@ -220,6 +224,7 @@ struct TruthOrDareGameView: View {
                             UsTwoHaptics.success()
                             Task { await saveCustomEntries() }
                         }
+                        .fontWeight(.semibold)
                         .foregroundStyle(UsTwoPaperPalette.wine)
                         .disabled(customText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     }
@@ -412,11 +417,13 @@ struct AnniversaryQuizView: View {
                 }
                 .padding(.top, 8)
 
-                Picker("Chế độ", selection: $mode) {
-                    Text("Chơi · \(correctCount)/\(items.count)").tag(0)
-                    Text("Soạn câu đố (\(items.count))").tag(1)
-                }
-                .pickerStyle(.segmented)
+                UsTwoSegmentedControl(
+                    selection: $mode,
+                    options: [
+                        UsTwoSegmentedOption(0, title: "Chơi · \(correctCount)/\(items.count)"),
+                        UsTwoSegmentedOption(1, title: "Soạn câu đố (\(items.count))")
+                    ]
+                )
                 .padding(.horizontal, 16)
                 .padding(.vertical, 12)
 
@@ -908,11 +915,13 @@ struct DecisionWheelView: View {
                         DatePicker("Ngày và giờ", selection: $scheduledDate, in: env.clock.now..., displayedComponents: [.date, .hourAndMinute])
                     }
                 }
+                .scrollContentBackground(.hidden)
                 .navigationTitle("Chốt vào Lịch chung")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
                         Button("Hủy") { showScheduleSheet = false }
+                            .foregroundStyle(UsTwoPaperPalette.wine)
                     }
                     ToolbarItem(placement: .confirmationAction) {
                         Button("Lưu lịch") {
@@ -925,8 +934,10 @@ struct DecisionWheelView: View {
                         .foregroundStyle(UsTwoPaperPalette.wine)
                     }
                 }
+                .usTwoModalChrome()
             }
-            .presentationDetents([.height(290)])
+            .presentationDetents([.height(300)])
+            .presentationDragIndicator(.visible)
         }
         .sheet(isPresented: $showEditSheet) {
             NavigationStack {
@@ -941,6 +952,7 @@ struct DecisionWheelView: View {
                                 newOption = ""
                                 Task { await saveOptions() }
                             }
+                            .fontWeight(.semibold)
                             .foregroundStyle(UsTwoPaperPalette.wine)
                         }
                     }
@@ -952,13 +964,20 @@ struct DecisionWheelView: View {
                             }
                     }
                 }
+                .scrollContentBackground(.hidden)
                 .navigationTitle("Sửa lựa chọn")
                 .navigationBarTitleDisplayMode(.inline)
                 .usTwoKeyboardDismissToolbar(label: "Ẩn")
                 .toolbar {
-                    ToolbarItem(placement: .confirmationAction) { Button("Xong") { showEditSheet = false } }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Xong") { showEditSheet = false }
+                            .fontWeight(.semibold)
+                            .foregroundStyle(UsTwoPaperPalette.wine)
+                    }
                 }
+                .usTwoModalChrome()
             }
+            .presentationDragIndicator(.visible)
         }
         .task {
             await loadOptions(isInitial: true)
@@ -1270,10 +1289,23 @@ struct CoupleChallengeView: View {
                         Spacer()
                     }
 
-                    HStack(spacing: 10) {
-                        modePill(days: 7, label: "7 ngày · \(completed7.count)/7")
-                        modePill(days: 30, label: "30 ngày · \(completed30.count)/30")
-                    }
+                    UsTwoSegmentedControl(
+                        selection: Binding(
+                            get: { modeDays },
+                            set: { days in
+                                guard days != modeDays else { return }
+                                if !activeCompleted.isEmpty {
+                                    pendingSwitchMode = days
+                                } else {
+                                    modeDays = days
+                                }
+                            }
+                        ),
+                        options: [
+                            UsTwoSegmentedOption(7, title: "7 ngày · \(completed7.count)/7"),
+                            UsTwoSegmentedOption(30, title: "30 ngày · \(completed30.count)/30")
+                        ]
+                    )
 
                     // Progress bar
                     VStack(alignment: .leading, spacing: 6) {
@@ -1698,21 +1730,13 @@ struct ThisOrThatGameView: View {
                             .multilineTextAlignment(.center)
 
                             HStack(spacing: 10) {
-                                Button {
+                                UsTwoSecondaryButton("Bàn tiếp", systemImage: "bubble.left", minHeight: 50) {
                                     GameLiveSyncHelper.openTopicInChat(
                                         env: env,
                                         topicKey: "tot-\(round)",
                                         summary: "Chọn nhanh A/B: \"\(pair.optionA)\" hay \"\(pair.optionB)\""
                                     )
-                                } label: {
-                                    Label("Bàn tiếp", systemImage: "bubble.left")
-                                        .font(.subheadline.weight(.semibold))
-                                        .foregroundStyle(UsTwoPaperPalette.wine)
-                                        .frame(maxWidth: .infinity, minHeight: 46)
-                                        .background(UsTwoPaperPalette.wineSoft)
-                                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                                 }
-                                .buttonStyle(.plain)
 
                                 UsTwoPrimaryButton("Câu tiếp theo") {
                                     Task { await advanceRound() }

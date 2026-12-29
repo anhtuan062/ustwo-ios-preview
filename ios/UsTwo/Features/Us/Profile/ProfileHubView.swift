@@ -48,41 +48,13 @@ public struct ProfileHubView: View {
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 18) {
                     if let errorBanner {
-                        HStack(spacing: 8) {
-                            Image(systemName: "exclamationmark.triangle.fill")
-                                .font(.caption)
-                                .foregroundStyle(UsTwoTheme.statusDanger)
-                            Text(errorBanner)
-                                .font(.caption)
-                                .foregroundStyle(UsTwoTheme.statusDanger)
-                                .fixedSize(horizontal: false, vertical: true)
-                            Spacer(minLength: 6)
-                            Button("Đóng") { self.errorBanner = nil }
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(UsTwoPaperPalette.wine)
-                        }
-                        .padding(12)
-                        .background(Color.white)
-                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                        .overlay {
-                            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                .stroke(UsTwoTheme.statusDanger.opacity(0.3), lineWidth: 1)
+                        UsTwoNoticeBanner(kind: .error, message: errorBanner, actionTitle: "Đóng") {
+                            self.errorBanner = nil
                         }
                     }
 
                     if let statusBanner {
-                        HStack(spacing: 8) {
-                            Image(systemName: "checkmark.circle.fill")
-                                .font(.caption)
-                                .foregroundStyle(UsTwoTheme.sage)
-                            Text(statusBanner)
-                                .font(.caption.weight(.medium))
-                                .foregroundStyle(UsTwoPaperPalette.ink)
-                            Spacer()
-                        }
-                        .padding(12)
-                        .background(UsTwoTheme.sage.opacity(0.14))
-                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        UsTwoNoticeBanner(kind: .success, message: statusBanner)
                     }
 
                     profileHeroCard
@@ -154,7 +126,7 @@ public struct ProfileHubView: View {
                 .frame(height: 196)
                 .clipped()
 
-                PhotosPicker(selection: $coverPickerItem, matching: .images) {
+                PhotosPicker(selection: $coverPickerItem, matching: .images, preferredItemEncoding: .current) {
                     HStack(spacing: 5) {
                         if isUploadingMedia {
                             ProgressView().controlSize(.mini).tint(.white)
@@ -181,7 +153,7 @@ public struct ProfileHubView: View {
             VStack(alignment: .leading, spacing: 14) {
                 HStack(alignment: .center, spacing: 14) {
                     HStack(spacing: -14) {
-                        PhotosPicker(selection: $avatarPickerItem, matching: .images) {
+                        PhotosPicker(selection: $avatarPickerItem, matching: .images, preferredItemEncoding: .current) {
                             ZStack(alignment: .bottomTrailing) {
                                 AvatarBadgeView(
                                     initials: String(env.selfDisplayLabel.prefix(1)),
@@ -256,7 +228,7 @@ public struct ProfileHubView: View {
                     .overlay(UsTwoPaperPalette.divider)
 
                 HStack(spacing: 12) {
-                    PhotosPicker(selection: $avatarPickerItem, matching: .images) {
+                    PhotosPicker(selection: $avatarPickerItem, matching: .images, preferredItemEncoding: .current) {
                         HStack(spacing: 5) {
                             Image(systemName: "person.crop.circle")
                                 .font(.caption.weight(.semibold))
@@ -330,21 +302,9 @@ public struct ProfileHubView: View {
             }
 
             if isBirthdayDirty || isSavingBirthday {
-                Button {
+                UsTwoPrimaryButton(isSavingBirthday ? "Đang lưu…" : "Lưu ngày sinh", isLoading: isSavingBirthday) {
                     Task { await saveSelfBirthday() }
-                } label: {
-                    HStack(spacing: 6) {
-                        if isSavingBirthday {
-                            ProgressView().controlSize(.small).tint(.white)
-                        }
-                        Text(isSavingBirthday ? "Đang lưu…" : "Lưu ngày sinh")
-                            .font(.subheadline.weight(.semibold))
-                    }
-                    .foregroundStyle(.white)
-                    .frame(maxWidth: .infinity, minHeight: 44)
-                    .background(UsTwoPaperPalette.wine, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                 }
-                .disabled(isSavingBirthday)
             }
 
             Divider().overlay(UsTwoPaperPalette.divider)

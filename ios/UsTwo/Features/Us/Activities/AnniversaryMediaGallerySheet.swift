@@ -49,23 +49,21 @@ struct AnniversaryMediaGallerySheet: View {
         NavigationStack {
             VStack(spacing: 0) {
                 if let errorMessage {
-                    Label(errorMessage, systemImage: "exclamationmark.circle.fill")
-                        .font(.footnote.weight(.medium)).foregroundStyle(UsTwoTheme.statusDanger)
-                        .frame(maxWidth: .infinity, alignment: .leading).padding(14)
-                        .background(UsTwoTheme.statusDanger.opacity(0.09), in: RoundedRectangle(cornerRadius: 12))
-                        .padding(.horizontal, 16).padding(.top, 12)
+                    UsTwoNoticeBanner(kind: .error, message: errorMessage)
+                        .padding(.horizontal, 16)
+                        .padding(.top, 12)
                 }
 
                 if isLoading && attachments.isEmpty {
                     ProgressView("Đang tải ảnh và video…").tint(UsTwoTheme.accent).frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else if attachments.isEmpty {
-                    ContentUnavailableView(
-                        "Chưa có ảnh hoặc video",
-                        systemImage: "photo.on.rectangle.angled",
-                        description: Text("Thêm khoảnh khắc vào ngày kỷ niệm này để cùng xem lại trên cả hai iPhone.")
+                } else if attachments.isEmpty && pendingUpload == nil {
+                    UsTwoEmptyStateView(
+                        icon: "photo.on.rectangle.angled",
+                        title: "Chưa có ảnh hoặc video",
+                        subtitle: "Thêm khoảnh khắc vào ngày kỷ niệm này để cùng xem lại trên cả hai iPhone."
                     )
                     .frame(maxHeight: .infinity)
-                } else {
+                } else if !attachments.isEmpty {
                     ScrollView {
                         LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
                             ForEach(attachments) { attachment in
@@ -78,10 +76,12 @@ struct AnniversaryMediaGallerySheet: View {
                                                 Button("Gỡ khỏi ngày kỷ niệm", systemImage: "trash", role: .destructive) { removing = attachment }
                                             } label: {
                                                 Image(systemName: "ellipsis").font(.subheadline.weight(.bold)).foregroundStyle(.white)
-                                                    .frame(width: 34, height: 34).background(.black.opacity(0.45), in: Circle())
+                                                    .frame(width: 36, height: 36).background(.black.opacity(0.45), in: Circle())
+                                                    .frame(width: 44, height: 44)
+                                                    .contentShape(Rectangle())
                                             }
                                             .accessibilityLabel("Tùy chọn media kỷ niệm")
-                                            .padding(8)
+                                            .padding(4)
                                         }
                                 }
                                 .buttonStyle(.plain)
@@ -93,14 +93,17 @@ struct AnniversaryMediaGallerySheet: View {
                 }
 
                 VStack(spacing: 8) {
-                    PhotosPicker(selection: $pickerItem, matching: .any(of: [.images, .videos])) {
-                        HStack(spacing: 9) {
-                            if isAdding { ProgressView().tint(.white) }
-                            else { Image(systemName: "plus") }
+                    PhotosPicker(selection: $pickerItem, matching: .any(of: [.images, .videos]), preferredItemEncoding: .current) {
+                        HStack(spacing: 8) {
+                            if isAdding { ProgressView().tint(UsTwoTheme.onAccent) }
+                            else { Image(systemName: "plus").font(.body.weight(.semibold)) }
                             Text(isAdding ? "Đang tải lên…" : "Thêm ảnh hoặc video")
+                                .font(.body.weight(.semibold))
                         }
-                        .font(.headline).foregroundStyle(.white).frame(maxWidth: .infinity, minHeight: 52)
+                        .foregroundStyle(UsTwoTheme.onAccent)
+                        .frame(maxWidth: .infinity, minHeight: 50)
                         .background(UsTwoTheme.accent, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .opacity((isAdding || attachments.count >= 20) ? 0.55 : 1.0)
                     }
                     .disabled(isAdding || attachments.count >= 20)
 
@@ -108,8 +111,12 @@ struct AnniversaryMediaGallerySheet: View {
                         .font(.caption).foregroundStyle(UsTwoTheme.textSecondary)
                         .multilineTextAlignment(.center)
                     if let pendingUpload {
+                        pendingUploadPreview(pendingUpload)
+                    }
+                    if let pendingUpload {
                         Button("Thử tải lên và gắn lại media") { Task { await uploadAndAttach(pendingUpload) } }
                             .font(.subheadline.weight(.semibold)).foregroundStyle(UsTwoTheme.accent)
+                            .frame(minHeight: 40)
                             .disabled(isAdding)
                     }
                 }
@@ -117,15 +124,18 @@ struct AnniversaryMediaGallerySheet: View {
                 .padding(.top, 12)
                 .padding(.bottom, 10)
                 .background(UsTwoTheme.background)
+                .overlay(alignment: .top) { Divider().overlay(UsTwoTheme.divider) }
             }
-            .background(UsTwoTheme.background.ignoresSafeArea())
             .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Đóng") { dismiss() }.fontWeight(.semibold)
+                    Button("Đóng") { dismiss() }
+                        .fontWeight(.semibold)
+                        .foregroundStyle(UsTwoTheme.accent)
                 }
             }
+            .usTwoModalChrome()
             .task(id: env.realtime.refreshSequence) { await loadAttachments() }
             .onChange(of: pickerItem) { _, item in
                 guard let item else { return }
@@ -293,6 +303,50 @@ struct AnniversaryMediaGallerySheet: View {
 
     private func isCurrentContext(userId: UUID, coupleId: UUID) -> Bool {
         env.activeUserId == userId && env.couple?.id == coupleId
+    }
+
+    private func pendingUploadPreview(_ pending: PendingAnniversaryUpload) -> some View {
+        HStack(spacing: 12) {
+            ZStack(alignment: .bottomTrailing) {
+                if let image = UIImage(data: pending.thumbnailData) {
+                    Image(uiImage: image)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: 72, height: 72)
+                        .clipped()
+                } else {
+                    UsTwoTheme.surfaceElevated
+                        .frame(width: 72, height: 72)
+                        .overlay { ProgressView().tint(UsTwoTheme.accent) }
+                }
+                if pending.mediaKind == "video" {
+                    Image(systemName: "play.fill")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(.white)
+                        .padding(7)
+                        .background(.black.opacity(0.55), in: Circle())
+                        .padding(4)
+                }
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text(isAdding
+                     ? (pending.mediaKind == "video" ? "Video đang tải lên" : "Ảnh đang tải lên")
+                     : (pending.mediaKind == "video" ? "Video đang chờ thử lại" : "Ảnh đang chờ thử lại"))
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(UsTwoTheme.textPrimary)
+                Text(isAdding ? "Đang lưu vào ngày kỷ niệm…" : "Media chưa gắn vào ngày kỷ niệm")
+                    .font(.caption)
+                    .foregroundStyle(UsTwoTheme.textSecondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(UsTwoTheme.surfaceElevated, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .accessibilityElement(children: .combine)
     }
 }
 

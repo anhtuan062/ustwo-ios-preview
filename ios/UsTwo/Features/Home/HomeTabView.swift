@@ -793,6 +793,11 @@ public struct HomeTabView: View {
         return year == currentYear ? "Tháng \(month)" : "Tháng \(month), \(year)"
     }
 
+    private func homeMonthYearShortText(_ date: Date) -> String {
+        let calendar = homeGregorianCal
+        return String(format: "%02d/%04d", calendar.component(.month, from: date), calendar.component(.year, from: date))
+    }
+
     private func homeDateLabel(_ date: Date) -> String {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "vi_VN")
@@ -1066,66 +1071,23 @@ public struct HomeTabView: View {
     }
 
     private var homeCalendarActivitiesCard: some View {
-        HStack(alignment: .center, spacing: 8) {
-            Button {
-                UsTwoHaptics.light()
-                env.navigateToUs(.calendarAndLists)
-            } label: {
-                Text("Lịch hai đứa")
-                    .font(UsTwoTheme.editorialTitle(calendarTitleFontSize))
-                    .foregroundStyle(UsTwoTheme.textPrimary)
+        Button {
+            UsTwoHaptics.light()
+            env.navigateToUs(.calendarAndLists)
+        } label: {
+            HStack(spacing: 7) {
+                Text(homeMonthYearShortText(selectedCalendarDate))
+                    .font(.system(size: 14, weight: .semibold))
+                    .monospacedDigit()
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 10, weight: .bold))
             }
-            .buttonStyle(.plain)
-            .accessibilityHint("Mở lịch chung")
-
-            Spacer(minLength: 4)
-
-            if !homeGregorianCal.isDate(selectedCalendarDate, inSameDayAs: env.clock.now) {
-                Button {
-                    selectHomeCalendarDate(env.clock.now)
-                } label: {
-                    Text("Hôm nay")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(UsTwoTheme.accent)
-                        .padding(.horizontal, 10)
-                        .frame(minHeight: 30)
-                        .background(UsTwoTheme.accentSoft, in: Capsule())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Quay về hôm nay")
-            }
-
-            Button {
-                UsTwoHaptics.light()
-                monthJumpDate = selectedCalendarDate
-                showHomeMonthPicker = true
-            } label: {
-                HStack(spacing: 7) {
-                    Text(homeMonthTitle(selectedCalendarDate))
-                        .font(.system(size: 14, weight: .semibold))
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 10, weight: .bold))
-                }
-                .foregroundStyle(UsTwoTheme.accent)
-                .frame(minHeight: 44)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Mở lịch tháng \(homeMonthTitle(selectedCalendarDate))")
-
-            Button {
-                UsTwoHaptics.light()
-                presentQuickAddCalendarEvent()
-            } label: {
-                Image(systemName: "plus")
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(UsTwoTheme.accent)
-                    .frame(width: 44, height: 44)
-                    .background(UsTwoTheme.accentSoft, in: Circle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Thêm sự kiện hoặc ngày kỷ niệm")
+            .foregroundStyle(UsTwoTheme.accent)
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Mở lịch chung tháng \(homeMonthYearShortText(selectedCalendarDate))")
     }
 
     private var homeMiniCalendarWeekStrip: some View {
@@ -3050,14 +3012,29 @@ struct HomeCalendarEventDetailSheet: View {
                                 .foregroundStyle(UsTwoTheme.textSecondary)
                         }
                         if let place = placeName?.trimmingCharacters(in: .whitespacesAndNewlines), !place.isEmpty {
+                            var webDirectionsComponents = URLComponents(string: "https://www.google.com/maps/dir/")
+                            webDirectionsComponents?.queryItems = [
+                                URLQueryItem(name: "api", value: "1"),
+                                URLQueryItem(name: "destination", value: place),
+                                URLQueryItem(name: "travelmode", value: "driving")
+                            ]
+                            var appDirectionsComponents = URLComponents(string: "comgooglemaps://")
+                            appDirectionsComponents?.queryItems = [
+                                URLQueryItem(name: "daddr", value: place),
+                                URLQueryItem(name: "directionsmode", value: "driving")
+                            ]
                             HStack(alignment: .top, spacing: 8) {
                                 Label(place, systemImage: "mappin.and.ellipse")
                                     .fixedSize(horizontal: false, vertical: true)
                                 Spacer(minLength: 6)
-                                if let encoded = place.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
-                                   let mapsURL = URL(string: "https://maps.apple.com/?q=\(encoded)") {
+                                if let mapsURL = webDirectionsComponents?.url {
                                     Button {
-                                        UIApplication.shared.open(mapsURL)
+                                        if let appURL = appDirectionsComponents?.url,
+                                           UIApplication.shared.canOpenURL(appURL) {
+                                            UIApplication.shared.open(appURL)
+                                        } else {
+                                            UIApplication.shared.open(mapsURL)
+                                        }
                                     } label: {
                                         Label("Chỉ đường", systemImage: "arrow.triangle.turn.up.right.diamond.fill")
                                             .font(.caption.weight(.semibold))
@@ -3097,18 +3074,12 @@ struct HomeCalendarEventDetailSheet: View {
                     }
 
                     if isAnniversary && (anniversaryEventId != nil || anniversaryCounterDay != nil) {
-                        Button {
+                        UsTwoPrimaryButton("Ảnh và video kỷ niệm", systemImage: "photo.on.rectangle.angled") {
                             showAnniversaryMedia = true
-                        } label: {
-                            Label("Ảnh và video kỷ niệm", systemImage: "photo.on.rectangle.angled")
-                                .font(.subheadline.weight(.semibold))
-                                .frame(maxWidth: .infinity, minHeight: 50)
                         }
-                        .buttonStyle(.borderedProminent)
-                        .tint(UsTwoTheme.accent)
                     }
 
-                    Button {
+                    UsTwoSecondaryButton("Nhắn vào Chat để bàn thêm", systemImage: "bubble.left.and.bubble.right") {
                         let summary = isAnniversary
                             ? "Kỷ niệm: \"\(title)\" (\(dateText))"
                             : "Lịch hẹn: \"\(title)\" · \(dateText), \(timeText)"
@@ -3118,56 +3089,36 @@ struct HomeCalendarEventDetailSheet: View {
                             topicKey: "cal-\(anniversaryEventId?.uuidString.lowercased() ?? String(Int(startsAt.timeIntervalSince1970)))",
                             summary: summary
                         )
-                    } label: {
-                        Label("Nhắn vào Chat để bàn thêm", systemImage: "bubble.left.and.bubble.right")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(UsTwoTheme.accent)
-                            .frame(maxWidth: .infinity, minHeight: 46)
-                            .background(UsTwoTheme.accentSoft, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                     }
-                    .buttonStyle(.plain)
                 }
                 .padding(20)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .background(UsTwoTheme.background)
             .navigationTitle(isAnniversary ? "Chi tiết kỷ niệm" : "Chi tiết sự kiện")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Đóng") { dismiss() }
                         .fontWeight(.semibold)
+                        .foregroundStyle(UsTwoTheme.accent)
                 }
             }
             .safeAreaInset(edge: .bottom) {
                 if let onEdit, let onDelete {
                     HStack(spacing: 12) {
-                        Button(role: .destructive, action: onDelete) {
-                            Label("Xóa", systemImage: "trash")
-                                .font(.subheadline.weight(.semibold))
-                                .frame(minHeight: 48)
-                                .frame(maxWidth: .infinity)
-                        }
-                        .buttonStyle(.bordered)
-                        .tint(UsTwoTheme.statusDanger)
-
-                        Button(action: onEdit) {
-                            Label("Chỉnh sửa", systemImage: "pencil")
-                                .font(.subheadline.weight(.semibold))
-                                .frame(minHeight: 48)
-                                .frame(maxWidth: .infinity)
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .tint(UsTwoTheme.accent)
+                        UsTwoDestructiveButton("Xóa", systemImage: "trash", minHeight: 50, action: onDelete)
+                        UsTwoPrimaryButton("Chỉnh sửa", systemImage: "pencil", action: onEdit)
                     }
                     .padding(.horizontal, 20)
                     .padding(.top, 10)
                     .padding(.bottom, 8)
-                    .background(.regularMaterial)
+                    .background(UsTwoTheme.background)
+                    .overlay(alignment: .top) { Divider().overlay(UsTwoTheme.divider) }
                 }
             }
+            .usTwoModalChrome()
         }
-        .presentationDetents([.medium, .large])
+        .presentationDetents([.large])
         .presentationDragIndicator(.visible)
         .sheet(isPresented: $showAnniversaryMedia) {
             AnniversaryMediaGallerySheet(
@@ -3343,7 +3294,7 @@ private struct CoupleHeroEditSheet: View {
                     )
                 }
                 Spacer(minLength: 0)
-                PhotosPicker(selection: $coverPickerItem, matching: .images) {
+                PhotosPicker(selection: $coverPickerItem, matching: .images, preferredItemEncoding: .current) {
                     HStack(spacing: 7) {
                         if isUpdatingCover {
                             ProgressView()
@@ -3514,14 +3465,15 @@ private struct CoupleHeroEditSheet: View {
                         .font(.subheadline.weight(.bold))
                 }
                 Text(isSaving ? "Đang lưu..." : "Lưu thay đổi")
-                    .font(UsTwoTheme.editorialTitle(17))
+                    .font(.body.weight(.semibold))
             }
             .foregroundStyle(UsTwoTheme.onAccent)
             .frame(maxWidth: .infinity)
-            .frame(minHeight: 54)
-            .background(UsTwoTheme.accent, in: RoundedRectangle(cornerRadius: 17, style: .continuous))
+            .frame(minHeight: 50)
+            .background(UsTwoTheme.accent, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .opacity((isSaving || isUpdatingCover) ? 0.5 : 1.0)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(UsTwoTactileButtonStyle())
         .disabled(isSaving || isUpdatingCover)
         .padding(.horizontal, 18)
         .padding(.top, 12)
@@ -3658,23 +3610,14 @@ private struct CoverCropEditorSheet: View {
             .padding(.top, 18)
             .background(UsTwoTheme.background.ignoresSafeArea())
             .safeAreaInset(edge: .bottom, spacing: 0) {
-                Button {
+                UsTwoPrimaryButton("Dùng ảnh này") {
                     guard let data = renderedCropData() else {
                         cropError = "Không tạo được ảnh bìa. Hãy căn lại rồi thử lần nữa."
                         return
                     }
-                    UsTwoHaptics.light()
                     onSave(data)
                     dismiss()
-                } label: {
-                    Text("Dùng ảnh này")
-                        .font(UsTwoTheme.editorialTitle(17))
-                        .foregroundStyle(UsTwoTheme.onAccent)
-                        .frame(maxWidth: .infinity)
-                        .frame(minHeight: 54)
-                        .background(UsTwoTheme.accent, in: RoundedRectangle(cornerRadius: 17, style: .continuous))
                 }
-                .buttonStyle(.plain)
                 .padding(.horizontal, 18)
                 .padding(.top, 12)
                 .padding(.bottom, 8)

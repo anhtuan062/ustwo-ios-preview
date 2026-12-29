@@ -1,19 +1,19 @@
 import SwiftUI
 
 enum CalendarDesignTokens {
-    static let background = Color(red: 1.0, green: 0.988, blue: 0.980)
-    static let surface = Color.white
-    static let primary = Color(red: 0.502, green: 0.059, blue: 0.184)
-    static let primaryPressed = Color(red: 0.396, green: 0.043, blue: 0.141)
-    static let primarySoft = Color(red: 0.976, green: 0.914, blue: 0.929)
-    static let textPrimary = Color(red: 0.129, green: 0.106, blue: 0.114)
-    static let textSecondary = Color(red: 0.443, green: 0.412, blue: 0.420)
+    static let background = UsTwoPaperPalette.background
+    static let surface = UsTwoPaperPalette.surface
+    static let primary = UsTwoPaperPalette.wine
+    static let primaryPressed = UsTwoPaperPalette.winePressed
+    static let primarySoft = UsTwoPaperPalette.wineSoft
+    static let textPrimary = UsTwoPaperPalette.ink
+    static let textSecondary = UsTwoPaperPalette.secondary
     static let textTertiary = Color(red: 0.565, green: 0.533, blue: 0.541)
-    static let divider = Color(red: 0.918, green: 0.890, blue: 0.886)
-    static let inputBorder = Color(red: 0.871, green: 0.839, blue: 0.835)
-    static let segmentedBackground = Color(red: 0.953, green: 0.937, blue: 0.929)
-    static let danger = Color(red: 0.706, green: 0.137, blue: 0.196)
-    static let success = Color(red: 0.204, green: 0.467, blue: 0.333)
+    static let divider = UsTwoPaperPalette.divider
+    static let inputBorder = UsTwoPaperPalette.inputBorder
+    static let segmentedBackground = UsTwoPaperPalette.controlSurface
+    static let danger = UsTwoTheme.statusDanger
+    static let success = UsTwoTheme.sage
 }
 
 enum CalendarDateMath {
@@ -28,38 +28,9 @@ struct CalendarSegmentedControl: View {
     var reduceMotion = false
 
     var body: some View {
-        HStack(spacing: 3) {
-            ForEach(Array(options.enumerated()), id: \.offset) { index, option in
-                let isSelected = selection == index
-                Button {
-                    UsTwoHaptics.light()
-                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) {
-                        selection = index
-                    }
-                } label: {
-                    Text(option)
-                        .font(.body.weight(isSelected ? .semibold : .medium))
-                        .foregroundStyle(isSelected ? .white : CalendarDesignTokens.textPrimary)
-                        .frame(maxWidth: .infinity)
-                        .frame(minHeight: 38)
-                        .background {
-                            if isSelected {
-                                RoundedRectangle(cornerRadius: 11, style: .continuous)
-                                    .fill(CalendarDesignTokens.primary)
-                            }
-                        }
-                        .contentShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel(option)
-                .accessibilityValue(isSelected ? "Đang chọn" : "")
-            }
-        }
-        .padding(3)
-        .frame(height: 44)
-        .background(
-            CalendarDesignTokens.segmentedBackground,
-            in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+        UsTwoSegmentedControl(
+            selection: $selection,
+            options: Array(options.enumerated()).map { UsTwoSegmentedOption($0.offset, title: $0.element) }
         )
     }
 }
@@ -168,9 +139,13 @@ struct CalendarMonthYearPickerSheet: View {
             }
             .toolbarBackground(CalendarDesignTokens.background, for: .navigationBar)
             .toolbarBackground(.visible, for: .navigationBar)
+            .tint(CalendarDesignTokens.primary)
         }
         .presentationDetents([.height(300)])
         .presentationDragIndicator(.visible)
+        .presentationBackground(CalendarDesignTokens.background)
+        .presentationCornerRadius(24)
+        .preferredColorScheme(.light)
     }
 }
 
@@ -198,6 +173,7 @@ struct CalendarNativeDatePickerSheet: View {
             }
             .environment(\.calendar, calendar)
             .environment(\.timeZone, timeZone)
+            .tint(CalendarDesignTokens.primary)
             .background(CalendarDesignTokens.background.ignoresSafeArea())
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
@@ -211,6 +187,9 @@ struct CalendarNativeDatePickerSheet: View {
         }
         .presentationDetents(isDateOnly ? [.medium, .large] : [.height(300)])
         .presentationDragIndicator(.visible)
+        .presentationBackground(CalendarDesignTokens.background)
+        .presentationCornerRadius(24)
+        .preferredColorScheme(.light)
     }
 }
 
