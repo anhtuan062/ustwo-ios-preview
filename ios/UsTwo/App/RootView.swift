@@ -194,7 +194,13 @@ private struct AppLockOverlayView: View {
         guard !isAuthenticating else { return }
         isAuthenticating = true
         defer { isAuthenticating = false }
-        if env.appLock.isUnlocked || (await env.appLock.unlock()) {
+        let unlocked: Bool
+        if env.appLock.isUnlocked {
+            unlocked = true
+        } else {
+            unlocked = await env.appLock.unlock()
+        }
+        if unlocked {
             await env.finishUnlockOrBootstrap()
         }
     }

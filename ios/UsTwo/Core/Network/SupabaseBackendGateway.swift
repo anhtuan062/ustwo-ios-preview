@@ -287,7 +287,7 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
                 dayCounterLabel: resolvedCounterLabel,
                 timezone: c.timezone,
                 selfConfirmed: selfMember?.confirmed_at != nil,
-                partnerConfirmed: partnerMember?.confirmed_at != nil,
+                partnerConfirmed: partnerMember.confirmed_at != nil,
                 partnerId: partnerMember.user_id,
                 partnerDisplayName: partnerProfile?.display_name ?? "Người ấy",
                 selfDisplayName: selfProfile?.display_name ?? "Bạn",
@@ -1519,8 +1519,8 @@ public final class SupabaseBackendGateway: BackendGatewayProtocol, @unchecked Se
         }
         return rows.map { row in
             let ordered = photosByPin[row.id]?.sorted { $0.position < $1.position }.map(\.media_id)
-            let gallery = ordered?.isEmpty == false ? ordered : row.media_id.map { [$0] } ?? []
-            MemoryPinItem(
+            let gallery: [UUID] = (ordered?.isEmpty == false ? ordered : nil) ?? (row.media_id.map { [$0] } ?? [])
+            return MemoryPinItem(
                 id: row.id, title: row.title, note: row.note, status: row.status,
                 latitude: row.latitude, longitude: row.longitude, visitedDate: row.visited_date,
                 mediaId: row.media_id, photoMediaIds: gallery,

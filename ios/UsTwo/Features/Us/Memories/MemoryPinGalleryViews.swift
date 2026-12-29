@@ -296,106 +296,11 @@ private struct MemoryPinSaveProgressSheet: View {
         NavigationStack {
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: 16) {
-                Text("Lưu thay đổi")
-                    .font(UsTwoTheme.editorialTitle(28))
-                    .foregroundStyle(UsTwoPaperPalette.wine)
-                Text(draft.pin.title.isEmpty ? "Địa điểm mới" : draft.pin.title)
-                    .font(.headline)
-                    .foregroundStyle(UsTwoPaperPalette.ink)
-                Text(draft.pendingPhotoCount > 0 ? "Đang thêm \(draft.pendingPhotoCount) mục media" : "Đang lưu thông tin địa điểm")
-                    .font(.subheadline)
-                    .foregroundStyle(UsTwoPaperPalette.secondary)
-
-                if draft.photos.isEmpty {
-                    Label("Chưa có ảnh hoặc video. Địa điểm vẫn được lưu bình thường.", systemImage: "photo")
-                        .font(.subheadline).foregroundStyle(UsTwoPaperPalette.secondary)
-                }
-                ForEach(Array(draft.photos.enumerated()), id: \.element.id) { index, photo in
-                    HStack(spacing: 12) {
-                        PinPhotoThumbnail(photo: photo, size: 56)
-                        VStack(alignment: .leading, spacing: 5) {
-                            Text("\(photo.mediaKind == "video" ? "Video" : "Ảnh") \(index + 1)").font(.subheadline.weight(.semibold))
-                            Text(photo.failure ?? photo.state.rawValue)
-                                .font(.caption).foregroundStyle(photo.state == .failed ? UsTwoTheme.statusDanger : UsTwoPaperPalette.secondary)
-                        }
-                        Spacer(minLength: 4)
-                        if photo.state == .failed {
-                            Button("Thử lại") { Task { await save(retryOnly: photo.id) } }
-                                .font(.caption.weight(.semibold)).foregroundStyle(UsTwoPaperPalette.wine)
-                        } else if photo.state == .uploaded {
-                            Image(systemName: "checkmark.circle.fill").foregroundStyle(UsTwoTheme.sage)
-                        } else {
-                            ProgressView().tint(UsTwoPaperPalette.wine)
-                        }
-                    }
-                    .padding(.vertical, 7)
-                    .overlay(alignment: .bottom) { Rectangle().fill(UsTwoPaperPalette.divider).frame(height: 1) }
-                }
-
-                if let saveError {
-                    Text(saveError).font(.subheadline).foregroundStyle(UsTwoTheme.statusDanger)
-                        .accessibilityAddTraits(.isStaticText)
-                    if saveError.contains("MEMORY_PIN_CONFLICT") || saveError.contains("thiết bị kia") {
-                        Button("Tải bản mới để so sánh") { Task { await loadRemoteSnapshot() } }
-                            .font(.subheadline.weight(.semibold)).foregroundStyle(UsTwoPaperPalette.wine)
-                    }
-                    if remoteWasDeleted {
-                        Text("Địa điểm này đã được gỡ trên thiết bị kia. Bản nháp không được tự tạo lại.")
-                            .font(.caption).foregroundStyle(UsTwoPaperPalette.secondary)
-                    } else if let remoteSnapshot {
-                        VStack(alignment: .leading, spacing: 5) {
-                            Text("Bản đang có trên thiết bị kia").font(.caption.weight(.semibold))
-                            Text(remoteSnapshot.title).font(.subheadline.weight(.semibold))
-                            Text("\(remoteSnapshot.orderedPhotoMediaIds.count) mục media · \(remoteSnapshot.status == "visited" ? "Đã đến" : "Muốn đi") · phiên bản \(remoteSnapshot.revision ?? 0)")
-                                .font(.caption).foregroundStyle(UsTwoPaperPalette.secondary)
-                            if let note = remoteSnapshot.note, !note.isEmpty { Text(note).font(.caption).lineLimit(3) }
-                            Button("Dùng bản mới trên thiết bị kia") {
-                                draft.accept(remoteSnapshot)
-                                if let checkpointKey { PinDraftCheckpointStore.delete(key: checkpointKey, from: env.secureStore) }
-                                onSaved(remoteSnapshot)
-                                dismiss()
-                            }
-                            .font(.subheadline.weight(.semibold)).foregroundStyle(UsTwoPaperPalette.wine)
-                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                            Button("Ghi đè bằng bản nháp này") {
-                                draft.baseRevision = remoteSnapshot.revision
-                                draft.pin.revision = remoteSnapshot.revision
-                                self.remoteSnapshot = nil
-                                saveError = nil
-                                persistCheckpoint()
-                                Task { await save() }
-                            }
-                            .buttonStyle(PinPrimaryButtonStyle())
-                            Text("Lưu bản nháp sẽ thay danh sách ảnh và thông tin đang có bằng nội dung hiện tại.")
-                                .font(.caption).foregroundStyle(UsTwoPaperPalette.secondary)
-                        }.padding(12).frame(maxWidth: .infinity, alignment: .leading)
-                            .background(UsTwoPaperPalette.controlSurface, in: RoundedRectangle(cornerRadius: 12))
-                    }
-                }
-                Spacer(minLength: 0)
-                if isWorking {
-                    HStack { ProgressView().tint(UsTwoPaperPalette.wine); Text(isCommitting ? "Đang lưu địa điểm…" : "Đang tải ảnh và video…").font(.subheadline) }
-                        .frame(maxWidth: .infinity, minHeight: 50)
-                } else if isCommitted {
-                    Label("Đã lưu", systemImage: "checkmark.circle.fill")
-                        .font(.headline).foregroundStyle(UsTwoTheme.sage).frame(maxWidth: .infinity, minHeight: 50)
-                } else {
-                    if draft.photos.contains(where: { $0.state == .failed }) {
-                        Text("\(draft.photos.filter { $0.mediaId.map(draft.originalMediaIds.contains) == true }.count) mục cũ vẫn được giữ nguyên. Không thể lưu một phần gallery.")
-                            .font(.caption).foregroundStyle(UsTwoPaperPalette.secondary)
-                        Button("Thử lại media lỗi") { Task { await save() } }
-                            .buttonStyle(PinPrimaryButtonStyle())
-                        Button("Quay lại chỉnh sửa", action: onCancel)
-                            .font(.subheadline.weight(.semibold)).foregroundStyle(UsTwoPaperPalette.wine)
-                            .frame(maxWidth: .infinity, minHeight: 44)
-                    } else if let saveError {
-                        Button("Thử lưu lại") { Task { await save() } }
-                            .buttonStyle(PinPrimaryButtonStyle())
-                        Button("Quay lại chỉnh sửa", action: onCancel)
-                            .font(.subheadline.weight(.semibold)).foregroundStyle(UsTwoPaperPalette.wine)
-                            .frame(maxWidth: .infinity, minHeight: 44)
-                    }
-                }
+                    progressHeaderSection
+                    progressPhotoRowsSection
+                    progressErrorSection
+                    Spacer(minLength: 0)
+                    progressActionSection
                 }
                 .padding(20)
             }
@@ -426,6 +331,134 @@ private struct MemoryPinSaveProgressSheet: View {
             }
         }
         .preferredColorScheme(.light)
+    }
+
+    @ViewBuilder
+    private var progressHeaderSection: some View {
+        Text("Lưu thay đổi")
+            .font(UsTwoTheme.editorialTitle(28))
+            .foregroundStyle(UsTwoPaperPalette.wine)
+        Text(draft.pin.title.isEmpty ? "Địa điểm mới" : draft.pin.title)
+            .font(.headline)
+            .foregroundStyle(UsTwoPaperPalette.ink)
+        Text(draft.pendingPhotoCount > 0 ? "Đang thêm \(draft.pendingPhotoCount) mục media" : "Đang lưu thông tin địa điểm")
+            .font(.subheadline)
+            .foregroundStyle(UsTwoPaperPalette.secondary)
+    }
+
+    @ViewBuilder
+    private var progressPhotoRowsSection: some View {
+        if draft.photos.isEmpty {
+            Label("Chưa có ảnh hoặc video. Địa điểm vẫn được lưu bình thường.", systemImage: "photo")
+                .font(.subheadline).foregroundStyle(UsTwoPaperPalette.secondary)
+        }
+        ForEach(Array(draft.photos.enumerated()), id: \.element.id) { index, photo in
+            progressPhotoRow(index: index, photo: photo)
+        }
+    }
+
+    private func progressPhotoRow(index: Int, photo: PinDraftPhoto) -> some View {
+        HStack(spacing: 12) {
+            PinPhotoThumbnail(photo: photo, size: 56)
+            VStack(alignment: .leading, spacing: 5) {
+                Text("\(photo.mediaKind == "video" ? "Video" : "Ảnh") \(index + 1)").font(.subheadline.weight(.semibold))
+                Text(photo.failure ?? photo.state.rawValue)
+                    .font(.caption).foregroundStyle(photo.state == .failed ? UsTwoTheme.statusDanger : UsTwoPaperPalette.secondary)
+            }
+            Spacer(minLength: 4)
+            if photo.state == .failed {
+                Button("Thử lại") { Task { await save(retryOnly: photo.id) } }
+                    .font(.caption.weight(.semibold)).foregroundStyle(UsTwoPaperPalette.wine)
+            } else if photo.state == .uploaded {
+                Image(systemName: "checkmark.circle.fill").foregroundStyle(UsTwoTheme.sage)
+            } else {
+                ProgressView().tint(UsTwoPaperPalette.wine)
+            }
+        }
+        .padding(.vertical, 7)
+        .overlay(alignment: .bottom) { Rectangle().fill(UsTwoPaperPalette.divider).frame(height: 1) }
+    }
+
+    @ViewBuilder
+    private var progressErrorSection: some View {
+        if let saveError {
+            Text(saveError).font(.subheadline).foregroundStyle(UsTwoTheme.statusDanger)
+                .accessibilityAddTraits(.isStaticText)
+            if saveError.contains("MEMORY_PIN_CONFLICT") || saveError.contains("thiết bị kia") {
+                Button("Tải bản mới để so sánh") { Task { await loadRemoteSnapshot() } }
+                    .font(.subheadline.weight(.semibold)).foregroundStyle(UsTwoPaperPalette.wine)
+            }
+            if remoteWasDeleted {
+                Text("Địa điểm này đã được gỡ trên thiết bị kia. Bản nháp không được tự tạo lại.")
+                    .font(.caption).foregroundStyle(UsTwoPaperPalette.secondary)
+            } else if let remoteSnapshot {
+                remoteConflictCard(remoteSnapshot)
+            }
+        }
+    }
+
+    private func remoteConflictCard(_ remoteSnapshot: MemoryPinItem) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text("Bản đang có trên thiết bị kia").font(.caption.weight(.semibold))
+            Text(remoteSnapshot.title).font(.subheadline.weight(.semibold))
+            Text("\(remoteSnapshot.orderedPhotoMediaIds.count) mục media · \(remoteSnapshot.status == "visited" ? "Đã đến" : "Muốn đi") · phiên bản \(remoteSnapshot.revision ?? 0)")
+                .font(.caption).foregroundStyle(UsTwoPaperPalette.secondary)
+            if let note = remoteSnapshot.note, !note.isEmpty { Text(note).font(.caption).lineLimit(3) }
+            Button("Dùng bản mới trên thiết bị kia") {
+                draft.accept(remoteSnapshot)
+                if let checkpointKey { PinDraftCheckpointStore.delete(key: checkpointKey, from: env.secureStore) }
+                onSaved(remoteSnapshot)
+                dismiss()
+            }
+            .font(.subheadline.weight(.semibold)).foregroundStyle(UsTwoPaperPalette.wine)
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            Button("Ghi đè bằng bản nháp này") {
+                draft.baseRevision = remoteSnapshot.revision
+                draft.pin.revision = remoteSnapshot.revision
+                self.remoteSnapshot = nil
+                saveError = nil
+                persistCheckpoint()
+                Task { await save() }
+            }
+            .buttonStyle(PinPrimaryButtonStyle())
+            Text("Lưu bản nháp sẽ thay danh sách ảnh và thông tin đang có bằng nội dung hiện tại.")
+                .font(.caption).foregroundStyle(UsTwoPaperPalette.secondary)
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(UsTwoPaperPalette.controlSurface, in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    @ViewBuilder
+    private var progressActionSection: some View {
+        if isWorking {
+            HStack {
+                ProgressView().tint(UsTwoPaperPalette.wine)
+                Text(isCommitting ? "Đang lưu địa điểm…" : "Đang tải ảnh và video…").font(.subheadline)
+            }
+            .frame(maxWidth: .infinity, minHeight: 50)
+        } else if isCommitted {
+            Label("Đã lưu", systemImage: "checkmark.circle.fill")
+                .font(.headline).foregroundStyle(UsTwoTheme.sage).frame(maxWidth: .infinity, minHeight: 50)
+        } else if draft.photos.contains(where: { $0.state == .failed }) {
+            let keptOriginalCount = draft.photos.filter { photo in
+                guard let id = photo.mediaId else { return false }
+                return draft.originalMediaIds.contains(id)
+            }.count
+            Text("\(keptOriginalCount) mục cũ vẫn được giữ nguyên. Không thể lưu một phần gallery.")
+                .font(.caption).foregroundStyle(UsTwoPaperPalette.secondary)
+            Button("Thử lại media lỗi") { Task { await save() } }
+                .buttonStyle(PinPrimaryButtonStyle())
+            Button("Quay lại chỉnh sửa", action: onCancel)
+                .font(.subheadline.weight(.semibold)).foregroundStyle(UsTwoPaperPalette.wine)
+                .frame(maxWidth: .infinity, minHeight: 44)
+        } else if saveError != nil {
+            Button("Thử lưu lại") { Task { await save() } }
+                .buttonStyle(PinPrimaryButtonStyle())
+            Button("Quay lại chỉnh sửa", action: onCancel)
+                .font(.subheadline.weight(.semibold)).foregroundStyle(UsTwoPaperPalette.wine)
+                .frame(maxWidth: .infinity, minHeight: 44)
+        }
     }
 
     @MainActor
@@ -839,9 +872,8 @@ private struct MemoryPinSelectPhotosSheet: View {
     @ViewBuilder
     private func albumCell(_ moment: MomentItem) -> some View {
         let mediaId = moment.mediaId
-        let alreadyInDraft = mediaId.map { draft.selectedMediaIds.contains($0) } ?? false
+        let alreadyInDraft = draft.selectedMediaIds.contains(mediaId)
         Button {
-            guard let mediaId else { return }
             if let index = draft.photos.firstIndex(where: { $0.mediaId == mediaId }) {
                 if !originalPhotoIDs.contains(mediaId) { draft.photos.remove(at: index) }
             } else if draft.photos.count < 10 {
@@ -853,7 +885,7 @@ private struct MemoryPinSelectPhotosSheet: View {
                 .clipped()
                 .overlay(alignment: .topTrailing) {
                     if alreadyInDraft {
-                        Image(systemName: originalPhotoIDs.contains(mediaId ?? UUID()) ? "checkmark.circle.fill" : "1.circle.fill")
+                        Image(systemName: originalPhotoIDs.contains(mediaId) ? "checkmark.circle.fill" : "1.circle.fill")
                             .font(.title3).foregroundStyle(.white).shadow(radius: 2).padding(5)
                     }
                 }
@@ -1334,79 +1366,11 @@ struct MemoryPinDetailSheet: View {
         NavigationStack {
             ZStack {
                 UsTwoPaperPalette.background.ignoresSafeArea()
-                ScrollView(showsIndicators: false) {
-                    VStack(alignment: .leading, spacing: 16) {
-                        hero
-                        if !draft.photos.isEmpty {
-                            ScrollView(.horizontal, showsIndicators: false) {
-                                HStack(spacing: 7) {
-                                    ForEach(Array(draft.photos.enumerated()), id: \.element.id) { index, photo in
-                                        Button {
-                                            selectedPhotoId = photo.id
-                                            Task { await loadPhoto(photo) }
-                                        } label: {
-                                            PinPhotoThumbnail(photo: photo, size: 64)
-                                                .overlay(RoundedRectangle(cornerRadius: 10).stroke(photo.id == draft.photos.first?.id ? UsTwoPaperPalette.wine : .clear, lineWidth: 2))
-                                                .overlay(alignment: .bottomTrailing) {
-                                                    if draft.photos.count > 1 { Text("\(index + 1)/\(draft.photos.count)").font(.system(size: 9, weight: .bold)).foregroundStyle(.white).padding(3).background(.black.opacity(0.55), in: Capsule()).padding(3) }
-                                                }
-                                        }.buttonStyle(.plain).accessibilityLabel("\(photo.mediaKind == "video" ? "Video" : "Ảnh") \(index + 1) trên \(draft.photos.count)\(index == 0 ? ", media bìa" : "")")
-                                    }
-                                    Button { beginAddPhotos(returnTo: isEditing ? nil : .progress) } label: {
-                                        Image(systemName: "plus").font(.title3.weight(.semibold)).foregroundStyle(UsTwoPaperPalette.wine)
-                                            .frame(width: 64, height: 64).overlay(RoundedRectangle(cornerRadius: 10).stroke(UsTwoPaperPalette.divider, style: StrokeStyle(lineWidth: 1, dash: [4])))
-                                    }.disabled(draft.photos.count >= 10)
-                                }
-                            }
-                        }
-
-                        if isEditing {
-                            editorFields
-                        } else {
-                            detailFields
-                        }
-
-                        if let deleteError { Text(deleteError).font(.caption).foregroundStyle(UsTwoTheme.statusDanger) }
-                        if !isEditing {
-                            UsTwoPrimaryButton("Chỉ đường") { openInMaps() }
-                                .padding(.top, 4)
-                        }
-                    }
-                    .padding(.bottom, 20)
-                }
+                detailScrollContent
             }
             .navigationTitle(isEditing ? "Sửa địa điểm" : "Địa điểm kỷ niệm")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button(isEditing ? "Hủy" : "Đóng") {
-                        if isEditing, let editCheckpoint {
-                            draft = editCheckpoint; isEditing = false
-                            clearCheckpoint()
-                        }
-                        else { dismiss() }
-                    }.foregroundStyle(UsTwoPaperPalette.wine)
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    if isEditing {
-                        Button("Lưu") { returnAfterProgress = nil; route = .progress }
-                            .fontWeight(.semibold).foregroundStyle(UsTwoPaperPalette.wine)
-                            .disabled(!isDraftValid)
-                    } else {
-                        Menu {
-                            Button("Thêm ảnh hoặc video", systemImage: "plus") { beginAddPhotos(returnTo: .progress) }
-                            Button("Quản lý media", systemImage: "photo.stack") { route = .manage }
-                            Button("Sửa địa điểm", systemImage: "pencil") {
-                                editCheckpoint = draft; isEditing = true
-                            }
-                            Divider()
-                            Button("Gỡ địa điểm", systemImage: "trash", role: .destructive) { showDeleteConfirm = true }
-                        } label: {
-                            Image(systemName: "ellipsis.circle.fill").font(.title3).foregroundStyle(UsTwoPaperPalette.wine)
-                        }.accessibilityLabel("Tùy chọn địa điểm")
-                    }
-                }
-            }
+            .toolbar { detailToolbarContent }
             .confirmationDialog("Gỡ \(draft.pin.title) khỏi bản đồ?", isPresented: $showDeleteConfirm, titleVisibility: .visible) {
                 Button("Gỡ địa điểm", role: .destructive) { Task { await deletePin() } }
                 Button("Hủy", role: .cancel) {}
@@ -1417,25 +1381,7 @@ struct MemoryPinDetailSheet: View {
                 get: { route.flatMap { $0.isViewer ? nil : $0 } },
                 set: { if $0 == nil && route?.isViewer == false { route = nil } }
             )) { active in
-                switch active {
-                case .manage:
-                    MemoryPinManagePhotosSheet(draft: $draft, onAdd: { beginAddPhotos(returnTo: .manage) }, onView: { route = .viewer($0) }, onSave: { returnAfterProgress = .manage; route = .progress })
-                case .add:
-                    MemoryPinSelectPhotosSheet(draft: $draft, availableMoments: availableMoments,
-                        onDone: { route = returnAfterAdd }, onCancel: { route = returnAfterAdd == .manage ? .manage : nil })
-                case .progress:
-                    MemoryPinSaveProgressSheet(draft: $draft, onSaved: { saved in
-                        hasJustCommitted = true
-                        draft.accept(saved)
-                        isEditing = false
-                        clearCheckpoint()
-                        onPinUpdated(saved)
-                        onPhotoUpdated(saved.mediaId, draft.photos.first?.previewData)
-                        route = nil
-                    }, onCancel: { route = returnAfterProgress; returnAfterProgress = nil },
-                       onAccessLost: { dismiss() })
-                case .viewer: EmptyView()
-                }
+                detailSheetContent(active)
             }
             .fullScreenCover(item: Binding(
                 get: { route.flatMap { $0.isViewer ? $0 : nil } },
@@ -1474,6 +1420,142 @@ struct MemoryPinDetailSheet: View {
             .interactiveDismissDisabled(isDeleting)
         }
         .preferredColorScheme(.light)
+    }
+
+    private var detailScrollContent: some View {
+        ScrollView(showsIndicators: false) {
+            VStack(alignment: .leading, spacing: 16) {
+                hero
+                detailPhotoStrip
+                if isEditing {
+                    editorFields
+                } else {
+                    detailFields
+                }
+                if let deleteError { Text(deleteError).font(.caption).foregroundStyle(UsTwoTheme.statusDanger) }
+                if !isEditing {
+                    UsTwoPrimaryButton("Chỉ đường") { openInMaps() }
+                        .padding(.top, 4)
+                }
+            }
+            .padding(.bottom, 20)
+        }
+    }
+
+    @ViewBuilder
+    private var detailPhotoStrip: some View {
+        if !draft.photos.isEmpty {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 7) {
+                    ForEach(Array(draft.photos.enumerated()), id: \.element.id) { index, photo in
+                        Button {
+                            selectedPhotoId = photo.id
+                            Task { await loadPhoto(photo) }
+                        } label: {
+                            PinPhotoThumbnail(photo: photo, size: 64)
+                                .overlay(RoundedRectangle(cornerRadius: 10).stroke(photo.id == draft.photos.first?.id ? UsTwoPaperPalette.wine : .clear, lineWidth: 2))
+                                .overlay(alignment: .bottomTrailing) {
+                                    if draft.photos.count > 1 {
+                                        Text("\(index + 1)/\(draft.photos.count)")
+                                            .font(.system(size: 9, weight: .bold))
+                                            .foregroundStyle(.white)
+                                            .padding(3)
+                                            .background(.black.opacity(0.55), in: Capsule())
+                                            .padding(3)
+                                    }
+                                }
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("\(photo.mediaKind == "video" ? "Video" : "Ảnh") \(index + 1) trên \(draft.photos.count)\(index == 0 ? ", media bìa" : "")")
+                    }
+                    Button { beginAddPhotos(returnTo: isEditing ? nil : .progress) } label: {
+                        Image(systemName: "plus")
+                            .font(.title3.weight(.semibold))
+                            .foregroundStyle(UsTwoPaperPalette.wine)
+                            .frame(width: 64, height: 64)
+                            .overlay(RoundedRectangle(cornerRadius: 10).stroke(UsTwoPaperPalette.divider, style: StrokeStyle(lineWidth: 1, dash: [4])))
+                    }
+                    .disabled(draft.photos.count >= 10)
+                }
+            }
+        }
+    }
+
+    @ToolbarContentBuilder
+    private var detailToolbarContent: some ToolbarContent {
+        ToolbarItem(placement: .cancellationAction) {
+            Button(isEditing ? "Hủy" : "Đóng") {
+                if isEditing, let editCheckpoint {
+                    draft = editCheckpoint
+                    isEditing = false
+                    clearCheckpoint()
+                } else {
+                    dismiss()
+                }
+            }
+            .foregroundStyle(UsTwoPaperPalette.wine)
+        }
+        ToolbarItem(placement: .confirmationAction) {
+            if isEditing {
+                Button("Lưu") { returnAfterProgress = nil; route = .progress }
+                    .fontWeight(.semibold)
+                    .foregroundStyle(UsTwoPaperPalette.wine)
+                    .disabled(!isDraftValid)
+            } else {
+                Menu {
+                    Button("Thêm ảnh hoặc video", systemImage: "plus") { beginAddPhotos(returnTo: .progress) }
+                    Button("Quản lý media", systemImage: "photo.stack") { route = .manage }
+                    Button("Sửa địa điểm", systemImage: "pencil") {
+                        editCheckpoint = draft
+                        isEditing = true
+                    }
+                    Divider()
+                    Button("Gỡ địa điểm", systemImage: "trash", role: .destructive) { showDeleteConfirm = true }
+                } label: {
+                    Image(systemName: "ellipsis.circle.fill")
+                        .font(.title3)
+                        .foregroundStyle(UsTwoPaperPalette.wine)
+                }
+                .accessibilityLabel("Tùy chọn địa điểm")
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func detailSheetContent(_ active: PinGalleryRoute) -> some View {
+        switch active {
+        case .manage:
+            MemoryPinManagePhotosSheet(
+                draft: $draft,
+                onAdd: { beginAddPhotos(returnTo: .manage) },
+                onView: { route = .viewer($0) },
+                onSave: { returnAfterProgress = .manage; route = .progress }
+            )
+        case .add:
+            MemoryPinSelectPhotosSheet(
+                draft: $draft,
+                availableMoments: availableMoments,
+                onDone: { route = returnAfterAdd },
+                onCancel: { route = returnAfterAdd == .manage ? .manage : nil }
+            )
+        case .progress:
+            MemoryPinSaveProgressSheet(
+                draft: $draft,
+                onSaved: { saved in
+                    hasJustCommitted = true
+                    draft.accept(saved)
+                    isEditing = false
+                    clearCheckpoint()
+                    onPinUpdated(saved)
+                    onPhotoUpdated(saved.mediaId, draft.photos.first?.previewData)
+                    route = nil
+                },
+                onCancel: { route = returnAfterProgress; returnAfterProgress = nil },
+                onAccessLost: { dismiss() }
+            )
+        case .viewer:
+            EmptyView()
+        }
     }
 
     private var hero: some View {
@@ -1778,116 +1860,185 @@ struct MemoryPinPickerSheet: View {
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    if let cover = draft.photos.first {
-                        Button { route = .viewer(cover.id) } label: {
-                            ZStack(alignment: .bottomLeading) {
-                                PinPhotoThumbnail(photo: cover, size: 142).frame(maxWidth: .infinity).frame(height: 142).clipped()
-                                Text("Ảnh bìa").font(.caption.weight(.semibold)).foregroundStyle(.white).padding(9)
-                                    .background(.black.opacity(0.5), in: Capsule()).padding(10)
-                            }.clipShape(RoundedRectangle(cornerRadius: 14))
-                        }.buttonStyle(.plain)
-                    } else {
-                        Button { route = .add } label: {
-                            VStack(spacing: 7) { Image(systemName: "photo.badge.plus").font(.title2); Text("Thêm ảnh · Có thể thêm sau") }
-                                .font(.subheadline.weight(.semibold)).foregroundStyle(UsTwoPaperPalette.wine)
-                                .frame(maxWidth: .infinity, minHeight: 126).background(UsTwoPaperPalette.wineSoft, in: RoundedRectangle(cornerRadius: 14))
-                        }
-                    }
-                    if !draft.photos.isEmpty {
-                        HStack { Text("\(draft.photos.count)/10 ảnh").font(.subheadline.weight(.semibold)); Spacer(); Button("Quản lý ảnh") { route = .manage }.font(.caption.weight(.semibold)).foregroundStyle(UsTwoPaperPalette.wine) }
-                        ScrollView(.horizontal, showsIndicators: false) {
-                            HStack(spacing: 7) {
-                                ForEach(Array(draft.photos.enumerated()), id: \.element.id) { index, photo in
-                                    Button { route = .viewer(photo.id) } label: {
-                                        PinPhotoThumbnail(photo: photo, size: 62).overlay(RoundedRectangle(cornerRadius: 9).stroke(index == 0 ? UsTwoPaperPalette.wine : .clear, lineWidth: 2))
-                                    }.buttonStyle(.plain)
-                                }
-                                Button { route = .add } label: { Image(systemName: "plus").frame(width: 62, height: 62).overlay(RoundedRectangle(cornerRadius: 9).stroke(UsTwoPaperPalette.divider, style: StrokeStyle(lineWidth: 1, dash: [4]))) }
-                                    .disabled(draft.photos.count >= 10)
-                            }
-                        }
-                    }
-
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("Tên địa điểm").font(.caption.weight(.semibold)).foregroundStyle(UsTwoPaperPalette.secondary)
-                        TextField("Ví dụ: Hồ Tây", text: $draft.pin.title).textInputAutocapitalization(.words)
-                            .padding(12).background(UsTwoPaperPalette.controlSurface, in: RoundedRectangle(cornerRadius: 12))
-                        Text("\(draft.pin.title.trimmingCharacters(in: .whitespacesAndNewlines).count)/100")
-                            .font(.caption2).foregroundStyle(UsTwoPaperPalette.secondary).frame(maxWidth: .infinity, alignment: .trailing)
-                    }
-                    Picker("Trạng thái", selection: $draft.pin.status) {
-                        Text("Đã đến").tag("visited"); Text("Muốn đi").tag("planned")
-                    }.pickerStyle(.segmented)
-                        .onChange(of: draft.pin.status) { old, status in
-                            if status == "planned" { savedVisitDate = draft.pin.visitedDate ?? savedVisitDate; draft.pin.visitedDate = nil }
-                            else if old == "planned" && draft.pin.visitedDate == nil { draft.pin.visitedDate = savedVisitDate ?? env.clock.now }
-                        }
-                    if draft.pin.status == "visited" {
-                        DatePicker("Ngày đến", selection: Binding(get: { draft.pin.visitedDate ?? env.clock.now }, set: { draft.pin.visitedDate = $0 }), in: ...env.clock.now, displayedComponents: .date)
-                    }
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("Ghi chú").font(.caption.weight(.semibold)).foregroundStyle(UsTwoPaperPalette.secondary)
-                        TextField("Một kỷ niệm nhỏ…", text: Binding(get: { draft.pin.note ?? "" }, set: { draft.pin.note = $0.isEmpty ? nil : String($0.prefix(500)) }), axis: .vertical)
-                            .lineLimit(3...5).padding(12).background(UsTwoPaperPalette.controlSurface, in: RoundedRectangle(cornerRadius: 12))
-                    }
-                    locationFields
+            addPinScrollContent
+                .background(UsTwoPaperPalette.background)
+                .navigationTitle("Thêm địa điểm")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar { addPinToolbar }
+                .confirmationDialog("Bỏ thay đổi?", isPresented: $discardConfirmation, titleVisibility: .visible) {
+                    Button("Tiếp tục sửa", role: .cancel) {}
+                    Button("Bỏ thay đổi", role: .destructive) { clearCheckpoint(); dismiss() }
                 }
-                .padding(16).padding(.bottom, 10)
-            }
-            .background(UsTwoPaperPalette.background)
-            .navigationTitle("Thêm địa điểm")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Hủy") { if hasChanges { discardConfirmation = true } else { clearCheckpoint(); dismiss() } }.foregroundStyle(UsTwoPaperPalette.wine) }
-                ToolbarItem(placement: .confirmationAction) { Button("Lưu") { route = .progress }.fontWeight(.semibold).foregroundStyle(UsTwoPaperPalette.wine).disabled(!canSave) }
-            }
-            .confirmationDialog("Bỏ thay đổi?", isPresented: $discardConfirmation, titleVisibility: .visible) {
-                Button("Tiếp tục sửa", role: .cancel) {}
-                Button("Bỏ thay đổi", role: .destructive) { clearCheckpoint(); dismiss() }
-            }
-            .sheet(item: Binding(get: { route.flatMap { $0.isViewer ? nil : $0 } }, set: { if $0 == nil && route?.isViewer == false { route = nil } })) { active in
-                switch active {
-                case .manage:
-                    MemoryPinManagePhotosSheet(draft: $draft, onAdd: { returnAfterAdd = .manage; route = .add }, onView: { route = .viewer($0) }, onSave: { route = .progress })
-                case .add:
-                    MemoryPinSelectPhotosSheet(draft: $draft, availableMoments: availableMoments,
-                        onDone: { route = returnAfterAdd; returnAfterAdd = nil },
-                        onCancel: { route = returnAfterAdd; returnAfterAdd = nil })
-                case .progress:
-                    MemoryPinSaveProgressSheet(draft: $draft, onSaved: { saved in
-                        hasJustCommitted = true
-                        clearCheckpoint()
-                        onSaved(saved, draft.photos.first?.previewData)
-                        dismiss()
-                    }, onCancel: { route = nil }, onAccessLost: { dismiss() })
-                case .viewer: EmptyView()
+                .sheet(item: Binding(get: { route.flatMap { $0.isViewer ? nil : $0 } }, set: { if $0 == nil && route?.isViewer == false { route = nil } })) { active in
+                    addPinSheetContent(active)
                 }
-            }
-            .fullScreenCover(item: Binding(get: { route.flatMap { $0.isViewer ? $0 : nil } }, set: { if $0 == nil && route?.isViewer == true { route = nil } })) { active in
-                if case .viewer(let id) = active { MemoryPinPhotoViewer(draft: $draft, photoId: Binding(get: { id }, set: { route = .viewer($0) }), canEdit: true) }
-            }
-            .task(id: searchQuery) { await searchPlaces(searchQuery) }
-            .task(id: "\(env.activeUserId?.uuidString ?? "")-\(env.couple?.id.uuidString ?? "")") {
-                guard let userId = env.activeUserId, let coupleId = env.couple?.id, let checkpointKey,
-                      let checkpoint = PinDraftCheckpointStore.load(key: checkpointKey, userId: userId, coupleId: coupleId, from: env.secureStore),
-                      checkpoint.isNew else { return }
-                pendingCheckpoint = checkpoint
-                showRestoreCheckpoint = true
-            }
-            .onChange(of: draft.pin) { _, _ in scheduleCheckpointPersistence() }
-            .onChange(of: draft.photos.map(\.id)) { _, _ in scheduleCheckpointPersistence() }
-            .onChange(of: draft.selectedMediaIds) { _, _ in scheduleCheckpointPersistence() }
-            .alert("Có bản nháp địa điểm", isPresented: $showRestoreCheckpoint) {
-                Button("Khôi phục bản nháp") { restoreCheckpoint() }
-                Button("Bỏ bản nháp", role: .destructive) { clearCheckpoint(); pendingCheckpoint = nil }
-            } message: {
-                Text("Bản nháp lưu trên thiết bị này. Ảnh iPhone chưa tải lên cần được chọn lại; ảnh đã tải lên vẫn được giữ.")
-            }
-            .interactiveDismissDisabled(hasChanges)
+                .fullScreenCover(item: Binding(get: { route.flatMap { $0.isViewer ? $0 : nil } }, set: { if $0 == nil && route?.isViewer == true { route = nil } })) { active in
+                    if case .viewer(let id) = active { MemoryPinPhotoViewer(draft: $draft, photoId: Binding(get: { id }, set: { route = .viewer($0) }), canEdit: true) }
+                }
+                .task(id: searchQuery) { await searchPlaces(searchQuery) }
+                .task(id: "\(env.activeUserId?.uuidString ?? "")-\(env.couple?.id.uuidString ?? "")") {
+                    guard let userId = env.activeUserId, let coupleId = env.couple?.id, let checkpointKey,
+                          let checkpoint = PinDraftCheckpointStore.load(key: checkpointKey, userId: userId, coupleId: coupleId, from: env.secureStore),
+                          checkpoint.isNew else { return }
+                    pendingCheckpoint = checkpoint
+                    showRestoreCheckpoint = true
+                }
+                .onChange(of: draft.pin) { _, _ in scheduleCheckpointPersistence() }
+                .onChange(of: draft.photos.map(\.id)) { _, _ in scheduleCheckpointPersistence() }
+                .onChange(of: draft.selectedMediaIds) { _, _ in scheduleCheckpointPersistence() }
+                .alert("Có bản nháp địa điểm", isPresented: $showRestoreCheckpoint) {
+                    Button("Khôi phục bản nháp") { restoreCheckpoint() }
+                    Button("Bỏ bản nháp", role: .destructive) { clearCheckpoint(); pendingCheckpoint = nil }
+                } message: {
+                    Text("Bản nháp lưu trên thiết bị này. Ảnh iPhone chưa tải lên cần được chọn lại; ảnh đã tải lên vẫn được giữ.")
+                }
+                .interactiveDismissDisabled(hasChanges)
         }
         .preferredColorScheme(.light)
+    }
+
+    private var addPinScrollContent: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                addPinPhotoSection
+                addPinFormSection
+                locationFields
+            }
+            .padding(16)
+            .padding(.bottom, 10)
+        }
+    }
+
+    @ViewBuilder
+    private var addPinPhotoSection: some View {
+        if let cover = draft.photos.first {
+            Button { route = .viewer(cover.id) } label: {
+                ZStack(alignment: .bottomLeading) {
+                    PinPhotoThumbnail(photo: cover, size: 142).frame(maxWidth: .infinity).frame(height: 142).clipped()
+                    Text("Ảnh bìa").font(.caption.weight(.semibold)).foregroundStyle(.white).padding(9)
+                        .background(.black.opacity(0.5), in: Capsule()).padding(10)
+                }.clipShape(RoundedRectangle(cornerRadius: 14))
+            }.buttonStyle(.plain)
+        } else {
+            Button { route = .add } label: {
+                VStack(spacing: 7) { Image(systemName: "photo.badge.plus").font(.title2); Text("Thêm ảnh · Có thể thêm sau") }
+                    .font(.subheadline.weight(.semibold)).foregroundStyle(UsTwoPaperPalette.wine)
+                    .frame(maxWidth: .infinity, minHeight: 126).background(UsTwoPaperPalette.wineSoft, in: RoundedRectangle(cornerRadius: 14))
+            }
+        }
+        if !draft.photos.isEmpty {
+            HStack {
+                Text("\(draft.photos.count)/10 ảnh").font(.subheadline.weight(.semibold))
+                Spacer()
+                Button("Quản lý ảnh") { route = .manage }
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(UsTwoPaperPalette.wine)
+            }
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 7) {
+                    ForEach(Array(draft.photos.enumerated()), id: \.element.id) { index, photo in
+                        Button { route = .viewer(photo.id) } label: {
+                            PinPhotoThumbnail(photo: photo, size: 62)
+                                .overlay(RoundedRectangle(cornerRadius: 9).stroke(index == 0 ? UsTwoPaperPalette.wine : .clear, lineWidth: 2))
+                        }.buttonStyle(.plain)
+                    }
+                    Button { route = .add } label: {
+                        Image(systemName: "plus")
+                            .frame(width: 62, height: 62)
+                            .overlay(RoundedRectangle(cornerRadius: 9).stroke(UsTwoPaperPalette.divider, style: StrokeStyle(lineWidth: 1, dash: [4])))
+                    }
+                    .disabled(draft.photos.count >= 10)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var addPinFormSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Tên địa điểm").font(.caption.weight(.semibold)).foregroundStyle(UsTwoPaperPalette.secondary)
+            TextField("Ví dụ: Hồ Tây", text: $draft.pin.title).textInputAutocapitalization(.words)
+                .padding(12).background(UsTwoPaperPalette.controlSurface, in: RoundedRectangle(cornerRadius: 12))
+            Text("\(draft.pin.title.trimmingCharacters(in: .whitespacesAndNewlines).count)/100")
+                .font(.caption2).foregroundStyle(UsTwoPaperPalette.secondary).frame(maxWidth: .infinity, alignment: .trailing)
+        }
+        Picker("Trạng thái", selection: $draft.pin.status) {
+            Text("Đã đến").tag("visited")
+            Text("Muốn đi").tag("planned")
+        }
+        .pickerStyle(.segmented)
+        .onChange(of: draft.pin.status) { old, status in
+            if status == "planned" {
+                savedVisitDate = draft.pin.visitedDate ?? savedVisitDate
+                draft.pin.visitedDate = nil
+            } else if old == "planned" && draft.pin.visitedDate == nil {
+                draft.pin.visitedDate = savedVisitDate ?? env.clock.now
+            }
+        }
+        if draft.pin.status == "visited" {
+            DatePicker(
+                "Ngày đến",
+                selection: Binding(get: { draft.pin.visitedDate ?? env.clock.now }, set: { draft.pin.visitedDate = $0 }),
+                in: ...env.clock.now,
+                displayedComponents: .date
+            )
+        }
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Ghi chú").font(.caption.weight(.semibold)).foregroundStyle(UsTwoPaperPalette.secondary)
+            TextField(
+                "Một kỷ niệm nhỏ…",
+                text: Binding(get: { draft.pin.note ?? "" }, set: { draft.pin.note = $0.isEmpty ? nil : String($0.prefix(500)) }),
+                axis: .vertical
+            )
+            .lineLimit(3...5)
+            .padding(12)
+            .background(UsTwoPaperPalette.controlSurface, in: RoundedRectangle(cornerRadius: 12))
+        }
+    }
+
+    @ToolbarContentBuilder
+    private var addPinToolbar: some ToolbarContent {
+        ToolbarItem(placement: .cancellationAction) {
+            Button("Hủy") {
+                if hasChanges { discardConfirmation = true } else { clearCheckpoint(); dismiss() }
+            }
+            .foregroundStyle(UsTwoPaperPalette.wine)
+        }
+        ToolbarItem(placement: .confirmationAction) {
+            Button("Lưu") { route = .progress }
+                .fontWeight(.semibold)
+                .foregroundStyle(UsTwoPaperPalette.wine)
+                .disabled(!canSave)
+        }
+    }
+
+    @ViewBuilder
+    private func addPinSheetContent(_ active: PinGalleryRoute) -> some View {
+        switch active {
+        case .manage:
+            MemoryPinManagePhotosSheet(draft: $draft, onAdd: { returnAfterAdd = .manage; route = .add }, onView: { route = .viewer($0) }, onSave: { route = .progress })
+        case .add:
+            MemoryPinSelectPhotosSheet(
+                draft: $draft,
+                availableMoments: availableMoments,
+                onDone: { route = returnAfterAdd; returnAfterAdd = nil },
+                onCancel: { route = returnAfterAdd; returnAfterAdd = nil }
+            )
+        case .progress:
+            MemoryPinSaveProgressSheet(
+                draft: $draft,
+                onSaved: { saved in
+                    hasJustCommitted = true
+                    clearCheckpoint()
+                    onSaved(saved, draft.photos.first?.previewData)
+                    dismiss()
+                },
+                onCancel: { route = nil },
+                onAccessLost: { dismiss() }
+            )
+        case .viewer:
+            EmptyView()
+        }
     }
 
     private var locationFields: some View {
