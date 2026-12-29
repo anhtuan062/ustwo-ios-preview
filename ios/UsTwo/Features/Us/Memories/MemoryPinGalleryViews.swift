@@ -877,7 +877,8 @@ private struct MemoryPinSelectPhotosSheet: View {
             if let index = draft.photos.firstIndex(where: { $0.mediaId == mediaId }) {
                 if !originalPhotoIDs.contains(mediaId) { draft.photos.remove(at: index) }
             } else if draft.photos.count < 10 {
-                draft.photos.append(PinDraftPhoto(mediaId: mediaId, mediaKind: moment.mediaKind ?? (moment.isVideoMedia ? "video" : "photo")))
+                let mediaKind = moment.mediaKind ?? (moment.isVideoMedia ? "video" : "photo")
+                draft.photos.append(PinDraftPhoto(mediaId: mediaId, mediaKind: mediaKind))
             }
         } label: {
             MomentImageView(moment: moment, contentMode: .fill, autoplayVideo: false)
@@ -1363,17 +1364,37 @@ struct MemoryPinDetailSheet: View {
     }
 
     private var sheetRouteBinding: Binding<PinGalleryRoute?> {
-        Binding(
-            get: { route.flatMap { $0.isViewer ? nil : $0 } },
-            set: { if $0 == nil && route?.isViewer == false { route = nil } }
+        Binding<PinGalleryRoute?>(
+            get: { sheetRouteValue },
+            set: { updateSheetRoute($0) }
         )
     }
 
+    private var sheetRouteValue: PinGalleryRoute? {
+        guard let route, !route.isViewer else { return nil }
+        return route
+    }
+
+    private func updateSheetRoute(_ value: PinGalleryRoute?) {
+        guard value == nil, let route, !route.isViewer else { return }
+        self.route = nil
+    }
+
     private var viewerRouteBinding: Binding<PinGalleryRoute?> {
-        Binding(
-            get: { route.flatMap { $0.isViewer ? $0 : nil } },
-            set: { if $0 == nil && route?.isViewer == true { route = nil } }
+        Binding<PinGalleryRoute?>(
+            get: { viewerRouteValue },
+            set: { updateViewerRoute($0) }
         )
+    }
+
+    private var viewerRouteValue: PinGalleryRoute? {
+        guard let route, route.isViewer else { return nil }
+        return route
+    }
+
+    private func updateViewerRoute(_ value: PinGalleryRoute?) {
+        guard value == nil, let route, route.isViewer else { return }
+        self.route = nil
     }
 
     private var checkpointTaskId: String {
