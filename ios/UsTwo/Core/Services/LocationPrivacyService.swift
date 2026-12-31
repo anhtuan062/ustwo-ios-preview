@@ -1,6 +1,6 @@
+import Combine
 import CoreLocation
 import Foundation
-import Observation
 import UIKit
 
 /// Smart privacy-first Location service (T04 / AC09 / AC10 / AC11 / B03 / U06–U10).
@@ -8,21 +8,20 @@ import UIKit
 /// - Confirms mode transitions with server BEFORE reporting active; retains previous choice on failure.
 /// - Distinguishes network fetch errors from revoked/expired permissions (clears partner pin immediately on revoke).
 @MainActor
-@Observable
-public final class LocationPrivacyService: NSObject {
-    public private(set) var authorizationStatus: CLAuthorizationStatus = .notDetermined
-    public private(set) var sharingMode: LocationSharingMode = .smart
-    public private(set) var previousMode: LocationSharingMode = .smart
-    public private(set) var precision: LocationPrecision = .precise
-    public private(set) var grantVersion: Int64 = 1
-    public private(set) var liveExpiresAt: Date?
-    public private(set) var lastOwnFix: CLLocation?
-    public private(set) var partnerLocation: PartnerLocationDTO?
-    public private(set) var partnerFetchError: String?
-    public private(set) var pendingOfflineStopSync: Bool = false
-    public private(set) var lastPublishAttemptAt: Date?
-    public private(set) var lastSuccessfulPublishAt: Date?
-    public private(set) var ownPlaceLabel: String?
+public final class LocationPrivacyService: NSObject, ObservableObject {
+    @Published public private(set) var authorizationStatus: CLAuthorizationStatus = .notDetermined
+    @Published public private(set) var sharingMode: LocationSharingMode = .smart
+    @Published public private(set) var previousMode: LocationSharingMode = .smart
+    @Published public private(set) var precision: LocationPrecision = .precise
+    @Published public private(set) var grantVersion: Int64 = 1
+    @Published public private(set) var liveExpiresAt: Date?
+    @Published public private(set) var lastOwnFix: CLLocation?
+    @Published public private(set) var partnerLocation: PartnerLocationDTO?
+    @Published public private(set) var partnerFetchError: String?
+    @Published public private(set) var pendingOfflineStopSync: Bool = false
+    @Published public private(set) var lastPublishAttemptAt: Date?
+    @Published public private(set) var lastSuccessfulPublishAt: Date?
+    @Published public private(set) var ownPlaceLabel: String?
     public var onOwnLocationUpdated: ((CLLocation) -> Void)?
 
     private let manager = CLLocationManager()
@@ -738,11 +737,11 @@ public final class LocationPrivacyService: NSObject {
     }
 
     private func ownCacheKey(coupleId: UUID, ownerId: UUID?) -> String {
-        "ustwo.location.lastOwn.\(ownerId?.uuidString ?? "self").\(coupleId.uuidString)"
+        "ustwo.location.lastOwn..ownerId?.uuidString ?? "self")..coupleId.uuidString)"
     }
 
     private func partnerCacheKey(coupleId: UUID, ownerId: UUID?) -> String {
-        "ustwo.location.lastPartner.\(ownerId?.uuidString ?? "self").\(coupleId.uuidString)"
+        "ustwo.location.lastPartner..ownerId?.uuidString ?? "self")..coupleId.uuidString)"
     }
 
     private func persistOwnFix(_ location: CLLocation, placeLabel: String?) {

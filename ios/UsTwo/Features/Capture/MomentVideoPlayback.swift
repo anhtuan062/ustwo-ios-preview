@@ -346,7 +346,7 @@ public enum MomentVideoPlaybackError: Error {
 
 /// C21 inline player. Poster loading and full-file playback are independent, so a JPEG poster can never become the video source.
 public struct MomentInlineVideoView: View {
-    @Environment(AppEnvironment.self) private var env
+    @EnvironmentObject private var env: AppEnvironment
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject private var session: MomentVideoPlaybackSession
@@ -541,11 +541,11 @@ public struct MomentInlineVideoView: View {
                                 let step: Double = direction == .increment ? 1 : -1
                                 session.seek(to: min(max(session.currentTime + step, 0), max(session.duration, 0)), resumePlayback: session.wantsPlayback)
                             }
-                            .onChange(of: scrubTime) { _, value in
+                            .usTwoOnChange(of: scrubTime) { _, value in
                                 guard isScrubbingGesture, session.duration > 0 else { return }
                                 session.updateScrubbing(to: value)
                             }
-                            .onChange(of: session.currentTime) { _, value in
+                            .usTwoOnChange(of: session.currentTime) { _, value in
                                 if !isScrubbingGesture { scrubTime = value }
                             }
 
@@ -601,7 +601,7 @@ public struct MomentInlineVideoView: View {
             }
             scheduleControlsHide()
         }
-        .onChange(of: isActive) { _, active in
+        .usTwoOnChange(of: isActive) { _, active in
             session.setSurfaceActive(active && scenePhase == .active, owner: owner)
             if active {
                 if session.momentId != moment.id || session.loadState != .ready {
@@ -613,16 +613,16 @@ public struct MomentInlineVideoView: View {
                 hideControlsTask?.cancel()
             }
         }
-        .onChange(of: scenePhase) { _, phase in
+        .usTwoOnChange(of: scenePhase) { _, phase in
             session.setSurfaceActive(isActive && phase == .active, owner: owner)
             if phase == .active && isActive { scheduleControlsHide() }
             else { hideControlsTask?.cancel() }
         }
-        .onChange(of: session.wantsPlayback) { _, wantsPlayback in
+        .usTwoOnChange(of: session.wantsPlayback) { _, wantsPlayback in
             if wantsPlayback { scheduleControlsHide() }
             else { controlsAreVisible = true; hideControlsTask?.cancel() }
         }
-        .onChange(of: session.loadState) { _, state in
+        .usTwoOnChange(of: session.loadState) { _, state in
             if state == .ready && isActive && session.wantsPlayback { scheduleControlsHide() }
         }
         .onDisappear {

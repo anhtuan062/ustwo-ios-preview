@@ -2,7 +2,7 @@ import SwiftUI
 import UIKit
 
 struct NotifySettingsSection: View {
-    @Environment(AppEnvironment.self) private var env
+    @EnvironmentObject private var env: AppEnvironment
     @Environment(\.scenePhase) private var phase
     @Environment(\.openURL) private var openURL
     let grants: [CompanionGrantDTO]
@@ -81,7 +81,7 @@ struct NotifySettingsSection: View {
             }
         }
         .task { await reload() }
-        .onChange(of: phase) { _, next in if next == .active { Task { await reload() } } }
+        .usTwoOnChange(of: phase) { _, next in if next == .active { Task { await reload() } } }
         .sheet(item: $panel, onDismiss: {
             if let code = approvalAfterDismiss {
                 approvalAfterDismiss = nil
@@ -290,7 +290,7 @@ struct NotifySettingsSection: View {
                 .autocorrectionDisabled()
                 .font(.title3.monospaced().weight(.semibold))
                 .usTwoInputField()
-                .onChange(of: code) { _, value in code = String(value.uppercased().filter { $0.isASCII && ($0.isLetter || $0.isNumber) }.prefix(6)) }
+                .usTwoOnChange(of: code) { _, value in code = String(value.uppercased().filter { $0.isASCII && ($0.isLetter || $0.isNumber) }.prefix(6)) }
             Button("Dán mã") { if let pasted = UIPasteboard.general.string { code = pasted } }
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(UsTwoPaperPalette.wine)

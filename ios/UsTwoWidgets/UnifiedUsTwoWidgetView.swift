@@ -26,7 +26,7 @@ struct UnifiedUsTwoWidgetView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .containerBackground(for: .widget) { WidgetPalette.canvas }
+        .widgetCanvasBackground()
         .preferredColorScheme(.light)
         .widgetURL(redaction.contains(.privacy) ? UsTwoDeepLink.home.url : fallbackURL)
     }
@@ -196,7 +196,7 @@ struct UnifiedUsTwoWidgetView: View {
         ViewThatFits(in: .horizontal) {
             HStack(spacing: 3) {
                 if item.isVideo { badge("Video", icon: "play.fill", onPhoto: onPhoto) }
-                if let count = item.badge { badge(count, onPhoto: onPhoto).accessibilityLabel("Khoảnh khắc khác chưa xem \(count)") }
+                if let count = item.badge { badge(count, onPhoto: onPhoto).accessibilityLabel("Khoảnh khắc khác chưa xem .count)") }
             }
             if item.isVideo { badge("Video", icon: "play.fill", onPhoto: onPhoto) }
         }
@@ -235,7 +235,7 @@ struct UnifiedUsTwoWidgetView: View {
     }
 
     @ViewBuilder private func refresh(onPhoto: Bool = false) -> some View {
-        if entry.endpoint != nil {
+        if #available(iOS 17.0, *), entry.endpoint != nil {
             Button(intent: RefreshUsTwoWidgetIntent(endpoint: entry.endpoint)) {
                 Image(systemName: "arrow.clockwise").font(.system(size: 17, weight: .medium))
                     .foregroundStyle(onPhoto ? Color.white : WidgetPalette.muted)
@@ -254,12 +254,19 @@ struct UnifiedUsTwoWidgetView: View {
             Image(systemName: "link").font(.system(size: 27, weight: .light))
                 .foregroundStyle(WidgetPalette.wine).accessibilityHidden(true)
             heading("Kết nối UsTwo", size: family == .systemSmall ? 19 : 23)
-            Button(intent: StartWidgetPairingIntent(endpoint: entry.endpoint)) {
-                Text(expired ? "Tạo mã mới" : "Tạo mã").font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(.white).padding(.horizontal, 18).frame(minHeight: 36)
-                    .background(WidgetPalette.wine, in: Capsule()).frame(minHeight: 44).contentShape(Rectangle())
+            if #available(iOS 17.0, *) {
+                Button(intent: StartWidgetPairingIntent(endpoint: entry.endpoint)) {
+                    Text(expired ? "Tạo mã mới" : "Tạo mã").font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(.white).padding(.horizontal, 18).frame(minHeight: 36)
+                        .background(WidgetPalette.wine, in: Capsule()).frame(minHeight: 44).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            } else {
+                Text("Mở UsTwo để ghép hoặc dùng Scriptable")
+                    .font(.system(size: 12))
+                    .foregroundStyle(WidgetPalette.muted)
+                    .multilineTextAlignment(.center)
             }
-            .buttonStyle(.plain)
         }
         .padding(10)
     }
@@ -272,14 +279,16 @@ struct UnifiedUsTwoWidgetView: View {
                 .foregroundStyle(WidgetPalette.ink)
                 .padding(.horizontal, 12).padding(.vertical, 6)
                 .background(WidgetPalette.blush, in: RoundedRectangle(cornerRadius: 10))
-                .accessibilityLabel("Mã ghép \(code.map(String.init).joined(separator: ", "))")
+                .accessibilityLabel("Mã ghép .code.map(String.init).joined(separator: ", "))")
             Text("Chạm để duyệt trong UsTwo").font(.system(size: 12)).foregroundStyle(WidgetPalette.muted)
                 .multilineTextAlignment(.center)
-            Button(intent: StartWidgetPairingIntent(endpoint: entry.endpoint, replace: true)) {
-                Text("Tạo lại mã").font(.system(size: 11, weight: .semibold)).foregroundStyle(WidgetPalette.wine)
-                    .padding(.horizontal, 8).frame(minHeight: 28).contentShape(Rectangle())
+            if #available(iOS 17.0, *) {
+                Button(intent: StartWidgetPairingIntent(endpoint: entry.endpoint, replace: true)) {
+                    Text("Tạo lại mã").font(.system(size: 11, weight: .semibold)).foregroundStyle(WidgetPalette.wine)
+                        .padding(.horizontal, 8).frame(minHeight: 28).contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
             }
-            .buttonStyle(.plain)
         }
         .padding(.horizontal, 10)
         .padding(.top, family == .systemSmall ? 25 : 0)
@@ -334,5 +343,16 @@ private struct EmptyWidgetPhoto: View {
             }
             .overlay { RoundedRectangle(cornerRadius: 3).strokeBorder(WidgetPalette.wine.opacity(0.14), lineWidth: 1) }
             .frame(width: width, height: width * 0.9)
+    }
+}
+
+private extension View {
+    @ViewBuilder
+    func widgetCanvasBackground() -> some View {
+        if #available(iOS 17.0, *) {
+            self.containerBackground(for: .widget) { WidgetPalette.canvas }
+        } else {
+            self.background(WidgetPalette.canvas)
+        }
     }
 }

@@ -6,7 +6,7 @@ import UIKit
 /// - 44pt accessible color swatches, double-tap save lock, empty-canvas guard,
 ///   unsynced-stroke tracking + retry, and confirmation when leaving with unsynced strokes.
 public struct SharedDrawingView: View {
-    @Environment(AppEnvironment.self) private var env
+    @EnvironmentObject private var env: AppEnvironment
     @Environment(\.dismiss) private var dismiss
     @State private var strokes: [DrawingStrokeItem] = []
     @State private var activePoints: [NormalizedPoint] = []

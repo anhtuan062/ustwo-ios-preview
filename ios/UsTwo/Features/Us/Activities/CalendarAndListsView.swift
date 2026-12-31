@@ -6,7 +6,7 @@ import UIKit
 /// - Quỹ chung: Vietnamese "120.000 đ" formatting, separate Thêm thu / Ghi chi buttons, inline validation for <= 0.
 /// - Tổng kết: REAL date-range filtering (Tuần / Tháng / Năm), optional hide-location toggle, preview before share, never mixes fund/private notes.
 public struct CalendarAndListsView: View {
-    @Environment(AppEnvironment.self) private var env
+    @EnvironmentObject private var env: AppEnvironment
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ScaledMetric(relativeTo: .headline) private var monthTitleSize = 19
     @State private var events: [CalendarEventItem] = []
@@ -170,7 +170,7 @@ public struct CalendarAndListsView: View {
             }
             await loadAll()
         }
-        .onChange(of: env.calendarEventsSnapshot) { _, snapshot in
+        .usTwoOnChange(of: env.calendarEventsSnapshot) { _, snapshot in
             guard let snapshot, !showAddEventSheet else { return }
             events = snapshot.filter { !deletingEventIDs.contains($0.id) }
             hasLoadedCalendar = true
@@ -197,7 +197,7 @@ public struct CalendarAndListsView: View {
                 env.globalBannerMessage = "Chưa tải được lịch hẹn. Hãy thử lại khi có mạng."
             }
         }
-        .onChange(of: showAddEventSheet) { wasPresented, isPresented in
+        .usTwoOnChange(of: showAddEventSheet) { wasPresented, isPresented in
             if wasPresented && !isPresented {
                 Task { await refreshCalendarEvents() }
             }

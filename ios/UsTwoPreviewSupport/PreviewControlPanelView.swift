@@ -5,7 +5,7 @@ import SwiftUI
 /// - Never compiled into UsTwoCore or UsTwoFull (#if USTWO_PREVIEW).
 /// - Supports Clean Screenshot Mode (`env.hidePreviewChromeForCapture`) so QA screenshots have zero floating chrome.
 public struct PreviewFloatingOverlay: View {
-    @Environment(AppEnvironment.self) private var env
+    @EnvironmentObject private var env: AppEnvironment
     @State private var showControlPanel = false
     @State private var showCompanionSim = false
     @State private var currentRole: PreviewRole = .an
@@ -72,7 +72,7 @@ public struct PreviewFloatingOverlay: View {
 }
 
 private struct PreviewControlPanelSheet: View {
-    @Environment(AppEnvironment.self) private var env
+    @EnvironmentObject private var env: AppEnvironment
     @Environment(\.dismiss) private var dismiss
     @Binding var currentRole: PreviewRole
     let onOpenCompanionSim: () -> Void
@@ -83,7 +83,6 @@ private struct PreviewControlPanelSheet: View {
     @State private var statusNote: String?
 
     var body: some View {
-        @Bindable var bindableEnv = env
         NavigationStack {
             Form {
                 // Section 1: Role Switch & Visual QA
@@ -93,15 +92,15 @@ private struct PreviewControlPanelSheet: View {
                         Text("Bình (B)").tag(PreviewRole.binh)
                     }
                     .pickerStyle(.segmented)
-                    .onChange(of: currentRole) { _, newRole in
+                    .usTwoOnChange(of: currentRole) { _, newRole in
                         Task { await switchRole(to: newRole) }
                     }
 
-                    Toggle("Chế độ tối (Dark Mode)", isOn: $bindableEnv.forceDarkMode)
+                    Toggle("Chế độ tối (Dark Mode)", isOn: $env.forceDarkMode)
                         .tint(UsTwoTheme.accent)
                         .accessibilityIdentifier("preview_dark_mode_toggle")
 
-                    Toggle("Ẩn nút Bản thử (chụp ảnh sạch)", isOn: $bindableEnv.hidePreviewChromeForCapture)
+                    Toggle("Ẩn nút Bản thử (chụp ảnh sạch)", isOn: $env.hidePreviewChromeForCapture)
                         .tint(UsTwoTheme.accent)
                         .accessibilityIdentifier("preview_hide_chrome_toggle")
                 }
@@ -129,13 +128,13 @@ private struct PreviewControlPanelSheet: View {
                 Section("Mô phỏng mạng & Đồng hồ ảo") {
                     Toggle("Mất mạng vai hiện tại", isOn: $offlineSelf)
                         .tint(UsTwoTheme.accent)
-                        .onChange(of: offlineSelf) { _, val in
+                        .usTwoOnChange(of: offlineSelf) { _, val in
                             Task { await setOffline(val) }
                         }
 
                     Toggle("Tự phản hồi giả lập", isOn: $autoReply)
                         .tint(UsTwoTheme.accent)
-                        .onChange(of: autoReply) { _, val in
+                        .usTwoOnChange(of: autoReply) { _, val in
                             Task { await setAutoReply(val) }
                         }
 
@@ -382,7 +381,7 @@ extension PreviewWorldStore {
 
 /// In-app simulation of WidgetKit, Scriptable & UsTwo Notify.
 private struct SimulatedCompanionsSheet: View {
-    @Environment(AppEnvironment.self) private var env
+    @EnvironmentObject private var env: AppEnvironment
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {

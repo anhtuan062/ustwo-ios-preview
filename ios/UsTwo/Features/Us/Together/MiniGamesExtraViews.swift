@@ -3,7 +3,7 @@ import SwiftUI
 // MARK: - 5. Thật hay thử thách — 3 Mood Packs + Custom Synced Prompts + Non-Repeating Draw
 
 struct TruthOrDareGameView: View {
-    @Environment(AppEnvironment.self) private var env
+    @EnvironmentObject private var env: AppEnvironment
     struct CustomEntry: Identifiable, Codable, Equatable {
         let id: UUID
         let kind: String // "truth" | "dare"
@@ -355,7 +355,7 @@ struct TruthOrDareGameView: View {
 // MARK: - 6. Đố vui kỷ niệm — Hidden Partner Answers + Diacritic-Free Check + Completion Summary + Presence
 
 struct AnniversaryQuizView: View {
-    @Environment(AppEnvironment.self) private var env
+    @EnvironmentObject private var env: AppEnvironment
     struct QuizItem: Identifiable, Codable, Equatable {
         let id: UUID
         let question: String
@@ -726,7 +726,7 @@ struct AnniversaryQuizView: View {
 // MARK: - 7. Vòng quay hẹn hò — Visual Spinning Wheel Canvas + Presets + Date/Time Picker
 
 struct DecisionWheelView: View {
-    @Environment(AppEnvironment.self) private var env
+    @EnvironmentObject private var env: AppEnvironment
     @State private var session: GameSessionDTO?
     @State private var options = GamePromptBank.wheelPresets[0].options
     @State private var picked: String?
@@ -1241,7 +1241,7 @@ private struct WheelPointerTriangle: Shape {
 // MARK: - 8. Thử thách 7 / 30 ngày — 30 Unique Tasks + Per-Partner Checkmarks + Completion Celebration
 
 struct CoupleChallengeView: View {
-    @Environment(AppEnvironment.self) private var env
+    @EnvironmentObject private var env: AppEnvironment
     @State private var session: GameSessionDTO?
     @State private var modeDays = 7
     @State private var pendingSwitchMode: Int?
@@ -1628,7 +1628,7 @@ struct CoupleChallengeView: View {
 // MARK: - 9. (MỚI) Chọn nhanh A hay B (This or That) — Backed by `challenge_30` (Zero Migration!)
 
 struct ThisOrThatGameView: View {
-    @Environment(AppEnvironment.self) private var env
+    @EnvironmentObject private var env: AppEnvironment
     @State private var session: GameSessionDTO?
     @State private var round = 1
     @State private var isSubmitting = false

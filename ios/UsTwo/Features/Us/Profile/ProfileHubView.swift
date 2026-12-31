@@ -6,7 +6,7 @@ import UIKit
 /// Phần thông tin hai đứa (tên hiển thị, ngày bắt đầu, nhãn bộ đếm) hiển thị tóm tắt
 /// kèm lối tắt về trang Hôm nay để chỉnh sửa tại một nơi duy nhất.
 public struct ProfileHubView: View {
-    @Environment(AppEnvironment.self) private var env
+    @EnvironmentObject private var env: AppEnvironment
     @State private var avatarPickerItem: PhotosPickerItem?
     @State private var coverPickerItem: PhotosPickerItem?
     @State private var isUploadingMedia = false
@@ -77,11 +77,11 @@ public struct ProfileHubView: View {
         .toolbarBackground(.visible, for: .navigationBar)
         .usTwoKeyboardDismissToolbar(label: "Ẩn")
         .preferredColorScheme(.light)
-        .onChange(of: avatarPickerItem) { _, item in
+        .usTwoOnChange(of: avatarPickerItem) { _, item in
             guard let item else { return }
             Task { await handlePickedAvatar(item) }
         }
-        .onChange(of: coverPickerItem) { _, item in
+        .usTwoOnChange(of: coverPickerItem) { _, item in
             guard let item else { return }
             Task { await handlePickedCover(item) }
         }

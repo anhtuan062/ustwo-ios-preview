@@ -10,11 +10,10 @@ import UserNotifications
 /// - Borderless profile shortcut row with two overlapping avatars -> Hồ sơ (.profileHub).
 /// - Three full-width hairline rows: Album ảnh, Lịch chung, Góc vui.
 public struct UsTabView: View {
-    @Environment(AppEnvironment.self) private var env
+    @EnvironmentObject private var env: AppEnvironment
 
     public var body: some View {
-        @Bindable var bindableEnv = env
-        NavigationStack(path: $bindableEnv.usPath) {
+        NavigationStack(path: $env.usPath) {
             ZStack {
                 UsTwoPaperPalette.background.ignoresSafeArea()
 
@@ -200,7 +199,7 @@ public struct UsTabView: View {
 
 /// F01 · Góc vui — Đúng bốn lối vào gọn gàng (Câu hỏi hôm nay, Trò chơi hai người, Bảng vẽ chung, Ảnh đôi mỗi ngày).
 public struct FunHubView: View {
-    @Environment(AppEnvironment.self) private var env
+    @EnvironmentObject private var env: AppEnvironment
     @State private var dailySubtitle = "Cùng trả lời một câu hỏi mới mỗi ngày"
     @State private var duoSubtitle = "Đặt chủ đề và ghép hai bức ảnh thành khung đôi"
 
@@ -325,7 +324,7 @@ public struct FunHubView: View {
 
 /// S01 · Cài đặt — Bố cục sáng, tinh tế theo nhóm (Hồ sơ · Tiện ích · Bảo mật · Thiết bị · Nâng cao · Tài khoản).
 public struct SettingsHubView: View {
-    @Environment(AppEnvironment.self) private var env
+    @EnvironmentObject private var env: AppEnvironment
     @State private var showServerSheet = false
     @State private var showGoogleMapsSheet = false
     @State private var showPermissionsSheet = false
@@ -640,7 +639,7 @@ public struct SettingsHubView: View {
 
 /// S08 · Cấu hình khóa Google Maps API (che nội dung, lưu vào Keychain, xác nhận xóa về bản đồ miễn phí).
 private struct GoogleMapsKeySettingsSheet: View {
-    @Environment(AppEnvironment.self) private var env
+    @EnvironmentObject private var env: AppEnvironment
     @Environment(\.dismiss) private var dismiss
     @State private var draftKey = ""
     @State private var showRemoveConfirm = false
@@ -733,7 +732,7 @@ private struct GoogleMapsKeySettingsSheet: View {
 
 /// S09 · Quyền trên iPhone — Hiển thị trung thực trạng thái từng quyền thực sự dùng và tự đọc lại khi quay về ứng dụng.
 private struct DevicePermissionsSheet: View {
-    @Environment(AppEnvironment.self) private var env
+    @EnvironmentObject private var env: AppEnvironment
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
 
@@ -786,7 +785,7 @@ private struct DevicePermissionsSheet: View {
                 }
             }
             .task { await refreshStatuses() }
-            .onChange(of: scenePhase) { _, phase in
+            .usTwoOnChange(of: scenePhase) { _, phase in
                 if phase == .active {
                     Task { await refreshStatuses() }
                 }

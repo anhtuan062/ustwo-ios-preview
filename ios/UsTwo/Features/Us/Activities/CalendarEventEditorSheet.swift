@@ -21,7 +21,7 @@ private enum CalendarEditorField: Hashable {
 }
 
 struct CalendarEventEditorSheet: View {
-    @Environment(AppEnvironment.self) private var env
+    @EnvironmentObject private var env: AppEnvironment
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var focusedField: CalendarEditorField?
@@ -296,8 +296,8 @@ struct CalendarEventEditorSheet: View {
                 .focused($focusedField, equals: .title)
                 .submitLabel(.done)
                 .onSubmit { focusedField = nil }
-                .onChange(of: title) { _, _ in saveError = nil }
-                .onChange(of: focusedField) { _, field in
+                .usTwoOnChange(of: title) { _, _ in saveError = nil }
+                .usTwoOnChange(of: focusedField) { _, field in
                     if field != .title { titleWasTouched = true }
                 }
                 .padding(.horizontal, 16)
@@ -360,7 +360,7 @@ struct CalendarEventEditorSheet: View {
             }
             .padding(.vertical, 2)
         }
-        .contentMargins(.trailing, 2)
+        .usTwoContentMarginsTrailing(2)
     }
 
     private var datePickerRow: some View {
@@ -396,7 +396,7 @@ struct CalendarEventEditorSheet: View {
             .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("Ngày, \(dateLabel(selectedDay))")
+        .accessibilityLabel("Ngày, .dateLabel(selectedDay))")
     }
 
     private var timePickerRow: some View {
@@ -431,7 +431,7 @@ struct CalendarEventEditorSheet: View {
             .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("Giờ, \(timeLabel(selectedTime))")
+        .accessibilityLabel("Giờ, .timeLabel(selectedTime))")
     }
 
     private var durationPickerRow: some View {
@@ -482,7 +482,7 @@ struct CalendarEventEditorSheet: View {
                     .focused($focusedField, equals: .place)
                     .submitLabel(.done)
                     .onSubmit { focusedField = nil }
-                    .onChange(of: placeName) { _, newValue in
+                    .usTwoOnChange(of: placeName) { _, newValue in
                         saveError = nil
                         if selectedPlaceText == newValue {
                             placeSearchResults = []
@@ -626,7 +626,7 @@ struct CalendarEventEditorSheet: View {
                     .lineLimit(3...6)
                     .textInputAutocapitalization(.sentences)
                     .focused($focusedField, equals: .notes)
-                    .onChange(of: notes) { _, _ in saveError = nil }
+                    .usTwoOnChange(of: notes) { _, _ in saveError = nil }
             }
             .padding(14)
             .frame(minHeight: 112, alignment: .topLeading)
@@ -736,12 +736,12 @@ struct CalendarEventEditorSheet: View {
         let nextDateText = dateLabel(nextDate)
 
         if calendar.isDate(nextDate, inSameDayAs: now) {
-            return ("Hôm nay là ngày kỷ niệm", elapsedYears > 0 ? "Tròn \(elapsedYears) năm · \(nextDateText)" : "Ngày kỷ niệm đầu tiên")
+            return ("Hôm nay là ngày kỷ niệm", elapsedYears > 0 ? "Tròn .elapsedYears) năm · .nextDateText)" : "Ngày kỷ niệm đầu tiên")
         }
         if elapsedYears > 0 {
-            return ("Tròn \(elapsedYears) năm", nextDateText)
+            return ("Tròn .elapsedYears) năm", nextDateText)
         }
-        return ("Còn \(remainingDays) ngày", title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Ngày kỷ niệm đầu tiên · \(nextDateText)" : "\(title) · \(nextDateText)")
+        return ("Còn .remainingDays) ngày", title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Ngày kỷ niệm đầu tiên · .nextDateText)" : ".title) · .nextDateText)")
     }
 
     private var saveButtonTitle: String {

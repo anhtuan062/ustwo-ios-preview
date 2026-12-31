@@ -1,6 +1,6 @@
+import Combine
 import CoreLocation
 import Foundation
-import Observation
 
 /// Accurate real-time weather fetcher using Open-Meteo (`is_day` aware) + real iPhone GPS location.
 /// Never fakes another city's weather when GPS is unavailable; updates automatically when location moves >2km.
@@ -15,10 +15,9 @@ public struct WeatherSnapshot: Equatable, Sendable {
 }
 
 @MainActor
-@Observable
-public final class HomeWeatherService {
-    public private(set) var current: WeatherSnapshot?
-    public private(set) var partnerCurrent: WeatherSnapshot?
+public final class HomeWeatherService: ObservableObject {
+    @Published public private(set) var current: WeatherSnapshot?
+    @Published public private(set) var partnerCurrent: WeatherSnapshot?
 
     private var lastFetchAt: Date?
     private var lastCoordinate: CLLocationCoordinate2D?
@@ -134,7 +133,7 @@ public final class HomeWeatherService {
         // Use exact 4-decimal GPS coordinate (~11m precision) — never fake or hardcode any city/weather
         let latStr = String(format: "%.4f", coordinate.latitude)
         let lonStr = String(format: "%.4f", coordinate.longitude)
-        guard let url = URL(string: "https://api.open-meteo.com/v1/forecast?latitude=\(latStr)&longitude=\(lonStr)&current=temperature_2m,weather_code,is_day&daily=sunrise,sunset&forecast_days=1&timezone=auto") else {
+        guard let url = URL(string: "https://api.open-meteo.com/v1/forecast?latitude=.latStr)&longitude=.lonStr)&current=temperature_2m,weather_code,is_day&daily=sunrise,sunset&forecast_days=1&timezone=auto") else {
             return nil
         }
 
@@ -193,7 +192,7 @@ public final class HomeWeatherService {
         let district = p.subAdministrativeArea ?? p.subLocality
         let city = p.locality ?? p.administrativeArea
         if let d = district, let c = city, !d.isEmpty, !c.isEmpty, d.lowercased() != c.lowercased() {
-            return "\(d), \(c)"
+            return ".d), .c)"
         }
         return city ?? district
     }

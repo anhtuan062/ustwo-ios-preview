@@ -6,7 +6,7 @@ import SwiftUI
 /// - 3 states: Unanswered / "Đã gửi · Chờ <Partner>" / Both revealed vertically + "Nói tiếp trong Chat" (passing context).
 /// - Supports pull-to-refresh, retry on inline error, loading guard on "Làm mới", and foreground day-change refresh.
 public struct DailyQuestionView: View {
-    @Environment(AppEnvironment.self) private var env
+    @EnvironmentObject private var env: AppEnvironment
     @Environment(\.scenePhase) private var scenePhase
     @State private var revealState: DailyQuestionReveal?
     @State private var answerDraft = ""
@@ -84,7 +84,7 @@ public struct DailyQuestionView: View {
         .usTwoKeyboardDismissToolbar(label: "Ẩn")
         .preferredColorScheme(.light)
         .task { await loadToday() }
-        .onChange(of: scenePhase) { _, phase in
+        .usTwoOnChange(of: scenePhase) { _, phase in
             if phase == .active, loadedDayKey != todayDayKey {
                 Task { await loadToday(isRefresh: true) }
             }

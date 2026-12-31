@@ -215,7 +215,7 @@ public enum AlbumSearchMatcher {
 // MARK: - B01–B11 · Album ảnh & Bản đồ kỷ niệm
 
 public struct AlbumAndMemoryMapView: View {
-    @Environment(AppEnvironment.self) private var env
+    @EnvironmentObject private var env: AppEnvironment
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
     @AppStorage("ustwo.map.preferredStyle") private var mapStylePreference = "standard"
@@ -431,7 +431,7 @@ public struct AlbumAndMemoryMapView: View {
                 highlightedPinId = createdPin.id
             }
         }
-        .onChange(of: searchText) { _, newValue in
+        .usTwoOnChange(of: searchText) { _, newValue in
             searchDebounceTask?.cancel()
             let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
             if trimmed.isEmpty {
@@ -444,7 +444,7 @@ public struct AlbumAndMemoryMapView: View {
                 debouncedSearchText = newValue
             }
         }
-        .onChange(of: allActiveMoments.map(\.id)) { _, activeIds in
+        .usTwoOnChange(of: allActiveMoments.map(\.id)) { _, activeIds in
             let valid = Set(activeIds)
             if !selectedIds.isEmpty {
                 selectedIds = selectedIds.intersection(valid)
@@ -460,18 +460,18 @@ public struct AlbumAndMemoryMapView: View {
             await loadInitialAlbumPage()
             await reloadMemoryPinsAndPhotos()
         }
-        .onChange(of: scenePhase) { _, phase in
+        .usTwoOnChange(of: scenePhase) { _, phase in
             if phase == .active, isScreenVisible, selectedSection == 1 { Task { await reloadMemoryPinsAndPhotos() } }
         }
-        .onChange(of: env.realtime.refreshSequence) { _, _ in
+        .usTwoOnChange(of: env.realtime.refreshSequence) { _, _ in
             if isScreenVisible, selectedSection == 1 { Task { await reloadMemoryPinsAndPhotos() } }
         }
-        .onChange(of: mapFilter) { _, filter in
+        .usTwoOnChange(of: mapFilter) { _, filter in
             if let highlightedPinId, !pins.contains(where: { $0.id == highlightedPinId && (filter == "all" || $0.status == filter) }) {
                 self.highlightedPinId = nil
             }
         }
-        .onChange(of: selectedSection) { _, section in
+        .usTwoOnChange(of: selectedSection) { _, section in
             if section == 1, isScreenVisible { Task { await reloadMemoryPinsAndPhotos() } }
         }
         .onAppear { isScreenVisible = true }
@@ -1266,7 +1266,7 @@ public struct AlbumAndMemoryMapView: View {
                             }
                         }
                     }
-                    .onChange(of: highlightedPinId) { _, target in
+                    .usTwoOnChange(of: highlightedPinId) { _, target in
                         guard let target else { return }
                         withAnimation(UsTwoTheme.quickAnimation) { proxy.scrollTo(target, anchor: .center) }
                     }
@@ -1476,7 +1476,7 @@ private struct AlbumFilterSheet: View {
 // MARK: - B01 / B03 · Grid Tile (Thumbnail-only on scroll, zero MP4 downloads!)
 
 private struct AlbumGridTile: View {
-    @Environment(AppEnvironment.self) private var env
+    @EnvironmentObject private var env: AppEnvironment
     let moment: MomentItem
     let isSelecting: Bool
     let isSelected: Bool
@@ -1608,7 +1608,7 @@ private struct AlbumGridTile: View {
 // MARK: - B04–B05 · Album Moment Detail Sheet (Matches B03-B05-Mockup.png)
 
 private struct AlbumMomentDetailSheet: View {
-    @Environment(AppEnvironment.self) private var env
+    @EnvironmentObject private var env: AppEnvironment
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
 
@@ -1853,7 +1853,7 @@ private struct AlbumMomentDetailSheet: View {
         }
         .background(UsTwoPaperPalette.background.ignoresSafeArea())
         .preferredColorScheme(.light)
-        .onChange(of: currentMomentId) { _, _ in
+        .usTwoOnChange(of: currentMomentId) { _, _ in
             actionError = nil
             actionNotice = nil
         }
@@ -1935,7 +1935,7 @@ private struct AlbumMomentDetailSheet: View {
 }
 
 private struct AlbumDetailMediaPage: View {
-    @Environment(AppEnvironment.self) private var env
+    @EnvironmentObject private var env: AppEnvironment
     let moment: MomentItem
     let isActive: Bool
 
@@ -1996,7 +1996,7 @@ private struct AlbumDetailMediaPage: View {
                     .background(.black.opacity(0.45), in: Circle())
             }
         }
-        .onChange(of: isActive) { _, active in
+        .usTwoOnChange(of: isActive) { _, active in
             if active {
                 videoPlayer?.play()
             } else {

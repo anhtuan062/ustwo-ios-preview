@@ -9,7 +9,7 @@ import UIKit
 /// - Composes side-by-side ONLY when session.isReadyToCompose; supports explicit "Lưu về máy" + ShareLink.
 /// - Confirms before cancelling active session and guards double-tap with `isWorking`.
 public struct DuoPhotoView: View {
-    @Environment(AppEnvironment.self) private var env
+    @EnvironmentObject private var env: AppEnvironment
     @State private var activeSession: DuoSessionItem?
     @State private var isLoadingInitial = true
     @State private var promptText = "Hôm nay đang làm gì?"
@@ -202,7 +202,7 @@ public struct DuoPhotoView: View {
         } message: {
             Text("Phiên chụp hiện tại sẽ kết thúc cho cả hai người.")
         }
-        .onChange(of: selfPhotoItem) { _, item in
+        .usTwoOnChange(of: selfPhotoItem) { _, item in
             guard let item else { return }
             Task { await handlePickedPhoto(item) }
         }

@@ -1,6 +1,6 @@
 import AVFoundation
+import Combine
 import Foundation
-import Observation
 import UIKit
 import UserNotifications
 
@@ -8,11 +8,10 @@ import UserNotifications
 /// - Returns real scheduling outcome instead of silently swallowing errors with try?.
 /// - Tracks pending wake reminder time & provides explicit cancel.
 @MainActor
-@Observable
-public final class NotificationService: NSObject {
-    public private(set) var authorizationStatus: UNAuthorizationStatus = .notDetermined
-    public private(set) var apnsTokenHex: String?
-    public private(set) var pendingWakeReminderDate: Date?
+public final class NotificationService: NSObject, ObservableObject {
+    @Published public private(set) var authorizationStatus: UNAuthorizationStatus = .notDetermined
+    @Published public private(set) var apnsTokenHex: String?
+    @Published public private(set) var pendingWakeReminderDate: Date?
 
     private var config: AppConfig
     private let gateway: BackendGatewayProtocol
@@ -20,7 +19,7 @@ public final class NotificationService: NSObject {
     private let wakeReminderId = "ustwo.wake.reminder"
     private let calendarReminderPrefix = "ustwo.cal."
     private var calendarScope: String?
-    private var localReminderChoice = true
+    @Published private var localReminderChoice = true
     private var scheduleRevision: UInt64 = 0
     var onOpenLink: ((URL) -> Void)?
 
@@ -125,16 +124,16 @@ public final class NotificationService: NSObject {
     // MARK: - Calendar reminders
 
     func configureCalendar(user: UUID, couple: UUID, version: Int) {
-        let scope = "\(user.uuidString).\(couple.uuidString).\(version)"
+        let scope = ".user.uuidString)..couple.uuidString)..version)"
         if calendarScope != scope { scheduleRevision &+= 1 }
         calendarScope = scope
-        localReminderChoice = (UserDefaults.standard.object(forKey: "ustwo.local-reminders.\(user.uuidString)") as? Bool) ?? true
+        localReminderChoice = (UserDefaults.standard.object(forKey: "ustwo.local-reminders..user.uuidString)") as? Bool) ?? true
     }
 
     func setLocalRemindersEnabled(_ enabled: Bool) {
         localReminderChoice = enabled
         if let user = secureStore.getString(forKey: KeychainStore.Key.userId) {
-            UserDefaults.standard.set(enabled, forKey: "ustwo.local-reminders.\(user.uppercased())")
+            UserDefaults.standard.set(enabled, forKey: "ustwo.local-reminders..user.uppercased())")
         }
         if !enabled { cancelAllCalendarReminders() }
     }
@@ -174,9 +173,9 @@ public final class NotificationService: NSObject {
         var successful = false
         for (event, occurrence) in planned {
             guard revision == scheduleRevision else { return false }
-            let id = "\(calendarReminderPrefix)\(scope).\(event.id.uuidString).\(Int(occurrence.date.timeIntervalSince1970)).\(occurrence.kind)"
+            let id = ".calendarReminderPrefix).scope)..event.id.uuidString)..Int(occurrence.date.timeIntervalSince1970))..occurrence.kind)"
             guard wanted.insert(id).inserted else { continue }
-            let title = occurrence.kind == "pre15" ? "Sắp đến: \(event.title)" : event.title
+            let title = occurrence.kind == "pre15" ? "Sắp đến: .event.title)" : event.title
             let body = occurrence.kind == "pre15" ? "Còn 15 phút đến lịch của hai bạn." : "Mở UsTwo để xem lịch."
             if let existing = known[id], existing.content.title == title, existing.content.body == body {
                 successful = true
@@ -257,22 +256,21 @@ extension NotificationService: UNUserNotificationCenterDelegate {
 
 /// Voice note recorder + real inline message audio player with progress, duration, interruption & lock cleanup (B05 / U18).
 @MainActor
-@Observable
-public final class VoiceAndHapticService: NSObject {
-    public private(set) var draftState: VoiceDraftState = .idle
-    public private(set) var recordedDuration: TimeInterval = 0
-    public private(set) var recordedFileURL: URL?
-    public private(set) var waveformSamples: [CGFloat] = []
-    public private(set) var isPlaying = false
-    public private(set) var playingMessageId: UUID?
-    public private(set) var playbackProgress: Double = 0
-    public private(set) var playbackDuration: TimeInterval = 0
-    public private(set) var previewPlaybackPosition: TimeInterval = 0
-    public private(set) var playbackError: String?
-    public private(set) var recordingError: String?
-    public private(set) var micDenied = false
-    public private(set) var cachedDurations: [UUID: TimeInterval] = [:]
-    public private(set) var isPreviewScrubbing = false
+public final class VoiceAndHapticService: NSObject, ObservableObject {
+    @Published public private(set) var draftState: VoiceDraftState = .idle
+    @Published public private(set) var recordedDuration: TimeInterval = 0
+    @Published public private(set) var recordedFileURL: URL?
+    @Published public private(set) var waveformSamples: [CGFloat] = []
+    @Published public private(set) var isPlaying = false
+    @Published public private(set) var playingMessageId: UUID?
+    @Published public private(set) var playbackProgress: Double = 0
+    @Published public private(set) var playbackDuration: TimeInterval = 0
+    @Published public private(set) var previewPlaybackPosition: TimeInterval = 0
+    @Published public private(set) var playbackError: String?
+    @Published public private(set) var recordingError: String?
+    @Published public private(set) var micDenied = false
+    @Published public private(set) var cachedDurations: [UUID: TimeInterval] = [:]
+    @Published public private(set) var isPreviewScrubbing = false
 
     public var isRecording: Bool { draftState == .recording }
     public var isRecordingPaused: Bool { draftState == .recordingPaused }
@@ -325,7 +323,7 @@ public final class VoiceAndHapticService: NSObject {
     private var wasPlayingBeforeScrub = false
     private var fallbackDraftDuration: TimeInterval = 0
     private var fallbackDraftWaveform: [CGFloat] = []
-    @ObservationIgnored private var audioObserverTokens: [NSObjectProtocol] = []
+    private var audioObserverTokens: [NSObjectProtocol] = []
 
     public override init() {
         super.init()
@@ -346,8 +344,14 @@ public final class VoiceAndHapticService: NSObject {
         draftState = .requestingPermission
 
         let granted: Bool = await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
-            AVAudioApplication.requestRecordPermission { granted in
-                continuation.resume(returning: granted)
+            if #available(iOS 17.0, *) {
+                AVAudioApplication.requestRecordPermission { granted in
+                    continuation.resume(returning: granted)
+                }
+            } else {
+                AVAudioSession.sharedInstance().requestRecordPermission { granted in
+                    continuation.resume(returning: granted)
+                }
             }
         }
         guard pendingPermissionToken == permissionToken else { return false }
@@ -363,7 +367,7 @@ public final class VoiceAndHapticService: NSObject {
             try session.setCategory(.playAndRecord, mode: .spokenAudio, options: [])
             try session.setActive(true)
             let url = FileManager.default.temporaryDirectory
-                .appendingPathComponent("ustwo-voice-\(UUID().uuidString.lowercased()).m4a")
+                .appendingPathComponent("ustwo-voice-.UUID().uuidString.lowercased()).m4a")
             let settings: [String: Any] = [
                 AVFormatIDKey: Int(kAudioFormatMPEG4AAC),
                 AVSampleRateKey: 24000,

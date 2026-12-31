@@ -1,17 +1,16 @@
+import Combine
 import Foundation
 import LocalAuthentication
-import Observation
 
 /// Manages Face ID / Touch ID + system passcode fallback, App Switcher privacy curtain,
 /// and defers widget/notification deep links until unlock completes (AC08).
 @MainActor
-@Observable
-public final class AppLockManager {
-    public private(set) var isLockEnabled: Bool
-    public private(set) var isUnlocked: Bool
-    public private(set) var isPrivacyCurtainVisible: Bool = false
-    public private(set) var lastAuthError: String?
-    public var pendingDeepLink: UsTwoDeepLink?
+public final class AppLockManager: ObservableObject {
+    @Published public private(set) var isLockEnabled: Bool
+    @Published public private(set) var isUnlocked: Bool
+    @Published public private(set) var isPrivacyCurtainVisible: Bool = false
+    @Published public private(set) var lastAuthError: String?
+    @Published public var pendingDeepLink: UsTwoDeepLink?
 
     private let store: SecureStoreProtocol
     private var isEvaluatingUnlock = false
@@ -30,8 +29,11 @@ public final class AppLockManager {
         switch context.biometryType {
         case .faceID: return "Face ID"
         case .touchID: return "Touch ID"
-        case .opticID: return "Optic ID"
-        default: return "mật mã"
+        default:
+            if #available(iOS 17.0, *), context.biometryType == .opticID {
+                return "Optic ID"
+            }
+            return "mật mã"
         }
     }
 
@@ -42,7 +44,7 @@ public final class AppLockManager {
             guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &authError) else {
                 isLockEnabled = false
                 isUnlocked = true
-                lastAuthError = "iPhone chưa bật \(biometryDisplayName) hoặc mật mã màn hình nên không thể bật khóa ứng dụng."
+                lastAuthError = "iPhone chưa bật .biometryDisplayName) hoặc mật mã màn hình nên không thể bật khóa ứng dụng."
                 return
             }
         }

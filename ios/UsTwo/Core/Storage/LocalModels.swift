@@ -1,10 +1,8 @@
 import Foundation
-import SwiftData
 
 /// Durable local outbox item written BEFORE network call so retries reuse the same client_message_id (AC07).
-@Model
-public final class OutboxItem {
-    @Attribute(.unique) public var clientId: String
+public final class OutboxItem: Codable {
+    public var clientId: String
     public var coupleId: UUID
     public var senderId: UUID
     public var itemKind: String // "message" | "moment" | "touch" | "stroke"
@@ -66,9 +64,8 @@ public final class OutboxItem {
 }
 
 /// Durable offline location revocation command processed BEFORE any queued uploads on reconnect (AC10).
-@Model
-public final class PendingLocationRevocation {
-    @Attribute(.unique) public var id: UUID
+public final class PendingLocationRevocation: Codable {
+    public var id: UUID
     public var coupleId: UUID
     public var minGrantVersion: Int64
     public var revertToPrevious: Bool
@@ -84,9 +81,8 @@ public final class PendingLocationRevocation {
 }
 
 /// Persisted cursor state for reliable backfill after reconnect / app relaunch (AC07).
-@Model
-public final class SyncCursorState {
-    @Attribute(.unique) public var scopeKey: String
+public final class SyncCursorState: Codable {
+    public var scopeKey: String
     public var lastSequence: Int64
     public var lastSyncedAt: Date
 
@@ -94,5 +90,58 @@ public final class SyncCursorState {
         self.scopeKey = scopeKey
         self.lastSequence = lastSequence
         self.lastSyncedAt = lastSyncedAt
+    }
+}
+
+/// Atomic file-backed persistence for SyncEngine compatible with iOS 16.4+ (replaces iOS 17-only SwiftData).
+public final class LocalSyncStore {
+    private struct Snapshot: Codable {
+        var outboxItems: [OutboxItem]
+        var revocations: [PendingLocationRevocation]
+    }
+
+    private let fileURL: URL?
+    private let encoder: JSONEncoder = {
+        let enc = JSONEncoder()
+        enc.dateEncodingStrategy = .iso8601
+        return enc
+    }()
+    private let decoder: JSONDecoder = {
+        let dec = JSONDecoder()
+        dec.dateDecodingStrategy = .iso8601
+        return dec
+    }()
+
+    public init(inMemoryOnly: Bool = false) {
+        if inMemoryOnly {
+            self.fileURL = nil
+            return
+        }
+        let fm = FileManager.default
+        let base = (try? fm.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true))
+            ?? fm.temporaryDirectory
+        let dir = base.appendingPathComponent("UsTwoSyncStore", isDirectory: true)
+        try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
+        var resourceValues = URLResourceValues()
+        resourceValues.isExcludedFromBackup = true
+        var mutableDir = dir
+        try? mutableDir.setResourceValues(resourceValues)
+        self.fileURL = dir.appendingPathComponent("sync-state-v1.json")
+    }
+
+    func load() -> (outbox: [OutboxItem], revocations: [PendingLocationRevocation]) {
+        guard let fileURL,
+              let data = try? Data(contentsOf: fileURL),
+              let snap = try? decoder.decode(Snapshot.self, from: data) else {
+            return ([], [])
+        }
+        return (snap.outboxItems, snap.revocations)
+    }
+
+    func save(outbox: [OutboxItem], revocations: [PendingLocationRevocation]) throws {
+        guard let fileURL else { return }
+        let snap = Snapshot(outboxItems: outbox, revocations: revocations)
+        let data = try encoder.encode(snap)
+        try data.write(to: fileURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
     }
 }

@@ -1,7 +1,6 @@
+import Combine
 import CoreLocation
 import Foundation
-import Observation
-import SwiftData
 import SwiftUI
 import UIKit
 import WidgetKit
@@ -66,8 +65,7 @@ struct WidgetApprovalRequest: Identifiable, Equatable {
 
 /// Central application container & state store (single source of truth per entity, MainActor-safe).
 @MainActor
-@Observable
-public final class AppEnvironment {
+public final class AppEnvironment: ObservableObject {
     private struct MediaCacheScope: Equatable {
         let viewerId: UUID?
         let coupleId: UUID
@@ -80,7 +78,7 @@ public final class AppEnvironment {
         let task: Task<Data?, Never>
     }
 
-    public private(set) var config: AppConfig
+    @Published public private(set) var config: AppConfig
     private let baseConfig: AppConfig
     public let clock: ClockProtocol
     public let secureStore: SecureStoreProtocol
@@ -97,25 +95,26 @@ public final class AppEnvironment {
     public let voiceHaptic: VoiceAndHapticService
     public let autoStatus: AutoStatusService
     public let seenStore: MomentSeenStore
+    private var childCancellables: Set<AnyCancellable> = []
 
     // Navigation & Auth State (per-tab path persistence, B06 / U05 / V6)
-    public var authRoute: AppAuthRoute = .booting
-    public var selectedTab: MainTab = .home
+    @Published public var authRoute: AppAuthRoute = .booting
+    @Published public var selectedTab: MainTab = .home
 #if USTWO_PREVIEW
     /// Selects a T07/T08 composer scene in Preview Mode without changing production routing.
-    public var previewChatComposerState: String?
+    @Published public var previewChatComposerState: String?
 #endif
-    public var usPath: [UsRoute] = []
-    public var activeUserId: UUID?
-    public var couple: CoupleSummary?
-    public var globalBannerMessage: String?
-    var pendingWidgetApproval: WidgetApprovalRequest?
-    var onboarding: OnboardingSnapshot?
-    var incomingInvitation: IncomingCoupleInvitation?
-    var pendingInvitationID: UUID?
-    var notifySettingsRequested = false
-    var authNotice: String?
-    var awaitingUnlockValidation = false
+    @Published public var usPath: [UsRoute] = []
+    @Published public var activeUserId: UUID?
+    @Published public var couple: CoupleSummary?
+    @Published public var globalBannerMessage: String?
+    @Published var pendingWidgetApproval: WidgetApprovalRequest?
+    @Published var onboarding: OnboardingSnapshot?
+    @Published var incomingInvitation: IncomingCoupleInvitation?
+    @Published var pendingInvitationID: UUID?
+    @Published var notifySettingsRequested = false
+    @Published var authNotice: String?
+    @Published var awaitingUnlockValidation = false
     var authMinimumPasswordLength: Int {
         max(6, Int(Bundle.main.object(forInfoDictionaryKey: "USTWO_AUTH_MIN_PASSWORD_LENGTH") as? String ?? "") ?? 6)
     }
@@ -124,56 +123,56 @@ public final class AppEnvironment {
     private var onboardingRefresh = false
     private var initializedPair: String?
     private var deepLinkRevision = UUID()
-    @ObservationIgnored private var chatReadRevision: UInt64 = 0
-    @ObservationIgnored private var lastAutomaticWidgetReload: Date?
+    private var chatReadRevision: UInt64 = 0
+    private var lastAutomaticWidgetReload: Date?
 
     // Canonical P0 Data
-    public var sharingSettings: SharingSettingsDTO = .privacyDefault
-    public var viewerOverrides: ViewerOverrideItem = .default
-    public var ownStatus: PartnerStatusDTO?
-    public var partnerStatus: PartnerStatusDTO?
-    public var moments: [MomentItem] = []
+    @Published public var sharingSettings: SharingSettingsDTO = .privacyDefault
+    @Published public var viewerOverrides: ViewerOverrideItem = .default
+    @Published public var ownStatus: PartnerStatusDTO?
+    @Published public var partnerStatus: PartnerStatusDTO?
+    @Published public var moments: [MomentItem] = []
     /// Last successful shared activity snapshots, retained when an offline refresh fails.
-    public var calendarEventsSnapshot: [CalendarEventItem]?
+    @Published public var calendarEventsSnapshot: [CalendarEventItem]?
     private var activitySnapshotCoupleId: UUID?
     private var savedPlacesSnapshotCoupleId: UUID?
     private var savedPlacesSnapshotOwnerId: UUID?
 
     // V6 Home Partner-Only Paginated Stream & Viewer-Private Seen State (Section 4.2 & 4.3)
-    public var partnerMoments: [MomentItem] = []
-    public var hasMoreOwnMoments: Bool = true
-    public var isLoadingOwnMomentsPage: Bool = false
-    public var ownMomentHistoryLoadError: String?
-    public var hasMorePartnerMoments: Bool = false
-    public var isLoadingPartnerMomentsPage: Bool = false
-    public var partnerMomentHistoryLoadError: String?
-    public var seenMomentIds: Set<UUID> = []
-    public var unseenPartnerMomentCount: Int = 0
-    public var selectedHomeMomentId: UUID?
-    public var draftRepliesByMomentId: [UUID: String] = [:]
-    public var pendingOpenCameraSheet: Bool = false
-    public var pendingIncomingPartnerCountBanner: Int = 0
+    @Published public var partnerMoments: [MomentItem] = []
+    @Published public var hasMoreOwnMoments: Bool = true
+    @Published public var isLoadingOwnMomentsPage: Bool = false
+    @Published public var ownMomentHistoryLoadError: String?
+    @Published public var hasMorePartnerMoments: Bool = false
+    @Published public var isLoadingPartnerMomentsPage: Bool = false
+    @Published public var partnerMomentHistoryLoadError: String?
+    @Published public var seenMomentIds: Set<UUID> = []
+    @Published public var unseenPartnerMomentCount: Int = 0
+    @Published public var selectedHomeMomentId: UUID?
+    @Published public var draftRepliesByMomentId: [UUID: String] = [:]
+    @Published public var pendingOpenCameraSheet: Bool = false
+    @Published public var pendingIncomingPartnerCountBanner: Int = 0
 
-    public var messages: [ChatMessageItem] = []
-    public var unreadChatCount: Int = 0
-    public var replyingToMessage: ChatMessageItem?
-    public var focusedMomentId: UUID?
-    public var focusedMessageId: UUID?
-    public var focusedCalendarEventId: UUID?
-    public var chatOpenedFromLink = false
-    public var lastSeq: Int64 = 0
-    public var recentTouches: [TouchEventItem] = []
+    @Published public var messages: [ChatMessageItem] = []
+    @Published public var unreadChatCount: Int = 0
+    @Published public var replyingToMessage: ChatMessageItem?
+    @Published public var focusedMomentId: UUID?
+    @Published public var focusedMessageId: UUID?
+    @Published public var focusedCalendarEventId: UUID?
+    @Published public var chatOpenedFromLink = false
+    @Published public var lastSeq: Int64 = 0
+    @Published public var recentTouches: [TouchEventItem] = []
     /// Owner-only saved places used by the map and its editor; never used to label the partner.
-    public var savedPlaces: [SavedPlaceItem] = []
-    public var savedMomentIds: Set<UUID> = []
-    public var momentReactions: [UUID: [UUID: String]] = [:]
+    @Published public var savedPlaces: [SavedPlaceItem] = []
+    @Published public var savedMomentIds: Set<UUID> = []
+    @Published public var momentReactions: [UUID: [UUID: String]] = [:]
     private var momentReactionRequestTokens: [UUID: UUID] = [:]
     /// Distinguishes fully downloaded moment media from thumbnails cached with list pages.
     private var fullResolutionMediaIds: Set<UUID> = []
-    @ObservationIgnored private var mediaCacheScope: MediaCacheScope?
-    @ObservationIgnored private var mediaRequestEpoch = UUID()
-    @ObservationIgnored private var fullMediaRequests: [UUID: InFlightMediaRequest] = [:]
-    @ObservationIgnored private var thumbnailRequests: [UUID: InFlightMediaRequest] = [:]
+    private var mediaCacheScope: MediaCacheScope?
+    private var mediaRequestEpoch = UUID()
+    private var fullMediaRequests: [UUID: InFlightMediaRequest] = [:]
+    private var thumbnailRequests: [UUID: InFlightMediaRequest] = [:]
 
     /// Optional user-provided Google Maps JS API key (stored in Keychain; empty -> free OSM Vietnam map with Hoàng Sa & Trường Sa).
     public var googleMapsApiKey: String {
@@ -185,23 +184,24 @@ public final class AppEnvironment {
             } else {
                 try? secureStore.setString(trimmed, forKey: "ustwo_google_maps_api_key")
             }
+            objectWillChange.send()
         }
     }
 
     // Authorized in-memory media thumbnail cache (wiped on lock/logout/role switch; never holds one-time items!)
-    public var mediaCache: [UUID: Data] = [:]
-    public var mediaThumbnailCache: [UUID: Data] = [:]
+    @Published public var mediaCache: [UUID: Data] = [:]
+    @Published public var mediaThumbnailCache: [UUID: Data] = [:]
 
     // Preview clean-screenshot mode & Dark Mode QA override
-    public var hidePreviewChromeForCapture: Bool = false
-    public var forceDarkMode: Bool = false
+    @Published public var hidePreviewChromeForCapture: Bool = false
+    @Published public var forceDarkMode: Bool = false
 
     public init(
         config: AppConfig = .fromBundle(),
         clock: ClockProtocol = SystemClock(),
         secureStore: SecureStoreProtocol = KeychainStore(),
         gateway: BackendGatewayProtocol? = nil,
-        modelContext: ModelContext? = nil,
+        syncStore: LocalSyncStore? = nil,
         seenStore: MomentSeenStore = MomentSeenStore()
     ) {
         self.baseConfig = config
@@ -215,7 +215,7 @@ public final class AppEnvironment {
         let resolvedGateway = gateway ?? SupabaseBackendGateway(config: config, secureStore: secureStore)
         self.gateway = resolvedGateway
         self.appLock = AppLockManager(store: secureStore)
-        self.syncEngine = SyncEngine(gateway: resolvedGateway, mediaStore: self.mediaStore, clock: clock, modelContext: modelContext)
+        self.syncEngine = SyncEngine(gateway: resolvedGateway, mediaStore: self.mediaStore, clock: clock, syncStore: syncStore)
         self.realtime = RealtimeCoordinator()
         self.locationService = LocationPrivacyService(gateway: resolvedGateway, syncEngine: self.syncEngine, clock: clock)
         self.weatherService = HomeWeatherService()
@@ -224,6 +224,16 @@ public final class AppEnvironment {
         self.autoStatus = AutoStatusService()
         self.notificationService.onOpenLink = { [weak self] url in self?.handleIncomingURL(url) }
         self.widgetStore.wipeAll()
+
+        // Forward child ObservableObject updates so @EnvironmentObject views react immediately on iOS 16+
+        appLock.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &childCancellables)
+        syncEngine.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &childCancellables)
+        realtime.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &childCancellables)
+        locationService.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &childCancellables)
+        weatherService.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &childCancellables)
+        notificationService.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &childCancellables)
+        voiceHaptic.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &childCancellables)
+        autoStatus.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &childCancellables)
 
         #if USTWO_PREVIEW
         let args = ProcessInfo.processInfo.arguments
@@ -308,7 +318,7 @@ public final class AppEnvironment {
         req.httpMethod = "GET"
         req.timeoutInterval = 8
         req.setValue(validated.key, forHTTPHeaderField: "apikey")
-        req.setValue("Bearer \(validated.key)", forHTTPHeaderField: "Authorization")
+        req.setValue("Bearer .validated.key)", forHTTPHeaderField: "Authorization")
 
         do {
             let (data, resp) = try await URLSession.shared.data(for: req)
@@ -324,11 +334,11 @@ public final class AppEnvironment {
                 return (true, "Kết nối máy chủ Supabase thành công và đã khóa đăng ký công khai.")
             }
             if http.statusCode == 401 || http.statusCode == 403 {
-                return (false, "Máy chủ từ chối khóa (HTTP \(http.statusCode)). Hãy kiểm tra lại Publishable / anon key.")
+                return (false, "Máy chủ từ chối khóa (HTTP .http.statusCode)). Hãy kiểm tra lại Publishable / anon key.")
             }
-            return (false, "Máy chủ trả về mã HTTP \(http.statusCode). Hãy kiểm tra lại Project URL.")
+            return (false, "Máy chủ trả về mã HTTP .http.statusCode). Hãy kiểm tra lại Project URL.")
         } catch {
-            return (false, "Không thể kết nối tới máy chủ: \(error.localizedDescription)")
+            return (false, "Không thể kết nối tới máy chủ: .error.localizedDescription)")
         }
     }
 
@@ -596,7 +606,7 @@ public final class AppEnvironment {
 
     private func stableAuthenticationDevice() throws -> String {
         if let stored = secureStore.getString(forKey: KeychainStore.Key.deviceIdentifier), !stored.isEmpty { return stored }
-        let candidate = "ios-\(UUID().uuidString.lowercased())"
+        let candidate = "ios-.UUID().uuidString.lowercased())"
         try secureStore.setString(candidate, forKey: KeychainStore.Key.deviceIdentifier)
         guard secureStore.getString(forKey: KeychainStore.Key.deviceIdentifier) == candidate else { throw OnboardingError.retry }
         return candidate
@@ -797,7 +807,7 @@ public final class AppEnvironment {
 
     private func makePairReady(_ summary: CoupleSummary) async {
         guard let user = activeUserId else { return }
-        let scope = "\(user):\(summary.id):\(summary.pairVersion)"
+        let scope = ".user):.summary.id):.summary.pairVersion)"
         if initializedPair == scope { return }
         initializedPair = scope
         authRoute = .ready
@@ -1067,7 +1077,7 @@ public final class AppEnvironment {
             guard let birthday, !result.contains(where: { $0.id == owner }) else { continue }
             result.append(CalendarEventItem(
                 id: owner,
-                title: "Sinh nhật \(name)",
+                title: "Sinh nhật .name)",
                 notes: nil,
                 placeName: nil,
                 startsAt: birthday,
@@ -1168,7 +1178,7 @@ public final class AppEnvironment {
         }
         let base = status.preset.labelVi
         if let note, !note.isEmpty {
-            return "\(base) · \(note)"
+            return ".base) · .note)"
         }
         return base
     }
@@ -1894,7 +1904,7 @@ public final class AppEnvironment {
         do {
             _ = try await gateway.sendTouch(
                 coupleId: couple.id,
-                clientEventId: "touch-\(UUID().uuidString.lowercased())",
+                clientEventId: "touch-.UUID().uuidString.lowercased())",
                 kind: kind,
                 note: note
             )
@@ -1912,7 +1922,7 @@ public final class AppEnvironment {
         } else {
             let cleanCaption = StyledCaption.parse(moment.caption)?.text
             replyingToMessage = ChatMessageItem(
-                id: moment.id, seq: 0, clientMessageId: "moment-ref:\(moment.id.uuidString)",
+                id: moment.id, seq: 0, clientMessageId: "moment-ref:.moment.id.uuidString)",
                 coupleId: moment.coupleId, senderId: moment.senderId, kind: "moment",
                 body: cleanCaption?.isEmpty == false ? cleanCaption : "Khoảnh khắc", mediaId: moment.mediaId, momentId: moment.id,
                 replyToMessageId: nil, stickerKey: nil, isPinned: false, isFavorite: false,

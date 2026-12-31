@@ -5,7 +5,7 @@ import UIKit
 /// - Editorial serif day counter, missing startDate action to Profile, graceful post-1000-day next anniversary (Feb 29 rule),
 ///   tappable milestone detail sheet with optional local reminder, and photo-first Random Memory.
 public struct MilestonesView: View {
-    @Environment(AppEnvironment.self) private var env
+    @EnvironmentObject private var env: AppEnvironment
     @State private var randomMoment: MomentItem?
     @State private var selectedMilestoneDays: Int?
     @State private var showAnniversaryMedia = false

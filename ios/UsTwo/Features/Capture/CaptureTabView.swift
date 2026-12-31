@@ -63,19 +63,19 @@ public struct SquareVideoLoopView: View {
         .onAppear {
             loadAndPlay(url: videoURL)
         }
-        .onChange(of: videoURL) { _, newURL in
+        .usTwoOnChange(of: videoURL) { _, newURL in
             loadAndPlay(url: newURL)
         }
-        .onChange(of: isMuted) { _, muted in
+        .usTwoOnChange(of: isMuted) { _, muted in
             if !muted {
                 configurePlaybackAudioSession()
             }
             player?.isMuted = muted
         }
-        .onChange(of: isPlayingActive) { _, active in
+        .usTwoOnChange(of: isPlayingActive) { _, active in
             syncPlaybackState(active: active && scenePhase == .active)
         }
-        .onChange(of: scenePhase) { _, phase in
+        .usTwoOnChange(of: scenePhase) { _, phase in
             syncPlaybackState(active: isPlayingActive && phase == .active)
         }
         .onDisappear {
@@ -190,7 +190,7 @@ private struct MomentHistorySection: Identifiable {
 }
 
 public struct CaptureTabView: View {
-    @Environment(AppEnvironment.self) private var env
+    @EnvironmentObject private var env: AppEnvironment
     @Environment(\.scenePhase) private var scenePhase
 
     enum MomentFilter: String, CaseIterable, Identifiable {
@@ -462,26 +462,26 @@ public struct CaptureTabView: View {
                 UsTwoKeyboard.dismiss()
                 stopSeenLoop()
             }
-            .onChange(of: env.pendingOpenCameraSheet) { _, shouldOpen in
+            .usTwoOnChange(of: env.pendingOpenCameraSheet) { _, shouldOpen in
                 if shouldOpen {
                     consumePendingCameraLaunchIfNeeded()
                 }
             }
-            .onChange(of: env.activeUserId) { _, _ in
+            .usTwoOnChange(of: env.activeUserId) { _, _ in
                 momentVideoSession.invalidate()
                 fullScreenMoment = nil
             }
-            .onChange(of: env.couple?.id) { _, _ in
+            .usTwoOnChange(of: env.couple?.id) { _, _ in
                 momentVideoSession.invalidate()
                 fullScreenMoment = nil
             }
-            .onChange(of: env.couple?.pairVersion) { _, _ in
+            .usTwoOnChange(of: env.couple?.pairVersion) { _, _ in
                 momentVideoSession.invalidate()
                 fullScreenMoment = nil
                 visibilityGate.reset()
                 primaryImageLoadedMomentId = nil
             }
-            .onChange(of: env.selectedTab) { _, tab in
+            .usTwoOnChange(of: env.selectedTab) { _, tab in
                 showReactionPicker = false
                 if tab == .capture {
                     consumePendingCameraLaunchIfNeeded()
@@ -492,7 +492,7 @@ public struct CaptureTabView: View {
                     stopSeenLoop()
                 }
             }
-            .onChange(of: availableMomentIds) { _, ids in
+            .usTwoOnChange(of: availableMomentIds) { _, ids in
                 if let playingMomentId = momentVideoSession.momentId, !ids.contains(playingMomentId) {
                     if let mediaId = momentVideoSession.mediaId {
                         env.purgeMomentMediaCache(mediaId: mediaId)
@@ -503,20 +503,20 @@ public struct CaptureTabView: View {
                     fullScreenMoment = nil
                 }
             }
-            .onChange(of: env.selectedHomeMomentId) { _, newId in
+            .usTwoOnChange(of: env.selectedHomeMomentId) { _, newId in
                 feedInteractionRevision &+= 1
                 primaryImageLoadedMomentId = nil
                 unseenJumpError = nil
                 visibilityGate.reset()
             }
-            .onChange(of: env.focusedMomentId) { _, _ in consumeLinkedMomentIfNeeded() }
-            .onChange(of: selectedMoment?.mediaId) { _, mediaId in
+            .usTwoOnChange(of: env.focusedMomentId) { _, _ in consumeLinkedMomentIfNeeded() }
+            .usTwoOnChange(of: selectedMoment?.mediaId) { _, mediaId in
                 if momentVideoSession.mediaId != mediaId {
                     momentVideoSession.invalidate()
                     primaryImageLoadedMomentId = nil
                 }
             }
-            .onChange(of: env.appLock.isUnlocked) { _, unlocked in
+            .usTwoOnChange(of: env.appLock.isUnlocked) { _, unlocked in
                 guard !unlocked else { return }
                 fullScreenMoment = nil
                 let mediaId = momentVideoSession.mediaId
@@ -524,7 +524,7 @@ public struct CaptureTabView: View {
                 if let mediaId { env.purgeMomentMediaCache(mediaId: mediaId) }
                 primaryImageLoadedMomentId = nil
             }
-            .onChange(of: isReplyFocused) { _, focused in
+            .usTwoOnChange(of: isReplyFocused) { _, focused in
                 if focused {
                     feedInteractionRevision &+= 1
                     visibilityGate.reset()
@@ -1087,7 +1087,7 @@ public struct CaptureTabView: View {
                 .padding(.horizontal, 2)
             }
             .onAppear { proxy.scrollTo(selectedId, anchor: .center) }
-            .onChange(of: selectedId) { _, newId in
+            .usTwoOnChange(of: selectedId) { _, newId in
                 withAnimation(UsTwoTheme.quickAnimation) {
                     proxy.scrollTo(newId, anchor: .center)
                 }
@@ -1332,7 +1332,7 @@ public struct CaptureTabView: View {
                             proxy.scrollTo(selected, anchor: .center)
                         }
                     }
-                    .onChange(of: filter) { _, _ in
+                    .usTwoOnChange(of: filter) { _, _ in
                         guard let firstId = historySections.first?.moments.first?.id else { return }
                         withAnimation(UsTwoTheme.quickAnimation) { proxy.scrollTo(firstId, anchor: .top) }
                     }
@@ -1601,7 +1601,7 @@ public struct CaptureTabView: View {
 
 /// Full-Screen Locket 1:1 Camera & Video Capture Modal (opened from Locket Shutter button or Chat/Home quick camera).
 private struct LocketCameraModalView: View {
-    @Environment(AppEnvironment.self) private var env
+    @EnvironmentObject private var env: AppEnvironment
     @Environment(\.scenePhase) private var scenePhase
     @StateObject private var camera = LiveCameraController()
     let onClose: () -> Void
@@ -1692,13 +1692,13 @@ private struct LocketCameraModalView: View {
                     Task { await camera.checkAndStart() }
                 }
             }
-            .onChange(of: showVideoTrimEditor) { _, isShowing in
+            .usTwoOnChange(of: showVideoTrimEditor) { _, isShowing in
                 if !isShowing && capturedVideoURL == nil && capturedData == nil {
                     releaseImportedVideoSource()
                     Task { await camera.checkAndStart() }
                 }
             }
-            .onChange(of: scenePhase) { _, phase in
+            .usTwoOnChange(of: scenePhase) { _, phase in
                 if phase != .active {
                     cancelCountdown()
                     camera.stop()
@@ -1706,7 +1706,7 @@ private struct LocketCameraModalView: View {
                     Task { await camera.checkAndStart() }
                 }
             }
-            .onChange(of: env.appLock.isUnlocked) { _, unlocked in
+            .usTwoOnChange(of: env.appLock.isUnlocked) { _, unlocked in
                 if !unlocked {
                     cancelCountdown()
                     camera.stop()
@@ -1714,7 +1714,7 @@ private struct LocketCameraModalView: View {
                     Task { await camera.checkAndStart() }
                 }
             }
-            .onChange(of: selectedPhotoItem) { _, item in
+            .usTwoOnChange(of: selectedPhotoItem) { _, item in
                 guard let item else { return }
                 cancelCountdown()
                 Task {
@@ -2605,7 +2605,7 @@ private struct LocketCameraModalView: View {
                                         }
                                 )
                                 .onAppear { cropViewportSide = side }
-                                .onChange(of: side) { _, newSide in cropViewportSide = newSide }
+                                .usTwoOnChange(of: side) { _, newSide in cropViewportSide = newSide }
                             }
                             .aspectRatio(1, contentMode: .fit)
 
@@ -3549,7 +3549,7 @@ private struct CameraPreviewRepresentable: UIViewRepresentable {
 }
 
 private struct PartnerProfileSheet: View {
-    @Environment(AppEnvironment.self) private var env
+    @EnvironmentObject private var env: AppEnvironment
     @Environment(\.dismiss) private var dismiss
     @State private var summary: PartnerMomentSummary?
     @State private var summaryFailed = false

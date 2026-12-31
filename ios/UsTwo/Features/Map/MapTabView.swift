@@ -4,7 +4,7 @@ import UIKit
 
 /// Map-first M01–M03: live map, privacy-safe avatar markers, location details and permission/error states.
 public struct MapTabView: View {
-    @Environment(AppEnvironment.self) private var env
+    @EnvironmentObject private var env: AppEnvironment
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var hasCenteredInitially = false
@@ -111,7 +111,7 @@ public struct MapTabView: View {
                 .presentationBackground(MapDesignTokens.surface)
                 .preferredColorScheme(.light)
             }
-            .onChange(of: env.locationService.lastOwnFix) { _, _ in
+            .usTwoOnChange(of: env.locationService.lastOwnFix) { _, _ in
                 guard env.selectedTab == .map && scenePhase == .active else { return }
                 centerInitiallyWhenPossible()
                 if hasUserSelectedFocus && focusTarget == .own && permittedOwnFix != nil && !isExploringMap && selectedSavedPlaceID == nil {
@@ -119,7 +119,7 @@ public struct MapTabView: View {
                 }
                 Task { await refreshWeatherSnapshots() }
             }
-            .onChange(of: env.locationService.partnerLocation) { _, newLoc in
+            .usTwoOnChange(of: env.locationService.partnerLocation) { _, newLoc in
                 guard env.selectedTab == .map && scenePhase == .active else { return }
                 centerInitiallyWhenPossible()
                 if hasUserSelectedFocus && focusTarget == .partner && !isExploringMap && selectedSavedPlaceID == nil,
@@ -131,7 +131,7 @@ public struct MapTabView: View {
                     await refreshWeatherSnapshots()
                 }
             }
-            .onChange(of: savedPlacesScopeKey) { _, _ in
+            .usTwoOnChange(of: savedPlacesScopeKey) { _, _ in
                 env.savedPlaces = []
                 selectedSavedPlaceID = nil
                 selectedSavedPlaceAddress = nil
@@ -147,15 +147,15 @@ public struct MapTabView: View {
                 guard env.authRoute == .ready else { return }
                 Task { await loadSavedPlaces() }
             }
-            .onChange(of: env.savedPlaces.map(\.id)) { _, ids in
+            .usTwoOnChange(of: env.savedPlaces.map(\.id)) { _, ids in
                 if let selectedSavedPlaceID, !ids.contains(selectedSavedPlaceID) {
                     closeSelectedSavedPlace()
                 }
             }
-            .onChange(of: selectedSavedPlaceCoordinateKey) { _, _ in
+            .usTwoOnChange(of: selectedSavedPlaceCoordinateKey) { _, _ in
                 resolveSelectedSavedPlaceAddress()
             }
-            .onChange(of: scenePhase) { _, phase in
+            .usTwoOnChange(of: scenePhase) { _, phase in
                 guard phase == .active else { return }
                 env.locationService.refreshAuthorizationStatus()
                 env.locationService.checkLiveExpiryIfNeeded()
@@ -578,7 +578,7 @@ public struct MapTabView: View {
         }
         .padding(.bottom, 5)
         .background {
-            UnevenRoundedRectangle(topLeadingRadius: 24, bottomLeadingRadius: 0, bottomTrailingRadius: 0, topTrailingRadius: 24, style: .continuous)
+            UsTwoUnevenRoundedRectangle(topLeadingRadius: 24, bottomLeadingRadius: 0, bottomTrailingRadius: 0, topTrailingRadius: 24, style: .continuous)
                 .fill(MapDesignTokens.surface)
                 .shadow(color: .black.opacity(0.11), radius: 14, y: -3)
         }

@@ -3,7 +3,7 @@ import UIKit
 
 /// N01–N07 — Widget màn hình chính & Thông báo
 public struct WidgetAndNotifySettingsView: View {
-    @Environment(AppEnvironment.self) private var env
+    @EnvironmentObject private var env: AppEnvironment
     @Environment(\.openURL) private var openURL
     @Environment(\.scenePhase) private var scenePhase
 
@@ -24,7 +24,6 @@ public struct WidgetAndNotifySettingsView: View {
     @State private var errorMessage: String?
 
     public var body: some View {
-        @Bindable var bindableEnv = env
 
         ZStack {
             UsTwoPaperPalette.background.ignoresSafeArea()
@@ -72,13 +71,13 @@ public struct WidgetAndNotifySettingsView: View {
         .toolbarBackground(.visible, for: .navigationBar)
         .usTwoKeyboardDismissToolbar(label: "Ẩn")
         .preferredColorScheme(.light)
-        .sheet(item: $bindableEnv.pendingWidgetApproval) { request in
+        .sheet(item: $env.pendingWidgetApproval) { request in
             widgetApprovalSheet(request)
         }
-        .onChange(of: env.pendingWidgetApproval) { _, request in
+        .usTwoOnChange(of: env.pendingWidgetApproval) { _, request in
             if let request { activeSection = request.purpose == "notify" ? 1 : 0 }
         }
-        .onChange(of: env.notifySettingsRequested, initial: true) { _, requested in
+        .usTwoOnChange(of: env.notifySettingsRequested, initial: true) { _, requested in
             if requested { activeSection = 1; env.notifySettingsRequested = false }
         }
         .confirmationDialog(
@@ -106,7 +105,7 @@ public struct WidgetAndNotifySettingsView: View {
             await reloadGrants()
             await reloadVisibility()
         }
-        .onChange(of: scenePhase) { _, phase in
+        .usTwoOnChange(of: scenePhase) { _, phase in
             if phase == .active {
                 Task {
                     await env.notificationService.refreshStatus()

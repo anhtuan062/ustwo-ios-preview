@@ -5,7 +5,7 @@ import SwiftUI
 /// - Giao diện sáng giấy (UsTwoPaperPalette), trạng thái trực tiếp trên từng thẻ, chỉ báo online thật
 ///   kèm nút "Rủ chơi", và bảng điểm chuẩn theo `userId`.
 public struct MiniGamesHubView: View {
-    @Environment(AppEnvironment.self) private var env
+    @EnvironmentObject private var env: AppEnvironment
     @State private var lastGameKey: String = ""
     @State private var liveBadges: [String: (text: String, highlighted: Bool)] = [:]
 
@@ -240,7 +240,7 @@ public struct MiniGamesHubView: View {
 // MARK: - 1. Cờ Caro XO — Per-User Score + Win Line Overlay + Reset Score + Atomic Sync
 
 struct CaroGameView: View {
-    @Environment(AppEnvironment.self) private var env
+    @EnvironmentObject private var env: AppEnvironment
     @State private var session: GameSessionDTO?
     @State private var moves: [GameMoveRecord] = []
     @State private var pendingCellIndex: Int?
@@ -727,7 +727,7 @@ struct CaroGameView: View {
 // MARK: - 2. Kéo Búa Bao — Atomic Sync + Recent History + Reset Score + Showdown Cards
 
 struct RockPaperScissorsGameView: View {
-    @Environment(AppEnvironment.self) private var env
+    @EnvironmentObject private var env: AppEnvironment
     @State private var session: GameSessionDTO?
     @State private var round = 1
     @State private var myChoice: String?
@@ -1133,7 +1133,7 @@ struct RockPaperScissorsGameView: View {
 // MARK: - 3. Vẽ và đoán — 48 Words + Custom Word + Undo/Clear + Brush Size + Hints + Scoreboard
 
 struct DrawAndGuessGameView: View {
-    @Environment(AppEnvironment.self) private var env
+    @EnvironmentObject private var env: AppEnvironment
     @State private var session: GameSessionDTO?
     @State private var strokeMoves: [GameMoveRecord] = []
     @State private var activePoints: [NormalizedPoint] = []
@@ -1825,7 +1825,7 @@ struct DrawAndGuessGameView: View {
 // MARK: - 4. Ai hiểu ai hơn — 36 Prompts + Diacritic-Free Match + Compatibility Score + Chat Link
 
 struct KnowEachOtherGameView: View {
-    @Environment(AppEnvironment.self) private var env
+    @EnvironmentObject private var env: AppEnvironment
     @State private var session: GameSessionDTO?
     @State private var round = 1
     @State private var guess = ""
@@ -2003,7 +2003,7 @@ struct KnowEachOtherGameView: View {
                 }
             }
         }
-        .onChange(of: round) { _, _ in
+        .usTwoOnChange(of: round) { _, _ in
             Task { await refreshReveal() }
         }
     }

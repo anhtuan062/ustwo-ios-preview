@@ -5,7 +5,7 @@ import SwiftUI
 /// - Tắt khóa ứng dụng yêu cầu xác thực Face ID / Touch ID / mật mã thật.
 /// - Không còn tùy chọn Phòng chung / Thú cưng hay hộp thoại đăng xuất trùng lặp (hợp nhất về S06/S07).
 public struct PrivacySettingsView: View {
-    @Environment(AppEnvironment.self) private var env
+    @EnvironmentObject private var env: AppEnvironment
     @State private var syncError: String?
     @State private var pendingFailedSettings: SharingSettingsDTO?
     @State private var isSavingSharing = false

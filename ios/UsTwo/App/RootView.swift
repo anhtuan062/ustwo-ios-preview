@@ -1,7 +1,7 @@
 import SwiftUI
 
 public struct RootView: View {
-    @Environment(AppEnvironment.self) private var env
+    @EnvironmentObject private var env: AppEnvironment
 
     public var body: some View {
         ZStack {
@@ -62,7 +62,7 @@ public struct RootView: View {
         }
         .preferredColorScheme(env.authRoute == .ready && env.forceDarkMode ? .dark : .light)
         .tint(UsTwoTheme.accent)
-        .onChange(of: env.appLock.isUnlocked) { _, unlocked in
+        .usTwoOnChange(of: env.appLock.isUnlocked) { _, unlocked in
             if !unlocked {
                 env.voiceHaptic.stopAllPlayback()
                 env.pendingWidgetApproval = nil
@@ -82,10 +82,9 @@ public struct RootView: View {
 /// Five-tab navigation shell (V10):
 /// Hôm nay -> Bản đồ -> Khoảnh khắc (Locket) -> Chat -> Hai đứa
 public struct MainFiveTabView: View {
-    @Environment(AppEnvironment.self) private var env
+    @EnvironmentObject private var env: AppEnvironment
 
     public var body: some View {
-        @Bindable var env = env
         TabView(selection: $env.selectedTab) {
             HomeTabView()
                 .tabItem {
@@ -144,7 +143,7 @@ public struct MainFiveTabView: View {
 }
 
 private struct AppLockOverlayView: View {
-    @Environment(AppEnvironment.self) private var env
+    @EnvironmentObject private var env: AppEnvironment
     @Environment(\.scenePhase) private var scenePhase
     @State private var isAuthenticating = false
     @State private var shouldAutoUnlock = true
@@ -187,7 +186,7 @@ private struct AppLockOverlayView: View {
             }
             .padding(28)
         }
-        .onChange(of: scenePhase, initial: true) { _, phase in
+        .usTwoOnChange(of: scenePhase, initial: true) { _, phase in
             if phase == .background {
                 shouldAutoUnlock = true
             } else if phase == .active && shouldAutoUnlock {

@@ -3,7 +3,7 @@ import UIKit
 
 /// U47 — Missing Config / First-Time Server Setup (allows entering Supabase URL + Publishable key right on iPhone!)
 public struct ConfigurationMissingView: View {
-    @Environment(AppEnvironment.self) private var env
+    @EnvironmentObject private var env: AppEnvironment
     @State private var urlInput = ""
     @State private var keyInput = ""
     @State private var isTesting = false
@@ -71,7 +71,7 @@ public struct ConfigurationMissingView: View {
 }
 /// Reusable V6 server connection form shared between First-Time Setup, Login sheet & Settings -> Máy chủ kết nối.
 public struct ServerConnectionFormBody: View {
-    @Environment(AppEnvironment.self) private var env
+    @EnvironmentObject private var env: AppEnvironment
     @Binding var urlInput: String
     @Binding var keyInput: String
     @Binding var isTesting: Bool
@@ -174,7 +174,7 @@ public struct ServerConnectionFormBody: View {
 
 /// Modal sheet to inspect, test, switch, or clear the Supabase server URL & key without rebuilding the IPA.
 public struct ServerConnectionSheet: View {
-    @Environment(AppEnvironment.self) private var env
+    @EnvironmentObject private var env: AppEnvironment
     @Environment(\.dismiss) private var dismiss
     @State private var urlInput = ""
     @State private var keyInput = ""
@@ -245,7 +245,7 @@ public struct ServerConnectionSheet: View {
 
 /// U48 — Device Replacement Confirmation
 public struct DeviceReplacementView: View {
-    @Environment(AppEnvironment.self) private var env
+    @EnvironmentObject private var env: AppEnvironment
     let existingDeviceName: String
     let lastSeenAt: Date?
     @State private var isSubmitting = false

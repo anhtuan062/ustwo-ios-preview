@@ -106,12 +106,12 @@ struct SharedListItemEditorSheet: View {
         .background(CalendarDesignTokens.background.ignoresSafeArea())
         .safeAreaInset(edge: .bottom, spacing: 0) { saveButton }
         .usTwoKeyboardDismissToolbar(label: "Ẩn")
-        .onChange(of: draft.title) { _, _ in
+        .usTwoOnChange(of: draft.title) { _, _ in
             titleWasTouched = true
             clearSaveErrorIfEditing()
         }
-        .onChange(of: draft.category) { _, _ in clearSaveErrorIfEditing() }
-        .onChange(of: draft.note) { _, _ in clearSaveErrorIfEditing() }
+        .usTwoOnChange(of: draft.category) { _, _ in clearSaveErrorIfEditing() }
+        .usTwoOnChange(of: draft.note) { _, _ in clearSaveErrorIfEditing() }
         .confirmationDialog(
             "Bỏ thay đổi?",
             isPresented: $showDiscardConfirmation,
@@ -161,7 +161,7 @@ struct SharedListItemEditorSheet: View {
                 editorFields
             }
             .scrollDismissesKeyboard(.interactively)
-            .onChange(of: focusedField) { previousField, field in
+            .usTwoOnChange(of: focusedField) { previousField, field in
                 if previousField == .title && field != .title { titleWasTouched = true }
                 selectedDetent = field == nil ? .fraction(0.72) : .large
                 guard let field else { return }

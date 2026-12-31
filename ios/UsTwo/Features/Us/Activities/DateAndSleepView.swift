@@ -9,7 +9,7 @@ public struct DateAndSleepView: View {
         public var id: Int { rawValue }
     }
 
-    @Environment(AppEnvironment.self) private var env
+    @EnvironmentObject private var env: AppEnvironment
     @State private var selectedMode: Mode
 
     // Date Mode state

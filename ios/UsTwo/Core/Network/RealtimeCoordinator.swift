@@ -1,15 +1,14 @@
+import Combine
 import Foundation
-import Observation
 
 /// Coordinates a single active Realtime/polling subscription per couple session.
 /// Prevents duplicate subscriptions on tab switches, handles reconnect backfill,
 /// and tears down immediately on device revocation or pair disconnect (AC03/AC13).
 @MainActor
-@Observable
-public final class RealtimeCoordinator {
-    public private(set) var isSubscribed: Bool = false
-    public private(set) var activeCoupleId: UUID?
-    public private(set) var refreshSequence: Int64 = 0
+public final class RealtimeCoordinator: ObservableObject {
+    @Published public private(set) var isSubscribed: Bool = false
+    @Published public private(set) var activeCoupleId: UUID?
+    @Published public private(set) var refreshSequence: Int64 = 0
     public var onRefreshSignal: (() async -> Void)?
 
     private var pollingTask: Task<Void, Never>?

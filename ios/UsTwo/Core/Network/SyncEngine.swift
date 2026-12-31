@@ -1,7 +1,6 @@
+import Combine
 import Foundation
 import Network
-import Observation
-import SwiftData
 
 public enum OutboxDeliveryOutcome: Equatable, Sendable {
     case confirmed
@@ -38,25 +37,23 @@ enum OutboxMessagePayloadPolicy {
 /// - Tracks exact `clientId` outcomes so UI distinguishes confirmed vs queuedOffline vs failed (never false success).
 /// - Filters queue strictly by `activeSenderId` so role A's outbox NEVER dispatches under role B's session.
 @MainActor
-@Observable
-public final class SyncEngine {
-    public private(set) var isOnline: Bool = true
-    public private(set) var isSyncing: Bool = false
-    public private(set) var lastSyncedAt: Date?
-    public private(set) var pendingOutboxCount: Int = 0
-    public private(set) var pendingRevocationCount: Int = 0
-    public private(set) var lastSyncError: String?
-    public private(set) var itemOutcomes: [String: OutboxDeliveryOutcome] = [:]
+public final class SyncEngine: ObservableObject {
+    @Published public private(set) var isOnline: Bool = true
+    @Published public private(set) var isSyncing: Bool = false
+    @Published public private(set) var lastSyncedAt: Date?
+    @Published public private(set) var pendingOutboxCount: Int = 0
+    @Published public private(set) var pendingRevocationCount: Int = 0
+    @Published public private(set) var lastSyncError: String?
+    @Published public private(set) var itemOutcomes: [String: OutboxDeliveryOutcome] = [:]
     public var onLocationRevocationSynced: ((UUID, Int64) -> Void)?
 
     private let gateway: BackendGatewayProtocol
     private let mediaStore: ProtectedMediaStore
     private let clock: ClockProtocol
-    private let modelContext: ModelContext?
+    private let syncStore: LocalSyncStore?
     private let monitor = NWPathMonitor()
     private let monitorQueue = DispatchQueue(label: "com.ustwo.network.monitor")
 
-    // In-memory fallback queue when modelContext is nil (e.g., Preview or unit test host)
     private var memoryItems: [OutboxItem] = []
     private var memoryRevocations: [PendingLocationRevocation] = []
     private var pendingFollowUpFlush = false
@@ -69,12 +66,16 @@ public final class SyncEngine {
         gateway: BackendGatewayProtocol,
         mediaStore: ProtectedMediaStore,
         clock: ClockProtocol = SystemClock(),
-        modelContext: ModelContext? = nil
+        syncStore: LocalSyncStore? = nil
     ) {
         self.gateway = gateway
         self.mediaStore = mediaStore
         self.clock = clock
-        self.modelContext = modelContext
+        self.syncStore = syncStore
+        if let loaded = syncStore?.load() {
+            self.memoryItems = loaded.outbox
+            self.memoryRevocations = loaded.revocations
+        }
         resetInterruptedSendingItems()
         startPathMonitoring()
     }
@@ -134,7 +135,7 @@ public final class SyncEngine {
         scheduledFor: Date? = nil,
         existingClientId: String? = nil
     ) -> OutboxItem {
-        let cid = existingClientId ?? "msg-\(UUID().uuidString.lowercased())"
+        let cid = existingClientId ?? "msg-.UUID().uuidString.lowercased())"
         if let existing = fetchOutboxItems().first(where: { $0.clientId == cid }) {
             return existing
         }
@@ -180,7 +181,7 @@ public final class SyncEngine {
         ) else {
             throw BackendError.serverError("Nội dung media hoặc chế độ riêng tư không hợp lệ.")
         }
-        let clientId = existingClientId ?? "msg-\(UUID().uuidString.lowercased())"
+        let clientId = existingClientId ?? "msg-.UUID().uuidString.lowercased())"
         if let existing = fetchOutboxItems().first(where: { $0.clientId == clientId }) {
             guard existing.itemKind == "message",
                   existing.messageKind == kind,
@@ -223,12 +224,12 @@ public final class SyncEngine {
         allowWidget: Bool,
         existingClientId: String? = nil
     ) -> OutboxItem {
-        var cid = existingClientId ?? "mom-\(UUID().uuidString.lowercased())"
+        var cid = existingClientId ?? "mom-.UUID().uuidString.lowercased())"
         if let existing = fetchOutboxItems().first(where: { $0.clientId == cid }) {
             guard existing.itemKind == "moment",
                   existing.coupleId == coupleId,
                   existing.senderId == senderId else {
-                cid = "mom-\(UUID().uuidString.lowercased())"
+                cid = "mom-.UUID().uuidString.lowercased())"
                 return enqueueMoment(
                     coupleId: coupleId,
                     senderId: senderId,
@@ -280,12 +281,8 @@ public final class SyncEngine {
             revertToPrevious: revertToPrevious,
             createdAt: clock.now
         )
-        if let ctx = modelContext {
-            ctx.insert(rev)
-            try? ctx.save()
-        } else {
-            memoryRevocations.append(rev)
-        }
+        memoryRevocations.append(rev)
+        saveContext()
         refreshCounts()
     }
 
@@ -377,7 +374,7 @@ public final class SyncEngine {
             saveContext()
             do {
                 guard item.itemKind == "moment" || item.itemKind == "message" else {
-                    throw BackendError.serverError("Loại mục trong hàng đợi không được hỗ trợ: \(item.itemKind).")
+                    throw BackendError.serverError("Loại mục trong hàng đợi không được hỗ trợ: .item.itemKind).")
                 }
                 var uploadedMediaId = item.uploadedMediaId
                 if uploadedMediaId == nil, let filename = item.localMediaFilename {
@@ -385,7 +382,7 @@ public final class SyncEngine {
                     do {
                         data = try mediaStore.readProtectedData(filename: filename)
                     } catch {
-                        throw BackendError.serverError("Không đọc được tệp đính kèm trong hàng đợi: \(error.localizedDescription)")
+                        throw BackendError.serverError("Không đọc được tệp đính kèm trong hàng đợi: .error.localizedDescription)")
                     }
                     guard !data.isEmpty else {
                         throw BackendError.serverError("Tệp đính kèm trong hàng đợi đang rỗng. Hãy chọn lại nội dung.")
@@ -476,7 +473,7 @@ public final class SyncEngine {
                         scheduledFor: item.scheduledFor
                     )
                 default:
-                    throw BackendError.serverError("Loại mục trong hàng đợi không được hỗ trợ: \(item.itemKind).")
+                    throw BackendError.serverError("Loại mục trong hàng đợi không được hỗ trợ: .item.itemKind).")
                 }
 
                 if let filename = item.localMediaFilename {
@@ -508,79 +505,48 @@ public final class SyncEngine {
         locationRevocationRetryTask = nil
         locationRevocationRetryDelay = 5
         activeSenderIdForReconnect = nil
-        if let ctx = modelContext {
-            if let items = try? ctx.fetch(FetchDescriptor<OutboxItem>()) {
-                items.forEach { ctx.delete($0) }
-            }
-            if let revs = try? ctx.fetch(FetchDescriptor<PendingLocationRevocation>()) {
-                revs.forEach { ctx.delete($0) }
-            }
-            try? ctx.save()
-        }
         memoryItems.removeAll()
         memoryRevocations.removeAll()
         itemOutcomes.removeAll()
+        saveContext()
         refreshCounts()
     }
 
-    // MARK: - Storage Abstraction (SwiftData or Memory Fallback)
+    // MARK: - Storage Abstraction (LocalSyncStore JSON or Memory Fallback)
 
     private func insertOutbox(_ item: OutboxItem) {
-        if let ctx = modelContext {
-            ctx.insert(item)
-            try? ctx.save()
-        } else {
-            memoryItems.append(item)
-        }
+        memoryItems.append(item)
+        saveContext()
         refreshCounts()
     }
 
     private func insertOutboxDurably(_ item: OutboxItem) throws {
-        if let ctx = modelContext {
-            ctx.insert(item)
-            do {
-                try ctx.save()
-            } catch {
-                ctx.delete(item)
-                try? ctx.save()
-                throw error
-            }
-        } else {
-            memoryItems.append(item)
+        memoryItems.append(item)
+        do {
+            try saveContextOrThrow()
+        } catch {
+            memoryItems.removeAll { $0.clientId == item.clientId }
+            throw error
         }
         refreshCounts()
     }
 
     private func deleteOutbox(_ item: OutboxItem) {
-        if let ctx = modelContext {
-            ctx.delete(item)
-            try? ctx.save()
-        } else {
-            memoryItems.removeAll { $0.clientId == item.clientId }
-        }
+        memoryItems.removeAll { $0.clientId == item.clientId }
+        saveContext()
     }
 
     private func fetchOutboxItems() -> [OutboxItem] {
-        if let ctx = modelContext {
-            return (try? ctx.fetch(FetchDescriptor<OutboxItem>(sortBy: [SortDescriptor(\.createdAt)]))) ?? []
-        }
-        return memoryItems.sorted { $0.createdAt < $1.createdAt }
+        memoryItems.sorted { $0.createdAt < $1.createdAt }
     }
 
     private func fetchRevocations() -> [PendingLocationRevocation] {
-        if let ctx = modelContext {
-            return (try? ctx.fetch(FetchDescriptor<PendingLocationRevocation>(sortBy: [SortDescriptor(\.createdAt)]))) ?? []
-        }
-        return memoryRevocations.sorted { $0.createdAt < $1.createdAt }
+        memoryRevocations.sorted { $0.createdAt < $1.createdAt }
     }
 
     private func deleteRevocation(_ rev: PendingLocationRevocation) {
-        if let ctx = modelContext {
-            ctx.delete(rev)
-            try? ctx.save()
-        } else {
-            memoryRevocations.removeAll { $0.id == rev.id }
-        }
+        memoryRevocations.removeAll { $0.id == rev.id }
+        saveContext()
     }
 
     private func scheduleLocationRevocationRetry(activeSenderId: UUID?) {
@@ -601,11 +567,11 @@ public final class SyncEngine {
     }
 
     private func saveContext() {
-        try? modelContext?.save()
+        try? syncStore?.save(outbox: memoryItems, revocations: memoryRevocations)
     }
 
     private func saveContextOrThrow() throws {
-        try modelContext?.save()
+        try syncStore?.save(outbox: memoryItems, revocations: memoryRevocations)
     }
 
     private func refreshCounts() {

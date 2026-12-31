@@ -1,8 +1,8 @@
 import CallKit
+import Combine
 import CoreLocation
 import CoreMotion
 import Foundation
-import Observation
 import UIKit
 
 /// Role assigned to an automatically learned daytime anchor (Work vs Study).
@@ -66,11 +66,10 @@ public struct AutoDetectedStatus: Equatable, Sendable {
 /// - Work / Study detection: explicit SavedPlaces + on-device automatic learning of Home, Work, and School.
 /// - Busy detection: active phone call (CallKit CXCallObserver) or active shared calendar event.
 @MainActor
-@Observable
-public final class AutoStatusService: NSObject {
+public final class AutoStatusService: NSObject, ObservableObject {
     // MARK: - Persisted User Preferences
 
-    public var isEnabled: Bool {
+    @Published public var isEnabled: Bool {
         didSet {
             UserDefaults.standard.set(isEnabled, forKey: Keys.isEnabled)
             if isEnabled {
@@ -81,21 +80,21 @@ public final class AutoStatusService: NSObject {
         }
     }
 
-    public var daytimeRole: AutoDaytimeRole {
+    @Published public var daytimeRole: AutoDaytimeRole {
         didSet {
             UserDefaults.standard.set(daytimeRole.rawValue, forKey: Keys.daytimeRole)
         }
     }
 
     /// Minutes of continuous phone inactivity (locked + stationary) before inferring Sleeping during night hours.
-    public var inactivitySleepMinutes: Int {
+    @Published public var inactivitySleepMinutes: Int {
         didSet {
             UserDefaults.standard.set(inactivitySleepMinutes, forKey: Keys.inactivitySleepMinutes)
         }
     }
 
     /// Minutes of continuous phone usage (unlocked / active) before inferring Free.
-    public var activeUsageFreeMinutes: Int {
+    @Published public var activeUsageFreeMinutes: Int {
         didSet {
             UserDefaults.standard.set(activeUsageFreeMinutes, forKey: Keys.activeUsageFreeMinutes)
         }
@@ -103,13 +102,13 @@ public final class AutoStatusService: NSObject {
 
     // MARK: - Live Observable State
 
-    public private(set) var learnedHome: LearnedPlaceAnchor?
-    public private(set) var learnedWork: LearnedPlaceAnchor?
-    public private(set) var learnedSchool: LearnedPlaceAnchor?
-    public private(set) var lastDetectedStatus: AutoDetectedStatus?
-    public private(set) var manualOverrideUntil: Date?
-    public private(set) var isOnPhoneCall: Bool = false
-    public private(set) var motionSummary: String = "Đang theo dõi"
+    @Published public private(set) var learnedHome: LearnedPlaceAnchor?
+    @Published public private(set) var learnedWork: LearnedPlaceAnchor?
+    @Published public private(set) var learnedSchool: LearnedPlaceAnchor?
+    @Published public private(set) var lastDetectedStatus: AutoDetectedStatus?
+    @Published public private(set) var manualOverrideUntil: Date?
+    @Published public private(set) var isOnPhoneCall: Bool = false
+    @Published public private(set) var motionSummary: String = "Đang theo dõi"
 
     /// Callback invoked when a debounced automatic status change should be published to Supabase.
     public var onPublishAutoStatus: ((AutoDetectedStatus) async -> Void)?
@@ -253,7 +252,7 @@ public final class AutoStatusService: NSObject {
 
     public func syncCurrentServerStatus(_ status: PartnerStatusDTO?) {
         if let status {
-            lastPublishedSignature = "\(status.preset.rawValue)|\(status.customText ?? "")"
+            lastPublishedSignature = ".status.preset.rawValue)|.status.customText ?? "")"
         } else {
             lastPublishedSignature = nil
         }
@@ -319,7 +318,7 @@ public final class AutoStatusService: NSObject {
             return (CLLocation(latitude: place.latitude, longitude: place.longitude), max(place.radiusMeters, 150), "Từ Địa điểm quen thuộc")
         }
         if let h = learnedHome, h.isConfirmed || h.visitDays.count >= 2 {
-            return (h.location, h.radiusMeters, h.isConfirmed ? "Đã ghim nhanh" : "Tự nhận diện qua \(h.visitDays.count) đêm")
+            return (h.location, h.radiusMeters, h.isConfirmed ? "Đã ghim nhanh" : "Tự nhận diện qua .h.visitDays.count) đêm")
         }
         return nil
     }
@@ -329,7 +328,7 @@ public final class AutoStatusService: NSObject {
             return (CLLocation(latitude: place.latitude, longitude: place.longitude), max(place.radiusMeters, 180), "Từ Địa điểm quen thuộc")
         }
         if let w = learnedWork, w.isConfirmed || w.visitDays.count >= 2 {
-            return (w.location, w.radiusMeters, w.isConfirmed ? "Đã ghim nhanh" : "Tự nhận diện qua \(w.visitDays.count) ngày")
+            return (w.location, w.radiusMeters, w.isConfirmed ? "Đã ghim nhanh" : "Tự nhận diện qua .w.visitDays.count) ngày")
         }
         return nil
     }
@@ -339,7 +338,7 @@ public final class AutoStatusService: NSObject {
             return (CLLocation(latitude: place.latitude, longitude: place.longitude), max(place.radiusMeters, 200), "Từ Địa điểm quen thuộc")
         }
         if let s = learnedSchool, s.isConfirmed || s.visitDays.count >= 2 {
-            return (s.location, s.radiusMeters, s.isConfirmed ? "Đã ghim nhanh" : "Tự nhận diện qua \(s.visitDays.count) ngày")
+            return (s.location, s.radiusMeters, s.isConfirmed ? "Đã ghim nhanh" : "Tự nhận diện qua .s.visitDays.count) ngày")
         }
         return nil
     }
@@ -537,7 +536,7 @@ public final class AutoStatusService: NSObject {
             }()
 
             if isNightHours && unusedSeconds >= nightThreshold {
-                return AutoDetectedStatus(preset: .sleeping, customText: nil, reasonVi: "Không dùng điện thoại hơn \(inactivitySleepMinutes) phút vào ban đêm")
+                return AutoDetectedStatus(preset: .sleeping, customText: nil, reasonVi: "Không dùng điện thoại hơn .inactivitySleepMinutes) phút vào ban đêm")
             }
             if !isNightHours && (isAtHome || isCharging) && unusedSeconds >= napThreshold {
                 return AutoDetectedStatus(preset: .sleeping, customText: nil, reasonVi: "Không dùng điện thoại trong thời gian dài")
@@ -595,7 +594,7 @@ public final class AutoStatusService: NSObject {
         guard let candidate = evaluateCandidate(now: now) else { return }
         lastDetectedStatus = candidate
 
-        let sig = "\(candidate.preset.rawValue)|\(candidate.customText ?? "")"
+        let sig = ".candidate.preset.rawValue)|.candidate.customText ?? "")"
         guard sig != lastPublishedSignature else {
             pendingCandidate = nil
             pendingCandidateSince = nil

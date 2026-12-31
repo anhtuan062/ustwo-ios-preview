@@ -124,7 +124,7 @@ public struct VideoTrimEditorView: View {
         }
         .toolbar(.hidden, for: .navigationBar)
         .task { await loadSource() }
-        .onChange(of: scenePhase) { _, phase in
+        .usTwoOnChange(of: scenePhase) { _, phase in
             guard phase != .active else { return }
             player?.pause()
             isPreviewPlaying = false

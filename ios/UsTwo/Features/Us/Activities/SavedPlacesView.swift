@@ -5,7 +5,7 @@ import UIKit
 
 /// Owner-only saved places list and editor. The partner receives only an authorized matched label.
 public struct SavedPlacesView: View {
-    @Environment(AppEnvironment.self) private var env
+    @EnvironmentObject private var env: AppEnvironment
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage("ustwo.map.preferredStyle") private var mapStylePreference = "standard"
@@ -59,10 +59,10 @@ public struct SavedPlacesView: View {
         .background(MapDesignTokens.surface.ignoresSafeArea())
         .refreshable { await loadPlaces() }
         .onAppear(perform: loadInitialPlaces)
-        .onChange(of: savedPlacesScopeKey) { _, newScopeKey in
+        .usTwoOnChange(of: savedPlacesScopeKey) { _, newScopeKey in
             handleSavedPlacesScopeChange(newScopeKey)
         }
-        .onChange(of: places) { _, newPlaces in
+        .usTwoOnChange(of: places) { _, newPlaces in
             handlePlacesChange(newPlaces)
         }
         .sheet(item: $editorRoute) { route in
@@ -609,7 +609,7 @@ private struct SavedPlacesOverviewMap: View {
 }
 
 private struct SavedPlaceEditorSheet: View {
-    @Environment(AppEnvironment.self) private var env
+    @EnvironmentObject private var env: AppEnvironment
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @AppStorage("ustwo.map.preferredStyle") private var mapStylePreference = "standard"
@@ -923,10 +923,10 @@ private struct SavedPlaceEditorSheet: View {
         } message: {
             Text("Bạn vẫn có thể tìm địa chỉ thủ công. Bật quyền vị trí nếu muốn dùng tọa độ hiện tại.")
         }
-        .onChange(of: coordinateKey) { _, _ in
+        .usTwoOnChange(of: coordinateKey) { _, _ in
             saveError = nil
         }
-        .onChange(of: searchQuery) { _, _ in queueLiveSearch() }
+        .usTwoOnChange(of: searchQuery) { _, _ in queueLiveSearch() }
         .onDisappear { searchTask?.cancel() }
         .preferredColorScheme(.light)
         .onAppear {

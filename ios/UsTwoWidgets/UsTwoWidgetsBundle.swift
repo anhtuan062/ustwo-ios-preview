@@ -3,6 +3,7 @@ import SwiftUI
 import UIKit
 import WidgetKit
 
+@available(iOS 17.0, *)
 struct UsTwoWidgetConfigIntent: WidgetConfigurationIntent {
     static let title: LocalizedStringResource = "Cấu hình Widget UsTwo"
     static let description = IntentDescription("Máy chủ UsTwo và trường được hiển thị trên tiện ích này.")
@@ -86,6 +87,7 @@ struct UsTwoWidgetEntry: TimelineEntry {
     }
 }
 
+@available(iOS 17.0, *)
 struct UsTwoAppIntentProvider: AppIntentTimelineProvider {
     func placeholder(in context: Context) -> UsTwoWidgetEntry {
         UsTwoWidgetEntry(date: Date(), endpoint: nil, state: .gallery)
@@ -142,6 +144,7 @@ struct UsTwoAppIntentProvider: AppIntentTimelineProvider {
     }
 }
 
+@available(iOS 17.0, *)
 struct MomentPhotoWidget: Widget {
     var body: some WidgetConfiguration {
         AppIntentConfiguration(kind: WidgetContract.kind, intent: UsTwoWidgetConfigIntent.self, provider: UsTwoAppIntentProvider()) { entry in
@@ -154,7 +157,85 @@ struct MomentPhotoWidget: Widget {
     }
 }
 
+struct UsTwoLegacyProvider: TimelineProvider {
+    func placeholder(in context: Context) -> UsTwoWidgetEntry {
+        UsTwoWidgetEntry(date: Date(), endpoint: nil, state: .gallery)
+    }
+
+    func getSnapshot(in context: Context, completion: @escaping (UsTwoWidgetEntry) -> Void) {
+        completion(placeholder(in: context))
+    }
+
+    func getTimeline(in context: Context, completion: @escaping (Timeline<UsTwoWidgetEntry>) -> Void) {
+        Task {
+            let endpoint = WidgetContract.endpoint(Bundle.main.object(forInfoDictionaryKey: "USTWO_SUPABASE_URL") as? String)
+            let outcome = await WidgetHTTPSClient.shared.load(endpoint)
+            let now = Date()
+            let visibility = WidgetVisibility(caption: true, location: true, distance: true)
+            var refresh = now.addingTimeInterval(20 * 60)
+            var entries: [UsTwoWidgetEntry] = []
+            func append(_ state: UsTwoWidgetEntry.State, at date: Date? = nil) {
+                entries.append(UsTwoWidgetEntry(date: date ?? now, endpoint: endpoint, state: state))
+            }
+
+            switch outcome {
+            case .needsServer: append(.needsServer)
+            case .unpaired(let expired): append(.unpaired(expired: expired))
+            case .pending(let code, let until):
+                if until > now {
+                    append(.pending(code: code))
+                    append(.unpaired(expired: true), at: until)
+                    refresh = min(refresh, until)
+                } else {
+                    append(.unpaired(expired: true))
+                }
+            case .empty: append(.empty)
+            case .unavailable: append(.unavailable)
+            case .waiting(let until):
+                append(.waiting)
+                append(.unavailable, at: max(until, now.addingTimeInterval(1)))
+                refresh = max(until, now.addingTimeInterval(1))
+            case .content(let metadata, let image):
+                let dates = [now] + Set(metadata.transitions.filter { $0 > now }).sorted()
+                for date in dates {
+                    if let grantExpiry = metadata.grant_expires_at, date >= grantExpiry {
+                        append(.unpaired(expired: true), at: date)
+                    } else if let item = metadata.presentation(at: date, visibility: visibility) {
+                        append(.content(item, image), at: date)
+                    } else {
+                        append(.empty, at: date)
+                    }
+                }
+                if let transition = dates.dropFirst().first { refresh = min(refresh, transition) }
+            }
+            switch outcome {
+            case .needsServer, .unpaired:
+                completion(Timeline(entries: entries, policy: .never))
+            default:
+                completion(Timeline(entries: entries, policy: .after(refresh)))
+            }
+        }
+    }
+}
+
+struct LegacyMomentPhotoWidget: Widget {
+    var body: some WidgetConfiguration {
+        StaticConfiguration(kind: WidgetContract.kind, provider: UsTwoLegacyProvider()) { entry in
+            UnifiedUsTwoWidgetView(entry: entry)
+        }
+        .configurationDisplayName("UsTwo")
+        .description("Khoảnh khắc mới nhất của người ấy trên Màn hình chính.")
+        .supportedFamilies([.systemSmall, .systemMedium])
+    }
+}
+
 @main
 struct UsTwoWidgetsBundle: WidgetBundle {
-    var body: some Widget { MomentPhotoWidget() }
+    var body: some Widget {
+        if #available(iOS 17.0, *) {
+            MomentPhotoWidget()
+        } else {
+            LegacyMomentPhotoWidget()
+        }
+    }
 }

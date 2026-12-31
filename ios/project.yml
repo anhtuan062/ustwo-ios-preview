@@ -2,7 +2,7 @@ name: UsTwo
 options:
   bundleIdPrefix: $(USTWO_BUNDLE_ID_PREFIX)
   deploymentTarget:
-    iOS: "18.0"
+    iOS: "16.4"
   xcodeVersion: "16.0"
   createIntermediateGroups: true
   generateEmptyDirectories: true
@@ -31,7 +31,7 @@ packages:
 settings:
   base:
     SWIFT_VERSION: "5.9"
-    IPHONEOS_DEPLOYMENT_TARGET: "18.0"
+    IPHONEOS_DEPLOYMENT_TARGET: "16.4"
     TARGETED_DEVICE_FAMILY: "1"
     SUPPORTS_MACCATALYST: "NO"
     SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: "NO"
@@ -45,7 +45,7 @@ targets:
   UsTwoCore:
     type: application
     platform: iOS
-    deploymentTarget: "18.0"
+    deploymentTarget: "16.4"
     sources:
       - path: UsTwo
         excludes:
@@ -68,7 +68,7 @@ targets:
   UsTwoFull:
     type: application
     platform: iOS
-    deploymentTarget: "18.0"
+    deploymentTarget: "16.4"
     sources:
       - path: UsTwo
         excludes:
@@ -93,7 +93,7 @@ targets:
   UsTwoWidgets:
     type: app-extension
     platform: iOS
-    deploymentTarget: "18.0"
+    deploymentTarget: "16.4"
     sources:
       - path: UsTwoWidgets
       - path: Shared
@@ -109,7 +109,7 @@ targets:
   UsTwoPreview:
     type: application
     platform: iOS
-    deploymentTarget: "18.0"
+    deploymentTarget: "16.4"
     sources:
       - path: UsTwo
         excludes:
@@ -153,7 +153,7 @@ targets:
   UsTwoTests:
     type: bundle.unit-test
     platform: iOS
-    deploymentTarget: "18.0"
+    deploymentTarget: "16.4"
     sources:
       - path: UsTwoTests
       - path: ../supabase/tests/fixtures/widget.json
@@ -174,7 +174,7 @@ targets:
   UsTwoUITests:
     type: bundle.ui-testing
     platform: iOS
-    deploymentTarget: "18.0"
+    deploymentTarget: "16.4"
     sources:
       - path: UsTwoUITests
     settings:

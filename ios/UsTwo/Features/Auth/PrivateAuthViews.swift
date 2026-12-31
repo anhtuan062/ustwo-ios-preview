@@ -108,7 +108,7 @@ private struct AuthPassword: View {
                 .buttonStyle(.plain).accessibilityLabel(revealed ? "Ẩn \(label.lowercased())" : "Hiện \(label.lowercased())")
             }
         }
-        .onChange(of: phase) { _, current in if current != .active { revealed = false } }
+        .usTwoOnChange(of: phase) { _, current in if current != .active { revealed = false } }
     }
 }
 
@@ -133,7 +133,7 @@ private struct AuthSecondary: View {
 }
 
 public struct LoginView: View {
-    @Environment(AppEnvironment.self) private var env
+    @EnvironmentObject private var env: AppEnvironment
     @State private var account = ""
     @State private var password = ""
     @State private var error: String?
@@ -214,7 +214,7 @@ public struct LoginView: View {
 }
 
 private struct PasswordRecoveryRequestView: View {
-    @Environment(AppEnvironment.self) private var env
+    @EnvironmentObject private var env: AppEnvironment
     @Environment(\.dismiss) private var dismiss
     @State var email: String
     @State private var waiting = false
@@ -265,7 +265,7 @@ private struct PasswordRecoveryRequestView: View {
 }
 
 struct AuthPasswordCompletionView: View {
-    @Environment(AppEnvironment.self) private var env
+    @EnvironmentObject private var env: AppEnvironment
     let invitation: IncomingCoupleInvitation?
     @State private var name = ""
     @State private var password = ""
@@ -331,7 +331,7 @@ struct AuthPasswordCompletionView: View {
 }
 
 struct AuthRouteStatusView: View {
-    @Environment(AppEnvironment.self) private var env
+    @EnvironmentObject private var env: AppEnvironment
     var body: some View {
         AuthPage {
             AuthHeading(title: "UsTwo", wordmark: true)
@@ -352,7 +352,7 @@ struct AuthRouteStatusView: View {
 }
 
 struct InvitePartnerView: View {
-    @Environment(AppEnvironment.self) private var env
+    @EnvironmentObject private var env: AppEnvironment
     @Environment(\.scenePhase) private var phase
     @State private var address = ""
     @State private var changing = false
@@ -441,7 +441,7 @@ private func pollOnboarding(_ env: AppEnvironment) async {
 }
 
 private struct PairIdentity: View {
-    @Environment(AppEnvironment.self) private var env
+    @EnvironmentObject private var env: AppEnvironment
     let couple: CoupleSummary
     var body: some View {
         HStack(spacing: 13) {
@@ -463,7 +463,7 @@ private struct PairIdentity: View {
 }
 
 public struct PairConfirmationView: View {
-    @Environment(AppEnvironment.self) private var env
+    @EnvironmentObject private var env: AppEnvironment
     @Environment(\.scenePhase) private var phase
     @State private var displayName = ""
     @State private var busy = false
@@ -554,7 +554,7 @@ public struct PairConfirmationView: View {
 }
 
 struct CoupleConnectedView: View {
-    @Environment(AppEnvironment.self) private var env
+    @EnvironmentObject private var env: AppEnvironment
     var body: some View {
         AuthPage {
             AuthHeading(title: "UsTwo", wordmark: true)
@@ -567,7 +567,7 @@ struct CoupleConnectedView: View {
 }
 
 struct CoupleFirstSetupView: View {
-    @Environment(AppEnvironment.self) private var env
+    @EnvironmentObject private var env: AppEnvironment
     @State private var avatar: PhotosPickerItem?
     @State private var cover: PhotosPickerItem?
     @State private var name = ""

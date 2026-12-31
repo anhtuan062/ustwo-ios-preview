@@ -92,17 +92,18 @@ public struct SetUsTwoStatusIntent: AppIntent {
         } else {
             NotificationCenter.default.post(name: .usTwoShortcutStatusRequested, object: nil, userInfo: payload)
         }
-        return .result(dialog: "Đã đặt trạng thái UsTwo thành \(status.displayLabelVi).")
+        return .result(dialog: "Đã đặt trạng thái UsTwo thành .status.displayLabelVi).")
     }
 }
 
+@available(iOS 17.0, *)
 public struct UsTwoAppShortcutsProvider: AppShortcutsProvider {
     public static var appShortcuts: [AppShortcut] {
         AppShortcut(
             intent: SetUsTwoStatusIntent(),
             phrases: [
-                "Đặt trạng thái \(.applicationName)",
-                "Cập nhật trạng thái \(.applicationName)"
+                "Đặt trạng thái ..applicationName)",
+                "Cập nhật trạng thái ..applicationName)"
             ],
             shortTitle: "Đặt trạng thái UsTwo",
             systemImageName: "sparkles"

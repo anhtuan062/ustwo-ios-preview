@@ -38,7 +38,7 @@ private struct AnniversaryMediaPreviewDraft: Identifiable {
 }
 
 struct AnniversaryMediaGallerySheet: View {
-    @Environment(AppEnvironment.self) private var env
+    @EnvironmentObject private var env: AppEnvironment
     @Environment(\.dismiss) private var dismiss
 
     let eventId: UUID?
@@ -158,17 +158,17 @@ struct AnniversaryMediaGallerySheet: View {
             }
             .usTwoModalChrome()
             .task(id: env.realtime.refreshSequence) { await loadAttachments() }
-            .onChange(of: pickerItem) { _, item in
+            .usTwoOnChange(of: pickerItem) { _, item in
                 guard let item else { return }
                 Task { await preparePreview(item) }
             }
-            .onChange(of: env.couple?.id) { _, _ in
+            .usTwoOnChange(of: env.couple?.id) { _, _ in
                 attachments = []
                 cleanupPreviewDraft()
                 pendingUpload = nil
                 dismiss()
             }
-            .onChange(of: env.activeUserId) { _, _ in
+            .usTwoOnChange(of: env.activeUserId) { _, _ in
                 attachments = []
                 cleanupPreviewDraft()
                 pendingUpload = nil
@@ -432,7 +432,7 @@ struct AnniversaryMediaGallerySheet: View {
 }
 
 private struct AnniversaryMediaTile: View {
-    @Environment(AppEnvironment.self) private var env
+    @EnvironmentObject private var env: AppEnvironment
     let attachment: AnniversaryMediaAttachmentItem
     @State private var imageData: Data?
     @State private var loadFailed = false
@@ -624,7 +624,7 @@ private struct AnniversaryMediaConfirmSheet: View {
 }
 
 private struct AnniversaryMediaViewer: View {
-    @Environment(AppEnvironment.self) private var env
+    @EnvironmentObject private var env: AppEnvironment
     @Environment(\.dismiss) private var dismiss
     let attachment: AnniversaryMediaAttachmentItem
     @State private var image: UIImage?

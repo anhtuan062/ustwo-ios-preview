@@ -20,7 +20,7 @@ private enum CoupleCoverImageLayout {
 /// - Upcoming Calendar & Special Dates (real calendar events merged with anniversary & birthdays).
 /// - Compact Latest Moment preview routing to Tab 3 (Khoảnh khắc / Locket).
 public struct HomeTabView: View {
-    @Environment(AppEnvironment.self) private var env
+    @EnvironmentObject private var env: AppEnvironment
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
 
@@ -52,9 +52,9 @@ public struct HomeTabView: View {
     private var isRefreshingOwnWeather: Bool { ownWeatherRefreshCount > 0 }
     private var isRefreshingPartnerWeather: Bool { partnerWeatherRefreshCount > 0 }
     private var homeContextKey: String {
-        "\(env.couple?.id.uuidString ?? "none")|\(env.activeUserId?.uuidString ?? "none")"
+        ".env.couple?.id.uuidString ?? "none")|.env.activeUserId?.uuidString ?? "none")"
     }
-    private var homeDayTaskID: String { "\(homeContextKey)|\(env.selectedTab == .home)" }
+    private var homeDayTaskID: String { ".homeContextKey)|.env.selectedTab == .home)" }
 
     // Home calendar and sheet state
     @State private var displayedMonth: Date = Date()
@@ -223,7 +223,7 @@ public struct HomeTabView: View {
                 Button("Hủy", role: .cancel) { pendingDeleteCalendarEvent = nil }
             } message: {
                 if let ev = pendingDeleteCalendarEvent {
-                    Text("\"\(ev.title)\" sẽ bị xóa khỏi lịch chung và hủy nhắc nhở.")
+                    Text("..ev.title). sẽ bị xóa khỏi lịch chung và hủy nhắc nhở.")
                 }
             }
             .task {
@@ -234,13 +234,13 @@ public struct HomeTabView: View {
                 await refreshDashboardData()
                 await refreshBothWeathers(force: false)
             }
-            .onChange(of: env.locationService.lastOwnFix) { _, newFix in
+            .usTwoOnChange(of: env.locationService.lastOwnFix) { _, newFix in
                 Task { await refreshOwnWeather(coordinate: newFix?.coordinate) }
             }
-            .onChange(of: env.locationService.partnerLocation) { _, _ in
+            .usTwoOnChange(of: env.locationService.partnerLocation) { _, _ in
                 Task { await refreshPartnerWeather(force: false) }
             }
-            .onChange(of: env.selectedTab) { _, tab in
+            .usTwoOnChange(of: env.selectedTab) { _, tab in
                 if tab == .home {
                     syncHomeCalendarDayIfNeeded()
                     Task {
@@ -249,7 +249,7 @@ public struct HomeTabView: View {
                     }
                 }
             }
-            .onChange(of: scenePhase) { _, phase in
+            .usTwoOnChange(of: scenePhase) { _, phase in
                 if phase == .active {
                     syncHomeCalendarDayIfNeeded()
                 }
@@ -260,13 +260,13 @@ public struct HomeTabView: View {
                     }
                 }
             }
-            .onChange(of: homeContextKey) { _, _ in
+            .usTwoOnChange(of: homeContextKey) { _, _ in
                 resetHomeContextState()
                 if env.couple != nil {
                     Task { await refreshDashboardData() }
                 }
             }
-            .onChange(of: env.calendarEventsSnapshot) { _, snapshot in
+            .usTwoOnChange(of: env.calendarEventsSnapshot) { _, snapshot in
                 guard let snapshot else { return }
                 let sorted = snapshot.sorted { $0.startsAt < $1.startsAt }
                 if sorted != upcomingEvents {
@@ -274,7 +274,7 @@ public struct HomeTabView: View {
                     dashboardDataContextKey = homeContextKey
                 }
             }
-            .onChange(of: env.realtime.refreshSequence) { _, _ in
+            .usTwoOnChange(of: env.realtime.refreshSequence) { _, _ in
                 guard env.selectedTab == .home, scenePhase == .active else { return }
                 Task { await refreshDashboardData() }
             }
@@ -333,7 +333,7 @@ public struct HomeTabView: View {
                 .frame(minHeight: 38)
                 .background(UsTwoTheme.accentSoft, in: Capsule())
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel("Thời gian hiện tại, \(formattedCurrentTime(for: now))")
+                .accessibilityLabel("Thời gian hiện tại, .formattedCurrentTime(for: now))")
             }
         }
     }
@@ -422,7 +422,7 @@ public struct HomeTabView: View {
                                 .font(.system(size: 17, weight: .semibold))
                                 .foregroundStyle(Color(red: 0.55, green: 0.07, blue: 0.15))
                             if let loveDays {
-                                Text("\(loveDays)")
+                                Text(".loveDays)")
                                     .font(UsTwoTheme.editorialDisplay(heroCounterFontSize))
                                     .monospacedDigit()
                                     .foregroundStyle(Color(red: 1.0, green: 0.96, blue: 0.91))
@@ -455,7 +455,7 @@ public struct HomeTabView: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel(loveDays.map { "\($0) ngày, \(counterLabel). Chỉnh sửa thông tin hai đứa." } ?? "Đặt ngày bắt đầu")
+                    .accessibilityLabel(loveDays.map { ".$0) ngày, .counterLabel). Chỉnh sửa thông tin hai đứa." } ?? "Đặt ngày bắt đầu")
                     .accessibilityHint("Mở thông tin chung của hai bạn")
 
                     homeCoverPortrait(
@@ -513,14 +513,14 @@ public struct HomeTabView: View {
             if let safeDistance {
                 HStack(spacing: 7) {
                     Rectangle().fill(UsTwoTheme.divider).frame(height: 1)
-                    Label(safeDistance < 1000 ? "Cách ~\(Int(safeDistance)) m" : String(format: "Cách ~%.1f km", safeDistance / 1000), systemImage: "location")
+                    Label(safeDistance < 1000 ? "Cách ~.Int(safeDistance)) m" : String(format: "Cách ~%.1f km", safeDistance / 1000), systemImage: "location")
                         .font(.caption2.weight(.medium))
                         .monospacedDigit()
                         .foregroundStyle(UsTwoTheme.textSecondary)
                         .fixedSize()
                     Rectangle().fill(UsTwoTheme.divider).frame(height: 1)
                 }
-                .accessibilityLabel(safeDistance < 1000 ? "Khoảng cách an toàn, \(Int(safeDistance)) mét" : String(format: "Khoảng cách an toàn, %.1f ki lô mét", safeDistance / 1000))
+                .accessibilityLabel(safeDistance < 1000 ? "Khoảng cách an toàn, .Int(safeDistance)) mét" : String(format: "Khoảng cách an toàn, %.1f ki lô mét", safeDistance / 1000))
             }
 
         }
@@ -595,9 +595,9 @@ public struct HomeTabView: View {
                 HStack(spacing: 5) {
                     Image(systemName: weather.symbolName)
                         .font(.system(size: 13, weight: .semibold))
-                        .contentTransition(.symbolEffect(.replace))
+                        .usTwoSymbolReplaceTransition()
                         .animation(.easeInOut(duration: 0.35), value: weather.symbolName)
-                    Text("\(weather.temperatureC)°C")
+                    Text(".weather.temperatureC)°C")
                         .font(.subheadline.weight(.bold))
                         .monospacedDigit()
                         .contentTransition(.numericText())
@@ -619,7 +619,7 @@ public struct HomeTabView: View {
                     }
                     .foregroundStyle(UsTwoTheme.textSecondary)
                 }
-                Text("Cập nhật \(weatherFreshnessText(weather.fetchedAt))")
+                Text("Cập nhật .weatherFreshnessText(weather.fetchedAt))")
                     .font(.system(size: 9.5, weight: .regular))
                     .foregroundStyle(UsTwoTheme.textSecondary)
                     .lineLimit(1)
@@ -642,8 +642,8 @@ public struct HomeTabView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
         .accessibilityLabel(weather.map {
-            "\((title)), \($0.descriptionVi), \($0.temperatureC) độ C" + (($0.placeName?.isEmpty == false) ? ", \($0.placeName!)" : "") + ", cập nhật \(weatherFreshnessText($0.fetchedAt))"
-        } ?? "\(title), \(isRefreshing ? "đang tải thời tiết" : placeholder)")
+            ".(title)), .$0.descriptionVi), .$0.temperatureC) độ C" + (($0.placeName?.isEmpty == false) ? ", .$0.placeName!)" : "") + ", cập nhật .weatherFreshnessText($0.fetchedAt))"
+        } ?? ".title), .isRefreshing ? "đang tải thời tiết" : placeholder)")
     }
 
     private func weatherFreshnessText(_ date: Date) -> String {
@@ -739,7 +739,7 @@ public struct HomeTabView: View {
             if matchesAnnualDay(origin: pb, targetDay: day, cal: cal) {
                 out.append(HomeCalendarSpecial(
                     id: "partner-bday",
-                    title: "Sinh nhật \(env.partnerDisplayLabel)",
+                    title: "Sinh nhật .env.partnerDisplayLabel)",
                     subtitle: "Tự động từ Hồ sơ",
                     symbolName: "heart.fill",
                     date: day
@@ -790,7 +790,7 @@ public struct HomeTabView: View {
         let month = cal.component(.month, from: date)
         let year = cal.component(.year, from: date)
         let currentYear = cal.component(.year, from: env.clock.now)
-        return year == currentYear ? "Tháng \(month)" : "Tháng \(month), \(year)"
+        return year == currentYear ? "Tháng .month)" : "Tháng .month), .year)"
     }
 
     private func homeMonthYearShortText(_ date: Date) -> String {
@@ -822,7 +822,7 @@ public struct HomeTabView: View {
         let cal = homeGregorianCal
         let weekdays = ["Chủ Nhật", "Thứ Hai", "Thứ Ba", "Thứ Tư", "Thứ Năm", "Thứ Sáu", "Thứ Bảy"]
         let weekday = weekdays[cal.component(.weekday, from: date) - 1]
-        var parts = ["\(weekday), ngày \(cal.component(.day, from: date))"]
+        var parts = [".weekday), ngày .cal.component(.day, from: date))"]
         if isSelected { parts.append("đang chọn") }
         if isToday { parts.append("hôm nay") }
 
@@ -837,13 +837,13 @@ public struct HomeTabView: View {
         if regularCount == 1 {
             parts.append("1 hoạt động trong lịch")
         } else if regularCount > 1 {
-            parts.append("\(regularCount) hoạt động trong lịch")
+            parts.append(".regularCount) hoạt động trong lịch")
         }
 
         let dayHolidays = holidays(on: date)
         if !dayHolidays.isEmpty {
             let names = dayHolidays.map { $0.title }.joined(separator: ", ")
-            parts.append("Ngày lễ Việt Nam: \(names)")
+            parts.append("Ngày lễ Việt Nam: .names)")
         }
         return parts.joined(separator: ", ")
     }
@@ -863,7 +863,7 @@ public struct HomeTabView: View {
             let days = max(0, cal.dateComponents([.day], from: todayStart, to: day).day ?? 0)
             for holiday in dayHolidays {
                 candidates.append(CountdownItem(
-                    id: "home-holiday-\(holiday.id)-\(cal.component(.year, from: day))",
+                    id: "home-holiday-.holiday.id)-.cal.component(.year, from: day))",
                     title: holiday.title,
                     subtitle: holiday.subtitle,
                     date: day,
@@ -918,7 +918,7 @@ public struct HomeTabView: View {
                     homeUpcomingActivityCard(next)
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("\(homeActivityStatusLabel(next)), đến \(next.title). Chạm để xem ngày này trong lịch hai đứa.")
+                .accessibilityLabel(".homeActivityStatusLabel(next)), đến .next.title). Chạm để xem ngày này trong lịch hai đứa.")
             } else {
                 Button {
                     selectHomeCalendarDate(env.clock.now)
@@ -1045,19 +1045,19 @@ public struct HomeTabView: View {
         if activity.isSpecial {
             if activity.daysRemaining == 0 { return "Hôm nay" }
             if activity.daysRemaining == 1 { return "Ngày mai" }
-            return "Còn \(activity.daysRemaining) ngày"
+            return "Còn .activity.daysRemaining) ngày"
         }
 
         let time = formatTimeHHmm(activity.date)
         if activity.isInProgress {
-            return "Đang diễn ra · \(time)"
+            return "Đang diễn ra · .time)"
         }
         if activity.daysRemaining == 0 {
-            return "Hôm nay · \(time)"
+            return "Hôm nay · .time)"
         }
-        if activity.daysRemaining == 1 { return "Ngày mai · \(time)" }
+        if activity.daysRemaining == 1 { return "Ngày mai · .time)" }
 
-        return "Còn \(activity.daysRemaining) ngày"
+        return "Còn .activity.daysRemaining) ngày"
 
     }
 
@@ -1097,7 +1097,7 @@ public struct HomeTabView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(UsTwoTactileButtonStyle())
-        .accessibilityLabel("Lịch hai đứa, mở lịch chung tháng \(homeMonthYearShortText(selectedCalendarDate))")
+        .accessibilityLabel("Lịch hai đứa, mở lịch chung tháng .homeMonthYearShortText(selectedCalendarDate))")
     }
 
     private var homeMiniCalendarWeekStrip: some View {
@@ -1122,7 +1122,7 @@ public struct HomeTabView: View {
                         Text(weekdayLabels[weekdayIndex])
                             .font(.system(size: calendarWeekdayFontSize, weight: .medium))
                             .foregroundStyle(isSelected ? UsTwoTheme.onAccent : UsTwoTheme.textSecondary)
-                        Text("\(cal.component(.day, from: date))")
+                        Text(".cal.component(.day, from: date))")
                             .font(.system(size: calendarDayFontSize, weight: .semibold))
                             .monospacedDigit()
                             .foregroundStyle(isSelected ? UsTwoTheme.onAccent : (isToday ? UsTwoTheme.accent : UsTwoTheme.textPrimary))
@@ -1216,7 +1216,7 @@ public struct HomeTabView: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel("\(special.title), \(special.subtitle). Mở chi tiết.")
+                    .accessibilityLabel(".special.title), .special.subtitle). Mở chi tiết.")
                 }
 
                 ForEach(dayHolidays) { holiday in
@@ -1252,7 +1252,7 @@ public struct HomeTabView: View {
                 .stroke(UsTwoTheme.divider, lineWidth: 1)
         }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Chi tiết lịch ngày \(homeSelectedDateTitle(selectedCalendarDate))")
+        .accessibilityLabel("Chi tiết lịch ngày .homeSelectedDateTitle(selectedCalendarDate))")
     }
 
     private func homeSelectedDayEventRow(_ event: CalendarEventItem) -> some View {
@@ -1306,7 +1306,7 @@ public struct HomeTabView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("\(event.title), \(isAnniversary ? "kỷ niệm hằng năm" : formatTimeHHmm(event.startsAt)). Mở chi tiết sự kiện.")
+        .accessibilityLabel(".event.title), .isAnniversary ? "kỷ niệm hằng năm" : formatTimeHHmm(event.startsAt)). Mở chi tiết sự kiện.")
         .accessibilityHint("Chạm để xem chi tiết, chỉnh sửa hoặc xóa sự kiện.")
     }
 
@@ -1387,7 +1387,7 @@ public struct HomeTabView: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel("Chọn ngày bất kỳ, hiện tại \(homeDateLabel(monthJumpDate))")
+                    .accessibilityLabel("Chọn ngày bất kỳ, hiện tại .homeDateLabel(monthJumpDate))")
                 }
                 .padding(.horizontal, 12)
                 .frame(minHeight: 44)
@@ -1419,7 +1419,7 @@ public struct HomeTabView: View {
                                 showHomeMonthPicker = false
                             } label: {
                                 VStack(spacing: 2) {
-                                    Text("\(cal.component(.day, from: date))")
+                                    Text(".cal.component(.day, from: date))")
                                         .font(.system(size: 15, weight: isSelected ? .bold : .medium))
                                         .monospacedDigit()
                                         .foregroundStyle(isSelected ? UsTwoTheme.onAccent : (isToday ? UsTwoTheme.accent : UsTwoTheme.textPrimary))
@@ -1481,7 +1481,7 @@ public struct HomeTabView: View {
                         .tint(UsTwoTheme.accent)
                         .environment(\.calendar, cal)
                         .environment(\.timeZone, cal.timeZone)
-                        .onChange(of: monthJumpDate) { _, date in
+                        .usTwoOnChange(of: monthJumpDate) { _, date in
                             withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) {
                                 selectedCalendarDate = date
                                 displayedMonth = date
@@ -1562,7 +1562,7 @@ public struct HomeTabView: View {
                             .font(UsTwoTheme.editorialTitle(17))
                             .foregroundStyle(UsTwoTheme.textPrimary)
                         if env.unseenPartnerMomentCount > 0 {
-                            Text("\(env.unseenPartnerMomentCount) mới")
+                            Text(".env.unseenPartnerMomentCount) mới")
                                 .font(.caption2.weight(.bold))
                                 .monospacedDigit()
                                 .foregroundStyle(UsTwoTheme.onAccent)
@@ -1576,7 +1576,7 @@ public struct HomeTabView: View {
                     if let latest {
                         let sender = latest.senderId == env.activeUserId ? "Bạn" : env.partnerDisplayLabel
                         let cleanCap = StyledCaption.parse(latest.caption)?.text
-                        Text(cleanCap?.isEmpty == false ? "\(sender): \(cleanCap!)" : "\(sender) · \(formatTimeHHmm(latest.createdAt))")
+                        Text(cleanCap?.isEmpty == false ? ".sender): .cleanCap!)" : ".sender) · .formatTimeHHmm(latest.createdAt))")
                             .font(.caption)
                             .foregroundStyle(UsTwoTheme.textSecondary)
                             .lineLimit(1)
@@ -1630,7 +1630,7 @@ public struct HomeTabView: View {
             let days = max(0, cal.dateComponents([.day], from: todayStart, to: cal.startOfDay(for: nextPB)).day ?? 0)
             results.append(CountdownItem(
                 id: "partner-bday",
-                title: "Sinh nhật \(env.partnerDisplayLabel)",
+                title: "Sinh nhật .env.partnerDisplayLabel)",
                 subtitle: "Đừng quên chuẩn bị điều bất ngờ",
                 date: nextPB,
                 daysRemaining: days,
@@ -1661,7 +1661,7 @@ public struct HomeTabView: View {
                     ? ev.notes!.trimmingCharacters(in: .whitespacesAndNewlines)
                     : "Kỷ niệm lặp hằng năm"
                 results.append(CountdownItem(
-                    id: "ev-\(ev.id.uuidString)",
+                    id: "ev-.ev.id.uuidString)",
                     title: ev.title,
                     subtitle: sub,
                     date: nextAnniv,
@@ -1681,7 +1681,7 @@ public struct HomeTabView: View {
             let sub: String
             let subSymbol: String
             if let place, !place.isEmpty {
-                sub = "\(formatTimeHHmm(ev.startsAt)) · \(place)"
+                sub = ".formatTimeHHmm(ev.startsAt)) · .place)"
                 subSymbol = "mappin.and.ellipse"
             } else if let note, !note.isEmpty {
                 sub = note
@@ -1691,7 +1691,7 @@ public struct HomeTabView: View {
                 subSymbol = "clock"
             }
             results.append(CountdownItem(
-                id: "ev-\(ev.id.uuidString)",
+                id: "ev-.ev.id.uuidString)",
                 title: ev.title,
                 subtitle: sub,
                 date: ev.startsAt,
@@ -1874,8 +1874,8 @@ public struct HomeTabView: View {
                 : "Đã lưu ngày kỷ niệm lặp hằng năm lên lịch."
         } else if reminderScheduled {
             msg = isEdit
-                ? "Đã cập nhật lịch và hẹn nhắc lúc \(formatTimeHHmm(ev.startsAt))."
-                : "Đã lưu lịch và hẹn thông báo nhắc lúc \(formatTimeHHmm(ev.startsAt))."
+                ? "Đã cập nhật lịch và hẹn nhắc lúc .formatTimeHHmm(ev.startsAt))."
+                : "Đã lưu lịch và hẹn thông báo nhắc lúc .formatTimeHHmm(ev.startsAt))."
         } else if ev.startsAt > env.clock.now {
             msg = "Đã lưu lịch. Hãy bật quyền Thông báo trong Cài đặt iPhone để nhận nhắc nhở."
         } else {
@@ -1902,18 +1902,18 @@ public struct HomeTabView: View {
             env.notificationService.cancelCalendarEventReminder(eventId: ev.id)
             UsTwoHaptics.light()
             withAnimation(UsTwoTheme.quickAnimation) {
-                homeToast = "Đã xóa \"\(ev.title)\"."
+                homeToast = "Đã xóa ..ev.title).."
             }
             Task {
                 try? await Task.sleep(for: .seconds(2.5))
-                if homeToast == "Đã xóa \"\(ev.title)\"." {
+                if homeToast == "Đã xóa ..ev.title).." {
                     withAnimation(.easeOut(duration: 0.25)) { homeToast = nil }
                 }
             }
         } catch {
             guard homeContextKey == contextKey else { return }
             withAnimation(UsTwoTheme.quickAnimation) {
-                homeToast = "Chưa xóa được sự kiện: \(error.localizedDescription)"
+                homeToast = "Chưa xóa được sự kiện: .error.localizedDescription)"
             }
         }
     }
@@ -1969,9 +1969,9 @@ public struct HomeTabView: View {
         // Only show breakdown when >= 1 month so it never repeats or conflicts with inclusive day count
         guard y > 0 || m > 0 else { return nil }
         var parts: [String] = []
-        if y > 0 { parts.append("\(y) năm") }
-        if m > 0 { parts.append("\(m) tháng") }
-        if d > 0 { parts.append("\(d) ngày") }
+        if y > 0 { parts.append(".y) năm") }
+        if m > 0 { parts.append(".m) tháng") }
+        if d > 0 { parts.append(".d) ngày") }
         return parts.joined(separator: " · ")
     }
 }
@@ -2018,7 +2018,7 @@ private struct HeroHeartConnectorShape: Shape {
 
 /// Reusable authorized moment photo & video loader with strict mediaId cancellation & stale-result protection (V6 Section 4.2).
 public struct MomentImageView: View {
-    @Environment(AppEnvironment.self) private var env
+    @EnvironmentObject private var env: AppEnvironment
     let moment: MomentItem
     let contentMode: ContentMode
     let autoplayVideo: Bool
@@ -2062,7 +2062,7 @@ public struct MomentImageView: View {
 
     nonisolated private static func writeTempVideoURL(mediaId: UUID, data: Data) -> URL? {
         let url = FileManager.default.temporaryDirectory
-            .appendingPathComponent("ustwo_media_\(mediaId.uuidString.lowercased()).mp4")
+            .appendingPathComponent("ustwo_media_.mediaId.uuidString.lowercased()).mp4")
         if !FileManager.default.fileExists(atPath: url.path) {
             try? data.write(to: url, options: [.atomic, .completeFileProtection])
         }
@@ -2241,7 +2241,7 @@ public struct MomentImageView: View {
                 onLoadedChange?(true)
             }
         }
-        .task(id: "\(moment.mediaId.uuidString)-\(retryAttempt)") {
+        .task(id: ".moment.mediaId.uuidString)-.retryAttempt)") {
             let expectedId = moment.mediaId
             videoPosterImage = nil
             cachedVideoURL = nil
@@ -2312,7 +2312,7 @@ public struct MomentImageView: View {
 
 /// Full-screen zoomable photo / native video viewer separating View vs Reply vs Save to Photos (U02 / U28 / V6-07).
 public struct MomentFullScreenView: View {
-    @Environment(AppEnvironment.self) private var env
+    @EnvironmentObject private var env: AppEnvironment
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
     @ObservedObject private var videoSession: MomentVideoPlaybackSession
@@ -2349,7 +2349,7 @@ public struct MomentFullScreenView: View {
         self.videoSession = videoSession
     }
 
-    private var videoOwner: String { "viewer:\(moment.id.uuidString)" }
+    private var videoOwner: String { "viewer:.moment.id.uuidString)" }
     private var displayedFrameToken: String { displayedFrameMomentId?.uuidString ?? String() }
     private var isVideoMoment: Bool {
         if moment.mediaKind?.lowercased() == "video" { return true }
@@ -2461,7 +2461,7 @@ public struct MomentFullScreenView: View {
                                     }
                                     .accessibilityLabel(videoSession.wantsPlayback ? "Tạm dừng video" : "Phát video")
 
-                                    Text("\(viewerVideoTime(videoSession.currentTime)) / \(viewerVideoTime(videoSession.duration))")
+                                    Text(".viewerVideoTime(videoSession.currentTime)) / .viewerVideoTime(videoSession.duration))")
                                         .font(.caption.monospacedDigit().weight(.medium))
                                         .fixedSize()
 
@@ -2477,7 +2477,7 @@ public struct MomentFullScreenView: View {
                                     .tint(.white)
                                     .disabled(videoSession.duration <= 0)
                                     .accessibilityLabel("Tua video")
-                                    .accessibilityValue("\(Int(videoScrubValue.rounded())) trên \(Int(max(videoSession.duration, 0).rounded())) giây")
+                                    .accessibilityValue(".Int(videoScrubValue.rounded())) trên .Int(max(videoSession.duration, 0).rounded())) giây")
                                     .accessibilityAdjustableAction { direction in
                                         let step: Double = direction == .increment ? 1 : -1
                                         videoSession.seek(
@@ -2504,12 +2504,12 @@ public struct MomentFullScreenView: View {
                                 .onAppear {
                                     if !isVideoScrubbing { videoScrubValue = videoSession.currentTime }
                                 }
-                                .onChange(of: videoScrubValue) { _, value in
+                                .usTwoOnChange(of: videoScrubValue) { _, value in
                                     if isVideoScrubbing { videoScrubValue = value; videoSession.updateScrubbing(to: value) }
                                 }
                                 }
                             }
-                            .onChange(of: videoSession.currentTime) { _, value in
+                            .usTwoOnChange(of: videoSession.currentTime) { _, value in
                                 if !isVideoScrubbing { videoScrubValue = value }
                             }
                             .frame(width: proxy.size.width, height: proxy.size.height)
@@ -2668,7 +2668,7 @@ public struct MomentFullScreenView: View {
                                     ?? ChatMessageItem(
                                         id: messageId,
                                         seq: 0,
-                                        clientMessageId: "moment-linked:\(moment.id.uuidString.lowercased())",
+                                        clientMessageId: "moment-linked:.moment.id.uuidString.lowercased())",
                                         coupleId: moment.coupleId,
                                         senderId: moment.senderId,
                                         kind: isVideoMoment ? "video" : "moment",
@@ -2709,7 +2709,7 @@ public struct MomentFullScreenView: View {
                 }
             }
         }
-        .task(id: "\(moment.mediaId.uuidString)-\(retryRevision)") {
+        .task(id: ".moment.mediaId.uuidString)-.retryRevision)") {
             let alreadyReadyVideo = isVideoMoment
                 && videoSession.momentId == moment.id
                 && videoSession.mediaId == moment.mediaId
@@ -2754,7 +2754,7 @@ public struct MomentFullScreenView: View {
                 actionNotice = "Không tải được khoảnh khắc. Hãy thử lại khi có mạng."
             }
         }
-        .task(id: "viewer-\(moment.id.uuidString)-\(videoSession.loadState)-\(displayedFrameToken)") {
+        .task(id: "viewer-.moment.id.uuidString)-.videoSession.loadState)-.displayedFrameToken)") {
             guard isVideoMoment,
                   videoSession.momentId == moment.id,
                   videoSession.loadState == .ready,
@@ -2767,7 +2767,7 @@ public struct MomentFullScreenView: View {
             mediaLoadFailed = true
             videoSession.setSurfaceActive(false, owner: videoOwner)
         }
-        .task(id: "seen-\(moment.id.uuidString)-\(displayedFrameToken)-\(scenePhase == .active)-\(env.appLock.isUnlocked)-\(isSavingToPhotos)-\(showDeleteConfirm)-\(isDeleting)") {
+        .task(id: "seen-.moment.id.uuidString)-.displayedFrameToken)-.scenePhase == .active)-.env.appLock.isUnlocked)-.isSavingToPhotos)-.showDeleteConfirm)-.isDeleting)") {
             guard displayedFrameMomentId == moment.id,
                   activeMomentId == moment.id,
                   moment.senderId != env.activeUserId,
@@ -2790,10 +2790,10 @@ public struct MomentFullScreenView: View {
         .onDisappear {
             videoSession.setSurfaceActive(false, owner: videoOwner)
         }
-        .onChange(of: scenePhase) { _, phase in
+        .usTwoOnChange(of: scenePhase) { _, phase in
             videoSession.setSurfaceActive(phase == .active && env.appLock.isUnlocked, owner: videoOwner)
         }
-        .onChange(of: env.appLock.isUnlocked) { _, unlocked in
+        .usTwoOnChange(of: env.appLock.isUnlocked) { _, unlocked in
             videoSession.setSurfaceActive(unlocked && scenePhase == .active, owner: videoOwner)
         }
         .confirmationDialog("Thu hồi khoảnh khắc?", isPresented: $showDeleteConfirm, titleVisibility: .visible) {
@@ -2872,7 +2872,7 @@ public struct MomentFullScreenView: View {
         do {
             if isVideo {
                 let tmpURL = FileManager.default.temporaryDirectory
-                    .appendingPathComponent("ustwo_save_\(UUID().uuidString.lowercased()).mp4")
+                    .appendingPathComponent("ustwo_save_.UUID().uuidString.lowercased()).mp4")
                 try mediaBytes.write(to: tmpURL, options: .atomic)
                 defer { try? FileManager.default.removeItem(at: tmpURL) }
                 try await PHPhotoLibrary.shared().performChanges {
@@ -2892,7 +2892,7 @@ public struct MomentFullScreenView: View {
                 UsTwoHaptics.success()
             }
         } catch {
-            setActionNotice("Không lưu được vào Thư viện ảnh: \(error.localizedDescription)", for: targetId)
+            setActionNotice("Không lưu được vào Thư viện ảnh: .error.localizedDescription)", for: targetId)
         }
     }
 
@@ -2913,7 +2913,7 @@ public struct MomentFullScreenView: View {
             if activeMomentId == targetId { dismiss() }
         } catch {
             if activeMomentId == targetId {
-                deleteError = "Chưa thu hồi được khoảnh khắc: \(error.localizedDescription)"
+                deleteError = "Chưa thu hồi được khoảnh khắc: .error.localizedDescription)"
             }
         }
     }
@@ -2921,7 +2921,7 @@ public struct MomentFullScreenView: View {
 
 /// Unified shared-calendar detail sheet for scheduled events and recurring anniversaries.
 struct HomeCalendarEventDetailSheet: View {
-    @Environment(AppEnvironment.self) private var env
+    @EnvironmentObject private var env: AppEnvironment
     @Environment(\.dismiss) private var dismiss
 
     let title: String
@@ -2992,7 +2992,7 @@ struct HomeCalendarEventDetailSheet: View {
         formatter.dateFormat = "HH:mm"
         let start = formatter.string(from: startsAt)
         guard let endsAt, endsAt > startsAt else { return start }
-        return "\(start) – \(formatter.string(from: endsAt))"
+        return ".start) – .formatter.string(from: endsAt))"
     }
 
     var body: some View {
@@ -3097,12 +3097,12 @@ struct HomeCalendarEventDetailSheet: View {
 
                     UsTwoSecondaryButton("Nhắn vào Chat để bàn thêm", systemImage: "bubble.left.and.bubble.right") {
                         let summary = isAnniversary
-                            ? "Kỷ niệm: \"\(title)\" (\(dateText))"
-                            : "Lịch hẹn: \"\(title)\" · \(dateText), \(timeText)"
+                            ? "Kỷ niệm: ..title). (.dateText))"
+                            : "Lịch hẹn: ..title). · .dateText), .timeText)"
                         dismiss()
                         GameLiveSyncHelper.openTopicInChat(
                             env: env,
-                            topicKey: "cal-\(anniversaryEventId?.uuidString.lowercased() ?? String(Int(startsAt.timeIntervalSince1970)))",
+                            topicKey: "cal-.anniversaryEventId?.uuidString.lowercased() ?? String(Int(startsAt.timeIntervalSince1970)))",
                             summary: summary
                         )
                     }
@@ -3148,7 +3148,7 @@ struct HomeCalendarEventDetailSheet: View {
 
 /// Inline editor for Couple Name, Start Date, and Customizable Counter Label directly from Tab 1 Hero Card.
 private struct CoupleHeroEditSheet: View {
-    @Environment(AppEnvironment.self) private var env
+    @EnvironmentObject private var env: AppEnvironment
     @Environment(\.dismiss) private var dismiss
 
     @State private var coupleName = ""
@@ -3229,7 +3229,7 @@ private struct CoupleHeroEditSheet: View {
                     startDate = couple.startDate ?? env.clock.now
                 }
             }
-            .onChange(of: coverPickerItem) { _, item in
+            .usTwoOnChange(of: coverPickerItem) { _, item in
                 guard let item else { return }
                 Task { @MainActor in
                     coverError = nil
@@ -3243,7 +3243,7 @@ private struct CoupleHeroEditSheet: View {
                         pendingCoverImage = image
                         showCoverCropEditor = true
                     } catch {
-                        coverError = "Không mở được ảnh: \(error.localizedDescription)"
+                        coverError = "Không mở được ảnh: .error.localizedDescription)"
                     }
                 }
             }
@@ -3531,7 +3531,7 @@ private struct CoupleHeroEditSheet: View {
             try await env.updateCoupleCoverMedia(imageData: imageData)
             UsTwoHaptics.success()
         } catch {
-            coverError = "Chưa đổi được ảnh bìa: \(error.localizedDescription)"
+            coverError = "Chưa đổi được ảnh bìa: .error.localizedDescription)"
         }
     }
 
@@ -3542,7 +3542,7 @@ private struct CoupleHeroEditSheet: View {
         defer { isSaving = false }
 
         let finalName = coupleName.trimmingCharacters(in: .whitespacesAndNewlines)
-        let resolvedName = finalName.isEmpty ? "\(env.selfDisplayLabel) & \(env.partnerDisplayLabel)" : finalName
+        let resolvedName = finalName.isEmpty ? ".env.selfDisplayLabel) & .env.partnerDisplayLabel)" : finalName
         let resolvedLabel = CoupleCalendarMath.normalizedCounterLabel(counterLabel)
         let chosenDate = hasStartDate ? min(startDate, env.clock.now) : nil
 
@@ -3717,7 +3717,7 @@ private struct CoverCropEditorSheet: View {
             .frame(width: viewport.width, height: viewport.height)
             .clipped()
             .onAppear { viewportSize = viewport }
-            .onChange(of: geometry.size) { _, newSize in
+            .usTwoOnChange(of: geometry.size) { _, newSize in
                 viewportSize = newSize
                 offset = clampedOffset(offset, zoom: zoom, viewport: newSize)
             }
