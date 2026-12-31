@@ -5790,9 +5790,9 @@ private struct ChatPhotoLightboxView: View {
                 .offset(dragOffset)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .gesture(
-                    MagnifyGesture()
+                    MagnificationGesture()
                         .onChanged { value in
-                            zoomScale = min(max(baseZoomScale * value.magnification, 1.0), 4.0)
+                            zoomScale = min(max(baseZoomScale * value, 1.0), 4.0)
                         }
                         .onEnded { _ in
                             baseZoomScale = zoomScale

@@ -1197,7 +1197,7 @@ private struct SpinningWheelGraphic: View {
                     let resolved = ctx.resolve(
                         Text(clipped)
                             .font(.system(size: count > 7 ? 10 : 11.5, weight: .semibold))
-                            .foregroundStyle(textColor)
+                            .foregroundColor(textColor)
                     )
                     ctx.drawLayer { layer in
                         layer.translateBy(x: lx, y: ly)

@@ -1520,7 +1520,7 @@ private struct MemoryPinPhotoViewer: View {
                             Image(uiImage: image).resizable().scaledToFit()
                                 .scaleEffect(item.id == photoId ? zoom : 1)
                                 .offset(item.id == photoId ? pan : .zero)
-                                .gesture(MagnifyGesture().onChanged { value in if item.id == photoId { zoom = min(4, max(1, value.magnification)) } }.onEnded { _ in zoom = min(4, max(1, zoom)) })
+                                .gesture(MagnificationGesture().onChanged { value in if item.id == photoId { zoom = min(4, max(1, value)) } }.onEnded { _ in zoom = min(4, max(1, zoom)) })
                                 .simultaneousGesture(DragGesture().onChanged { value in if item.id == photoId && zoom > 1 { pan = value.translation } }.onEnded { _ in if zoom <= 1 { pan = .zero } })
                                 .onTapGesture(count: 2) { withAnimation(.easeOut(duration: 0.18)) { zoom = zoom > 1 ? 1 : 2 } }
                         } else {
@@ -2584,9 +2584,22 @@ struct MemoryPinPickerSheet: View {
             if let coordinate = selectedCoordinate {
                 Text(draft.pin.addressText ?? "Đã chọn tọa độ").font(.subheadline.weight(.medium))
                 Text(String(format: "%.5f, %.5f", coordinate.latitude, coordinate.longitude)).font(.caption2.monospacedDigit()).foregroundStyle(UsTwoPaperPalette.secondary)
-                Map(initialPosition: .region(MKCoordinateRegion(center: coordinate, span: MKCoordinateSpan(latitudeDelta: 0.008, longitudeDelta: 0.008)))) {
-                    Marker(draft.pin.title.isEmpty ? "Địa điểm đã chọn" : draft.pin.title, coordinate: coordinate).tint(UsTwoPaperPalette.wine)
-                }.frame(height: 132).clipShape(RoundedRectangle(cornerRadius: 12)).allowsHitTesting(false)
+                if #available(iOS 17.0, *) {
+                    Map(initialPosition: .region(MKCoordinateRegion(center: coordinate, span: MKCoordinateSpan(latitudeDelta: 0.008, longitudeDelta: 0.008)))) {
+                        Marker(draft.pin.title.isEmpty ? "Địa điểm đã chọn" : draft.pin.title, coordinate: coordinate).tint(UsTwoPaperPalette.wine)
+                    }.frame(height: 132).clipShape(RoundedRectangle(cornerRadius: 12)).allowsHitTesting(false)
+                } else {
+                    Map(
+                        coordinateRegion: .constant(MKCoordinateRegion(center: coordinate, span: MKCoordinateSpan(latitudeDelta: 0.008, longitudeDelta: 0.008))),
+                        interactionModes: [],
+                        annotationItems: [MemoryPinPreviewMarker(coordinate: coordinate)]
+                    ) { marker in
+                        MapMarker(coordinate: marker.coordinate, tint: UsTwoPaperPalette.wine)
+                    }
+                    .frame(height: 132)
+                    .clipShape(RoundedRectangle(cornerRadius: 12))
+                    .allowsHitTesting(false)
+                }
             } else {
                 Text("Chọn một kết quả tìm kiếm hoặc dùng tọa độ hiện tại.").font(.caption).foregroundStyle(UsTwoPaperPalette.secondary)
             }
@@ -2665,4 +2678,9 @@ struct MemoryPinPickerSheet: View {
         checkpointWriteTask?.cancel()
         if let checkpointKey { PinDraftCheckpointStore.delete(key: checkpointKey, from: env.secureStore) }
     }
+}
+
+private struct MemoryPinPreviewMarker: Identifiable {
+    let id = UUID()
+    let coordinate: CLLocationCoordinate2D
 }
