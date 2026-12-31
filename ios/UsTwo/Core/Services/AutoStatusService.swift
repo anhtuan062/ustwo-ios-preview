@@ -252,7 +252,7 @@ public final class AutoStatusService: NSObject, ObservableObject {
 
     public func syncCurrentServerStatus(_ status: PartnerStatusDTO?) {
         if let status {
-            lastPublishedSignature = ".status.preset.rawValue)|.status.customText ?? "")"
+            lastPublishedSignature = "\(status.preset.rawValue)|\(status.customText ?? "")"
         } else {
             lastPublishedSignature = nil
         }
@@ -318,7 +318,7 @@ public final class AutoStatusService: NSObject, ObservableObject {
             return (CLLocation(latitude: place.latitude, longitude: place.longitude), max(place.radiusMeters, 150), "Từ Địa điểm quen thuộc")
         }
         if let h = learnedHome, h.isConfirmed || h.visitDays.count >= 2 {
-            return (h.location, h.radiusMeters, h.isConfirmed ? "Đã ghim nhanh" : "Tự nhận diện qua .h.visitDays.count) đêm")
+            return (h.location, h.radiusMeters, h.isConfirmed ? "Đã ghim nhanh" : "Tự nhận diện qua \(h.visitDays.count) đêm")
         }
         return nil
     }
@@ -328,7 +328,7 @@ public final class AutoStatusService: NSObject, ObservableObject {
             return (CLLocation(latitude: place.latitude, longitude: place.longitude), max(place.radiusMeters, 180), "Từ Địa điểm quen thuộc")
         }
         if let w = learnedWork, w.isConfirmed || w.visitDays.count >= 2 {
-            return (w.location, w.radiusMeters, w.isConfirmed ? "Đã ghim nhanh" : "Tự nhận diện qua .w.visitDays.count) ngày")
+            return (w.location, w.radiusMeters, w.isConfirmed ? "Đã ghim nhanh" : "Tự nhận diện qua \(w.visitDays.count) ngày")
         }
         return nil
     }
@@ -338,7 +338,7 @@ public final class AutoStatusService: NSObject, ObservableObject {
             return (CLLocation(latitude: place.latitude, longitude: place.longitude), max(place.radiusMeters, 200), "Từ Địa điểm quen thuộc")
         }
         if let s = learnedSchool, s.isConfirmed || s.visitDays.count >= 2 {
-            return (s.location, s.radiusMeters, s.isConfirmed ? "Đã ghim nhanh" : "Tự nhận diện qua .s.visitDays.count) ngày")
+            return (s.location, s.radiusMeters, s.isConfirmed ? "Đã ghim nhanh" : "Tự nhận diện qua \(s.visitDays.count) ngày")
         }
         return nil
     }
@@ -536,7 +536,7 @@ public final class AutoStatusService: NSObject, ObservableObject {
             }()
 
             if isNightHours && unusedSeconds >= nightThreshold {
-                return AutoDetectedStatus(preset: .sleeping, customText: nil, reasonVi: "Không dùng điện thoại hơn .inactivitySleepMinutes) phút vào ban đêm")
+                return AutoDetectedStatus(preset: .sleeping, customText: nil, reasonVi: "Không dùng điện thoại hơn \(inactivitySleepMinutes) phút vào ban đêm")
             }
             if !isNightHours && (isAtHome || isCharging) && unusedSeconds >= napThreshold {
                 return AutoDetectedStatus(preset: .sleeping, customText: nil, reasonVi: "Không dùng điện thoại trong thời gian dài")
@@ -594,7 +594,7 @@ public final class AutoStatusService: NSObject, ObservableObject {
         guard let candidate = evaluateCandidate(now: now) else { return }
         lastDetectedStatus = candidate
 
-        let sig = ".candidate.preset.rawValue)|.candidate.customText ?? "")"
+        let sig = "\(candidate.preset.rawValue)|\(candidate.customText ?? "")"
         guard sig != lastPublishedSignature else {
             pendingCandidate = nil
             pendingCandidateSince = nil

@@ -229,13 +229,26 @@ struct LegacyMomentPhotoWidget: Widget {
     }
 }
 
-@main
-struct UsTwoWidgetsBundle: WidgetBundle {
+@available(iOS 17.0, *)
+struct UsTwoWidgetsBundle17: WidgetBundle {
     var body: some Widget {
+        MomentPhotoWidget()
+    }
+}
+
+struct UsTwoWidgetsBundle16: WidgetBundle {
+    var body: some Widget {
+        LegacyMomentPhotoWidget()
+    }
+}
+
+@main
+enum UsTwoWidgetsEntryPoint {
+    static func main() {
         if #available(iOS 17.0, *) {
-            MomentPhotoWidget()
+            UsTwoWidgetsBundle17.main()
         } else {
-            LegacyMomentPhotoWidget()
+            UsTwoWidgetsBundle16.main()
         }
     }
 }

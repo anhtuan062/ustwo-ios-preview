@@ -135,7 +135,7 @@ public final class SyncEngine: ObservableObject {
         scheduledFor: Date? = nil,
         existingClientId: String? = nil
     ) -> OutboxItem {
-        let cid = existingClientId ?? "msg-.UUID().uuidString.lowercased())"
+        let cid = existingClientId ?? "msg-\(UUID().uuidString.lowercased())"
         if let existing = fetchOutboxItems().first(where: { $0.clientId == cid }) {
             return existing
         }
@@ -181,7 +181,7 @@ public final class SyncEngine: ObservableObject {
         ) else {
             throw BackendError.serverError("Nội dung media hoặc chế độ riêng tư không hợp lệ.")
         }
-        let clientId = existingClientId ?? "msg-.UUID().uuidString.lowercased())"
+        let clientId = existingClientId ?? "msg-\(UUID().uuidString.lowercased())"
         if let existing = fetchOutboxItems().first(where: { $0.clientId == clientId }) {
             guard existing.itemKind == "message",
                   existing.messageKind == kind,
@@ -224,12 +224,12 @@ public final class SyncEngine: ObservableObject {
         allowWidget: Bool,
         existingClientId: String? = nil
     ) -> OutboxItem {
-        var cid = existingClientId ?? "mom-.UUID().uuidString.lowercased())"
+        var cid = existingClientId ?? "mom-\(UUID().uuidString.lowercased())"
         if let existing = fetchOutboxItems().first(where: { $0.clientId == cid }) {
             guard existing.itemKind == "moment",
                   existing.coupleId == coupleId,
                   existing.senderId == senderId else {
-                cid = "mom-.UUID().uuidString.lowercased())"
+                cid = "mom-\(UUID().uuidString.lowercased())"
                 return enqueueMoment(
                     coupleId: coupleId,
                     senderId: senderId,
@@ -374,7 +374,7 @@ public final class SyncEngine: ObservableObject {
             saveContext()
             do {
                 guard item.itemKind == "moment" || item.itemKind == "message" else {
-                    throw BackendError.serverError("Loại mục trong hàng đợi không được hỗ trợ: .item.itemKind).")
+                    throw BackendError.serverError("Loại mục trong hàng đợi không được hỗ trợ: \(item.itemKind).")
                 }
                 var uploadedMediaId = item.uploadedMediaId
                 if uploadedMediaId == nil, let filename = item.localMediaFilename {
@@ -382,7 +382,7 @@ public final class SyncEngine: ObservableObject {
                     do {
                         data = try mediaStore.readProtectedData(filename: filename)
                     } catch {
-                        throw BackendError.serverError("Không đọc được tệp đính kèm trong hàng đợi: .error.localizedDescription)")
+                        throw BackendError.serverError("Không đọc được tệp đính kèm trong hàng đợi: \(error.localizedDescription)")
                     }
                     guard !data.isEmpty else {
                         throw BackendError.serverError("Tệp đính kèm trong hàng đợi đang rỗng. Hãy chọn lại nội dung.")
@@ -473,7 +473,7 @@ public final class SyncEngine: ObservableObject {
                         scheduledFor: item.scheduledFor
                     )
                 default:
-                    throw BackendError.serverError("Loại mục trong hàng đợi không được hỗ trợ: .item.itemKind).")
+                    throw BackendError.serverError("Loại mục trong hàng đợi không được hỗ trợ: \(item.itemKind).")
                 }
 
                 if let filename = item.localMediaFilename {

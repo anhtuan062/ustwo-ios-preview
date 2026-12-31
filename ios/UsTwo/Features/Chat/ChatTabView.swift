@@ -13,7 +13,7 @@ private struct ChatPickedVideoTransferable: Transferable {
             SentTransferredFile(movie.url)
         } importing: { received in
             let copyURL = FileManager.default.temporaryDirectory
-                .appendingPathComponent("ustwo_chat_pick_.UUID().uuidString.lowercased()).mov")
+                .appendingPathComponent("ustwo_chat_pick_\(UUID().uuidString.lowercased()).mov")
             try FileManager.default.copyItem(at: received.file, to: copyURL)
             do {
                 try FileManager.default.setAttributes([.protectionKey: FileProtectionType.complete], ofItemAtPath: copyURL.path)
@@ -35,7 +35,7 @@ private struct ChatPickedPhotoTransferable: Transferable {
         } importing: { received in
             let ext = received.file.pathExtension.isEmpty ? "image" : received.file.pathExtension
             let copyURL = FileManager.default.temporaryDirectory
-                .appendingPathComponent("ustwo_chat_photo_.UUID().uuidString.lowercased())..ext)")
+                .appendingPathComponent("ustwo_chat_photo_\(UUID().uuidString.lowercased()).\(ext)")
             try FileManager.default.copyItem(at: received.file, to: copyURL)
             do {
                 try FileManager.default.setAttributes([.protectionKey: FileProtectionType.complete], ofItemAtPath: copyURL.path)
@@ -113,7 +113,7 @@ private struct ChatMediaVideoPreview: View {
                     Slider(value: $currentTime, in: sliderRange, onEditingChanged: seekEditingChanged)
                         .tint(UsTwoTheme.accent)
                         .accessibilityLabel("Vị trí phát video")
-                        .accessibilityValue(".mediaTime(max(0, currentTime - rangeStart))) / .mediaTime(rangeEnd - rangeStart))")
+                        .accessibilityValue("\(mediaTime(max(0, currentTime - rangeStart))) / \(mediaTime(rangeEnd - rangeStart))")
                         .disabled(player == nil)
 
                     Text(mediaTime(max(0, currentTime - rangeStart)) + " / " + mediaTime(rangeEnd - rangeStart))
@@ -491,7 +491,7 @@ private struct ChatVideoTimelineControl: View {
                 Text(timeString(startTime))
                     .foregroundStyle(UsTwoTheme.accent)
                 Spacer()
-                Text("Đã chọn .timeString(max(0, endTime - startTime))) / .timeString(duration))")
+                Text("Đã chọn \(timeString(max(0, endTime - startTime))) / \(timeString(duration))")
                     .foregroundStyle(UsTwoTheme.textSecondary)
                 Spacer()
                 Text(timeString(endTime))
@@ -643,14 +643,14 @@ private struct ChatStickerGridCell: View {
                     }
                 }
         )
-        .accessibilityLabel("Gửi nhãn dán .sticker.title)")
+        .accessibilityLabel("Gửi nhãn dán \(sticker.title)")
         .accessibilityAction(named: Text("Xem trước")) {
             onPreview()
         }
         .accessibilityAction(named: Text("Đóng xem trước")) {
             onPreviewEnded()
         }
-        .accessibilityValue("Cột .column + 1) trên 3")
+        .accessibilityValue("Cột \(column + 1) trên 3")
     }
 }
 
@@ -863,7 +863,7 @@ public struct ChatTabView: View {
                                             UsTwoEmptyStateView(
                                                 icon: "bubble.left",
                                                 title: "Bắt đầu cuộc trò chuyện",
-                                                subtitle: "Nhắn cho .env.partnerDisplayLabel) một lời chào ấm áp."
+                                                subtitle: "Nhắn cho \(env.partnerDisplayLabel) một lời chào ấm áp."
                                             )
                                             .padding(.top, 48)
                                         } else {
@@ -1288,7 +1288,7 @@ public struct ChatTabView: View {
                 }
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("Thông tin cuộc trò chuyện với .env.partnerDisplayLabel)")
+            .accessibilityLabel("Thông tin cuộc trò chuyện với \(env.partnerDisplayLabel)")
 
             Spacer(minLength: 6)
 
@@ -1365,12 +1365,12 @@ public struct ChatTabView: View {
                                 .font(.caption.weight(.semibold))
                                 .foregroundStyle(UsTwoTheme.accent)
                             if pinned.count > 1 {
-                                Text(".safeIdx + 1)/.pinned.count)")
+                                Text("\(safeIdx + 1)/\(pinned.count)")
                                     .font(.caption2.monospacedDigit())
                                     .foregroundStyle(UsTwoTheme.textSecondary)
                             }
                         }
-                        Text(".senderLabel): .snippet)")
+                        Text("\(senderLabel): \(snippet)")
                             .font(.subheadline)
                             .foregroundStyle(UsTwoTheme.textPrimary)
                             .lineLimit(1)
@@ -1417,7 +1417,7 @@ public struct ChatTabView: View {
                     .submitLabel(.search)
                     .onSubmit { isSearchFocused = false }
                 if hasQuery {
-                    Text(matches.isEmpty ? "0" : ".min(searchMatchIndex + 1, matches.count))/.matches.count)")
+                    Text(matches.isEmpty ? "0" : "\(min(searchMatchIndex + 1, matches.count))/\(matches.count)")
                         .font(.caption2.monospacedDigit())
                         .foregroundStyle(UsTwoTheme.textSecondary)
                     Button {
@@ -1682,7 +1682,7 @@ public struct ChatTabView: View {
                                 Text(uniqueEmojis.joined(separator: ""))
                                     .font(.system(size: 13))
                                 if orderedReactions.count > 1 {
-                                    Text(".orderedReactions.count)")
+                                    Text("\(orderedReactions.count)")
                                         .font(.system(size: 11, weight: .semibold))
                                         .monospacedDigit()
                                         .foregroundStyle(UsTwoTheme.textSecondary)
@@ -1735,7 +1735,7 @@ public struct ChatTabView: View {
                                             defer { retryingClientIds.remove(msg.clientMessageId) }
                                             let outcome = await env.syncEngine.flushItem(clientId: msg.clientMessageId, activeSenderId: env.activeUserId)
                                             if case .failed(let reason) = outcome {
-                                                chatErrorMessage = "Chưa gửi lại được: .reason)"
+                                                chatErrorMessage = "Chưa gửi lại được: \(reason)"
                                             }
                                             await env.refreshDelta()
                                         }
@@ -2017,12 +2017,12 @@ public struct ChatTabView: View {
             if isOwnMoment {
                 return "Bạn đã trả lời khoảnh khắc của mình"
             }
-            return "Bạn đã trả lời khoảnh khắc của .env.partnerDisplayLabel)"
+            return "Bạn đã trả lời khoảnh khắc của \(env.partnerDisplayLabel)"
         } else {
             if isOwnMoment {
-                return ".env.partnerDisplayLabel) đã trả lời khoảnh khắc của bạn"
+                return "\(env.partnerDisplayLabel) đã trả lời khoảnh khắc của bạn"
             }
-            return ".env.partnerDisplayLabel) đã trả lời khoảnh khắc của mình"
+            return "\(env.partnerDisplayLabel) đã trả lời khoảnh khắc của mình"
         }
     }
 
@@ -2442,9 +2442,9 @@ public struct ChatTabView: View {
                     if isMomentReply {
                         return reply.senderId == env.activeUserId
                             ? "Đang trả lời khoảnh khắc của bạn"
-                            : "Đang trả lời khoảnh khắc của .senderLabel)"
+                            : "Đang trả lời khoảnh khắc của \(senderLabel)"
                     }
-                    return "Đang trả lời .senderLabel)"
+                    return "Đang trả lời \(senderLabel)"
                 }()
                 let replyMomentPayload = (reply.recalledAt == nil && !reply.isOneTime) ? MomentReplyPayload.parse(reply.body) : nil
                 let replyThumbMediaId = (reply.recalledAt == nil && !reply.isOneTime) ? (reply.mediaId ?? replyMomentPayload?.mediaId) : nil
@@ -2555,7 +2555,7 @@ public struct ChatTabView: View {
                             .position(x: previewX, y: geometry.size.height / 2)
                             .allowsHitTesting(false)
                             .accessibilityElement(children: .combine)
-                            .accessibilityLabel("Xem trước nhãn dán .previewingSticker.title)")
+                            .accessibilityLabel("Xem trước nhãn dán \(previewingSticker.title)")
                         }
                     }
                 }
@@ -2756,11 +2756,11 @@ public struct ChatTabView: View {
                         .foregroundStyle(UsTwoTheme.textPrimary)
                 }
                 Spacer(minLength: 4)
-                Text(isPreview ? ".formatDuration(position)) / .formatDuration(duration))" : ".formatDuration(voice.recordedDuration)) / 3:00")
+                Text(isPreview ? "\(formatDuration(position)) / \(formatDuration(duration))" : "\(formatDuration(voice.recordedDuration)) / 3:00")
                     .font(.system(size: 14, weight: .medium, design: .monospaced))
                     .foregroundStyle(UsTwoTheme.textPrimary)
                     .monospacedDigit()
-                    .accessibilityLabel(isPreview ? ".formatDuration(position)) trên .formatDuration(duration))" : ".formatDuration(voice.recordedDuration)) trên 3 phút")
+                    .accessibilityLabel(isPreview ? "\(formatDuration(position)) trên \(formatDuration(duration))" : "\(formatDuration(voice.recordedDuration)) trên 3 phút")
             }
 
             GeometryReader { geometry in
@@ -2801,7 +2801,7 @@ public struct ChatTabView: View {
                 .allowsHitTesting(!isSendingVoice)
                 .accessibilityElement()
                 .accessibilityLabel(isPreview ? "Dải sóng của bản ghi, có thể tua" : "Mức âm thanh đang ghi")
-                .accessibilityValue(isPreview ? ".formatDuration(position)) trên .formatDuration(duration))" : formatDuration(voice.recordedDuration))
+                .accessibilityValue(isPreview ? "\(formatDuration(position)) trên \(formatDuration(duration))" : formatDuration(voice.recordedDuration))
                 .accessibilityAdjustableAction { direction in
                     guard isPreview else { return }
                     let offset = direction == .increment ? 5.0 : -5.0
@@ -2998,7 +2998,7 @@ public struct ChatTabView: View {
                 }
 
                 if !sharedMedia.isEmpty {
-                    Section("Ảnh & Video trong cuộc trò chuyện (.sharedMedia.count))") {
+                    Section("Ảnh & Video trong cuộc trò chuyện (\(sharedMedia.count))") {
                         let cols = [GridItem(.flexible(), spacing: 4), GridItem(.flexible(), spacing: 4), GridItem(.flexible(), spacing: 4)]
                         LazyVGrid(columns: cols, spacing: 4) {
                             ForEach(Array(sharedMedia.prefix(12))) { item in
@@ -3015,7 +3015,7 @@ public struct ChatTabView: View {
                     }
                 }
 
-                Section("Tin nhắn đã ghim (.pinned.count))") {
+                Section("Tin nhắn đã ghim (\(pinned.count))") {
                     if pinned.isEmpty {
                         Text("Nhấn giữ một tin nhắn bất kỳ để ghim lên đầu hội thoại.")
                             .font(.subheadline)
@@ -3088,9 +3088,9 @@ public struct ChatTabView: View {
         var cal = Calendar(identifier: .gregorian)
         cal.timeZone = fmt.timeZone
         if cal.isDate(date, inSameDayAs: env.clock.now) {
-            return "Hôm nay, .timeStr)"
+            return "Hôm nay, \(timeStr)"
         }
-        return ".date.formatted(date: .abbreviated, time: .omitted)), .timeStr)"
+        return "\(date.formatted(date: .abbreviated, time: .omitted)), \(timeStr)"
     }
 
     private func formatDuration(_ sec: TimeInterval) -> String {
@@ -3194,14 +3194,14 @@ public struct ChatTabView: View {
             }
             if isSyntheticTopicRef, let ref = replyMsg,
                let topic = ref.body?.trimmingCharacters(in: .whitespacesAndNewlines), !topic.isEmpty {
-                return "💬 .topic)..rawText)"
+                return "💬 \(topic)\n\(rawText)"
             }
             guard isSyntheticMomentRef, let ref = replyMsg else { return rawText }
             let cleanTitle = StyledCaption.parse(ref.body)?.text ?? ref.body ?? "Khoảnh khắc"
             if cleanTitle != "Khoảnh khắc" && !cleanTitle.isEmpty {
-                return "Trả lời khoảnh khắc ..cleanTitle).: .rawText)"
+                return "Trả lời khoảnh khắc \"\(cleanTitle)\": \(rawText)"
             }
-            return "Trả lời khoảnh khắc: .rawText)"
+            return "Trả lời khoảnh khắc: \(rawText)"
         }()
 
         let outbox = env.syncEngine.enqueueMessage(
@@ -3227,7 +3227,7 @@ public struct ChatTabView: View {
             var updated = optimistic
             updated.deliveryState = .failed
             env.mergeMessages([updated])
-            chatErrorMessage = "Chưa gửi được tin nhắn: .reason)"
+            chatErrorMessage = "Chưa gửi được tin nhắn: \(reason)"
         } else {
             await env.refreshDelta()
         }
@@ -3302,7 +3302,7 @@ public struct ChatTabView: View {
             var updated = optimistic
             updated.deliveryState = .failed
             env.mergeMessages([updated])
-            chatErrorMessage = "Chưa gửi được nhãn dán: .reason)"
+            chatErrorMessage = "Chưa gửi được nhãn dán: \(reason)"
         } else {
             await env.refreshDelta()
         }
@@ -3387,7 +3387,7 @@ public struct ChatTabView: View {
                 dismissOnCancel: false
             ) { processed, selection in
                 let outputURL = FileManager.default.temporaryDirectory
-                    .appendingPathComponent("ustwo_chat_trim_.UUID().uuidString.lowercased()).mp4")
+                    .appendingPathComponent("ustwo_chat_trim_\(UUID().uuidString.lowercased()).mp4")
                 do {
                     try processed.mp4Data.write(to: outputURL, options: [.atomic, .completeFileProtection])
                     if let oldURL = pendingVideoURL, oldURL != chatVideoSourceURL { try? FileManager.default.removeItem(at: oldURL) }
@@ -3506,7 +3506,7 @@ public struct ChatTabView: View {
         env.previewChatComposerState = "media"
 
         let copiedURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("ustwo_preview_chat_.requestId.uuidString.lowercased()).mp4")
+            .appendingPathComponent("ustwo_preview_chat_\(requestId.uuidString.lowercased()).mp4")
         do {
             try FileManager.default.copyItem(at: source, to: copiedURL)
             try FileManager.default.setAttributes([.protectionKey: FileProtectionType.complete], ofItemAtPath: copiedURL.path)
@@ -3624,7 +3624,7 @@ public struct ChatTabView: View {
                                     .foregroundStyle(UsTwoTheme.accent)
                             }
                             VStack(alignment: .leading, spacing: 2) {
-                                Text("Đang trả lời .reply.senderId == env.activeUserId ? env.selfDisplayLabel : env.partnerDisplayLabel)")
+                                Text("Đang trả lời \(reply.senderId == env.activeUserId ? env.selfDisplayLabel : env.partnerDisplayLabel)")
                                     .font(.caption.weight(.semibold))
                                     .foregroundStyle(UsTwoTheme.accent)
                                 Text(replyPreviewSnippet(for: reply))
@@ -3767,7 +3767,7 @@ public struct ChatTabView: View {
                                     Button(emoji) { insertChatCaptionEmoji(emoji) }
                                         .font(.system(size: 25))
                                         .frame(width: 40, height: 44)
-                                        .accessibilityLabel("Chèn emoji .emoji)")
+                                        .accessibilityLabel("Chèn emoji \(emoji)")
                                 }
                             }
                             .padding(.horizontal, 4)
@@ -4001,7 +4001,7 @@ public struct ChatTabView: View {
         defer { if selectedChatMediaRequestId == requestId { isProcessingChatVideo = false } }
 
         let protectedURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("ustwo_chat_cam_.requestId.uuidString.lowercased()).mov")
+            .appendingPathComponent("ustwo_chat_cam_\(requestId.uuidString.lowercased()).mov")
         do {
             try FileManager.default.copyItem(at: sourceURL, to: protectedURL)
             try FileManager.default.setAttributes([.protectionKey: FileProtectionType.complete], ofItemAtPath: protectedURL.path)
@@ -4274,7 +4274,7 @@ public struct ChatTabView: View {
             return
         }
 
-        let filename = "chat_.UUID().uuidString.lowercased())..isVideo ? "mp4" : "jpg")"
+        let filename = "chat_\(UUID().uuidString.lowercased()).\(isVideo ? "mp4" : "jpg")"
         let outbox: OutboxItem
         do {
             let mediaStore = env.mediaStore
@@ -4332,7 +4332,7 @@ public struct ChatTabView: View {
         if case .failed(let reason) = outcome {
             optimistic.deliveryState = .failed
             env.mergeMessages([optimistic])
-            chatErrorMessage = "Chưa gửi được media: .reason)"
+            chatErrorMessage = "Chưa gửi được media: \(reason)"
         } else {
             if env.couple?.id == couple.id && env.activeUserId == uid {
                 await env.refreshDelta()
@@ -4371,7 +4371,7 @@ public struct ChatTabView: View {
             return
         }
 
-        let name = "voice_.UUID().uuidString.lowercased()).m4a"
+        let name = "voice_\(UUID().uuidString.lowercased()).m4a"
         let outbox: OutboxItem
         do {
             let mediaStore = env.mediaStore
@@ -4412,7 +4412,7 @@ public struct ChatTabView: View {
             var updated = optimistic
             updated.deliveryState = .failed
             env.mergeMessages([updated])
-            chatErrorMessage = "Chưa gửi được tin nhắn thoại: .reason)"
+            chatErrorMessage = "Chưa gửi được tin nhắn thoại: \(reason)"
         } else {
             await env.refreshDelta()
         }
@@ -4435,7 +4435,7 @@ public struct ChatTabView: View {
             await env.refreshDelta()
             env.updateWidgetSnapshot()
         } catch {
-            chatErrorMessage = "Chưa thu hồi được: .error.localizedDescription)"
+            chatErrorMessage = "Chưa thu hồi được: \(error.localizedDescription)"
             await env.refreshDelta()
         }
     }
@@ -4451,7 +4451,7 @@ public struct ChatTabView: View {
             UsTwoHaptics.light()
             await env.refreshDelta()
         } catch {
-            chatErrorMessage = "Chưa thả cảm xúc được: .error.localizedDescription)"
+            chatErrorMessage = "Chưa thả cảm xúc được: \(error.localizedDescription)"
             await env.refreshDelta()
         }
     }
@@ -4467,7 +4467,7 @@ public struct ChatTabView: View {
             UsTwoHaptics.light()
             await env.refreshDelta()
         } catch {
-            chatErrorMessage = "Chưa ghim được tin nhắn: .error.localizedDescription)"
+            chatErrorMessage = "Chưa ghim được tin nhắn: \(error.localizedDescription)"
             await env.refreshDelta()
         }
     }
@@ -4711,7 +4711,7 @@ private struct ChatMediaThumbnailView: View {
                 .frame(width: width, height: height)
             }
         }
-        .task(id: ".mediaId.uuidString)-.Int(width))x.Int(height))-.isVideo)") {
+        .task(id: "\(mediaId.uuidString)-\(Int(width))x\(Int(height))-\(isVideo)") {
             loadFinished = false
             detectedVideo = isVideo
 
@@ -5383,7 +5383,7 @@ private struct ChatCameraModalView: View {
                     HStack(spacing: 6) {
                         Image(systemName: "bubble.left.fill")
                             .font(.system(size: 11, weight: .semibold))
-                        Text("Gửi vào Chat · .partnerName)")
+                        Text("Gửi vào Chat · \(partnerName)")
                             .font(.system(size: 13.5, weight: .semibold))
                             .lineLimit(1)
                     }
@@ -5466,7 +5466,7 @@ private struct ChatCameraModalView: View {
                                     UsTwoHaptics.light()
                                     camera.setDisplayZoom(preset, ramp: true)
                                 } label: {
-                                    Text(preset < 1 ? "0.5×" : ".Int(preset.rounded()))×")
+                                    Text(preset < 1 ? "0.5×" : "\(Int(preset.rounded()))×")
                                         .font(.system(size: 12, weight: active ? .bold : .medium).monospacedDigit())
                                         .foregroundStyle(active ? .yellow : .white)
                                         .frame(minWidth: 34, minHeight: 32)
@@ -5974,7 +5974,7 @@ private struct ChatFullScreenVideoView: View {
             try? AVAudioSession.sharedInstance().setActive(true)
             let data = mp4Data
             let url = FileManager.default.temporaryDirectory
-                .appendingPathComponent("ustwo_chat_vid_.UUID().uuidString.lowercased()).mp4")
+                .appendingPathComponent("ustwo_chat_vid_\(UUID().uuidString.lowercased()).mp4")
             do {
                 try await Task.detached(priority: .userInitiated) {
                     try data.write(to: url, options: [.atomic, .completeFileProtection])

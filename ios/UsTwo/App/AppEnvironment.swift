@@ -318,7 +318,7 @@ public final class AppEnvironment: ObservableObject {
         req.httpMethod = "GET"
         req.timeoutInterval = 8
         req.setValue(validated.key, forHTTPHeaderField: "apikey")
-        req.setValue("Bearer .validated.key)", forHTTPHeaderField: "Authorization")
+        req.setValue("Bearer \(validated.key)", forHTTPHeaderField: "Authorization")
 
         do {
             let (data, resp) = try await URLSession.shared.data(for: req)
@@ -334,11 +334,11 @@ public final class AppEnvironment: ObservableObject {
                 return (true, "Kết nối máy chủ Supabase thành công và đã khóa đăng ký công khai.")
             }
             if http.statusCode == 401 || http.statusCode == 403 {
-                return (false, "Máy chủ từ chối khóa (HTTP .http.statusCode)). Hãy kiểm tra lại Publishable / anon key.")
+                return (false, "Máy chủ từ chối khóa (HTTP \(http.statusCode)). Hãy kiểm tra lại Publishable / anon key.")
             }
-            return (false, "Máy chủ trả về mã HTTP .http.statusCode). Hãy kiểm tra lại Project URL.")
+            return (false, "Máy chủ trả về mã HTTP \(http.statusCode). Hãy kiểm tra lại Project URL.")
         } catch {
-            return (false, "Không thể kết nối tới máy chủ: .error.localizedDescription)")
+            return (false, "Không thể kết nối tới máy chủ: \(error.localizedDescription)")
         }
     }
 
@@ -606,7 +606,7 @@ public final class AppEnvironment: ObservableObject {
 
     private func stableAuthenticationDevice() throws -> String {
         if let stored = secureStore.getString(forKey: KeychainStore.Key.deviceIdentifier), !stored.isEmpty { return stored }
-        let candidate = "ios-.UUID().uuidString.lowercased())"
+        let candidate = "ios-\(UUID().uuidString.lowercased())"
         try secureStore.setString(candidate, forKey: KeychainStore.Key.deviceIdentifier)
         guard secureStore.getString(forKey: KeychainStore.Key.deviceIdentifier) == candidate else { throw OnboardingError.retry }
         return candidate
@@ -807,7 +807,7 @@ public final class AppEnvironment: ObservableObject {
 
     private func makePairReady(_ summary: CoupleSummary) async {
         guard let user = activeUserId else { return }
-        let scope = ".user):.summary.id):.summary.pairVersion)"
+        let scope = "\(user):\(summary.id):\(summary.pairVersion)"
         if initializedPair == scope { return }
         initializedPair = scope
         authRoute = .ready
@@ -1077,7 +1077,7 @@ public final class AppEnvironment: ObservableObject {
             guard let birthday, !result.contains(where: { $0.id == owner }) else { continue }
             result.append(CalendarEventItem(
                 id: owner,
-                title: "Sinh nhật .name)",
+                title: "Sinh nhật \(name)",
                 notes: nil,
                 placeName: nil,
                 startsAt: birthday,
@@ -1178,7 +1178,7 @@ public final class AppEnvironment: ObservableObject {
         }
         let base = status.preset.labelVi
         if let note, !note.isEmpty {
-            return ".base) · .note)"
+            return "\(base) · \(note)"
         }
         return base
     }
@@ -1904,7 +1904,7 @@ public final class AppEnvironment: ObservableObject {
         do {
             _ = try await gateway.sendTouch(
                 coupleId: couple.id,
-                clientEventId: "touch-.UUID().uuidString.lowercased())",
+                clientEventId: "touch-\(UUID().uuidString.lowercased())",
                 kind: kind,
                 note: note
             )
@@ -1922,7 +1922,7 @@ public final class AppEnvironment: ObservableObject {
         } else {
             let cleanCaption = StyledCaption.parse(moment.caption)?.text
             replyingToMessage = ChatMessageItem(
-                id: moment.id, seq: 0, clientMessageId: "moment-ref:.moment.id.uuidString)",
+                id: moment.id, seq: 0, clientMessageId: "moment-ref:\(moment.id.uuidString)",
                 coupleId: moment.coupleId, senderId: moment.senderId, kind: "moment",
                 body: cleanCaption?.isEmpty == false ? cleanCaption : "Khoảnh khắc", mediaId: moment.mediaId, momentId: moment.id,
                 replyToMessageId: nil, stickerKey: nil, isPinned: false, isFavorite: false,

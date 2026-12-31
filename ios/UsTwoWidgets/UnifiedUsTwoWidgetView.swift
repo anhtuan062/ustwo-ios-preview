@@ -196,7 +196,7 @@ struct UnifiedUsTwoWidgetView: View {
         ViewThatFits(in: .horizontal) {
             HStack(spacing: 3) {
                 if item.isVideo { badge("Video", icon: "play.fill", onPhoto: onPhoto) }
-                if let count = item.badge { badge(count, onPhoto: onPhoto).accessibilityLabel("Khoảnh khắc khác chưa xem .count)") }
+                if let count = item.badge { badge(count, onPhoto: onPhoto).accessibilityLabel("Khoảnh khắc khác chưa xem \(count)") }
             }
             if item.isVideo { badge("Video", icon: "play.fill", onPhoto: onPhoto) }
         }
@@ -279,7 +279,7 @@ struct UnifiedUsTwoWidgetView: View {
                 .foregroundStyle(WidgetPalette.ink)
                 .padding(.horizontal, 12).padding(.vertical, 6)
                 .background(WidgetPalette.blush, in: RoundedRectangle(cornerRadius: 10))
-                .accessibilityLabel("Mã ghép .code.map(String.init).joined(separator: ", "))")
+                .accessibilityLabel("Mã ghép \(code.map(String.init).joined(separator: ", "))")
             Text("Chạm để duyệt trong UsTwo").font(.system(size: 12)).foregroundStyle(WidgetPalette.muted)
                 .multilineTextAlignment(.center)
             if #available(iOS 17.0, *) {

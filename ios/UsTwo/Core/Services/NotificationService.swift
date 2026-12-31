@@ -124,16 +124,16 @@ public final class NotificationService: NSObject, ObservableObject {
     // MARK: - Calendar reminders
 
     func configureCalendar(user: UUID, couple: UUID, version: Int) {
-        let scope = ".user.uuidString)..couple.uuidString)..version)"
+        let scope = "\(user.uuidString).\(couple.uuidString).\(version)"
         if calendarScope != scope { scheduleRevision &+= 1 }
         calendarScope = scope
-        localReminderChoice = (UserDefaults.standard.object(forKey: "ustwo.local-reminders..user.uuidString)") as? Bool) ?? true
+        localReminderChoice = (UserDefaults.standard.object(forKey: "ustwo.local-reminders.\(user.uuidString)") as? Bool) ?? true
     }
 
     func setLocalRemindersEnabled(_ enabled: Bool) {
         localReminderChoice = enabled
         if let user = secureStore.getString(forKey: KeychainStore.Key.userId) {
-            UserDefaults.standard.set(enabled, forKey: "ustwo.local-reminders..user.uppercased())")
+            UserDefaults.standard.set(enabled, forKey: "ustwo.local-reminders.\(user.uppercased())")
         }
         if !enabled { cancelAllCalendarReminders() }
     }
@@ -173,9 +173,9 @@ public final class NotificationService: NSObject, ObservableObject {
         var successful = false
         for (event, occurrence) in planned {
             guard revision == scheduleRevision else { return false }
-            let id = ".calendarReminderPrefix).scope)..event.id.uuidString)..Int(occurrence.date.timeIntervalSince1970))..occurrence.kind)"
+            let id = "\(calendarReminderPrefix)\(scope).\(event.id.uuidString).\(Int(occurrence.date.timeIntervalSince1970)).\(occurrence.kind)"
             guard wanted.insert(id).inserted else { continue }
-            let title = occurrence.kind == "pre15" ? "Sắp đến: .event.title)" : event.title
+            let title = occurrence.kind == "pre15" ? "Sắp đến: \(event.title)" : event.title
             let body = occurrence.kind == "pre15" ? "Còn 15 phút đến lịch của hai bạn." : "Mở UsTwo để xem lịch."
             if let existing = known[id], existing.content.title == title, existing.content.body == body {
                 successful = true
@@ -367,7 +367,7 @@ public final class VoiceAndHapticService: NSObject, ObservableObject {
             try session.setCategory(.playAndRecord, mode: .spokenAudio, options: [])
             try session.setActive(true)
             let url = FileManager.default.temporaryDirectory
-                .appendingPathComponent("ustwo-voice-.UUID().uuidString.lowercased()).m4a")
+                .appendingPathComponent("ustwo-voice-\(UUID().uuidString.lowercased()).m4a")
             let settings: [String: Any] = [
                 AVFormatIDKey: Int(kAudioFormatMPEG4AAC),
                 AVSampleRateKey: 24000,

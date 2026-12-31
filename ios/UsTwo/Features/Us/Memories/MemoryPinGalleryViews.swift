@@ -14,7 +14,7 @@ private struct PinPickedVideoTransferable: Transferable {
         } importing: { received in
             let ext = received.file.pathExtension.isEmpty ? "mov" : received.file.pathExtension
             let url = FileManager.default.temporaryDirectory
-                .appendingPathComponent("ustwo_pin_.UUID().uuidString)..ext)")
+                .appendingPathComponent("ustwo_pin_\(UUID().uuidString).\(ext)")
             try FileManager.default.copyItem(at: received.file, to: url)
             return Self(url: url)
         }
@@ -97,10 +97,10 @@ private struct PinEditDraft {
 
     private var currentPayloadSignature: String {
         [
-            pin.id.uuidString, "revision:.baseRevision ?? -1)", pin.title, pin.note ?? "", pin.status,
+            pin.id.uuidString, "revision:\(baseRevision ?? -1)", pin.title, pin.note ?? "", pin.status,
             String(format: "%.7f", pin.latitude), String(format: "%.7f", pin.longitude),
             pin.visitedDate?.timeIntervalSince1970.description ?? "", pin.addressText ?? "",
-            photos.map { ".$0.mediaId?.uuidString ?? "local:.$0.id.uuidString)"):.$0.mediaKind)" }.joined(separator: ",")
+            photos.map { "\($0.mediaId?.uuidString ?? "local:\($0.id.uuidString)"):\($0.mediaKind)" }.joined(separator: ",")
         ].joined(separator: "|")
     }
 
@@ -162,7 +162,7 @@ private struct StoredPinDraftCheckpoint: Codable {
 
 private enum PinDraftCheckpointStore {
     static func key(userId: UUID, coupleId: UUID, pinId: UUID?, isNew: Bool) -> String {
-        "ustwo.memory_pin_draft..userId.uuidString)..coupleId.uuidString)..isNew ? "new" : pinId?.uuidString ?? "unknown")"
+        "ustwo.memory_pin_draft.\(userId.uuidString).\(coupleId.uuidString).\(isNew ? "new" : pinId?.uuidString ?? "unknown")"
     }
 
     static func load(key: String, userId: UUID, coupleId: UUID, from store: SecureStoreProtocol) -> StoredPinDraftCheckpoint? {
@@ -199,7 +199,7 @@ private enum PinGalleryRoute: Identifiable, Equatable {
         case .manage: "manage"
         case .add: "add"
         case .progress: "progress"
-        case .viewer(let id): "viewer-.id.uuidString)"
+        case .viewer(let id): "viewer-\(id.uuidString)"
         }
     }
     var isViewer: Bool { if case .viewer = self { true } else { false } }
@@ -346,7 +346,7 @@ private struct MemoryPinSaveProgressSheet: View {
         Text(draft.pin.title.isEmpty ? "Địa điểm mới" : draft.pin.title)
             .font(.headline)
             .foregroundStyle(UsTwoPaperPalette.ink)
-        Text(draft.pendingPhotoCount > 0 ? "Đang thêm .draft.pendingPhotoCount) mục media" : "Đang lưu thông tin địa điểm")
+        Text(draft.pendingPhotoCount > 0 ? "Đang thêm \(draft.pendingPhotoCount) mục media" : "Đang lưu thông tin địa điểm")
             .font(.subheadline)
             .foregroundStyle(UsTwoPaperPalette.secondary)
     }
@@ -366,7 +366,7 @@ private struct MemoryPinSaveProgressSheet: View {
         HStack(spacing: 12) {
             PinPhotoThumbnail(photo: photo, size: 56)
             VStack(alignment: .leading, spacing: 5) {
-                Text(".photo.mediaKind == "video" ? "Video" : "Ảnh") .index + 1)").font(.subheadline.weight(.semibold))
+                Text("\(photo.mediaKind == "video" ? "Video" : "Ảnh") \(index + 1)").font(.subheadline.weight(.semibold))
                 Text(photo.failure ?? photo.state.rawValue)
                     .font(.caption).foregroundStyle(photo.state == .failed ? UsTwoTheme.statusDanger : UsTwoPaperPalette.secondary)
             }
@@ -406,7 +406,7 @@ private struct MemoryPinSaveProgressSheet: View {
         VStack(alignment: .leading, spacing: 5) {
             Text("Bản đang có trên thiết bị kia").font(.caption.weight(.semibold))
             Text(remoteSnapshot.title).font(.subheadline.weight(.semibold))
-            Text(".remoteSnapshot.orderedPhotoMediaIds.count) mục media · .remoteSnapshot.status == "visited" ? "Đã đến" : "Muốn đi") · phiên bản .remoteSnapshot.revision ?? 0)")
+            Text("\(remoteSnapshot.orderedPhotoMediaIds.count) mục media · \(remoteSnapshot.status == "visited" ? "Đã đến" : "Muốn đi") · phiên bản \(remoteSnapshot.revision ?? 0)")
                 .font(.caption).foregroundStyle(UsTwoPaperPalette.secondary)
             if let note = remoteSnapshot.note, !note.isEmpty { Text(note).font(.caption).lineLimit(3) }
             Button("Dùng bản mới trên thiết bị kia") {
@@ -450,7 +450,7 @@ private struct MemoryPinSaveProgressSheet: View {
                 guard let id = photo.mediaId else { return false }
                 return draft.originalMediaIds.contains(id)
             }.count
-            Text(".keptOriginalCount) mục cũ vẫn được giữ nguyên. Không thể lưu một phần gallery.")
+            Text("\(keptOriginalCount) mục cũ vẫn được giữ nguyên. Không thể lưu một phần gallery.")
                 .font(.caption).foregroundStyle(UsTwoPaperPalette.secondary)
             Button("Thử lại media lỗi") { Task { await save() } }
                 .buttonStyle(PinPrimaryButtonStyle())
@@ -646,7 +646,7 @@ private struct MemoryPinSaveProgressSheet: View {
         } catch {
             saveError = error.localizedDescription.contains("MEMORY_PIN_CONFLICT")
                 ? "Địa điểm vừa được thay đổi trên thiết bị kia. Bản nháp vẫn được giữ lại; hãy tải bản mới trước khi áp dụng."
-                : "Chưa xác nhận được lần lưu. Bản nháp và ảnh đã tải lên vẫn được giữ; thử lưu lại để kiểm tra cùng yêu cầu...error.localizedDescription)"
+                : "Chưa xác nhận được lần lưu. Bản nháp và ảnh đã tải lên vẫn được giữ; thử lưu lại để kiểm tra cùng yêu cầu.\n\(error.localizedDescription)"
         }
     }
 
@@ -689,12 +689,12 @@ private struct MemoryPinSaveProgressSheet: View {
             default:
                 remoteSnapshot = nil
                 remoteWasDeleted = false
-                saveError = "Chưa tải được bản mới: .error.localizedDescription)"
+                saveError = "Chưa tải được bản mới: \(error.localizedDescription)"
             }
         } catch {
             remoteSnapshot = nil
             remoteWasDeleted = false
-            saveError = "Chưa tải được bản mới: .error.localizedDescription)"
+            saveError = "Chưa tải được bản mới: \(error.localizedDescription)"
         }
     }
 
@@ -853,15 +853,15 @@ private struct MemoryPinSelectPhotosSheet: View {
 
                 HStack(spacing: 12) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Đã chọn .newlySelectedCount) mục").font(.subheadline.weight(.semibold)).foregroundStyle(UsTwoPaperPalette.ink)
-                        Text(".draft.photos.count)/10 mục").font(.caption).foregroundStyle(UsTwoPaperPalette.secondary)
+                        Text("Đã chọn \(newlySelectedCount) mục").font(.subheadline.weight(.semibold)).foregroundStyle(UsTwoPaperPalette.ink)
+                        Text("\(draft.photos.count)/10 mục").font(.caption).foregroundStyle(UsTwoPaperPalette.secondary)
                     }
                     Spacer()
                     Button {
                         confirmPreviewSelectedID = newlySelectedPhotos.first?.id
                         showConfirmPreview = true
                     } label: {
-                        Text("Xem trước (.newlySelectedCount))")
+                        Text("Xem trước (\(newlySelectedCount))")
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(UsTwoTheme.onAccent)
                             .padding(.horizontal, 16)
@@ -980,7 +980,7 @@ private struct MemoryPinSelectPhotosSheet: View {
     private var selectedPreviewStrip: some View {
         if !draft.photos.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
-                Text("Ảnh và video đã chọn · .draft.photos.count)/10")
+                Text("Ảnh và video đã chọn · \(draft.photos.count)/10")
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(UsTwoPaperPalette.secondary)
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -995,14 +995,14 @@ private struct MemoryPinSelectPhotosSheet: View {
                                 VStack(spacing: 4) {
                                     PinPhotoThumbnail(photo: photo, size: 76)
                                         .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(index == 0 ? UsTwoPaperPalette.wine : UsTwoPaperPalette.divider, lineWidth: 1.5))
-                                    Text(photo.state == .failed ? "Cần chọn lại" : ".index + 1)")
+                                    Text(photo.state == .failed ? "Cần chọn lại" : "\(index + 1)")
                                         .font(.caption2.weight(.medium))
                                         .foregroundStyle(photo.state == .failed ? UsTwoTheme.statusDanger : UsTwoPaperPalette.secondary)
                                 }
                             }
                             .buttonStyle(.plain)
                             .accessibilityElement(children: .combine)
-                            .accessibilityLabel("Mục .index + 1), .photo.mediaKind == "video" ? "video" : "ảnh")")
+                            .accessibilityLabel("Mục \(index + 1), \(photo.mediaKind == "video" ? "video" : "ảnh")")
                         }
                     }
                     .padding(.vertical, 2)
@@ -1126,7 +1126,7 @@ private struct MemoryPinConfirmPreviewSheet: View {
                 HStack(spacing: 10) {
                     UsTwoSecondaryButton("Chọn lại", minHeight: 50, action: onBackToPicker)
                     UsTwoPrimaryButton(
-                        pendingItems.count > 1 ? "Xác nhận (.pendingItems.count) mục)" : "Xác nhận thêm",
+                        pendingItems.count > 1 ? "Xác nhận (\(pendingItems.count) mục)" : "Xác nhận thêm",
                         systemImage: "checkmark",
                         action: onConfirmUpload
                     )
@@ -1138,7 +1138,7 @@ private struct MemoryPinConfirmPreviewSheet: View {
                 .background(UsTwoPaperPalette.background)
                 .overlay(alignment: .top) { Divider().overlay(UsTwoPaperPalette.divider) }
             }
-            .navigationTitle("Xem trước (.pendingItems.count))")
+            .navigationTitle("Xem trước (\(pendingItems.count))")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -1278,7 +1278,7 @@ private struct MemoryPinConfirmPreviewSheet: View {
             } else if let mediaId = item.mediaId {
                 if let data = try? await env.gateway.fetchMediaData(mediaId: mediaId), !Task.isCancelled {
                     let url = FileManager.default.temporaryDirectory
-                        .appendingPathComponent("ustwo_pin_confirm_.mediaId.uuidString).mp4")
+                        .appendingPathComponent("ustwo_pin_confirm_\(mediaId.uuidString).mp4")
                     if (try? data.write(to: url, options: .atomic)) != nil {
                         tempVideoURL = url
                         let avPlayer = AVPlayer(url: url)
@@ -1343,7 +1343,7 @@ private struct MemoryPinManagePhotosSheet: View {
                 VStack(alignment: .leading, spacing: 18) {
                     Text(draft.pin.title.isEmpty ? "Địa điểm mới" : draft.pin.title)
                         .font(UsTwoTheme.editorialTitle(28)).foregroundStyle(UsTwoPaperPalette.wine)
-                    Text(".draft.photos.count)/10 mục media").font(.subheadline.weight(.semibold)).foregroundStyle(UsTwoPaperPalette.secondary)
+                    Text("\(draft.photos.count)/10 mục media").font(.subheadline.weight(.semibold)).foregroundStyle(UsTwoPaperPalette.secondary)
                     if let cover = draft.photos.first {
                         HStack(spacing: 10) {
                             Button { onView(cover.id) } label: {
@@ -1373,7 +1373,7 @@ private struct MemoryPinManagePhotosSheet: View {
                         HStack(spacing: 12) {
                             Button { onView(photo.id) } label: { PinPhotoThumbnail(photo: photo, size: 82) }.buttonStyle(.plain)
                             VStack(alignment: .leading, spacing: 5) {
-                                Text(".photo.mediaKind == "video" ? "Video" : "Ảnh") .index + 1)").font(.subheadline.weight(.semibold))
+                                Text("\(photo.mediaKind == "video" ? "Video" : "Ảnh") \(index + 1)").font(.subheadline.weight(.semibold))
                                 Button("Đặt làm ảnh bìa") { moveToCover(photo.id) }
                                     .font(.caption.weight(.semibold)).foregroundStyle(UsTwoPaperPalette.wine)
                                 if let failure = photo.failure { Text(failure).font(.caption2).foregroundStyle(UsTwoTheme.statusDanger).lineLimit(2) }
@@ -1388,7 +1388,7 @@ private struct MemoryPinManagePhotosSheet: View {
                                 Image(systemName: "ellipsis").font(.headline).foregroundStyle(UsTwoPaperPalette.wine)
                                     .frame(width: 44, height: 44).contentShape(Rectangle())
                             }
-                            .accessibilityLabel("Tùy chọn ảnh .index + 1)")
+                            .accessibilityLabel("Tùy chọn ảnh \(index + 1)")
                         }
                         .padding(.vertical, 8)
                         .overlay(alignment: .bottom) { Rectangle().fill(UsTwoPaperPalette.divider).frame(height: 1) }
@@ -1551,7 +1551,7 @@ private struct MemoryPinPhotoViewer: View {
                                 .frame(width: 44, height: 44).background(.black.opacity(0.45), in: Circle())
                         }.accessibilityLabel("Đóng ảnh")
                         Spacer()
-                        Text(".index + 1)/.draft.photos.count)").font(.subheadline.weight(.semibold)).foregroundStyle(.white)
+                        Text("\(index + 1)/\(draft.photos.count)").font(.subheadline.weight(.semibold)).foregroundStyle(.white)
                             .padding(.horizontal, 14).padding(.vertical, 8).background(.black.opacity(0.45), in: Capsule())
                         Spacer()
                         if photo?.mediaKind == "video" {
@@ -1588,7 +1588,7 @@ private struct MemoryPinPhotoViewer: View {
                                     Button { photoId = item.id } label: {
                                         PinPhotoThumbnail(photo: item, size: 58)
                                             .overlay(RoundedRectangle(cornerRadius: 10).stroke(item.id == photoId ? .white : .clear, lineWidth: 2))
-                                    }.buttonStyle(.plain).id(item.id).accessibilityLabel(".item.mediaKind == "video" ? "Video" : "Ảnh") .ix + 1) trên .draft.photos.count)")
+                                    }.buttonStyle(.plain).id(item.id).accessibilityLabel("\(item.mediaKind == "video" ? "Video" : "Ảnh") \(ix + 1) trên \(draft.photos.count)")
                                 }
                             }.padding(.horizontal, 16)
                         }.usTwoOnChange(of: photoId) { _, id in withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(id, anchor: .center) } }
@@ -1624,7 +1624,7 @@ private struct MemoryPinPhotoViewer: View {
                 guard photo?.id == item.id else { return }
                 if item.mediaKind == "video" {
                     let url = FileManager.default.temporaryDirectory
-                        .appendingPathComponent("ustwo_pin_play_.mediaId.uuidString).mp4")
+                        .appendingPathComponent("ustwo_pin_play_\(mediaId.uuidString).mp4")
                     try data.write(to: url, options: .atomic)
                     guard photo?.id == item.id else { try? FileManager.default.removeItem(at: url); return }
                     videoURL = url
@@ -1654,7 +1654,7 @@ private struct MemoryPinPhotoViewer: View {
                 }
                 guard photo?.id == item.id else { return }
                 let url = FileManager.default.temporaryDirectory
-                    .appendingPathComponent("ustwo_pin_preview_.item.id.uuidString).mp4")
+                    .appendingPathComponent("ustwo_pin_preview_\(item.id.uuidString).mp4")
                 try processed.mp4Data.write(to: url, options: .atomic)
                 videoURL = url
                 videoPlayer = AVPlayer(url: url)
@@ -1792,7 +1792,7 @@ struct MemoryPinDetailSheet: View {
     }
 
     private var checkpointTaskId: String {
-        ".env.activeUserId?.uuidString ?? "")-.env.couple?.id.uuidString ?? "")-.pin.id.uuidString)"
+        "\(env.activeUserId?.uuidString ?? "")-\(env.couple?.id.uuidString ?? "")-\(pin.id.uuidString)"
     }
 
     private func handlePinRevisionChange() {
@@ -1836,7 +1836,7 @@ struct MemoryPinDetailSheet: View {
         .toolbar { detailToolbarContent }
         .usTwoKeyboardDismissToolbar(label: "Ẩn")
         .usTwoModalChrome()
-        .confirmationDialog("Gỡ .draft.pin.title) khỏi bản đồ?", isPresented: $showDeleteConfirm, titleVisibility: .visible) {
+        .confirmationDialog("Gỡ \(draft.pin.title) khỏi bản đồ?", isPresented: $showDeleteConfirm, titleVisibility: .visible) {
             Button("Gỡ địa điểm", role: .destructive) { Task { await deletePin() } }
             Button("Hủy", role: .cancel) {}
         } message: {
@@ -1915,7 +1915,7 @@ struct MemoryPinDetailSheet: View {
                                 .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(photo.id == currentPhoto?.id ? UsTwoPaperPalette.wine : .clear, lineWidth: 2))
                                 .overlay(alignment: .bottomTrailing) {
                                     if draft.photos.count > 1 {
-                                        Text(".index + 1)/.draft.photos.count)")
+                                        Text("\(index + 1)/\(draft.photos.count)")
                                             .font(.system(size: 9, weight: .bold))
                                             .foregroundStyle(.white)
                                             .padding(3)
@@ -1925,7 +1925,7 @@ struct MemoryPinDetailSheet: View {
                                 }
                         }
                         .buttonStyle(.plain)
-                        .accessibilityLabel(".photo.mediaKind == "video" ? "Video" : "Ảnh") .index + 1) trên .draft.photos.count).index == 0 ? ", media bìa" : "")")
+                        .accessibilityLabel("\(photo.mediaKind == "video" ? "Video" : "Ảnh") \(index + 1) trên \(draft.photos.count)\(index == 0 ? ", media bìa" : "")")
                     }
                     Button { beginAddPhotos(returnTo: isEditing ? nil : .progress) } label: {
                         Image(systemName: "plus")
@@ -2043,7 +2043,7 @@ struct MemoryPinDetailSheet: View {
                         }
                 }
                 if !draft.photos.isEmpty {
-                    Text(draft.photos.count > 1 ? ".(currentPhoto.flatMap { selected in draft.photos.firstIndex(where: { $0.id == selected.id }) } ?? 0) + 1)/.draft.photos.count)" : (currentPhoto?.mediaKind == "video" ? "Video bìa" : "Ảnh bìa"))
+                    Text(draft.photos.count > 1 ? "\((currentPhoto.flatMap { selected in draft.photos.firstIndex(where: { $0.id == selected.id }) } ?? 0) + 1)/\(draft.photos.count)" : (currentPhoto?.mediaKind == "video" ? "Video bìa" : "Ảnh bìa"))
                         .font(.caption.weight(.semibold)).foregroundStyle(.white).padding(.horizontal, 9).padding(.vertical, 6)
                         .background(.black.opacity(0.52), in: Capsule()).padding(12)
                 }
@@ -2105,7 +2105,7 @@ struct MemoryPinDetailSheet: View {
                 TextField("Tên địa điểm", text: $draft.pin.title)
                     .font(.body)
                     .usTwoInputField()
-                Text(".draft.pin.title.trimmingCharacters(in: .whitespacesAndNewlines).count)/100")
+                Text("\(draft.pin.title.trimmingCharacters(in: .whitespacesAndNewlines).count)/100")
                     .font(.caption2).foregroundStyle(UsTwoPaperPalette.secondary).frame(maxWidth: .infinity, alignment: .trailing)
             }
             UsTwoSegmentedControl(
@@ -2256,7 +2256,7 @@ struct MemoryPinDetailSheet: View {
         } catch {
             deleteError = error.localizedDescription.contains("MEMORY_PIN_CONFLICT")
                 ? "Địa điểm vừa thay đổi trên thiết bị kia. Tải lại rồi xác nhận gỡ lần nữa."
-                : "Chưa gỡ được địa điểm: .error.localizedDescription)"
+                : "Chưa gỡ được địa điểm: \(error.localizedDescription)"
         }
     }
 
@@ -2291,9 +2291,9 @@ struct MemoryPinDetailSheet: View {
 
     private func openInMaps() {
         let lat = draft.pin.latitude, lng = draft.pin.longitude
-        if let appURL = URL(string: "comgooglemaps://?daddr=.lat),.lng)&directionsmode=driving"), UIApplication.shared.canOpenURL(appURL) {
+        if let appURL = URL(string: "comgooglemaps://?daddr=\(lat),\(lng)&directionsmode=driving"), UIApplication.shared.canOpenURL(appURL) {
             UIApplication.shared.open(appURL)
-        } else if let url = URL(string: "https://www.google.com/maps/dir/?api=1&destination=.lat),.lng)&travelmode=driving") {
+        } else if let url = URL(string: "https://www.google.com/maps/dir/?api=1&destination=\(lat),\(lng)&travelmode=driving") {
             UIApplication.shared.open(url)
         }
     }
@@ -2367,7 +2367,7 @@ struct MemoryPinPickerSheet: View {
                     if case .viewer(let id) = active { MemoryPinPhotoViewer(draft: $draft, photoId: Binding(get: { id }, set: { route = .viewer($0) }), canEdit: true) }
                 }
                 .task(id: searchQuery) { await searchPlaces(searchQuery) }
-                .task(id: ".env.activeUserId?.uuidString ?? "")-.env.couple?.id.uuidString ?? "")") {
+                .task(id: "\(env.activeUserId?.uuidString ?? "")-\(env.couple?.id.uuidString ?? "")") {
                     guard let userId = env.activeUserId, let coupleId = env.couple?.id, let checkpointKey,
                           let checkpoint = PinDraftCheckpointStore.load(key: checkpointKey, userId: userId, coupleId: coupleId, from: env.secureStore),
                           checkpoint.isNew else { return }
@@ -2428,7 +2428,7 @@ struct MemoryPinPickerSheet: View {
         }
         if !draft.photos.isEmpty {
             HStack {
-                Text(".draft.photos.count)/10 ảnh").font(.subheadline.weight(.semibold))
+                Text("\(draft.photos.count)/10 ảnh").font(.subheadline.weight(.semibold))
                 Spacer()
                 Button("Quản lý ảnh") { route = .manage }
                     .font(.caption.weight(.semibold))
@@ -2462,7 +2462,7 @@ struct MemoryPinPickerSheet: View {
                 .font(.body)
                 .textInputAutocapitalization(.words)
                 .usTwoInputField()
-            Text(".draft.pin.title.trimmingCharacters(in: .whitespacesAndNewlines).count)/100")
+            Text("\(draft.pin.title.trimmingCharacters(in: .whitespacesAndNewlines).count)/100")
                 .font(.caption2).foregroundStyle(UsTwoPaperPalette.secondary).frame(maxWidth: .infinity, alignment: .trailing)
         }
         UsTwoSegmentedControl(

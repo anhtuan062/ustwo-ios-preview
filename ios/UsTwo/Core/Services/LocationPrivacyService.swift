@@ -737,11 +737,11 @@ public final class LocationPrivacyService: NSObject, ObservableObject {
     }
 
     private func ownCacheKey(coupleId: UUID, ownerId: UUID?) -> String {
-        "ustwo.location.lastOwn..ownerId?.uuidString ?? "self")..coupleId.uuidString)"
+        "ustwo.location.lastOwn.\(ownerId?.uuidString ?? "self").\(coupleId.uuidString)"
     }
 
     private func partnerCacheKey(coupleId: UUID, ownerId: UUID?) -> String {
-        "ustwo.location.lastPartner..ownerId?.uuidString ?? "self")..coupleId.uuidString)"
+        "ustwo.location.lastPartner.\(ownerId?.uuidString ?? "self").\(coupleId.uuidString)"
     }
 
     private func persistOwnFix(_ location: CLLocation, placeLabel: String?) {

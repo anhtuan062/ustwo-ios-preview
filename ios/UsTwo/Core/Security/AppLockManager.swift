@@ -44,7 +44,7 @@ public final class AppLockManager: ObservableObject {
             guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &authError) else {
                 isLockEnabled = false
                 isUnlocked = true
-                lastAuthError = "iPhone chưa bật .biometryDisplayName) hoặc mật mã màn hình nên không thể bật khóa ứng dụng."
+                lastAuthError = "iPhone chưa bật \(biometryDisplayName) hoặc mật mã màn hình nên không thể bật khóa ứng dụng."
                 return
             }
         }

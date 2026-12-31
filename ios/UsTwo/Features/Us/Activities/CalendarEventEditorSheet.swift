@@ -396,7 +396,7 @@ struct CalendarEventEditorSheet: View {
             .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("Ngày, .dateLabel(selectedDay))")
+        .accessibilityLabel("Ngày, \(dateLabel(selectedDay))")
     }
 
     private var timePickerRow: some View {
@@ -431,7 +431,7 @@ struct CalendarEventEditorSheet: View {
             .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("Giờ, .timeLabel(selectedTime))")
+        .accessibilityLabel("Giờ, \(timeLabel(selectedTime))")
     }
 
     private var durationPickerRow: some View {
@@ -736,12 +736,12 @@ struct CalendarEventEditorSheet: View {
         let nextDateText = dateLabel(nextDate)
 
         if calendar.isDate(nextDate, inSameDayAs: now) {
-            return ("Hôm nay là ngày kỷ niệm", elapsedYears > 0 ? "Tròn .elapsedYears) năm · .nextDateText)" : "Ngày kỷ niệm đầu tiên")
+            return ("Hôm nay là ngày kỷ niệm", elapsedYears > 0 ? "Tròn \(elapsedYears) năm · \(nextDateText)" : "Ngày kỷ niệm đầu tiên")
         }
         if elapsedYears > 0 {
-            return ("Tròn .elapsedYears) năm", nextDateText)
+            return ("Tròn \(elapsedYears) năm", nextDateText)
         }
-        return ("Còn .remainingDays) ngày", title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Ngày kỷ niệm đầu tiên · .nextDateText)" : ".title) · .nextDateText)")
+        return ("Còn \(remainingDays) ngày", title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "Ngày kỷ niệm đầu tiên · \(nextDateText)" : "\(title) · \(nextDateText)")
     }
 
     private var saveButtonTitle: String {
