@@ -2,12 +2,36 @@ import SwiftUI
 
 public struct RootView: View {
     @EnvironmentObject private var env: AppEnvironment
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    @State private var isLaunchSplashVisible = true
+    @State private var launchSplashExiting = false
+    @State private var hasCompletedLaunchSplash = false
+    @State private var launchSplashStartedAt = Date()
+    @State private var launchSplashTask: Task<Void, Never>?
+    @State private var cachedSplashIdentity: CachedSplashIdentity?
+    @State private var cachedSelfAvatarData: Data?
+    @State private var cachedPartnerAvatarData: Data?
+
+    private var shouldRenderLaunchSplashOverlay: Bool {
+        isLaunchSplashVisible && !env.hidePreviewChromeForCapture
+    }
+
+    private var splashShowsCoupleIdentity: Bool {
+        !env.appLock.isLockEnabled
+    }
 
     public var body: some View {
         ZStack {
             Group {
                 switch env.authRoute {
-                case .booting, .authCallback, .authRetry, .notProvisioned:
+                case .booting:
+                    if shouldRenderLaunchSplashOverlay {
+                        UsTwoPaperPalette.background.ignoresSafeArea()
+                    } else {
+                        AuthRouteStatusView()
+                    }
+                case .authCallback, .authRetry, .notProvisioned:
                     AuthRouteStatusView()
                 case .unconfigured:
                     ConfigurationMissingView()
@@ -32,13 +56,37 @@ public struct RootView: View {
                 case .coupleSetup:
                     CoupleFirstSetupView()
                 case .ready:
-                    if env.appLock.isUnlocked && !env.awaitingUnlockValidation { MainFiveTabView() }
-                    else { UsTwoTheme.background.ignoresSafeArea() }
+                    if env.appLock.isUnlocked && !env.awaitingUnlockValidation {
+                        MainFiveTabView()
+                            .scaleEffect(shouldRenderLaunchSplashOverlay && !launchSplashExiting && !reduceMotion ? 0.985 : 1.0)
+                            .animation(reduceMotion ? .none : .easeOut(duration: 0.30), value: launchSplashExiting)
+                    } else {
+                        UsTwoTheme.background.ignoresSafeArea()
+                    }
                 }
             }
+
+            // Cold-launch animated Couple Avatar Splash with smooth Zoom-Out + Fade handoff
+            if shouldRenderLaunchSplashOverlay {
+                UsTwoAnimatedSplashView(
+                    coupleName: env.couple?.relationshipName ?? cachedSplashIdentity?.coupleName,
+                    selfName: env.couple?.selfDisplayName ?? cachedSplashIdentity?.selfName,
+                    partnerName: env.couple != nil ? env.partnerDisplayLabel : cachedSplashIdentity?.partnerName,
+                    selfAvatarData: env.resolvedSelfAvatarData ?? cachedSelfAvatarData,
+                    partnerAvatarData: env.resolvedPartnerAvatarData ?? cachedPartnerAvatarData,
+                    isAuthCallback: env.authRoute == .authCallback,
+                    showAvatars: splashShowsCoupleIdentity
+                )
+                .scaleEffect(launchSplashExiting && !reduceMotion ? 1.06 : 1.0)
+                .opacity(launchSplashExiting ? 0.0 : 1.0)
+                .allowsHitTesting(!launchSplashExiting)
+                .zIndex(5)
+            }
+
             // Lock overlay (Face ID or device passcode — U49 / AC08)
             if env.authRoute == .ready && (!env.appLock.isUnlocked || env.awaitingUnlockValidation) {
                 AppLockOverlayView()
+                    .zIndex(10)
             }
 
             // App Switcher privacy curtain
@@ -54,19 +102,42 @@ public struct RootView: View {
                             .foregroundStyle(UsTwoTheme.textPrimary)
                     }
                 }
+                .zIndex(20)
             }
 
             #if USTWO_PREVIEW
             PreviewFloatingOverlay()
+                .zIndex(30)
             #endif
         }
         .preferredColorScheme(env.authRoute == .ready && env.forceDarkMode ? .dark : .light)
         .tint(UsTwoTheme.accent)
+        .onAppear {
+            if env.hidePreviewChromeForCapture {
+                isLaunchSplashVisible = false
+                hasCompletedLaunchSplash = true
+                return
+            }
+            launchSplashStartedAt = Date()
+            if splashShowsCoupleIdentity {
+                cachedSplashIdentity = env.splashCache.loadIdentity()
+                cachedSelfAvatarData = env.splashCache.loadSelfAvatarData()
+                cachedPartnerAvatarData = env.splashCache.loadPartnerAvatarData()
+            }
+            evaluateLaunchSplashDismissal()
+        }
+        .usTwoOnChange(of: env.authRoute) { _, _ in
+            evaluateLaunchSplashDismissal()
+        }
+        .usTwoOnChange(of: env.hasCompletedInitialBootstrap) { _, _ in
+            evaluateLaunchSplashDismissal()
+        }
         .usTwoOnChange(of: env.appLock.isUnlocked) { _, unlocked in
             if !unlocked {
                 env.voiceHaptic.stopAllPlayback()
                 env.pendingWidgetApproval = nil
             }
+            evaluateLaunchSplashDismissal()
         }
         .alert("Thông báo", isPresented: Binding(
             get: { env.globalBannerMessage != nil },
@@ -75,6 +146,52 @@ public struct RootView: View {
             Button("Đã hiểu", role: .cancel) { env.globalBannerMessage = nil }
         } message: {
             Text(env.globalBannerMessage ?? "")
+        }
+    }
+
+    private func evaluateLaunchSplashDismissal() {
+        guard isLaunchSplashVisible, !hasCompletedLaunchSplash, !launchSplashExiting else { return }
+
+        switch env.authRoute {
+        case .booting, .authCallback:
+            return
+        case .ready:
+            if !env.appLock.isUnlocked || env.awaitingUnlockValidation {
+                scheduleLaunchSplashDismissal(after: 0.18, exitDuration: 0.22)
+                return
+            }
+            let elapsed = Date().timeIntervalSince(launchSplashStartedAt)
+            let minimumDisplay: TimeInterval = reduceMotion ? 0.22 : 0.72
+            let maximumWait: TimeInterval = reduceMotion ? 0.45 : 1.45
+
+            if env.hasCompletedInitialBootstrap {
+                let remaining = max(0, minimumDisplay - elapsed)
+                scheduleLaunchSplashDismissal(after: remaining, exitDuration: reduceMotion ? 0.18 : 0.30)
+            } else {
+                let remainingCap = max(0, maximumWait - elapsed)
+                scheduleLaunchSplashDismissal(after: remainingCap, exitDuration: reduceMotion ? 0.18 : 0.30)
+            }
+        default:
+            let elapsed = Date().timeIntervalSince(launchSplashStartedAt)
+            let minimumBrief: TimeInterval = reduceMotion ? 0.0 : 0.26
+            scheduleLaunchSplashDismissal(after: max(0, minimumBrief - elapsed), exitDuration: 0.22)
+        }
+    }
+
+    private func scheduleLaunchSplashDismissal(after delay: TimeInterval, exitDuration: TimeInterval) {
+        launchSplashTask?.cancel()
+        launchSplashTask = Task { @MainActor in
+            if delay > 0.01 {
+                try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+            }
+            guard !Task.isCancelled, isLaunchSplashVisible, !launchSplashExiting else { return }
+            withAnimation(reduceMotion ? .easeOut(duration: 0.16) : .easeOut(duration: exitDuration)) {
+                launchSplashExiting = true
+            }
+            try? await Task.sleep(nanoseconds: UInt64((exitDuration + 0.04) * 1_000_000_000))
+            guard !Task.isCancelled else { return }
+            isLaunchSplashVisible = false
+            hasCompletedLaunchSplash = true
         }
     }
 }

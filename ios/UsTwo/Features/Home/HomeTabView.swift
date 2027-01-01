@@ -55,6 +55,15 @@ public struct HomeTabView: View {
         "\(env.couple?.id.uuidString ?? "none")|\(env.activeUserId?.uuidString ?? "none")"
     }
     private var homeDayTaskID: String { "\(homeContextKey)|\(env.selectedTab == .home)" }
+    private var showInitialHomeSkeleton: Bool {
+        guard env.couple != nil, !env.hidePreviewChromeForCapture else { return false }
+        let hasAnyDashboardContent = !upcomingEvents.isEmpty
+            || env.calendarEventsSnapshot != nil
+            || !env.moments.isEmpty
+            || !env.partnerMoments.isEmpty
+            || dashboardDataContextKey == homeContextKey
+        return !env.hasCompletedInitialBootstrap && !hasAnyDashboardContent
+    }
 
     // Home calendar and sheet state
     @State private var displayedMonth: Date = Date()
@@ -89,50 +98,59 @@ public struct HomeTabView: View {
                 UsTwoTheme.background.ignoresSafeArea()
 
                 ScrollView(showsIndicators: false) {
-                    VStack(alignment: .leading, spacing: 16) {
-                        if !env.syncEngine.isOnline {
-                            OfflineStatusBanner(
-                                lastSyncedAt: env.syncEngine.lastSyncedAt,
-                                pendingCount: env.syncEngine.pendingOutboxCount
-                            ) {
-                                Task {
-                                    await env.syncEngine.flushAllPending(activeSenderId: env.activeUserId)
-                                    await env.refreshDelta()
-                                    await refreshDashboardData()
-                                    await refreshBothWeathers(force: false)
+                    ZStack(alignment: .top) {
+                        if showInitialHomeSkeleton {
+                            HomeDashboardSkeletonView()
+                                .transition(.opacity)
+                        } else {
+                            VStack(alignment: .leading, spacing: 16) {
+                                if !env.syncEngine.isOnline {
+                                    OfflineStatusBanner(
+                                        lastSyncedAt: env.syncEngine.lastSyncedAt,
+                                        pendingCount: env.syncEngine.pendingOutboxCount
+                                    ) {
+                                        Task {
+                                            await env.syncEngine.flushAllPending(activeSenderId: env.activeUserId)
+                                            await env.refreshDelta()
+                                            await refreshDashboardData()
+                                            await refreshBothWeathers(force: false)
+                                        }
+                                    }
                                 }
+
+                                todayHeaderSection
+
+                                coupleHeroCard
+
+                                if let homeToast {
+                                    HStack(spacing: 8) {
+                                        Image(systemName: "info.circle.fill")
+                                            .font(.caption)
+                                            .foregroundStyle(UsTwoTheme.accent)
+                                        Text(homeToast)
+                                            .font(.footnote.weight(.medium))
+                                            .foregroundStyle(UsTwoTheme.textPrimary)
+                                        Spacer()
+                                    }
+                                    .padding(.horizontal, 14)
+                                    .padding(.vertical, 10)
+                                    .background(UsTwoTheme.accentSoft)
+                                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                    .transition(.opacity)
+                                }
+
+                                homeUpcomingActivitiesSection
+
+                                homeCalendarActivitiesCard
+                                homeMiniCalendarWeekStrip
+                                homeSelectedDayDetails(holidayTint: Color(red: 0.72, green: 0.43, blue: 0.08))
+
+                                latestMomentShortcutCard
                             }
-                        }
-
-                        todayHeaderSection
-
-                        coupleHeroCard
-
-                        if let homeToast {
-                            HStack(spacing: 8) {
-                                Image(systemName: "info.circle.fill")
-                                    .font(.caption)
-                                    .foregroundStyle(UsTwoTheme.accent)
-                                Text(homeToast)
-                                    .font(.footnote.weight(.medium))
-                                    .foregroundStyle(UsTwoTheme.textPrimary)
-                                Spacer()
-                            }
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 10)
-                            .background(UsTwoTheme.accentSoft)
-                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                             .transition(.opacity)
                         }
-
-                        homeUpcomingActivitiesSection
-
-                        homeCalendarActivitiesCard
-                        homeMiniCalendarWeekStrip
-                        homeSelectedDayDetails(holidayTint: Color(red: 0.72, green: 0.43, blue: 0.08))
-
-                        latestMomentShortcutCard
                     }
+                    .animation(reduceMotion ? .none : .easeOut(duration: 0.28), value: showInitialHomeSkeleton)
                     .padding(.horizontal, 16)
                     #if USTWO_PREVIEW
                     .padding(.top, env.hidePreviewChromeForCapture ? 8 : 42)
@@ -887,12 +905,7 @@ public struct HomeTabView: View {
     private var homeUpcomingActivitiesSection: some View {
         Group {
             if isLoadingDashboard && upcomingEvents.isEmpty {
-                homeAgendaStatusCard(
-                    title: "Đang tải lịch",
-                    detail: "Đang cập nhật các cuộc hẹn gần nhất.",
-                    symbol: "calendar"
-                )
-                .accessibilityElement(children: .combine)
+                HomeAgendaSkeletonCard()
             } else if calendarLoadError != nil && upcomingEvents.isEmpty {
                 Button {
                     Task { await refreshDashboardData() }

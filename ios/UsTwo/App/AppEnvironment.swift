@@ -95,10 +95,12 @@ public final class AppEnvironment: ObservableObject {
     public let voiceHaptic: VoiceAndHapticService
     public let autoStatus: AutoStatusService
     public let seenStore: MomentSeenStore
+    public let splashCache: LaunchSplashCache
     private var childCancellables: Set<AnyCancellable> = []
 
     // Navigation & Auth State (per-tab path persistence, B06 / U05 / V6)
     @Published public var authRoute: AppAuthRoute = .booting
+    @Published public private(set) var hasCompletedInitialBootstrap: Bool = false
     @Published public var selectedTab: MainTab = .home
 #if USTWO_PREVIEW
     /// Selects a T07/T08 composer scene in Preview Mode without changing production routing.
@@ -210,6 +212,7 @@ public final class AppEnvironment: ObservableObject {
         self.clock = clock
         self.secureStore = secureStore
         self.seenStore = seenStore
+        self.splashCache = LaunchSplashCache()
         self.mediaStore = ProtectedMediaStore(userNamespace: secureStore.getString(forKey: KeychainStore.Key.userId) ?? "guest")
         self.widgetStore = WidgetSnapshotStore(appGroupIdentifier: effectiveConfig.appGroupIdentifier)
         let resolvedGateway = gateway ?? SupabaseBackendGateway(config: config, secureStore: secureStore)
@@ -227,6 +230,19 @@ public final class AppEnvironment: ObservableObject {
 
         // Forward child ObservableObject updates so @EnvironmentObject views react immediately on iOS 16+
         appLock.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &childCancellables)
+        appLock.$isLockEnabled
+            .dropFirst()
+            .sink { [weak self] enabled in
+                if enabled {
+                    self?.splashCache.clear()
+                } else if let self, let summary = self.couple, self.authRoute == .ready {
+                    self.persistSplashCacheIfAllowed(for: summary)
+                }
+            }
+            .store(in: &childCancellables)
+        if appLock.isLockEnabled {
+            self.splashCache.clear()
+        }
         syncEngine.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &childCancellables)
         realtime.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &childCancellables)
         locationService.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &childCancellables)
@@ -652,6 +668,8 @@ public final class AppEnvironment: ObservableObject {
         syncEngine.purgeAllPendingForUserSwitchOrRevoke()
         mediaStore.purgeAll()
         clearMediaCache()
+        splashCache.clear()
+        hasCompletedInitialBootstrap = false
         widgetStore.wipeAll()
         reloadWidgetsIfEnabled()
         notificationService.cancelAllCalendarReminders()
@@ -717,6 +735,8 @@ public final class AppEnvironment: ObservableObject {
         syncEngine.purgeAllPendingForUserSwitchOrRevoke()
         mediaStore.purgeAll()
         clearMediaCache()
+        splashCache.clear()
+        hasCompletedInitialBootstrap = false
         widgetStore.wipeAll()
         reloadWidgetsIfEnabled()
         notificationService.cancelAllCalendarReminders()
@@ -881,10 +901,16 @@ public final class AppEnvironment: ObservableObject {
         }
         if let user = activeUserId { notificationService.configureCalendar(user: user, couple: summary.id, version: summary.pairVersion) }
         notificationService.reregisterCachedPushTokenIfNeeded()
+        hasCompletedInitialBootstrap = false
         hasMoreOwnMoments = true
         setMediaCacheScope(for: summary)
+        hydrateIdentityMediaFromSplashCache(for: summary)
         realtime.attach(coupleId: summary.id)
-        if let settings = try? await gateway.fetchSharingSettings(coupleId: summary.id) {
+
+        async let settingsTask = gateway.fetchSharingSettings(coupleId: summary.id)
+        async let overridesTask = gateway.fetchViewerOverrides()
+
+        if let settings = try? await settingsTask {
             self.sharingSettings = settings
             locationService.configure(coupleId: summary.id, ownerId: activeUserId, settings: settings)
         } else {
@@ -909,8 +935,9 @@ public final class AppEnvironment: ObservableObject {
             }
         }
         #endif
-        if let ov = try? await gateway.fetchViewerOverrides() {
+        if let ov = try? await overridesTask {
             self.viewerOverrides = ov
+            hydrateIdentityMediaFromSplashCache(for: summary)
         }
         // Load durable viewer-private seen & saved sets scoped by (viewerId, coupleId, pairVersion)
         if let uid = activeUserId {
@@ -921,25 +948,95 @@ public final class AppEnvironment: ObservableObject {
         self.partnerMoments = []
         self.selectedHomeMomentId = nil
         self.draftRepliesByMomentId = [:]
-        // Preload avatars & couple cover asynchronously without blocking launch
-        await preloadIdentityMedia(for: summary)
+        // Preload avatars/cover concurrently with initial delta sync so Splash -> Home lands populated on Frame 1
+        async let identityTask: Void = preloadIdentityMedia(for: summary)
+        async let deltaTask: Void = refreshDelta()
         #if !USTWO_PREVIEW
         autoStatus.startMonitoring()
         #endif
         await flushPendingShortcutStatusIfAny()
-        await refreshDelta()
+        await identityTask
+        await deltaTask
+        hasCompletedInitialBootstrap = true
         await syncEngine.flushAllPending(activeSenderId: activeUserId)
     }
 
+    private func hydrateIdentityMediaFromSplashCache(for summary: CoupleSummary) {
+        guard !appLock.isLockEnabled,
+              let cached = splashCache.loadIdentity(),
+              cached.coupleId == summary.id else {
+            return
+        }
+        if let selfId = summary.selfAvatarMediaId,
+           cached.selfAvatarMediaId == selfId,
+           mediaCache[selfId] == nil,
+           let data = splashCache.loadSelfAvatarData() {
+            mediaCache[selfId] = data
+        }
+        if let partnerId = resolvedPartnerAvatarMediaId,
+           cached.partnerAvatarMediaId == partnerId,
+           mediaCache[partnerId] == nil,
+           let data = splashCache.loadPartnerAvatarData() {
+            mediaCache[partnerId] = data
+        }
+        if let coverId = summary.coverMediaId,
+           cached.coverMediaId == coverId,
+           mediaCache[coverId] == nil,
+           let data = splashCache.loadCoverData() {
+            mediaCache[coverId] = data
+        }
+    }
+
+    public func persistSplashCacheIfAllowed(for summary: CoupleSummary) {
+        guard !appLock.isLockEnabled else {
+            splashCache.clear()
+            return
+        }
+        let coupleId = summary.id
+        let coupleName = summary.relationshipName
+        let selfName = summary.selfDisplayName
+        let partnerName = viewerOverrides.partnerNickname?.isEmpty == false
+            ? viewerOverrides.partnerNickname!
+            : summary.partnerDisplayName
+        let selfAvatarMediaId = summary.selfAvatarMediaId
+        let partnerAvatarMediaId = resolvedPartnerAvatarMediaId
+        let coverMediaId = summary.coverMediaId
+        let selfData = selfAvatarMediaId.flatMap { mediaCache[$0] }
+        let partnerData = partnerAvatarMediaId.flatMap { mediaCache[$0] }
+        let coverData = coverMediaId.flatMap { mediaCache[$0] }
+        let cache = splashCache
+        Task.detached(priority: .utility) {
+            cache.save(
+                coupleId: coupleId,
+                coupleName: coupleName,
+                selfName: selfName,
+                partnerName: partnerName,
+                selfAvatarMediaId: selfAvatarMediaId,
+                partnerAvatarMediaId: partnerAvatarMediaId,
+                coverMediaId: coverMediaId,
+                selfAvatarData: selfData,
+                partnerAvatarData: partnerData,
+                coverData: coverData
+            )
+        }
+    }
+
     public func preloadIdentityMedia(for summary: CoupleSummary) async {
-        let ids: [UUID] = [
+        let ids: [UUID] = Array(Set([
             viewerOverrides.customPartnerAvatarMediaId,
             summary.partnerAvatarMediaId,
             summary.selfAvatarMediaId,
             summary.coverMediaId
-        ].compactMap { $0 }
-        for mid in Set(ids) {
-            _ = await loadMediaData(mediaId: mid)
+        ].compactMap { $0 }))
+        await withTaskGroup(of: Void.self) { group in
+            for mid in ids {
+                group.addTask { [weak self] in
+                    _ = await self?.loadMediaData(mediaId: mid)
+                }
+            }
+        }
+        if couple?.id == summary.id {
+            persistSplashCacheIfAllowed(for: couple ?? summary)
         }
     }
 
@@ -1485,6 +1582,9 @@ public final class AppEnvironment: ObservableObject {
         self.mediaCache[mediaId] = processed.fullJpegData
         self.mediaThumbnailCache[mediaId] = processed.thumbnailJpegData
         fullResolutionMediaIds.insert(mediaId)
+        if let updatedCouple = self.couple {
+            persistSplashCacheIfAllowed(for: updatedCouple)
+        }
     }
 
     /// Updates self profile avatar & persists across relaunch.
@@ -1503,6 +1603,9 @@ public final class AppEnvironment: ObservableObject {
         self.mediaCache[mediaId] = processed.fullJpegData
         self.mediaThumbnailCache[mediaId] = processed.thumbnailJpegData
         fullResolutionMediaIds.insert(mediaId)
+        if let updatedCouple = self.couple {
+            persistSplashCacheIfAllowed(for: updatedCouple)
+        }
     }
 
     /// Returns a monotonic `(seq, createdAt)` for optimistic outgoing Chat messages so local

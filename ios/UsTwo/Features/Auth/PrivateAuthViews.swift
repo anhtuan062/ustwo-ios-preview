@@ -6,19 +6,33 @@ private let authWine = UsTwoPaperPalette.wine
 private let authField = UsTwoPaperPalette.surface
 
 private struct AuthPage<Content: View>: View {
+    var verticallyCentered = false
     let content: Content
 
-    init(@ViewBuilder content: () -> Content) {
+    init(verticallyCentered: Bool = false, @ViewBuilder content: () -> Content) {
+        self.verticallyCentered = verticallyCentered
         self.content = content()
     }
 
     var body: some View {
-        ScrollView {
-            VStack(spacing: 13) { content }
-                .frame(maxWidth: 475).padding(.horizontal, 22).padding(.vertical, 14)
-                .frame(maxWidth: .infinity)
+        GeometryReader { geometry in
+            ScrollView(showsIndicators: false) {
+                VStack(spacing: verticallyCentered ? 11 : 13) {
+                    if verticallyCentered {
+                        Spacer(minLength: 4)
+                    }
+                    content
+                    if verticallyCentered {
+                        Spacer(minLength: 8)
+                    }
+                }
+                .frame(maxWidth: 475)
+                .padding(.horizontal, 22)
+                .padding(.vertical, verticallyCentered ? 8 : 14)
+                .frame(maxWidth: .infinity, minHeight: verticallyCentered ? geometry.size.height : nil)
+            }
+            .scrollDismissesKeyboard(.interactively)
         }
-        .scrollDismissesKeyboard(.interactively)
         .background(authPaper.ignoresSafeArea())
         .preferredColorScheme(.light)
         .usTwoKeyboardDismissToolbar(label: "Ẩn")
@@ -29,15 +43,20 @@ private struct AuthArt: View {
     var asset: String
     var width: CGFloat = 305
     var compact = false
+    var heightRatio: CGFloat = 1.0
     var body: some View {
+        let targetWidth = compact ? min(width, 165) : width
+        let containerHeight = (targetWidth * heightRatio).rounded()
         GeometryReader { geometry in
-            let size = min(geometry.size.width, compact ? 140 : width)
+            let size = min(geometry.size.width, targetWidth)
             Image(asset).resizable().interpolation(.high).scaledToFit()
                 .frame(width: size, height: size)
                 .frame(width: geometry.size.width, height: geometry.size.height, alignment: .center)
         }
-        .frame(height: compact ? 140 : width)
-        .clipped().accessibilityHidden(true)
+        .frame(height: containerHeight)
+        .clipped()
+        .animation(.easeOut(duration: 0.22), value: compact)
+        .accessibilityHidden(true)
     }
 }
 
@@ -73,7 +92,7 @@ private struct AuthInputRow<Field: View>: View {
                 .foregroundStyle(UsTwoPaperPalette.ink)
             field
                 .padding(.horizontal, 14)
-                .frame(minHeight: 48)
+                .frame(minHeight: 46)
                 .background(authField, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(UsTwoPaperPalette.inputBorder, lineWidth: 1))
         }
@@ -82,18 +101,21 @@ private struct AuthInputRow<Field: View>: View {
 
 private struct AuthPassword: View {
     let label: String
+    var placeholder: String? = nil
     let mode: UITextContentType
     @Binding var value: String
+    var onFocusChanged: ((Bool) -> Void)? = nil
     @State private var revealed = false
     @Environment(\.scenePhase) private var phase
     @FocusState private var fieldFocused: Bool
     var onSubmit: (() -> Void)? = nil
+    private var fieldPlaceholder: String { placeholder ?? "Nhập \(label.lowercased())" }
     var body: some View {
         AuthInputRow(title: label) {
             HStack {
                 Group {
-                    if revealed { TextField(label, text: $value) }
-                    else { SecureField(label, text: $value) }
+                    if revealed { TextField(fieldPlaceholder, text: $value) }
+                    else { SecureField(fieldPlaceholder, text: $value) }
                 }
                 .focused($fieldFocused).textContentType(mode).textInputAutocapitalization(.never).autocorrectionDisabled()
                 .onSubmit { onSubmit?() }
@@ -108,6 +130,7 @@ private struct AuthPassword: View {
                 .buttonStyle(.plain).accessibilityLabel(revealed ? "Ẩn \(label.lowercased())" : "Hiện \(label.lowercased())")
             }
         }
+        .usTwoOnChange(of: fieldFocused) { _, focused in onFocusChanged?(focused) }
         .usTwoOnChange(of: phase) { _, current in if current != .active { revealed = false } }
     }
 }
@@ -139,36 +162,43 @@ public struct LoginView: View {
     @State private var error: String?
     @State private var working = false
     @State private var server = false
-    @State private var recovery = false
     @State private var invitationHelp = false
+    @State private var passwordFocused = false
     @FocusState private var emailFocus: Bool
+
+    private var isCompactForKeyboard: Bool { emailFocus || passwordFocused }
 
     public var body: some View {
         NavigationStack {
-            AuthPage {
-                AuthHeading(title: "UsTwo", wordmark: true)
-                AuthArt(asset: "auth-swallows", width: 320, compact: emailFocus)
-                AuthHeading(title: "Góc nhỏ của hai đứa")
-                AuthInputRow(title: "Tài khoản hoặc email") {
-                    TextField("1, 2 hoặc email", text: $account).textContentType(.username)
+            AuthPage(verticallyCentered: true) {
+                AuthHeading(title: "UsTwo", subtitle: "Góc nhỏ của hai đứa", wordmark: true)
+                AuthArt(asset: "auth-swallows", width: 256, compact: isCompactForKeyboard, heightRatio: 0.56)
+                AuthInputRow(title: "Email đăng nhập") {
+                    TextField("Nhập email của bạn", text: $account).textContentType(.username)
                         .keyboardType(.emailAddress).textInputAutocapitalization(.never).autocorrectionDisabled()
-                        .focused($emailFocus).submitLabel(.next).accessibilityLabel("Tài khoản hoặc email")
+                        .focused($emailFocus).submitLabel(.next).accessibilityLabel("Email đăng nhập")
                 }
-                AuthPassword(label: "Mật khẩu", mode: .password, value: $password) { startLogin() }
+                AuthPassword(
+                    label: "Mật khẩu",
+                    mode: .password,
+                    value: $password,
+                    onFocusChanged: { passwordFocused = $0 }
+                ) { startLogin() }
                 AuthFeedback(message: error ?? env.authNotice, success: error == nil && env.authNotice?.hasPrefix("Đã cập nhật") == true)
                 if env.pendingInvitationID != nil {
-                    AuthSecondary(title: "Hủy lời mời đang chờ") {
+                    AuthSecondary(title: "Bỏ qua lời mời đang chờ") {
                         env.pendingInvitationID = nil
                         env.authNotice = nil
                         error = nil
                     }
                 }
-                AuthSecondary(title: "Quên mật khẩu?") { recovery = true }
-                    .frame(maxWidth: .infinity, alignment: .trailing)
                 UsTwoPrimaryButton("Đăng nhập", isLoading: working) { startLogin() }
                     .disabled(working || account.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || password.isEmpty)
+                    .padding(.top, 4)
                 HStack(spacing: 6) {
-                    Text("Có lời mời?")
+                    Text("Bạn có lời mời?")
+                        .font(.subheadline)
+                        .foregroundStyle(UsTwoTheme.textSecondary)
                     AuthSecondary(title: "Đăng ký") { invitationHelp = true }
                 }
             }
@@ -177,18 +207,17 @@ public struct LoginView: View {
                     ToolbarItem(placement: .topBarTrailing) {
                         Button { server = true } label: {
                             Image(systemName: "gearshape").foregroundStyle(authWine).frame(width: 44, height: 44)
-                        }.accessibilityLabel("Máy chủ kết nối")
+                        }.accessibilityLabel("Cài đặt máy chủ kết nối")
                     }
                 #endif
-            }
-            .navigationDestination(isPresented: $recovery) {
-                PasswordRecoveryRequestView(email: AuthInput.isEmail(account.trimmingCharacters(in: .whitespacesAndNewlines))
-                    ? account.trimmingCharacters(in: .whitespacesAndNewlines) : "")
             }
             .navigationDestination(isPresented: $invitationHelp) {
                 AuthPage {
                     AuthArt(asset: "auth-invitation", width: 205)
-                    AuthHeading(title: "Đăng ký theo lời mời", subtitle: "Mở lời mời trong email để tạo tài khoản.")
+                    AuthHeading(
+                        title: "Đăng ký theo lời mời",
+                        subtitle: "Hãy mở liên kết lời mời trong email của bạn để tạo tài khoản và kết nối với người ấy."
+                    )
                     AuthSecondary(title: "Quay lại đăng nhập") { invitationHelp = false }
                 }
             }
@@ -198,7 +227,7 @@ public struct LoginView: View {
 
     private func startLogin() {
         guard !working, !password.isEmpty, let email = AuthInput.emailForLogin(account) else {
-            error = "Nhập tài khoản 1, 2 hoặc email hợp lệ."
+            error = "Vui lòng nhập địa chỉ email hợp lệ."
             return
         }
         working = true
@@ -207,59 +236,8 @@ public struct LoginView: View {
         Task {
             defer { working = false }
             do { try await env.signIn(email: email, password: password); password = "" }
-            catch BackendError.unauthenticated { error = "Tài khoản hoặc mật khẩu chưa đúng." }
+            catch BackendError.unauthenticated { error = "Email hoặc mật khẩu chưa chính xác." }
             catch { self.error = error.localizedDescription }
-        }
-    }
-}
-
-private struct PasswordRecoveryRequestView: View {
-    @EnvironmentObject private var env: AppEnvironment
-    @Environment(\.dismiss) private var dismiss
-    @State var email: String
-    @State private var waiting = false
-    @State private var sent = false
-    @State private var error: String?
-    @State private var next = Date.distantPast
-    @FocusState private var emailFocus: Bool
-
-    var body: some View {
-        AuthPage {
-            AuthArt(asset: "auth-recovery", width: 290, compact: emailFocus)
-            AuthHeading(title: "Quên mật khẩu?", subtitle: "Nhập email của bạn để nhận liên kết đặt lại mật khẩu.")
-            AuthInputRow(title: "Email") {
-                TextField("Nhập email", text: $email).keyboardType(.emailAddress).textContentType(.emailAddress)
-                    .textInputAutocapitalization(.never).autocorrectionDisabled().focused($emailFocus)
-            }
-            if sent {
-                AuthFeedback(message: "Nếu email hợp lệ, bạn sẽ nhận được hướng dẫn đặt lại mật khẩu.", success: true)
-            }
-            AuthFeedback(message: error)
-            TimelineView(.periodic(from: .now, by: 1)) { context in
-                UsTwoPrimaryButton(sent ? "Gửi lại liên kết" : "Gửi liên kết", isLoading: waiting) { send() }
-                    .disabled(waiting || !AuthInput.isEmail(email.trimmingCharacters(in: .whitespacesAndNewlines)) || context.date < next)
-            }
-            Text("Tài khoản cũ dùng email nội bộ cần người quản trị hỗ trợ nếu không có hộp thư nhận.").font(.footnote)
-                .foregroundStyle(UsTwoTheme.textSecondary)
-            AuthSecondary(title: "Quay lại đăng nhập") { dismiss() }
-        }
-    }
-
-    private func send() {
-        guard !waiting, Date() >= next else { return }
-        waiting = true
-        error = nil
-        emailFocus = false
-        Task {
-            defer { waiting = false }
-            do {
-                try await env.gateway.sendPasswordReset(email: email.trimmingCharacters(in: .whitespacesAndNewlines))
-                sent = true
-                next = Date().addingTimeInterval(60)
-            } catch BackendError.rateLimited {
-                next = Date().addingTimeInterval(60)
-                error = "Hãy chờ trước khi gửi lại liên kết."
-            } catch { self.error = error.localizedDescription }
         }
     }
 }
@@ -278,23 +256,26 @@ struct AuthPasswordCompletionView: View {
     var body: some View {
         AuthPage {
             AuthArt(asset: invitation == nil ? "auth-recovery" : "auth-invitation", width: invitation == nil ? 275 : 205)
-            AuthHeading(title: invitation == nil ? "Đặt lại mật khẩu" : "Tạo tài khoản",
-                subtitle: invitation.map { "Bạn đã mở lời mời của \($0.inviterName)." })
+            AuthHeading(
+                title: invitation == nil ? "Đặt lại mật khẩu" : "Tạo tài khoản",
+                subtitle: invitation.map { "Bạn đã mở lời mời từ \($0.inviterName)." } ?? "Tạo mật khẩu mới để bảo vệ không gian riêng của hai bạn."
+            )
             if let invitation {
                 Text(invitation.email).frame(maxWidth: .infinity, minHeight: 46)
                     .background(authField, in: RoundedRectangle(cornerRadius: 12)).accessibilityLabel("Email \(invitation.email)")
-                AuthInputRow(title: "Tên hiển thị") { TextField("Tên hiển thị", text: $name).textContentType(.name) }
+                AuthInputRow(title: "Tên hiển thị") { TextField("Nhập tên hiển thị của bạn", text: $name).textContentType(.name) }
             }
             if needsPassword {
-                AuthPassword(label: "Mật khẩu mới", mode: .newPassword, value: $password)
-                AuthPassword(label: "Nhập lại mật khẩu", mode: .newPassword, value: $repeated)
-                Text("Dùng ít nhất \(env.authMinimumPasswordLength) ký tự. Máy chủ kiểm tra chính sách mật khẩu của dự án.")
+                AuthPassword(label: "Mật khẩu mới", placeholder: "Nhập mật khẩu mới", mode: .newPassword, value: $password)
+                AuthPassword(label: "Nhập lại mật khẩu", placeholder: "Nhập lại mật khẩu mới", mode: .newPassword, value: $repeated)
+                Text("Mật khẩu cần có ít nhất \(env.authMinimumPasswordLength) ký tự để đảm bảo an toàn cho tài khoản.")
                     .font(.footnote).foregroundStyle(UsTwoTheme.textSecondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
             AuthFeedback(message: error)
             UsTwoPrimaryButton(invitation == nil ? "Cập nhật mật khẩu" : "Tạo tài khoản", isLoading: working) { submit() }
                 .disabled(working)
-            AuthSecondary(title: invitation == nil ? "Hủy và xin liên kết mới" : "Đã có tài khoản? Đăng nhập") {
+            AuthSecondary(title: invitation == nil ? "Quay lại yêu cầu liên kết mới" : "Đã có tài khoản? Đăng nhập") {
                 if let invitation { env.pendingInvitationID = invitation.id }
                 Task {
                     await env.cancelTemporaryAuth()
@@ -308,12 +289,20 @@ struct AuthPasswordCompletionView: View {
         guard !working else { return }
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         if let invitation, (!(1...60).contains(trimmed.count) || invitation.expiresAt <= env.clock.now) {
-            error = invitation.expiresAt <= env.clock.now ? "Lời mời đã hết hạn." : "Tên hiển thị dài từ 1 đến 60 ký tự."
+            error = invitation.expiresAt <= env.clock.now
+                ? "Lời mời này đã hết hạn. Hãy nhờ người ấy gửi lời mời mới."
+                : "Tên hiển thị cần có từ 1 đến 60 ký tự."
             return
         }
-        if needsPassword && (password.count < env.authMinimumPasswordLength || password != repeated) {
-            error = "Kiểm tra độ dài và nhập lại đúng mật khẩu."
-            return
+        if needsPassword {
+            if password.count < env.authMinimumPasswordLength {
+                error = "Mật khẩu cần có ít nhất \(env.authMinimumPasswordLength) ký tự."
+                return
+            }
+            if password != repeated {
+                error = "Mật khẩu nhập lại chưa khớp."
+                return
+            }
         }
         working = true
         error = nil
@@ -325,7 +314,7 @@ struct AuthPasswordCompletionView: View {
                 else { try await env.updateRecoveredPassword(password) }
                 password = ""; repeated = ""
                 UsTwoHaptics.success()
-            } catch { self.error = error is BackendError || error is OnboardingError ? error.localizedDescription : "Máy chủ chưa chấp nhận mật khẩu hoặc liên kết. Hãy kiểm tra và thử lại." }
+            } catch { self.error = error is BackendError || error is OnboardingError ? error.localizedDescription : "Không thể xác nhận mật khẩu hoặc liên kết. Vui lòng kiểm tra lại và thử lại." }
         }
     }
 }
@@ -333,14 +322,27 @@ struct AuthPasswordCompletionView: View {
 struct AuthRouteStatusView: View {
     @EnvironmentObject private var env: AppEnvironment
     var body: some View {
-        AuthPage {
-            AuthHeading(title: "UsTwo", wordmark: true)
-            if env.authRoute == .booting || env.authRoute == .authCallback {
-                ProgressView().padding()
-                Text(env.authRoute == .booting ? "Đang xác minh phiên" : "Đang xác minh liên kết")
-            } else {
-                AuthHeading(title: env.authRoute == .notProvisioned ? "Chưa có vị trí ghép đôi" : "Chưa thể kết nối",
-                    subtitle: env.authRoute == .notProvisioned ? "Tài khoản cần lời mời hợp lệ hoặc quyền mời từ quản trị viên." : env.authNotice)
+        if env.authRoute == .booting || env.authRoute == .authCallback {
+            let showIdentity = !env.appLock.isLockEnabled
+            let cached = showIdentity ? env.splashCache.loadIdentity() : nil
+            UsTwoAnimatedSplashView(
+                coupleName: env.couple?.relationshipName ?? cached?.coupleName,
+                selfName: env.couple?.selfDisplayName ?? cached?.selfName,
+                partnerName: env.couple != nil ? env.partnerDisplayLabel : cached?.partnerName,
+                selfAvatarData: env.resolvedSelfAvatarData ?? (showIdentity ? env.splashCache.loadSelfAvatarData() : nil),
+                partnerAvatarData: env.resolvedPartnerAvatarData ?? (showIdentity ? env.splashCache.loadPartnerAvatarData() : nil),
+                isAuthCallback: env.authRoute == .authCallback,
+                showAvatars: showIdentity
+            )
+        } else {
+            AuthPage {
+                AuthHeading(title: "UsTwo", wordmark: true)
+                AuthHeading(
+                    title: env.authRoute == .notProvisioned ? "Chưa sẵn sàng ghép đôi" : "Chưa thể kết nối",
+                    subtitle: env.authRoute == .notProvisioned
+                        ? "Tài khoản này cần một lời mời hợp lệ từ người ấy hoặc được quản trị viên kích hoạt để bắt đầu."
+                        : (env.authNotice ?? "Vui lòng kiểm tra kết nối mạng và thử lại.")
+                )
                 UsTwoPrimaryButton("Thử lại") {
                     env.authRoute = .authRetry
                     Task { await env.restoreSessionIfAvailable() }
@@ -367,33 +369,35 @@ struct InvitePartnerView: View {
             AuthHeading(title: "UsTwo", wordmark: true)
             AuthArt(asset: "auth-invite-partner", width: 300, compact: emailFocus)
             if let pending = env.onboarding?.invitation, !changing {
-                AuthHeading(title: "Đang chờ nhận lời mời", subtitle: pending.emailHint)
-                Text("Hết hạn \(pending.expiresAt.formatted(date: .abbreviated, time: .shortened))")
+                AuthHeading(title: "Đang chờ người ấy phản hồi", subtitle: "Đã gửi lời mời đến \(pending.emailHint)")
+                Text("Lời mời có hiệu lực đến \(pending.expiresAt.formatted(date: .abbreviated, time: .shortened))")
+                    .font(.footnote)
+                    .foregroundStyle(UsTwoTheme.textSecondary)
                 if pending.status != "sent" {
-                    AuthFeedback(message: pending.status == "failed" ? "Máy chủ chưa xác nhận gửi email." : "Đang chờ máy chủ xác nhận gửi email.")
+                    AuthFeedback(message: pending.status == "failed" ? "Email lời mời chưa được gửi thành công. Bạn có thể bấm Gửi lại lời mời." : "Email lời mời đang được gửi đi, vui lòng chờ trong giây lát.")
                 }
                 TimelineView(.periodic(from: .now, by: 5)) { context in
-                    UsTwoPrimaryButton("Gửi lại", isLoading: busy) { send(nil, replacing: pending.id) }
+                    UsTwoPrimaryButton("Gửi lại lời mời", isLoading: busy) { send(nil, replacing: pending.id) }
                         .disabled(busy || context.date < pending.resendAt)
                 }
-                AuthSecondary(title: "Đổi email") { changing = true; address = "" }.disabled(busy)
+                AuthSecondary(title: "Đổi địa chỉ email") { changing = true; address = "" }.disabled(busy)
                 AuthSecondary(title: "Thu hồi lời mời") { revokeConfirm = true }.disabled(busy)
             } else {
                 AuthHeading(title: "Mời người ấy", subtitle: "\(env.onboarding?.displayName ?? "Bạn") ơi, hãy nhập email của người bạn muốn ghép đôi.")
                 AuthInputRow(title: "Email của người ấy") {
-                    TextField("Nhập email", text: $address).textInputAutocapitalization(.never).autocorrectionDisabled()
+                    TextField("Nhập địa chỉ email", text: $address).textInputAutocapitalization(.never).autocorrectionDisabled()
                         .keyboardType(.emailAddress).textContentType(.emailAddress).focused($emailFocus)
                 }
                 UsTwoPrimaryButton("Gửi lời mời", isLoading: busy) {
                     if env.onboarding?.invitation != nil { replaceConfirm = true }
                     else { send(address.trimmingCharacters(in: .whitespacesAndNewlines), replacing: nil) }
                 }.disabled(busy || !AuthInput.isEmail(address.trimmingCharacters(in: .whitespacesAndNewlines)))
-                Text("Chỉ email này có thể dùng lời mời.").font(.footnote).foregroundStyle(UsTwoTheme.textSecondary)
+                Text("Chỉ địa chỉ email này mới có thể sử dụng lời mời để kết nối với bạn.").font(.footnote).foregroundStyle(UsTwoTheme.textSecondary)
                 if changing { AuthSecondary(title: "Hủy đổi email") { changing = false } }
             }
             AuthFeedback(message: error ?? env.authNotice)
             if env.couple == nil {
-                AuthSecondary(title: "Kiểm tra lại") { run { await env.refreshOnboarding() } }.disabled(busy)
+                AuthSecondary(title: "Kiểm tra trạng thái") { run { await env.refreshOnboarding() } }.disabled(busy)
             }
             AuthSecondary(title: "Đăng xuất") { Task { await env.signOut() } }.disabled(busy)
         }
@@ -401,14 +405,14 @@ struct InvitePartnerView: View {
             guard phase == .active else { return }
             await pollOnboarding(env)
         }
-        .confirmationDialog("Thu hồi lời mời này?", isPresented: $revokeConfirm, titleVisibility: .visible) {
-            Button("Thu hồi", role: .destructive) {
+        .confirmationDialog("Thu hồi lời mời?", isPresented: $revokeConfirm, titleVisibility: .visible) {
+            Button("Thu hồi lời mời", role: .destructive) {
                 guard let id = env.onboarding?.invitation?.id else { return }
                 run { try await env.revokeCoupleInvitation(id) }
             }
             Button("Hủy", role: .cancel) {}
         }
-        .confirmationDialog("Thay email sẽ vô hiệu lời mời cũ.", isPresented: $replaceConfirm, titleVisibility: .visible) {
+        .confirmationDialog("Đổi địa chỉ email sẽ hủy lời mời trước đó.", isPresented: $replaceConfirm, titleVisibility: .visible) {
             Button("Gửi lời mời mới") { send(address.trimmingCharacters(in: .whitespacesAndNewlines), replacing: env.onboarding?.invitation?.id) }
             Button("Hủy", role: .cancel) {}
         }
@@ -437,7 +441,7 @@ private func pollOnboarding(_ env: AppEnvironment) async {
         if Task.isCancelled { return }
         await env.refreshOnboarding()
     }
-    if !Task.isCancelled { env.authNotice = "Bạn có thể bấm Kiểm tra lại để xem trạng thái mới." }
+    if !Task.isCancelled { env.authNotice = "Bạn có thể bấm Kiểm tra trạng thái để cập nhật thông tin mới nhất." }
 }
 
 private struct PairIdentity: View {
@@ -477,49 +481,61 @@ public struct PairConfirmationView: View {
                 switch env.authRoute {
                 case .pairWaiting, .reconnectWaiting:
                     AuthArt(asset: "auth-waiting", width: 300)
-                    AuthHeading(title: "Đang chờ \(couple.partnerDisplayName)", subtitle: "Bạn đã xác nhận ghép đôi.")
+                    AuthHeading(
+                        title: "Đang chờ \(couple.partnerDisplayName)",
+                        subtitle: env.authRoute == .reconnectWaiting
+                            ? "Bạn đã xác nhận kết nối lại. Không gian chung sẽ mở khi cả hai đồng ý."
+                            : "Bạn đã xác nhận ghép đôi. Không gian chung sẽ mở ngay khi người ấy đồng ý."
+                    )
                     statusRow(couple.selfDisplayName, confirmed: couple.selfConfirmed)
                     Divider()
                     statusRow(couple.partnerDisplayName, confirmed: couple.partnerConfirmed)
-                    UsTwoPrimaryButton("Kiểm tra lại", isLoading: busy) { run { await env.refreshOnboarding() } }
+                    UsTwoPrimaryButton("Kiểm tra trạng thái", isLoading: busy) { run { await env.refreshOnboarding() } }
                 case .pairDeclined, .reconnectDeclined:
                     AuthArt(asset: "auth-waiting", width: 275)
-                    AuthHeading(title: "Lời ghép đôi đã bị từ chối", subtitle: "Hai người cần xác nhận riêng để mở dữ liệu chung.")
+                    AuthHeading(
+                        title: env.authRoute == .reconnectDeclined ? "Yêu cầu kết nối lại bị từ chối" : "Lời ghép đôi chưa được chấp nhận",
+                        subtitle: "Cả hai đều cần xác nhận đồng ý thì mới có thể mở không gian chung."
+                    )
                     if env.authRoute == .reconnectDeclined {
-                        UsTwoPrimaryButton("Yêu cầu kết nối lại", isLoading: busy) { decide(true) }
+                        UsTwoPrimaryButton("Gửi yêu cầu kết nối lại", isLoading: busy) { decide(true) }
                     } else if env.onboarding?.inviteCreatedPair == true {
-                        UsTwoPrimaryButton("Kết thúc lời mời", isLoading: busy) { run { try await env.dismissDeclinedPair() } }
+                        UsTwoPrimaryButton("Đóng lời mời này", isLoading: busy) { run { try await env.dismissDeclinedPair() } }
                     }
-                    AuthSecondary(title: "Kiểm tra lại") { Task { await env.refreshOnboarding() } }
+                    AuthSecondary(title: "Kiểm tra trạng thái") { Task { await env.refreshOnboarding() } }
                 case .disconnected:
                     AuthArt(asset: "auth-waiting", width: 275)
-                    AuthHeading(title: "Kết nối cặp đôi đang tạm ngắt",
-                        subtitle: "Mỗi người phải xác nhận kết nối lại. Dữ liệu cũ vẫn theo quyền của phiên bản ghép trước.")
+                    AuthHeading(
+                        title: "Kết nối đang tạm ngắt",
+                        subtitle: "Cả hai cần xác nhận để kết nối lại với nhau. Những kỷ niệm trước đây vẫn được giữ nguyên an toàn."
+                    )
                     UsTwoPrimaryButton(couple.partnerConfirmed ? "Đồng ý kết nối lại" : "Yêu cầu kết nối lại", isLoading: busy) { decide(true) }
-                    if couple.partnerConfirmed { AuthSecondary(title: "Từ chối kết nối lại") { reject = true } }
-                    AuthSecondary(title: "Kiểm tra lại") { run { await env.refreshOnboarding() } }.disabled(busy)
+                    if couple.partnerConfirmed { AuthSecondary(title: "Từ chối") { reject = true } }
+                    AuthSecondary(title: "Kiểm tra trạng thái") { run { await env.refreshOnboarding() } }.disabled(busy)
                 default:
                     PairIdentity(couple: couple)
-                    AuthHeading(title: "Ghép đôi với \(couple.partnerDisplayName)?", subtitle: "Hãy kiểm tra đúng người trước khi xác nhận.")
+                    AuthHeading(title: "Ghép đôi với \(couple.partnerDisplayName)?", subtitle: "Hãy kiểm tra đúng tên người ấy trước khi xác nhận.")
                     AuthInputRow(title: "Tên hiển thị của bạn") {
-                        TextField("Tên hiển thị", text: $displayName).textContentType(.name)
+                        TextField("Nhập tên hiển thị của bạn", text: $displayName).textContentType(.name)
                     }
-                    Text("Cả hai cần xác nhận để bắt đầu.").font(.footnote)
+                    Text("Cả hai cần xác nhận để bắt đầu.")
+                        .font(.footnote)
+                        .foregroundStyle(UsTwoTheme.textSecondary)
                     UsTwoPrimaryButton("Xác nhận ghép đôi", isLoading: busy) { decide(true) }
                         .disabled(!(1...60).contains(displayName.trimmingCharacters(in: .whitespacesAndNewlines).count))
                     AuthSecondary(title: "Không phải người này") { reject = true }
-                    AuthSecondary(title: "Kiểm tra lại") { run { await env.refreshOnboarding() } }.disabled(busy)
+                    AuthSecondary(title: "Kiểm tra trạng thái") { run { await env.refreshOnboarding() } }.disabled(busy)
                 }
             }
             AuthFeedback(message: error ?? env.authNotice)
             if env.couple == nil {
-                AuthSecondary(title: "Kiểm tra lại") { run { await env.refreshOnboarding() } }.disabled(busy)
+                AuthSecondary(title: "Kiểm tra trạng thái") { run { await env.refreshOnboarding() } }.disabled(busy)
             }
             AuthSecondary(title: "Đăng xuất") { Task { await env.signOut() } }.disabled(busy)
         }
         .onAppear { displayName = env.couple?.selfDisplayName ?? "" }
         .task(id: phase) { if phase == .active { await pollOnboarding(env) } }
-        .confirmationDialog("Từ chối kết nối này?", isPresented: $reject, titleVisibility: .visible) {
+        .confirmationDialog("Từ chối ghép đôi?", isPresented: $reject, titleVisibility: .visible) {
             Button("Từ chối", role: .destructive) { decide(false) }
             Button("Hủy", role: .cancel) {}
         }
@@ -558,8 +574,8 @@ struct CoupleConnectedView: View {
     var body: some View {
         AuthPage {
             AuthHeading(title: "UsTwo", wordmark: true)
-            AuthArt(asset: "auth-swallows", width: 320)
-            AuthHeading(title: "Hai bạn đã kết nối")
+            AuthArt(asset: "auth-swallows", width: 270, heightRatio: 0.56)
+            AuthHeading(title: "Hai bạn đã kết nối", subtitle: "Chào mừng đến với không gian riêng của hai đứa.")
             if let couple = env.couple { PairIdentity(couple: couple) }
             UsTwoPrimaryButton("Thiết lập cùng nhau") { env.authRoute = .coupleSetup }
         }
@@ -579,24 +595,26 @@ struct CoupleFirstSetupView: View {
 
     var body: some View {
         AuthPage {
-            AuthHeading(title: "Thiết lập cùng nhau", subtitle: "Hai bạn có thể cập nhật các mục này sau trong Hai đứa.")
-            AuthInputRow(title: "Tên chung") { TextField("Tên chung", text: $name) }
-            Toggle("Đặt ngày bắt đầu", isOn: $hasDate).tint(authWine)
+            AuthHeading(title: "Thiết lập cùng nhau", subtitle: "Hai bạn luôn có thể chỉnh sửa lại những thông tin này bất cứ lúc nào.")
+            AuthInputRow(title: "Tên gọi của hai đứa") { TextField("Ví dụ: An & Bình", text: $name) }
+            Toggle("Chọn ngày bắt đầu yêu", isOn: $hasDate).tint(authWine)
             if hasDate {
                 DatePicker("Ngày bắt đầu", selection: $date, in: ...Date(), displayedComponents: .date)
                 if let timezone = env.couple?.timezone,
                    let count = CoupleCalendarMath.loveDayCount(startDate: date, now: env.clock.now, timeZoneIdentifier: timezone) {
-                    Text("\(count) \(CoupleCalendarMath.normalizedCounterLabel(label))").font(.footnote)
+                    Text("\(count) \(CoupleCalendarMath.normalizedCounterLabel(label))")
+                        .font(.footnote)
+                        .foregroundStyle(UsTwoTheme.textSecondary)
                 }
             }
-            AuthInputRow(title: "Nhãn bộ đếm") { TextField("Nhãn bộ đếm", text: $label) }
+            AuthInputRow(title: "Dòng chữ đếm ngày") { TextField("Ví dụ: ngày bên nhau", text: $label) }
             PhotosPicker(selection: $avatar, matching: .images, preferredItemEncoding: .current) { Text(avatar == nil ? "Chọn ảnh đại diện của bạn" : "Đổi ảnh đại diện đã chọn") }
                 .frame(minHeight: 44)
             PhotosPicker(selection: $cover, matching: .images, preferredItemEncoding: .current) { Text(cover == nil ? "Chọn ảnh bìa chung" : "Đổi ảnh bìa đã chọn") }
                 .frame(minHeight: 44)
             AuthFeedback(message: error)
             if error != nil {
-                AuthSecondary(title: "Tải lại bản mới") {
+                AuthSecondary(title: "Tải lại dữ liệu") {
                     Task {
                         busy = true
                         defer { busy = false }
@@ -627,7 +645,7 @@ struct CoupleFirstSetupView: View {
         guard !busy, let c = env.couple else { return }
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         if save && (!(1...80).contains(trimmed.count) || label.count > 40) {
-            error = "Tên chung dài từ 1 đến 80 ký tự và nhãn bộ đếm tối đa 40 ký tự."
+            error = "Tên gọi của hai đứa cần dài từ 1 đến 80 ký tự và dòng chữ đếm ngày tối đa 40 ký tự."
             return
         }
         busy = true
